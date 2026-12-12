@@ -11,5 +11,6 @@ WITH settings AS (
 SELECT coalesce(threshold>0 AND kind='model' AND tokens>=threshold*
   CASE WHEN NOT has_model AND NOT has_summary AND route->>'compact' THEN 0.8 ELSE 1 END,0),
   has_model,coalesce(route->>'retain',''),
-  (SELECT kind='summary' FROM _log WHERE turn=?2 AND kind!='decision' ORDER BY id DESC LIMIT 1)
+  (SELECT kind='summary' FROM _log WHERE turn=?2 AND kind!='decision' ORDER BY id DESC LIMIT 1),
+  coalesce(tokens,0)
 FROM settings LEFT JOIN previous ON true

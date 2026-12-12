@@ -53,9 +53,10 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         _ => fresh(&db)?,
     };
     if let Some(turn) = runtime::open_turn(&db, &session)? {
+        runtime::say(&session, &format!("  resuming turn {turn}"));
         match runtime::run(&mut db, &session, turn)? {
             Some(answer) => println!("{answer}"),
-            None => return Err("this session is paused".into()),
+            None => return Err("this session is paused; use walnut tick when it is due".into()),
         }
     }
     loop {

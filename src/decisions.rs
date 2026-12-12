@@ -279,7 +279,7 @@ pub fn judge(
         Ok(value) => Ok(value),
         Err(e) if e.to_string() == "session busy" => Err(e),
         Err(e) => {
-            eprintln!("Luna {mode} unavailable: {e}");
+            runtime::say(session, &format!("  luna {mode} unavailable ({e})"));
             Ok("{}".into())
         }
     }
@@ -318,6 +318,9 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
     )?;
     runtime::log(&tx, session, turn, "route", &route)?;
     tx.commit()?;
+    let effort: String =
+        db.query_row("SELECT coalesce(?->>'effort','')", [&route], |r| r.get(0))?;
+    runtime::say(session, &format!("  effort: {effort}"));
     Ok(())
 }
 

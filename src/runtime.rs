@@ -17,6 +17,22 @@ enum Next {
     Paused,
 }
 
+static SAY: std::sync::Mutex<Option<fn(&str)>> = std::sync::Mutex::new(None);
+
+pub fn hook(sink: Option<fn(&str)>) {
+    *SAY.lock().unwrap_or_else(|e| e.into_inner()) = sink;
+}
+
+pub fn say(session: &str, text: &str) {
+    if session.starts_with("agent-") {
+        return;
+    }
+    match *SAY.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(sink) => sink(text),
+        None => eprintln!("{text}"),
+    }
+}
+
 pub fn log(db: &Connection, session: &str, turn: i64, kind: &str, json: &str) -> Result<i64> {
     if db.execute(
         "INSERT INTO _log(session,turn,kind,body,at) VALUES(?,?,?,?,unixepoch('subsec'))",
@@ -215,6 +231,11 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         max_chars: setting("max_chars", 8000)?,
         timeout: setting("sql_timeout", 10)? as u64,
     };
+    let line: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    say(
+        session,
+        &format!("  sql: {}", line.chars().take(160).collect::<String>()),
+    );
     db.execute_batch("SAVEPOINT agent")?;
     let output = match sandbox::run(db, turn, &code, policy) {
         Ok(output) => Ok(output),
@@ -332,13 +353,16 @@ pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Strin
             return Ok(None);
         }
         for budget in budgets {
-            eprintln!("  Running delegated tasks · budget {budget}");
+            say(
+                session,
+                &format!("  Running delegated tasks · budget {budget}"),
+            );
             crate::team::drain(db, Some(budget))?;
         }
         if crate::team::blocked(db, turn)? {
             return Ok(None);
         }
-        eprintln!("  Reviewing delegated results");
+        say(session, "  Reviewing delegated results");
     }
 }
 

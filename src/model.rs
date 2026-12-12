@@ -93,11 +93,12 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         params![model, instructions, input, TOOLS, session, turn],
         |r| r.get(0),
     )?;
-    let (due, has_model, retain, just_compacted): (bool, bool, String, bool) = db.query_row(
-        include_str!("../sql/compact.sql"),
-        params![session, turn],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
+    let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) = db
+        .query_row(
+            include_str!("../sql/compact.sql"),
+            params![session, turn],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
     let mut compact = Compaction {
         session,
         turn,
@@ -109,12 +110,14 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         retain: &retain,
     };
     if due && compact.run(db)? {
+        crate::runtime::say(session, &format!("  compacted at {tokens} tokens"));
         return Ok(());
     }
     let now = Instant::now();
     let response = match post("/responses", &body) {
         Err(e) if !just_compacted && !due && overflow(&e.to_string()) => {
             if compact.run(db)? {
+                crate::runtime::say(session, "  compacted at context limit");
                 return Ok(());
             }
             return Err(e);
@@ -131,6 +134,10 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     crate::runtime::log(&tx, session, turn, "model", &output)?;
     usage(&tx, session, turn, "model", &model, &response, elapsed)?;
     tx.commit()?;
+    let said: String = db.query_row("SELECT CASE WHEN EXISTS(SELECT 1 FROM json_each(?1) WHERE value->>'type'='function_call') THEN trim(coalesce((SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'),''),char(32,9,10,13,11,12)) ELSE '' END", [&output], |r| r.get(0))?;
+    if !said.is_empty() {
+        crate::runtime::say(session, &format!("  {said}"));
+    }
     Ok(())
 }
 
