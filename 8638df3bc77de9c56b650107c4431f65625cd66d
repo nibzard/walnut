@@ -1,0 +1,1 @@
+Verified with cargo install --locked into a temp root and a bwrap root holding only /lib, /lib64, /usr/lib/x86_64-linux-gnu, zoneinfo and the binary.
