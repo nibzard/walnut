@@ -705,7 +705,13 @@ pub fn operation(
                 if !grants.contains("delivery") {
                     return local::denied("cross-workspace sends require --allow-delivery");
                 }
-                return Err("cross-workspace messages are not yet available in Walnut RS".into());
+                let body: Option<String> = match kind(db, args, "body")?.as_deref() {
+                    Some("text") => Some(value(db, args, "body")?),
+                    _ => None,
+                };
+                let key =
+                    crate::peers::queue(db, &sender, &recipient, "message", &text(body, 12000)?)?;
+                return Ok(Some(local::encode(&key, false)));
             }
             let body: Option<String> = match kind(db, args, "body")?.as_deref() {
                 Some("text") => Some(value(db, args, "body")?),
@@ -1480,9 +1486,22 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
             tx.execute("DELETE FROM _team_peers WHERE name=?", [&rest[0]])?;
             "ok".into()
         }
-        ("send" | "request" | "share" | "accept" | "link" | "sync", _) => {
-            return Err("peer commands are not yet available in Walnut RS".into());
-        }
+        ("send", 2..) => crate::peers::queue(
+            &tx,
+            "owner",
+            &rest[0],
+            "message",
+            &text(Some(joined(1)), 12000)?,
+        )?,
+        ("request", 2..) => crate::peers::queue(
+            &tx,
+            "owner",
+            &rest[0],
+            "task",
+            &text(Some(joined(1)), 12000)?,
+        )?,
+        ("share", 3) => crate::peers::share(&tx, &rest[0], &rest[1], &rest[2])?,
+        ("accept", 1) => crate::peers::accept(&tx, &rest[0])?,
         _ => return Err(HELP.into()),
     };
     tx.commit()?;
@@ -1492,6 +1511,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
 pub fn command(args: &[String]) -> Result<()> {
     let (mut db, _) = store::open()?;
     crate::schedule::install(&mut db)?;
+    db.execute_batch(include_str!("../sql/workspace.sql"))?;
     let Some((op, rest)) = args
         .split_first()
         .filter(|(op, _)| !matches!(op.as_str(), "help" | "--help"))
@@ -1554,6 +1574,19 @@ pub fn command(args: &[String]) -> Result<()> {
             "Saved team feedback".into()
         }
         "run" => format!("{{\n  \"processed\": {}\n}}", run_due(&mut db)?),
+        "sync" => {
+            let (received, errors) = crate::peers::sync(&mut db)?;
+            crate::peers::report(received, &errors)
+        }
+        "link" if rest.len() >= 2 => {
+            let reply = rest.iter().any(|v| v == "--reply");
+            let fields: Vec<String> = rest.iter().filter(|v| *v != "--reply").cloned().collect();
+            if !(2..=4).contains(&fields.len()) {
+                return Err(HELP.into());
+            }
+            crate::peers::link(&mut db, &fields, reply)?;
+            "linked".into()
+        }
         "wait" if !rest.is_empty() => {
             let task = number(&rest[0])?;
             let budget: i64 = db

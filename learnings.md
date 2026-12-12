@@ -269,3 +269,7 @@
   subquery results lose their JSON type, so wrap them in `json()` inside
   `json_object`. Context values can be plain strings, so build context
   objects by JSON type.
+- 2026-12-12. [Peer sync](notes/rust-parity.md#peers-on-2026-12-12)
+  needs mixed-runtime runs, not only Rust against Rust. Shared bodies use
+  Python JSON formatting, so a Rust peer must write `", "` separators and
+  ASCII escapes for a Python peer to accept the same items.

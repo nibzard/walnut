@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.23.1"
 calamine = { version = "0.40.0", features = ["chrono"] }
 csv-core = "0.1.13"
 deser = { version = "0.10.2", features = ["derive"] }

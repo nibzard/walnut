@@ -6,6 +6,7 @@ mod lua;
 mod model;
 mod outbox;
 mod owner;
+mod peers;
 mod run;
 mod runtime;
 mod sandbox;

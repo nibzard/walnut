@@ -15,7 +15,7 @@ define the transaction and permission requirements.
 - [x] Port import, artifact inspection, export and input provenance.
 - [x] Fetch and search public sources and record source artifacts.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
-- [ ] Port team commands, peers, messages, delegation and shared work. Peer sync remains.
+- [x] Port team commands, peers, messages, delegation and shared work.
 - [ ] Check interactive terminal behavior and adapters.
 - [ ] Compare behavior, latency and usage on isolated workspaces. Record gaps.
 - [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
@@ -242,7 +242,23 @@ Two latent defects surfaced. [Route SQL](../sql/route.sql) failed on string
 context values. The `team retire` command needed the schedule tables. The
 CLI now prints errors as `Walnut · message`, as Python does.
 
-Peer linking, sync, cross-workspace sends, requests, shares and accepts
-remain open. The commands return an error until the peer port. The Luna
-stall check runs only on the 12-round cadence or after three repeats, and
+The Luna stall check runs only on the 12-round cadence or after three repeats, and
 the loopback answers never flagged a stall.
+
+## Peers on 2026-12-12
+
+The [peer module](../src/peers.rs) ports linking, sync, cross-workspace
+sends, requests, shares and accepts from the [Python team runtime](../walnut/team.py).
+Sync opens each linked peer read-only with a 2-second busy timeout. It
+checks the peer identity and the reciprocal link, then copies undelivered
+outbox items for allowed kinds and recipients. `tick` runs sync before
+due team work. A sync error marks the tick as failed.
+
+A Bash script linked two workspaces and ran 31 commands: bad links,
+requests, shares of every kind, sync, inbox, accept, a delegated task
+that replied across the link, and the outbox reports. The script ran
+four times: Python to Python, Rust to Rust, Python to Rust and Rust to
+Python. Every pair printed the same output, except the wording of one
+missing-file error. Python prints `[Errno 2] No such file or directory`
+with the path. Rust prints the operating system message without it.
+

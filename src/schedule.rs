@@ -173,10 +173,14 @@ fn job(db: &mut Connection, id: i64, permissions: &[String]) -> Result<()> {
 }
 
 fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
+    let (_, errors) = crate::peers::sync(db)?;
+    for error in &errors {
+        eprintln!("{error}");
+    }
     let now = Timestamp::now().as_second();
     enqueue(db, now)?;
     let pending=db.prepare("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id")?.query_map([now],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut failed = false;
+    let mut failed = !errors.is_empty();
     for id in pending {
         if let Err(e) = job(db, id, permissions)
             && e.to_string() != "session busy"
