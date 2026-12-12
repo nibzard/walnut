@@ -1,0 +1,1 @@
+Ports walnut/team.py peer functions into src/peers.rs. Checked with /tmp/wrs-check/bin/peers.sh across py/rs pairings.
