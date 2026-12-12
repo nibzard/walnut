@@ -7,19 +7,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
 from . import peers, team
-from .agent import Agent, LeaseLost
-from .db import DEFAULTS, Store
+from .db import CHAT_USER, DEFAULTS, Store
 from .outbox import deliver
 from .schedule import Schedule, calendar_schedule, parse_due
-from .scheduler import tick
 from .schedule_sqlite import ScheduleStore
 from .workspace import Workspace
-from .run import run
 
 
 def last_session(store):
     row = store.db.execute(
-        "SELECT session FROM _log WHERE kind = 'user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' ORDER BY id DESC LIMIT 1"
+        f"SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"
     ).fetchone()
     return row and row[0]
 
@@ -45,6 +42,8 @@ def show(store, session):
 
 
 def run_turns(store, turns):
+    from .agent import Agent, LeaseLost
+
     failed = False
     for session, turn in turns:
         if session.startswith(team.PREFIX) and team.parent_task(store.db,session):
@@ -87,6 +86,8 @@ def dispatch(argv=None):
     if "review" in permissions and (args not in ([], ["--new"], ["-c"]) or not sys.stdin.isatty() or not sys.stdout.isatty()):
         raise SystemExit("--review requires interactive chat without a prompt")
     if cmd in ("run", "--non-interactive", "--json"):
+        from .run import run
+
         return run(args[1:], path, permissions)
     from .terminal import chat, help_page, rows as print_rows, sessions
     if cmd in ("-h", "--help"):
@@ -158,6 +159,9 @@ def dispatch(argv=None):
         ScheduleStore(store).cancel(int(args[1]))
     elif cmd in ("tick", "worker"):
         require_args(args, 1)
+        from .agent import Agent
+        from .scheduler import tick
+
         queue = ScheduleStore(store)
         workspace = Workspace(store)
         if cmd == "worker":
@@ -215,10 +219,12 @@ def dispatch(argv=None):
             return chat(store, session, permissions, prompt)
         if not prompt:
             return
+        from .agent import Agent
+
         agent = Agent(store, session, answer=lambda a: print(a, flush=True), permissions=permissions)
         if session is not None:
             agent.resume()
-            if session in dict(store.open_turns()):
+            if store.open_turn(session) is not None:
                 raise SystemExit("this session is paused; use walnut tick when it is due")
         if agent.ask(prompt) is None:
             print(f"Paused session {agent.session}")

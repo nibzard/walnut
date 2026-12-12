@@ -141,3 +141,68 @@ runtime changes.
 See the [first live coordination comparison](../notes/coordination-benchmark.md) for scores and limits.
 
 See [team research](../notes/team-research.md) for the updated coordination and parallel results.
+
+## Compare everyday tasks
+
+Run `bash benchmark/everyday.sh /path/to/baseline /path/to/candidate`
+from the repository root. Each directory must contain a trusted
+`walnut/` package compatible with the current uv environment. Use the
+SQLite command-line program and Linux. This live comparison makes paid
+provider calls. It runs the normal read-only local tools in a directory
+with seven copied source files. It does not use the isolation broker
+described above. Only use source files approved for the provider.
+
+The [runner](everyday.sh) repeats five prompts three times per version.
+It reverses version order in round two. A third arm asks the candidate
+to use two delegates on the multi-file task. All runs use fresh databases.
+Only the continuation task shares a session with a setup turn. The runner
+imports the same expenses file before each expense prompt.
+
+The printed directory contains input hashes, databases, answers and
+`metrics.csv`. The [measurement query](everyday.sql) includes the scored
+parent turn and all tasks in its budget. It excludes setup turns. Calls
+include Luna. Errors count result rows with an error at the top level
+or inside a batch. Characters count tool output before model encoding.
+Inspect the answers separately before comparing timings.
+
+Use the following criteria for the December 2026 snapshot. Check the
+reference values again if the source or fixture changes.
+
+| Task | Required evidence |
+| --- | --- |
+| Repository research | `walnut/local.py`, `opened`, absolute and dot-prefixed parts rejected, `O_NOFOLLOW` for intermediate and final components |
+| Expenses | 47 rows, 1,019,515 cents, OPS leads with 388,095 cents |
+| Code review | Overlapping pending reads can send twice before the status update. The receiver must honor the fallback key `walnut-outbox-{id}` for deduplication. |
+| Multiple files | Cite `team.LIMITS` (5), `db.DEFAULTS` (8,000), `workspace.ROWS` and `COLUMNS` (20,000 and 100), and `outbox.deliver` (5). |
+| Continuation | KESTREL-42 and 15,675 cents |
+
+## Compare tool output
+
+Pass a third directory to [everyday.sh](everyday.sh) to compare three
+versions. This mode replaces the team trial with a third version on each
+task. It rotates the order across three rounds. The run makes 45 scored
+requests plus nine setup requests for the continuation task. Each request
+can use multiple paid calls.
+
+From the working tree used for the [output study](../notes/tool-output.md),
+prepare separate copies. The commands leave the installed package unchanged.
+
+```bash
+variants=$(mktemp -d)
+mkdir "$variants"/{base,focus,tools}
+cp -r walnut "$variants/base/"
+cp -r walnut "$variants/focus/"
+(cd "$variants/focus" && git apply -) < benchmark/variants/focused-output.patch
+cp -r "$variants/focus/walnut" "$variants/tools/"
+(cd "$variants/tools" && git apply -) < benchmark/variants/read-controls.patch
+bash benchmark/everyday.sh "$variants/base" "$variants/focus" "$variants/tools"
+```
+
+The first patch changes the local instructions and the starter batch
+skill. The second adds optional parameters. Use `limit` from 1 to 30
+for search matches and `paths_only=true` to return distinct file paths.
+Use inclusive `start_line` and `end_line` for text files up to 512,000
+bytes. Line numbers start at one. Use the returned absolute byte offset
+with the same range to continue. Both local operations accept a positive
+`max_chars` that can only lower the existing output budget. A budget too
+small for the response format can return an error.

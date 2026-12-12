@@ -1,4 +1,3 @@
-"""OpenAI, and nothing else: the Responses API for the agent, the Decisions API (Luna) for its fast choices."""
 import json
 import os
 import random
@@ -17,9 +16,12 @@ class API:
         self.base = (base or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
 
     def post(self, path, body, timeout=600, tries=6):
+        return self.request(path, body, timeout, tries)
+
+    def request(self, path, body=None, timeout=600, tries=6):
         if not self.key:
             raise APIError("OPENAI_API_KEY is not set")
-        data = json.dumps(body).encode()
+        data = json.dumps(body).encode() if body is not None else None
         for attempt in range(tries):
             req = urllib.request.Request(self.base + path, data, {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
             try:
@@ -33,6 +35,10 @@ class API:
                 if attempt == tries - 1:
                     raise APIError(str(e)) from None
             time.sleep(min(30, 2 ** attempt) * (0.5 + random.random()))
+
+    def models(self):
+        result = self.request("/models", timeout=10, tries=1)
+        return sorted({item["id"] for item in result["data"] if item.get("id")})
 
     def respond(self, model, instructions, input, tools, effort, cache_key, tool_choice="auto"):
         return self.post("/responses", {
@@ -50,6 +56,5 @@ class API:
         })
 
     def decide(self, model, input, questions):
-        """Typed answers, no generated text: {name: answer}."""
         r = self.post("/decisions", {"model": model, "input": input, "questions": questions}, timeout=60, tries=3)
         return {a["name"]: a for a in r["answers"]}, r.get("usage", {})

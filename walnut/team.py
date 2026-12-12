@@ -119,16 +119,17 @@ def address(db, session):
     return row[3] if row else session
 
 
+def registered_agent(db, name):
+    return db.execute(
+        "SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (name,)
+    ).fetchone() is not None
+
+
 def spawn(store, owner, scope, args, parent=None):
     db = store.db
     prompt = text(args["task"])
     name = args.get("agent")
-    if (
-        name is not None
-        and not db.execute(
-            "SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (name,)
-        ).fetchone()
-    ):
+    if name is not None and not registered_agent(db, name):
         raise ValueError("choose an active registered agent or omit agent")
     if parent:
         if args.get("budget"):
@@ -602,15 +603,18 @@ def run_due(store):
 
     count = drain(store)
     waiting = store.db.execute(
-        "SELECT DISTINCT l.session,w.turn FROM _team_waits w JOIN _log l ON l.id=w.turn "
-        "WHERE l.session NOT GLOB 'agent-team-*' AND l.session NOT GLOB 'scheduled-*'"
+        """SELECT DISTINCT l.session,w.turn FROM _team_waits w JOIN _log l ON l.id=w.turn
+        WHERE l.session NOT GLOB 'agent-team-*' AND l.session NOT GLOB 'scheduled-*'
+        AND NOT EXISTS (
+            SELECT 1 FROM _team_waits pending JOIN _team_tasks t ON t.id=pending.task
+            WHERE pending.turn=w.turn AND t.state IN ('queued','running')
+        )"""
     ).fetchall()
     for session, turn in waiting:
-        if not blocked(store.db, turn):
-            try:
-                Agent(store, session).run(turn)
-            except LeaseLost:
-                pass
+        try:
+            Agent(store, session).run(turn)
+        except LeaseLost:
+            pass
     return count
 
 
@@ -696,9 +700,7 @@ def command(store, args, owner="owner"):
             from .schedule import Schedule
             from .schedule_sqlite import ScheduleStore
 
-            if not db.execute(
-                "SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (rest[0],)
-            ).fetchone():
+            if not registered_agent(db, rest[0]):
                 raise ValueError("unknown agent")
             number = ScheduleStore(store).add(Schedule(int(time.time()), " ".join(rest[2:]), int(rest[1])))
             db.execute("INSERT INTO _team_schedules VALUES (?,?)", (number, rest[0]))
@@ -712,14 +714,15 @@ def command(store, args, owner="owner"):
         elif op == "retire" and len(rest) == 1:
             from .schedule_sqlite import ScheduleStore
 
-            for (number,) in db.execute("SELECT schedule FROM _team_schedules WHERE agent=?", rest).fetchall():
-                ScheduleStore(store).cancel(number)
+            schedules = db.execute("SELECT schedule FROM _team_schedules WHERE agent=?", rest).fetchall()
+            if schedules:
+                queue = ScheduleStore(store)
+                for (number,) in schedules:
+                    queue.cancel(number)
             if not db.execute("UPDATE _team_agents SET active=0 WHERE name=? AND kind!='temporary'", rest).rowcount:
                 raise ValueError("unknown agent")
         elif op == "subscribe" and len(rest) == 2:
-            if not db.execute(
-                "SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (rest[0],)
-            ).fetchone():
+            if not registered_agent(db, rest[0]):
                 raise ValueError("unknown agent")
             db.execute("INSERT OR IGNORE INTO _team_subscriptions VALUES (?,?)", rest)
             db.execute("UPDATE _team_agents SET kind='observer' WHERE name=?", (rest[0],))

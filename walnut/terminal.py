@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -13,8 +14,8 @@ from rich.table import Table
 from rich.text import Text
 
 from . import insights, team
-from .agent import Agent
 from .clock import clock_text
+from .db import CHAT_USER
 from .local import read_local
 from .schedule import Schedule
 from .schedule_sqlite import ScheduleStore
@@ -54,6 +55,7 @@ HELP = [
 ]
 COMMANDS = [
     ("/help", "List chat commands"), ("/clock", "Show local time, UTC and Unix time"),
+    ("/model", "Choose the workspace model and reasoning effort"),
     ("/new", "Start a conversation"), ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"), ("/resume", "Continue unfinished work"),
     ("/skills", "Browse saved skills"), ("/artifacts", "List saved files"),
@@ -143,8 +145,44 @@ def rows(data, headers=()):
 def sessions(store):
     rows(store.db.execute(
         "SELECT session, count(*), substr(replace(json_extract(body,'$'),char(10),' '),1,64) "
-        "FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' "
+        f"FROM _log WHERE {CHAT_USER} "
         "GROUP BY session ORDER BY max(id) DESC LIMIT 12"), ("Session", "Turns", "Last message"))
+
+
+def recent_models(names):
+    families = {}
+    for name in names:
+        match = re.fullmatch(r"gpt-(\d+)(?:\.(\d+))?(?:-(astra|sol|terra|luna|mini|nano|pro|codex))?", name)
+        if match:
+            version = int(match[1]), int(match[2] or 0)
+            families.setdefault(match[3], []).append((version, name))
+    latest = [sorted(models, reverse=True)[:2] for models in families.values()]
+    return [name for family in sorted(latest, reverse=True) for _, name in family]
+
+
+def select_model(agent, ui):
+    from prompt_toolkit.shortcuts import choice
+
+    with ui.status("Loading models…"):
+        models = recent_models(agent.api.models())
+    if not models:
+        ui.print("  No recent GPT models found. Use walnut config model MODEL_ID to set one manually.", style=GOLD)
+        return
+    current = agent.cfg["model"]
+    model = choice("Model · ↑↓ to select · Enter to confirm · Ctrl+C to cancel",
+                   options=[(name, name) for name in models], default=current if current in models else models[0])
+    fixed = agent.cfg["effort_mode"] == "fixed"
+    effort = choice("Reasoning effort · Ctrl+C to cancel",
+                    options=[("auto", "Auto · use routing settings"), ("low", "Low"),
+                             ("medium", "Medium"), ("high", "High")],
+                    default=agent.cfg["effort"] if fixed else "auto")
+    settings = {"model": model, "effort_mode": "auto" if effort == "auto" else "fixed"}
+    if effort != "auto":
+        settings["effort"] = effort
+    with agent.store.tx():
+        agent.db.executemany("INSERT OR REPLACE INTO _config VALUES (?, ?)", settings.items())
+    agent.cfg.update(settings)
+    ui.print(Text(f"  {model} · effort {effort}", style=GREEN))
 
 
 def chat_input(store):
@@ -170,7 +208,7 @@ def chat_input(store):
                 "/send": "SELECT name FROM _team_agents WHERE active",
                 "/assign": "SELECT name FROM _team_agents WHERE active AND kind!='temporary'",
                 "/skill": "SELECT DISTINCT skill FROM skills ORDER BY skill",
-                "/switch": "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50",
+                "/switch": f"SELECT session FROM _log WHERE {CHAT_USER} GROUP BY session ORDER BY max(id) DESC LIMIT 50",
                 "/forget": "SELECT id FROM walnut_memory ORDER BY id DESC",
                 "/cancel": "SELECT id FROM _schedules WHERE due_at IS NOT NULL ORDER BY id DESC",
                 "/result": "SELECT id FROM _jobs WHERE done AND turn_id IS NOT NULL ORDER BY id DESC LIMIT 50",
@@ -240,6 +278,8 @@ class Progress:
 
 
 def chat(store, session, permissions, prompt):
+    from .agent import Agent
+
     ui = console()
     interactive = not prompt
     if interactive:
@@ -260,7 +300,8 @@ def chat(store, session, permissions, prompt):
         if interactive:
             agent.approve = approve
             agent.ask_local = "local" not in agent.permissions
-            heading(ui, agent.cfg["model"])
+            effort = agent.cfg["effort"] if agent.cfg["effort_mode"] == "fixed" or not agent.cfg["route"] else "auto"
+            heading(ui, f"{agent.cfg['model']} · effort {effort}")
             ui.print("  " + agent.session + "  ·  " + store.path, style=MUTED)
             if "yolo" in permissions:
                 ui.print("  YOLO · commands, edits, schedules and destructive SQL run without approval", style="bold red")
@@ -281,7 +322,7 @@ def chat(store, session, permissions, prompt):
     def work(message):
         nonlocal status
         started = time.monotonic()
-        turn = agent.start(message) if message is not None else dict(store.open_turns()).get(agent.session)
+        turn = agent.start(message) if message is not None else store.open_turn(agent.session)
         if turn is None:
             ui.print("  No unfinished work.", style=GOLD)
             return 0
@@ -302,7 +343,7 @@ def chat(store, session, permissions, prompt):
             finally:
                 status = None
         if answer is None:
-            turn = dict(store.open_turns()).get(agent.session)
+            turn = store.open_turn(agent.session)
             if turn is None:
                 ui.print("  No unfinished work.", style=GOLD)
                 return 0
@@ -320,15 +361,17 @@ def chat(store, session, permissions, prompt):
     agent = open_chat(session)
     if interactive:
         queue = ScheduleStore(store)
-        last_job = store.db.execute("SELECT coalesce(max(id),0) FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'").fetchone()[0]
-    if prompt and session in dict(store.open_turns()):
+        last_job = store.db.execute(f"SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}").fetchone()[0]
+    if prompt and store.open_turn(session) is not None:
         work(None)
-        if session in dict(store.open_turns()):
+        if store.open_turn(session) is not None:
             return 3
     if prompt:
         return work(prompt)
-    if session in dict(store.open_turns()):
+    if store.open_turn(session) is not None:
         ui.print("  Unfinished work · /resume to continue", style=GOLD)
+    commands = {usage.split()[0] for usage, _ in COMMANDS}
+    interrupted = None
     while True:
         try:
             completed = store.db.execute(
@@ -344,11 +387,22 @@ def chat(store, session, permissions, prompt):
             command, _, value = line.partition(" ")
             if not line:
                 continue
+            interrupted = None
+            if command.startswith("/") and command not in commands:
+                matches = sorted(name for name in commands if name.startswith(command))
+                if len(matches) > 1:
+                    ui.print("  Matches · " + "  ".join(matches), style=MUTED)
+                    continue
+                if matches:
+                    line = matches[0] + line[len(command):]
+                    command = matches[0]
             if line in ("/exit", "/quit"):
                 return
             if line == "/help":
                 listing(ui, COMMANDS)
                 ui.print("  End a line with a backslash to keep writing.\n", style=MUTED)
+            elif line == "/model":
+                select_model(agent, ui)
             elif line == "/new":
                 agent = open_chat(None)
             elif line == "/sessions":
@@ -463,7 +517,7 @@ def chat(store, session, permissions, prompt):
                 work(None)
             elif line.startswith("/") and command[1:].isalpha() and not value:
                 ui.print("  Unknown command · /help lists commands", style=GOLD)
-            elif agent.session in dict(store.open_turns()):
+            elif store.open_turn(agent.session) is not None:
                 ui.print("  Use /resume for unfinished work or /new for a fresh chat.", style=GOLD)
             else:
                 work(line)
@@ -471,6 +525,10 @@ def chat(store, session, permissions, prompt):
             ui.print()
             return
         except KeyboardInterrupt:
-            ui.print("\n  Interrupted · /resume for unfinished work or /exit to leave", style=MUTED)
+            now = time.monotonic()
+            if interrupted is not None and now - interrupted <= 2:
+                return
+            interrupted = now
+            ui.print("\n  Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work", style=MUTED)
         except Exception as error:
             ui.print("  " + str(error), style="bold red")

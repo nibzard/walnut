@@ -215,3 +215,39 @@ a latency or price advantage. No billing data was collected.
 Open questions include how the choice of concurrency affects provider
 throttling, how much context real tasks retain after repeated summaries,
 and whether execution reuse reduces total billed tokens on repeated tasks.
+
+## Decisions review on 2026-12-12
+
+The [Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
+supports independent questions on shared input. A live request through
+[Walnut](../walnut/openai.py) returned a choice and a predicate together
+with 312 input tokens and zero output tokens. A simulated refusal in
+[answer handling](../walnut/decisions.py) raised `KeyError` for
+`probability`. Internal routing catches that error and loses sibling
+answers. Which labeled examples justify the current review, progress,
+and compaction thresholds?
+
+### Follow-up checks on 2026-12-12
+
+I used synthetic inputs with the live [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
+The first 16 binary judgments included two misses. For a request to
+continue with prior exclusions, Luna gave early compaction 0.90. For a
+draft with a wrong count and missing cost, Luna gave the missing part
+0.36. The other cases included schema, recall and stalled work.
+
+I revised the [questions](../walnut/decisions.py) to check dependence on
+prior details and separate omissions from incorrect claims. I kept the
+thresholds. Six drafts covered correct and incorrect counts with or
+without totals, a total alone and a paraphrase. At 0.85 the two review
+questions matched all 12 labels. Six standalone requests and three with
+the prior reply matched all nine compaction labels at 0.80. One dependent
+request scored 0.78. These examples include the original misses. They
+are too few to establish calibration on real conversations.
+
+A repeated 190-row input with different questions wrote 1,523 cache
+tokens and then read 1,523. One live request returned a predicate,
+a choice and a score. Simulated refusals preserved valid sibling answers.
+A local check accepted 400 questions and rejected 401.
+
+Open question: How often do false positives and false negatives occur
+on representative, independently labeled conversations?

@@ -10,4 +10,4 @@ write transactions. Enforce permissions in the runtime. Preserve existing data.
 
 Start with `uv run walnut --help` and `knowledge/index.md`. Check current code
 against the records. Use `uv` throughout. Run focused smoke checks. Add no
-code comments, tests, or TLA+ specs. Keep `learnings.md` current.
+code comments, docstrings, or tests. Keep TLA+ specs under `formal/`. Keep `learnings.md` current.

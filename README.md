@@ -101,17 +101,19 @@ Inside the chat, these commands are available:
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
 | `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
+| `/model` | Choose a model from the two newest available versions of each GPT family and set reasoning effort |
 | `/exit` | Leave the chat |
 
 Chat tips:
 
 - Type `/` to see commands and descriptions. Keep typing to filter the list.
   Use the arrow keys to select a suggestion or Tab to complete it.
-  Press Enter to submit.
+  Press Enter to run a unique prefix, such as `/ex` for `/exit`.
+  If several commands match, type more letters.
 - Type `/skill ` to complete a saved skill name. Walnut also suggests
   identifiers for `/switch`, `/forget`, `/cancel`, `/result`, and `/undo`.
 - End a line with a backslash (`\`) to continue on the next line.
-- Press Ctrl+C to interrupt work. Press Ctrl+D to leave.
+- Press Ctrl+C to interrupt work. Press it again within two seconds to exit. Ctrl+D also exits.
 - Set `NO_COLOR=1` to disable color. Piped output stays plain.
 
 ### Time and dates
@@ -271,6 +273,7 @@ skills by name and section. When Luna selects one, Walnut supplies up to
 | Try in chat | What you can inspect |
 | --- | --- |
 | `/skill batch` | Read several tables or files together |
+| `/skill performance_audit` | Check team limits, focus reads and verify performance claims |
 | `/skill luna` | Ask several questions about the same evidence |
 | `/skill workspace` | Save preferences and schedule work |
 | `/skill luna_report` | Inspect the SQL that counts routing and review decisions |
@@ -541,19 +544,29 @@ last committed step.
 ### Luna decisions
 
 Ask Walnut to “Use Luna to check whether the evidence supports this
-answer and decide what to do next.” The main model can send up to eight
+answer and decide what to do next.” The main model can send up to 400
 named questions about one input in one Lua request. Each question
-returns a probability or a choice. See `/skill luna`.
+returns a probability, a choice, a score, or a refusal. See `/skill luna`.
 
 ```lua
 return request("luna", {
   text="The invoice lists 4 EUR and 6 EUR. The draft says 10 EUR.",
   questions={
     supported="Does the evidence support the draft?",
-    action={question="What remains?", options={"finish","correct","gather evidence"}}
+    action={question="What remains?", options={"finish","correct","gather evidence"}},
+    quality={question="How accurate is the draft?", levels={
+      {label="incorrect", description="The total is wrong."},
+      {label="correct", description="The total matches the invoice."}
+    }}
   }
 })
 ```
+
+Give 2 to 10 levels in ascending order. The score is the weighted mean
+of the level indices, starting at zero. Choices and scores include
+`confidence` and `probabilities`. A refused question returns
+`{"type":"refusal"}`. Walnut still uses the other answers. If the result
+exceeds `max_chars`, use the returned turn and call ID to read `_decisions`.
 
 These single-question and batch forms also work.
 
@@ -575,7 +588,11 @@ SELECT item, answer FROM _decisions WHERE turn = 2 AND call_id = 'example';
   `uv run walnut config luna_workers 4` (1 to 32).
 - Identical inputs share one request. A matching model, question, options,
   and text reuse the latest saved answer across sessions. Use `fresh=true`
-  for a new judgment.
+  for a new judgment. The order of named questions does not affect reuse.
+- Keep shared input identical across requests with different questions.
+  [Decisions prompt caching](https://developers.openai.com/api/docs/guides/decisions#reuse-shared-input-with-prompt-caching)
+  starts at 1,024 shared tokens. Check `_usage.cached` for reads and
+  `cache_write_tokens` in the decision journal entry for writes.
 - Walnut saves the inputs before it calls Luna. It commits each answer with
   its journal entry. Recovery skips completed rows. An interrupted group
   can repeat requests that it did not commit.
@@ -686,7 +703,8 @@ Run `uv run walnut config` to see the current values. Run
 | `luna` | `gpt-6-luna` | Decision model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
 | `luna_review` | `1` | Check substantive drafts and allow one reconsideration |
-| `effort` | `medium` | Reasoning effort when `route` is `0` |
+| `effort_mode` | `auto` | Use routing settings or select `fixed` to override Luna for main replies |
+| `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |
 | `recall` | `1` | Include relevant prior chats, preferences, and skill names |
 | `luna_workers` | `12` | Concurrent Luna calls (1 to 32) |
 | `context_window` | `0` | Model capacity in tokens. Zero uses provider overflow signals |
@@ -731,6 +749,17 @@ Run `uv run walnut config` to see the current values. Run
 - [Knowledge index](knowledge/index.md): decisions, intent, and records
 - [Implementation learnings](learnings.md)
 - [Systemd adapter](adapters/systemd/README.md)
+
+## Check Python code
+
+Run Ruff from the repository root. Both commands leave source files unchanged.
+
+```sh
+uv run ruff check
+uv run ruff format --check
+```
+
+Pass a file or directory to either command to check a smaller change.
 
 ## License
 

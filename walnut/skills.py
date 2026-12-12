@@ -1,4 +1,8 @@
 SKILLS = [
+    ("performance_audit", "Audit performance and rank optimization opportunities", """Before delegating, check SELECT k,v FROM _config for team_max_agents and max_chars (defaults 5 and 8000). Count existing _team_tasks for the current budget. Include the verifier in the limit. Give each worker a distinct question and ask for short evidence with file and symbol names.
+Search for symbols first. Batch independent searches or reads in one Lua list of up to eight. Keep the combined output small. Read nearby lines only. Reuse evidence and stop when it supports the claim.
+For usage, match _team_budgets.scope to 'turn:' plus the parent turn ID. Join _team_tasks.budget to that budget and _usage.session to task sessions. Count parent usage separately within that turn's time window. Distinguish elapsed time from summed call time.
+Measure suspected costs on the same workload before ranking them. Compare quality, time, uncached input and errors. Label unmeasured ideas and simulations. Ask the verifier to challenge specific claims, check the sample and look for counterexamples."""),
     ("team", "Delegate parallel tasks, collaborate and verify", """Use the smallest team that helps. Prefer a single call for simple work. Check _team_agents, _team_tasks, _team_dependencies and _team_budgets. Never delegate a denied operation. Direct delegates can inspect approved local files. Share source IDs from _team_evidence. Supply self-contained instructions.
 Lua return request("delegate",{tasks={"Count rows in input_1_1","Sum amounts in input_1_1"},verify=true})
 Use the configured shared budget. Omit budget unless the user requests lower limits. Identify the requested source in _inputs before assigning tasks. Tasks can also contain {task="Review expenses",agent="editor"}. Verification uses an extra assignment. Compare evidence and resolve disagreement yourself.
@@ -8,6 +12,9 @@ Use request("remember_fact",{topic="report",fact="47 rows",source="artifact 7",c
     ("team_report", "sql", """SELECT t.budget,t.id,t.agent,t.state,t.attempts,t.finished-t.created AS seconds,count(u.id) AS calls,coalesce(sum(u.tok_in+u.tok_out),0) AS tokens FROM _team_tasks t LEFT JOIN _usage u ON u.session=t.session GROUP BY t.id ORDER BY t.id DESC LIMIT 50"""),
     ("luna", "Check evidence and decide whether to continue", """Use one call for independent judgments about the same evidence. Give Luna the request, evidence and proposed answer. Treat its answers as advice. Check facts against sources and respect permissions.
 return request("luna",{text="Request: count tasks. Evidence: 2 rows. Draft: 3 tasks.",questions={supported="Does the evidence support the draft?",next={question="What remains?",options={"finish","correct","gather evidence"}}}})
+Ask up to 400 named questions. For a score, give 2 to 10 ordered levels from lowest to highest.
+return request("luna",{text="Export failed.",questions={severity={question="How serious is the issue?",levels={{label="minor",description="Cosmetic issue"},{label="blocked",description="Task cannot finish"}}}}})
+Scores start at zero and can be fractional. Check type for refusal before using an answer. Choices and scores include probabilities. Large results return a reference to _decisions.
 For multiple rows see decide_batch. Inspect _decisions for the saved questions, inputs and answers."""),
     ("batch", "Read several tables, files or artifacts together", """Use language reads for multiple read-only SQL statements with one result per statement.
 SELECT table_name, headings FROM _inputs; SELECT skill, section FROM skills;

@@ -167,3 +167,61 @@
 - 2026-12-12. [File pagination](walnut/local.py) now measures the encoded
   output before assigning a byte offset. Two 24,003-byte UTF-8 files with
   escapes round-tripped exactly in one series of batched reads.
+- 2026-12-12. A [scheduling query check](notes/simplification-review.md)
+  matched the current per-turn checks for a fixed snapshot. Check all tasks
+  for the turn. One finished task can coexist with a running task.
+- 2026-12-12. [Dispatch checks](notes/simplification-review.md) confirmed
+  that preparation errors can skip the savepoint. Keep the transaction
+  that checks the lease and records the result.
+- 2026-12-12. The [audit review](notes/audit-performance.md) found that
+  a worker counted earlier teams. Scope usage to the budget and parent
+  turn. Check when tasks enter the queue before estimating scheduler gains.
+- 2026-12-12. The chat selector needs `prompt_toolkit.shortcuts.choice`.
+  Version 3.0.50 lacks it. Version 3.0.53 passed the terminal check.
+  A local server verified that the next reply uses the selected model
+  and fixed effort. Resolve slash prefixes after submission so Enter
+  works before the completion menu opens.
+- 2026-12-12. The configured models endpoint returned 94 IDs. Filtering
+  for general GPT variants before sorting by numeric version left three
+  choices across versions 6.3 and 6.2. Luna handles decisions separately.
+- 2026-12-12. A global version cutoff hid Terra and Luna. Keeping two
+  versions per family yielded 16 choices from the live list. Listing a
+  model does not verify its support for chat tools or reasoning effort.
+- 2026-12-12. The [Decisions review](notes/sqlite-runtime.md) confirmed
+  mixed question types work. Check each answer for refusal before reading
+  its fields so a refusal cannot discard other answers.
+- 2026-12-12. [Luna checks](notes/sqlite-runtime.md) found that a wrong
+  value can distract from a missing deliverable. Ask about presence and
+  correctness separately. Keep shared evidence identical across questions.
+  The live endpoint reused 1,523 tokens without an explicit cache key.
+
+- 2026-12-12. Use the current outbox row to preserve success and check
+  the retry limit when attempts overlap. The [bounded checks](notes/formal-verification.md)
+  reproduce both old failures. Receivers still need to deduplicate retries.
+- 2026-12-12. [Startup and audit measurements](notes/audit-performance.md)
+  show that deferred imports cut about 58 ms from help and piped SQL.
+  Four focused searches took fewer calls in one batch. The editable
+  `performance_audit` skill reduced solo errors in one comparison, but
+  the solo audit took longer. Use a distinct skill name for each seed.
+- 2026-12-12. [Everyday evaluation](notes/everyday-evaluation.md) found
+  that file-only context guidance eliminated errors on the multi-file
+  lookup in three runs. Tool output still grew across the five tasks.
+  Count verification as one delegate when explaining team size.
+- 2026-12-12. For a single session, filter the journal before aggregating
+  open turns. The existing index supports this query. The [general review](notes/simplification-review.md#general-review-on-2026-12-12)
+  records the comparison and repeated schema checks during agent retirement.
+- 2026-12-12. [45 output trials](notes/tool-output.md) preserved the
+  requested facts. Optional read controls cut output by 26.1% but saved
+  only 3.0% of uncached input. Keep the variants in the benchmark.
+  Check calls and uncached input before adopting smaller tool responses.
+- 2026-12-12. [Session and team simplifications](notes/simplification-review.md#implementation-checks-on-2026-12-12)
+  share the open turn query and reuse one schedule store during retirement.
+  SQLite applied the session filter through the grouped subquery.
+- 2026-12-12. Removed all code comments and docstrings. Nothing read
+  `__doc__`. Names now carry intent (`NAME_ARGS`, `crash_point`,
+  `harness_trigger`). The [runtime invariants](knowledge/topics/sqlite-runtime.md#runtime-invariants)
+  keep the design rules. Tests import `fake` and `walnut` without
+  `sys.path` changes when pytest runs in the project environment.
+- 2026-12-12. [Ruff settings](pyproject.toml) use the project's Python
+  minimum and a 120-character line length. The first [repository checks](README.md#check-python-code)
+  reported 34 lint findings and 23 files with formatting differences.

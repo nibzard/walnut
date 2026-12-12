@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "lupa>=2.8",
     "openpyxl>=3.1.5",
-    "prompt-toolkit>=3.0.50",
+    "prompt-toolkit>=3.0.53",
     "rich>=15.0.0",
 ]
 
@@ -24,3 +24,14 @@ packages = ["walnut"]
 
 [tool.setuptools.package-data]
 walnut = ["PROMPT.md"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM"]

@@ -26,7 +26,8 @@ def run(args, path, permissions):
     formats.add_argument("--text", action="store_true", help="write only the answer and send diagnostics to stderr")
     formats.add_argument("--json", action="store_true", help="return JSON (default)")
     parser.add_argument("--yolo", action="store_true", help="auto-approve local actions, scheduling and destructive SQL for a new turn")
-    for permission in ("destructive", "delivery", "local"):
+    permission_names = ("destructive", "delivery", "local")
+    for permission in permission_names:
         parser.add_argument("--allow-" + permission, action="store_true")
     parser.add_argument("prompt", nargs="?", help="quoted prompt or - for stdin. Omit to read a pipe")
     reply = dict(status="error", session=None, turn=None, answer=None, artifacts=[], error=None)
@@ -56,13 +57,13 @@ def run(args, path, permissions):
                 prompt = sys.stdin.read()
             if not prompt.strip():
                 parser.error("the prompt is empty")
-        permissions.update(p for p in ("delivery", "destructive", "local") if getattr(options, "allow_" + p))
+        permissions.update(p for p in permission_names if getattr(options, "allow_" + p))
         code = 1
         store = Store(Path(options.db).expanduser())
         with closing(store.db) as db:
             agent = Agent(store, "agent-" + session, say=lambda _: None, permissions=permissions)
             if options.resume:
-                turn = dict(store.open_turns()).get(agent.session)
+                turn = store.open_turn(agent.session)
                 if turn is None:
                     code = 2
                     parser.error("no open turn for this session")

@@ -1,5 +1,3 @@
-"""The outbox: the agent's only way out. It inserts a row inside its transaction (exactly once); this sends it (at least
-once, with the row's key as the idempotency key). Secrets are filled in here, for the hosts they are bound to."""
 import json
 import re
 import urllib.parse
@@ -31,7 +29,6 @@ HANDLERS = {"webhook": webhook}
 
 
 def fill(payload, secrets):
-    """Put each {{secret:NAME}} in, if the payload's url is on a host the secret is bound to."""
     url = urllib.parse.urlsplit(json.loads(payload).get("url", ""))
     host = url.hostname or ""
     if url.scheme not in {"https", "http"} or not host or url.username or url.password:
@@ -55,14 +52,21 @@ def deliver(store, say=print, tries=5):
     values = [re.escape(v) for v, _ in secrets.values() if v]
     redact = lambda s: re.sub("|".join(values), "***", s) if values else s
     sent = 0
-    for id, kind, payload, key, attempts in store.db.execute(
-            "SELECT id, kind, payload, key, attempts FROM outbox WHERE status = 'pending' ORDER BY id").fetchall():
+    for id, kind, payload, key in store.db.execute(
+            "SELECT id, kind, payload, key FROM outbox WHERE status = 'pending' ORDER BY id").fetchall():
         try:
             HANDLERS[kind](fill(payload, secrets), key or f"walnut-outbox-{id}")
-            status, error, sent = "sent", None, sent + 1
+            error = None
+            sent += 1
         except Exception as e:
-            status, error = ("pending" if attempts + 1 < tries else "failed"), redact(f"{type(e).__name__}: {e}")
+            error = redact(f"{type(e).__name__}: {e}")
             say(f"  outbox {id}: {error}")
         with store.tx():
-            store.db.execute("UPDATE outbox SET status = ?, attempts = attempts + 1, error = ? WHERE id = ?", (status, error, id))
+            store.db.execute(
+                "UPDATE outbox SET attempts = attempts + 1, "
+                "status = CASE WHEN status = 'sent' OR ? IS NULL THEN 'sent' "
+                "WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END, "
+                "error = CASE WHEN status = 'sent' THEN NULL ELSE ? END WHERE id = ?",
+                (error, tries, error, id),
+            )
     return sent

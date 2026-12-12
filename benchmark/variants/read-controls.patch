@@ -1,0 +1,155 @@
+--- a/walnut/agent.py
++++ b/walnut/agent.py
+@@ -286,17 +286,25 @@
+             with self._owned_tx():
+                 self.store.log(self.session, turn, "permissions", sorted(self.permissions))
+         if name in ("read_local", "search_local"):
++            size = self.cfg["max_chars"] if limit is None else limit
++            options = args.copy()
++            if "max_chars" in options:
++                cap = options.pop("max_chars")
++                if type(cap) is not int or cap < 1:
++                    raise ValueError("use a positive integer for max_chars")
++                size = min(size, cap)
+             if name == "read_local":
+-                result = local.read_local(**args, limit=self.cfg["max_chars"] if limit is None else limit)
++                result = local.read_local(**options, limit=size)
+             else:
+-                result = local.search_local(**args)
+-                size = self.cfg["max_chars"] if limit is None else limit
++                result = local.search_local(**options)
+                 if len(json.dumps(result,ensure_ascii=False)) > size:
+                     page = json.loads(result)
+                     page["limited"] = True
+                     while page["matches"] and len(json.dumps(result,ensure_ascii=False)) > size:
+                         page["matches"].pop()
+                         result = json.dumps(page,ensure_ascii=False)
++            if "max_chars" in args and len(json.dumps(result, ensure_ascii=False)) > size:
++                raise ValueError("increase max_chars for this result")
+             self.excerpts.append((json.dumps([name,args],sort_keys=True),result))
+             return result
+         if self.db.execute(
+@@ -711,7 +719,7 @@
+         elif self.local_declined:
+             info.append("Local access declined. Do not retry.")
+         else:
+-            info.append('Reuse evidence. Return SQL aggregates and only needed columns. Use relative paths. Batch up to eight independent literal symbol searches in one Lua list: return {request("search_local",{path=".",query="symbol"}),request("search_local",{path="file",query="term"})}. Start without context. Expand only missing evidence with context=1 to 5 on a single file or request("read_local",{path="file",offset=0}) using returned byte offsets.')
++            info.append('Reuse evidence. Return SQL aggregates and only needed columns. Use relative paths. Batch up to eight independent literal symbol searches in one Lua list: return {request("search_local",{path=".",query="symbol"}),request("search_local",{path="file",query="term"})}. Start without context. Expand only missing evidence with context=1 to 5 on a single file or request("read_local",{path="file",offset=0}) using returned byte offsets. Search accepts limit=3 for up to three matches or paths_only=true for distinct file paths. Read inclusive lines with start_line and end_line. Both accept max_chars for smaller results.')
+             if auto or (self.approve and granted.intersection({"review", "ask"})):
+                 info.append('Lua request("edit_local",{path="file",old="unique",new="text"}) or request("command",{argv={"git","status"}}).')
+                 if not auto:
+--- a/walnut/local.py
++++ b/walnut/local.py
+@@ -49,11 +49,25 @@
+     return page(low)
+ 
+ 
+-def read_local(path, offset=0, *, limit=40000):
++def read_local(path, offset=0, *, limit=40000, start_line=None, end_line=None):
+     if type(offset) is not int or not 0 <= offset < 2**63:
+         raise ValueError("use a non-negative offset within the file")
+     with opened(path) as fd:
+         mode = os.fstat(fd).st_mode
++        if start_line is not None or end_line is not None:
++            start = 1 if start_line is None else start_line
++            if type(start) is not int or start < 1 or (end_line is not None and (type(end_line) is not int or end_line < start)):
++                raise ValueError("use positive, ordered line numbers")
++            if not stat.S_ISREG(mode):
++                raise ValueError("line ranges require a regular file")
++            data = os.pread(fd, 512001, 0)
++            if len(data) > 512000 or b"\0" in data:
++                raise ValueError("use byte offsets for large files and UTF-8 text only")
++            lines = data.decode().splitlines(keepends=True)
++            first = len("".join(lines[:start-1]).encode())
++            offset = max(first, offset)
++            end = len("".join(lines[:end_line]).encode())
++            return fit_page(data[offset:end].decode(), offset, limit, False)
+         if stat.S_ISDIR(mode):
+             names = sorted(name for name in os.listdir(fd) if not name.startswith("."))
+             page = names[offset:offset + 100]
+@@ -71,13 +85,16 @@
+         return fit_page(data.decode(), offset, limit, False)
+ 
+ 
+-def search_local(query, path=".", context=0):
++def search_local(query, path=".", context=0, limit=30, paths_only=False):
++    if type(limit) is not int or not 1 <= limit <= 30 or type(paths_only) is not bool:
++        raise ValueError("use limit 1 to 30 and boolean paths_only")
+     if not isinstance(query, str) or not query.strip():
+         raise ValueError("give a literal search term")
+     if type(context) is not int or not 0 <= context <= 5:
+         raise ValueError("use zero to five lines of context")
+     term = query.casefold()
+     hits = []
++    matched = 0
+     scanned = skipped = 0
+     deadline = time.monotonic() + 3
+     with opened(path) as root:
+@@ -91,35 +108,45 @@
+             lines = data.decode().splitlines()
+             for index, line in enumerate(lines):
+                 if term in line.casefold():
++                    if paths_only:
++                        return json.dumps(dict(matches=[[path]], skipped=0, limited=False))
++                    matched += 1
+                     start = max(index-context, hits[-1][1] if hits else 0)
+                     for n in range(start, min(index+context+1,len(lines))):
+                         hits.append([path,n+1,lines[n][:180]])
+                         if len(hits) == 30:
+                             return json.dumps(dict(matches=hits,skipped=0,limited=True))
++                    if matched >= limit:
++                        return json.dumps(dict(matches=hits,skipped=0,limited=True))
+             return json.dumps(dict(matches=hits,skipped=0,limited=False))
+         if not stat.S_ISDIR(info.st_mode) or context:
+             raise ValueError("use a file for context or a directory for recursive search")
+         for folder, dirs, files, parent in os.fwalk(".", dir_fd=root, follow_symlinks=False):
+-            if len(hits) >= 30 or time.monotonic() > deadline:
++            if len(hits) >= limit or time.monotonic() > deadline:
+                 return json.dumps(dict(matches=hits, skipped=skipped, limited=True))
+             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in {"node_modules", "__pycache__"})
+             for name in dirs:
+-                if term in name.casefold() and len(hits) < 30:
++                if not paths_only and term in name.casefold() and len(hits) < limit:
+                     hits.append([str(Path(path, folder, name)) + "/"])
+             for name in sorted(files):
+-                if len(hits) >= 30 or scanned >= 2000 or time.monotonic() > deadline:
++                if len(hits) >= limit or scanned >= 2000 or time.monotonic() > deadline:
+                     return json.dumps(dict(matches=hits, skipped=skipped, limited=True))
+                 if name.startswith("."):
+                     continue
+                 scanned += 1
+                 relative = str(Path(path, folder, name))
+-                if term in name.casefold():
++                if not paths_only and term in name.casefold():
+                     hits.append([relative])
++                    if len(hits) >= limit:
++                        break
+                 try:
+                     info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                     if not stat.S_ISREG(info.st_mode) or info.st_size > 512_000:
+                         skipped += 1
+                         continue
++                    if paths_only and term in name.casefold():
++                        hits.append([relative])
++                        continue
+                     with opened(relative) as fd:
+                         data = os.read(fd, 512_001)
+                     if b"\0" in data:
+@@ -127,12 +154,15 @@
+                         continue
+                     for number, line in enumerate(data.decode().splitlines(), 1):
+                         if term in line.casefold():
++                            if paths_only:
++                                hits.append([relative])
++                                break
+                             hits.append([relative, number, line[:180]])
+-                            if len(hits) >= 30:
++                            if len(hits) >= limit:
+                                 break
+                 except (OSError, UnicodeError):
+                     skipped += 1
+-    return json.dumps(dict(matches=hits, skipped=skipped, limited=len(hits) >= 30))
++    return json.dumps(dict(matches=hits, skipped=skipped, limited=len(hits) >= limit))
+ 
+ 
+ def edit_local(approve, path, old, new):

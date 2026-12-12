@@ -4,8 +4,6 @@ import io
 import json
 import zipfile
 
-from openpyxl import load_workbook
-
 from .db import ident
 
 LIMIT = 8_000_000
@@ -130,6 +128,8 @@ def sheets(format, data):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if sum(item.file_size for item in archive.infolist()) > 32_000_000:
                 raise ValueError("expanded workbook exceeds 32 MB")
+        from openpyxl import load_workbook
+
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
             if len(book.worksheets) > 20:

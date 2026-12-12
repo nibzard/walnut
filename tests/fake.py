@@ -1,10 +1,9 @@
-"""A scripted stand-in for OpenAI. It reads only the input it is sent, so a new process gives the same answers."""
 import json
 
 
 class Fake:
     def __init__(self, script, guard=0.9, worth=0.0, effort="low"):
-        self.script = script  # list of SQL statements, one per step; then an answer
+        self.script = script
         self.guard, self.worth, self.effort = guard, worth, effort
         self.calls = []
 

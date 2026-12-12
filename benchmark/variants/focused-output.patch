@@ -1,0 +1,22 @@
+--- a/walnut/agent.py
++++ b/walnut/agent.py
+@@ -711,7 +711,7 @@
+         elif self.local_declined:
+             info.append("Local access declined. Do not retry.")
+         else:
+-            info.append('Use relative paths. For independent lookups start with one Lua list of up to eight literal searches: return {request("search_local",{path="file",query="symbol",context=2}),request("search_local",{path=".",query="text"})}. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request("read_local",{path="file",offset=0}) using returned byte offsets.')
++            info.append('Reuse evidence. Return SQL aggregates and only needed columns. Use relative paths. Batch up to eight independent literal symbol searches in one Lua list: return {request("search_local",{path=".",query="symbol"}),request("search_local",{path="file",query="term"})}. Start without context. Expand only missing evidence with context=1 to 5 on a single file or request("read_local",{path="file",offset=0}) using returned byte offsets.')
+             if auto or (self.approve and granted.intersection({"review", "ask"})):
+                 info.append('Lua request("edit_local",{path="file",old="unique",new="text"}) or request("command",{argv={"git","status"}}).')
+                 if not auto:
+--- a/walnut/skills.py
++++ b/walnut/skills.py
+@@ -16,7 +16,7 @@
+ return request("luna",{text="Export failed.",questions={severity={question="How serious is the issue?",levels={{label="minor",description="Cosmetic issue"},{label="blocked",description="Task cannot finish"}}}}})
+ Scores start at zero and can be fractional. Check type for refusal before using an answer. Choices and scores include probabilities. Large results return a reference to _decisions.
+ For multiple rows see decide_batch. Inspect _decisions for the saved questions, inputs and answers."""),
+-    ("batch", "Read several tables, files or artifacts together", """Use language reads for multiple read-only SQL statements with one result per statement.
++    ("batch", "Read several tables, files or artifacts together", """Reuse evidence. Select aggregates and only necessary columns. Search literal symbols without context first. Expand only missing matches in a single file. Use language reads for multiple read-only SQL statements with one result per statement.
+ SELECT table_name, headings FROM _inputs; SELECT skill, section FROM skills;
+ For independent file reads return one Lua list of up to eight requests. Only read_local, search_local, list_artifacts and read_artifact are allowed.
+ return {request("read_local",{path="README.md"}),request("list_artifacts",{})}

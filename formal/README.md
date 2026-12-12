@@ -1,0 +1,36 @@
+# Check Walnut with TLA+
+
+These models use the Temporal Logic of Actions (TLA+) and the TLC model checker.
+Run them separately from Walnut. The checks use no workspace data.
+
+1. Install Java. The recorded run used Java 21.
+2. From the repository root, download the [TLA+ tools release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) to a temporary directory.
+3. Run the models in the same shell.
+
+```bash
+cd formal
+work=$(mktemp -d)
+curl -fsSL https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$work/tla2tools.jar"
+echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $work/tla2tools.jar" | sha256sum -c -
+check_walnut_model() {
+  java -XX:+UseParallelGC -cp "$work/tla2tools.jar" tlc2.TLC -metadir "$(mktemp -d)" -config "$1.cfg" "$2"
+}
+check_walnut_model Outbox Outbox &&
+check_walnut_model Runtime Runtime &&
+check_walnut_model Scheduler Scheduler
+```
+
+All three checks should finish without errors. Terminal states are intentional.
+The runtime and scheduler check progress with temporal properties.
+
+Run the following commands separately to reproduce the two old failures.
+Each command should exit with an invariant violation.
+
+```bash
+check_walnut_model Legacy Outbox
+check_walnut_model LegacyRetry Outbox
+```
+
+When a transaction boundary or retry rule changes, compare its source with
+the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions
+and record the new [results](../notes/formal-verification.md).

@@ -1,0 +1,45 @@
+---- MODULE Runtime ----
+EXTENDS Naturals
+VARIABLES owner, expired, phase, effects, journal, failures, ended, writer
+vars == <<owner, expired, phase, effects, journal, failures, ended, writer>>
+W == 1..2
+Init == /\ owner = 0 /\ expired = FALSE /\ failures = 0
+        /\ phase = [w \in W |-> "idle"]
+        /\ effects = 0 /\ journal = FALSE /\ ended = FALSE /\ writer = 0
+Claim(w) ==
+    /\ ~ended /\ phase[w] = "idle" /\ (owner = 0 \/ expired)
+    /\ owner' = w /\ expired' = FALSE
+    /\ phase' = [phase EXCEPT ![w] = IF journal THEN "finish" ELSE "calling"]
+    /\ UNCHANGED <<effects, journal, failures, ended, writer>>
+Return(w) ==
+    /\ phase[w] = "calling"
+    /\ phase' = [phase EXCEPT ![w] = "ready"]
+    /\ UNCHANGED <<owner, expired, effects, journal, failures, ended, writer>>
+Write(w) ==
+    /\ phase[w] \in {"ready","finish"} /\ owner = w
+    /\ writer' = w /\ expired' = FALSE
+    /\ IF phase[w] = "ready"
+       THEN /\ effects' = effects + 1 /\ journal' = TRUE
+            /\ phase' = [phase EXCEPT ![w] = "finish"]
+            /\ UNCHANGED ended
+       ELSE /\ ended' = TRUE
+            /\ phase' = [phase EXCEPT ![w] = "idle"]
+            /\ UNCHANGED <<effects, journal>>
+    /\ UNCHANGED <<owner, failures>>
+Reject(w) ==
+    /\ phase[w] \in {"ready","finish"} /\ owner # w
+    /\ phase' = [phase EXCEPT ![w] = "idle"]
+    /\ UNCHANGED <<owner, expired, effects, journal, failures, ended, writer>>
+Interrupt(crash) ==
+    /\ owner # 0 /\ ~expired /\ failures < 2 /\ ~ended
+    /\ expired' = TRUE /\ failures' = failures + 1
+    /\ phase' = IF crash THEN [phase EXCEPT ![owner] = "idle"] ELSE phase
+    /\ UNCHANGED <<owner, effects, journal, ended, writer>>
+Work == \E w \in W : Claim(w) \/ Return(w) \/ Write(w) \/ Reject(w)
+Next == Work \/ Interrupt(TRUE) \/ Interrupt(FALSE)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Work)
+Atomic == journal = (effects > 0)
+Once == effects <= 1
+Owned == [][writer' = owner]_<<effects, ended>>
+Progress == <>ended
+====
