@@ -1,0 +1,1 @@
+Parity harness: /tmp/wrs-check/bin/fake2.py (threaded, per-session scripts), team_case.sh (runs Python and Rust), team_diff.sh (table diffs), team_cli.sh. Use WORKERS=1 for exact comparisons.
