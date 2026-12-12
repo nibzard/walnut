@@ -1,0 +1,1 @@
+Ports walnut/terminal.py and the TTY paths of walnut/cli.py. Checked with /tmp/wrs-check/bin/drive_chat.py (pyte screens) on both runtimes.
