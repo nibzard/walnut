@@ -1,0 +1,1 @@
+Found by comparing parsed /responses and /decisions bodies (bin/fields.py) across say, team s1-s7 with and without Luna, and chat t2/t3. Remaining differences name the binary (walnut-rs vs uv run walnut).
