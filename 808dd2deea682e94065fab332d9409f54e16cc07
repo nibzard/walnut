@@ -1,0 +1,1 @@
+Continues the Antigravity session f517b0bf after commit fc47fb4. Checks used a loopback model service in /tmp/wrs-check with route and luna_review off. No live model was called. Open: public sources, teams, terminal adapters, benchmarks, Anneal, packaging.
