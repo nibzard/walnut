@@ -1,14 +1,18 @@
 import os
+import sqlite3
 import sys
+from pathlib import Path
+from contextlib import closing
 import time
 
 from rich import box
 from rich.console import Console
-from rich.markdown import Markdown
+from rich.markdown import Markdown, TableElement
 from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
+from . import insights, team
 from .agent import Agent
 from .clock import clock_text
 from .local import read_local
@@ -41,6 +45,7 @@ HELP = [
         ("schedule WHEN PROMPT", "Schedule work · see schedule --help"),
         ("schedules", "List upcoming work"),
         ("cancel-schedule ID", "Cancel a schedule and unstarted jobs"),
+        ("team --help", "Delegate tasks, send messages and manage peers"),
         ("worker", "Run scheduled and paused work every 10 seconds"),
         ("tick", "Run due jobs and send queued webhooks"),
         ("resume", "Recover open turns and send queued webhooks"),
@@ -59,6 +64,16 @@ COMMANDS = [
     ("/task PROMPT", "Queue a background task"), ("/watch SECONDS PROMPT", "Repeat a task"),
     ("/tasks", "Show schedules and recent results"), ("/cancel ID", "Stop a schedule"),
     ("/result JOB", "Read a job result"), ("/skill NAME", "Read a saved skill"),
+    ("/agents", "Show agent identities and roles"), ("/spawn PROMPT", "Queue a child assignment"),
+    ("/assign NAME PROMPT", "Queue work for a registered agent"), ("/wait ID", "Process an assignment and show its result"),
+    ("/send NAME BODY", "Send an agent a message"), ("/messages", "Read workspace messages"),
+    ("/tree", "Show tasks and dependencies"), ("/budget", "Show shared token and time limits"),
+    ("/watch task ID", "Follow a delegated task"), ("/cancel task ID", "Stop a task tree"),
+    ("/results [ID]", "Read delegated results"), ("/events", "Show published events"),
+    ("/subscribe NAME TOPIC", "Wake an agent on events"), ("/facts", "Read current attributed facts"),
+    ("/evidence [ID]", "Inspect shared sources"), ("/lessons", "Review past teams"),
+    ("/rate ID good|bad LESSON", "Rate a team budget"), ("/drafts [ID]", "Inspect reusable queries"),
+    ("/learn ID NAME", "Save a reviewed draft as a skill"),
     ("/usage", "Show session usage"), ("/exit", "Leave chat"),
 ]
 
@@ -150,6 +165,10 @@ def chat_input(store):
                         yield Completion(name, start_position=-len(command), display=usage, display_meta=description)
                 return
             queries = {
+                "/wait": "SELECT id FROM _team_tasks ORDER BY id DESC LIMIT 50",
+                "/results": "SELECT id FROM _team_tasks WHERE finished IS NOT NULL ORDER BY id DESC LIMIT 50",
+                "/send": "SELECT name FROM _team_agents WHERE active",
+                "/assign": "SELECT name FROM _team_agents WHERE active AND kind!='temporary'",
                 "/skill": "SELECT DISTINCT skill FROM skills ORDER BY skill",
                 "/switch": "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50",
                 "/forget": "SELECT id FROM walnut_memory ORDER BY id DESC",
@@ -167,6 +186,57 @@ def chat_input(store):
         output.enable_cpr = False
     return PromptSession("  › ", completer=SlashCommands(), complete_while_typing=True,
                          reserve_space_for_menu=6, output=output)
+
+
+class AdaptiveTable(TableElement):
+    def __rich_console__(self, console, options):
+        if not self.body or not self.header or not self.header.row:
+            yield from super().__rich_console__(console, options)
+            return
+        headings = self.header.row.cells
+        if options.max_width >= max(66, 22 * len(headings)):
+            yield from super().__rich_console__(console, options)
+            return
+        for row in self.body.rows:
+            for title, cell in zip(headings, row.cells):
+                yield Text.assemble((title.content.plain + "  ", GOLD), cell.content)
+            yield Text("")
+
+
+class Answer(Markdown):
+    elements = {**Markdown.elements, "table_open": AdaptiveTable}
+
+
+def usage_line(stats):
+    def count(key, unit):
+        return f"{stats[key]:,} {unit}" + ("" if stats[key] == 1 else "s")
+    return " · ".join((count("agents", "agent"), count("calls", "call"), count("tokens", "token"),
+                       f"{stats['cached']:,} cached", count("artifacts", "artifact")))
+
+
+class Progress:
+    def __init__(self, db, turn):
+        self.db, self.turn = db, turn
+        self.label = "Thinking"
+        self.started = time.monotonic()
+        self.updated = 0
+        self.data = None
+
+    def __rich_console__(self, console, options):
+        now = time.monotonic()
+        yield Text(f"{self.label} · {now-self.started:.0f}s", style=MUTED)
+        if now-self.updated > 0.5:
+            self.updated = now
+            try:
+                self.data = insights.stats(self.db, self.turn)
+            except sqlite3.Error:
+                return
+        if self.data:
+            stats, tasks = self.data
+            for number, name, state, task, _ in tasks[:8]:
+                yield Text(f"{number} {state} · {name} · {' '.join(task.split())}", no_wrap=True, overflow="ellipsis")
+            if stats["calls"]:
+                yield Text(usage_line(stats), style=MUTED)
 
 
 def chat(store, session, permissions, prompt):
@@ -211,25 +281,39 @@ def chat(store, session, permissions, prompt):
     def work(message):
         nonlocal status
         started = time.monotonic()
-        with ui.status("Thinking", spinner="dots", spinner_style=GOLD) as status:
+        turn = agent.start(message) if message is not None else dict(store.open_turns()).get(agent.session)
+        if turn is None:
+            ui.print("  No unfinished work.", style=GOLD)
+            return 0
+        uri = Path(store.path).resolve().as_uri() + "?mode=ro"
+        monitor = sqlite3.connect(uri, uri=True, check_same_thread=False, timeout=0.1) if store.path != ":memory:" else sqlite3.connect(":memory:")
+        display = Progress(monitor, turn)
+        with closing(monitor), ui.status(display, spinner="dots", spinner_style=GOLD) as status:
             def progress(event):
                 line = event.strip()
                 if line.startswith("sql:"):
                     line = "Working in SQLite"
                 elif line.startswith("effort:"):
                     line = "Thinking"
-                status.update(Text(line[:80], style=MUTED))
+                display.label = line[:80]
             agent.say = progress
             try:
-                answer = agent.ask(message) if message is not None else agent.resume()
+                answer = agent.run(turn)
             finally:
                 status = None
         if answer is None:
-            paused = agent.session in dict(store.open_turns())
-            ui.print("  Paused · run walnut tick when due" if paused else "  No unfinished work.", style=GOLD)
-            return 3 if paused else 0
+            turn = dict(store.open_turns()).get(agent.session)
+            if turn is None:
+                ui.print("  No unfinished work.", style=GOLD)
+                return 0
+            if store.db.execute("SELECT 1 FROM _team_waits WHERE turn=?", (turn,)).fetchone():
+                ui.print("  Waiting for agents · /tree for status · /budget for limits · /resume to retry", style=GOLD)
+            else:
+                ui.print("  Paused · run walnut tick when due", style=GOLD)
+            return 3
         ui.print(Text.assemble(("  Walnut", GOLD), (f"   {time.monotonic()-started:.1f}s", MUTED)))
-        ui.print(Padding(Markdown(answer, code_theme="ansi_dark", hyperlinks=False), (0, 2)), width=min(94, ui.width))
+        ui.print(Padding(Answer(answer, code_theme="ansi_dark", hyperlinks=False), (0, 2)), width=min(94, ui.width))
+        ui.print(Text("  " + usage_line(insights.stats(store.db,turn)[0]),style=MUTED))
         ui.print()
         deliver(store)
 
@@ -318,6 +402,33 @@ def chat(store, session, permissions, prompt):
                     ui.print("  Nothing to undo.")
                 elif "yolo" in agent.permissions or ui.input(f"  Undo {changes} SQLite changes from turn {turn}? Type yes > ") == "yes":
                     ui.print(f"  Reversed {store.undo(turn)[1]} changes.")
+            elif command in ("/watch", "/cancel") and value.startswith("task "):
+                job = int(value[5:])
+                if command == "/cancel":
+                    team.command(store,["cancel",str(job)])
+                    ui.print(f"  Cancelled open assignments under task {job}.")
+                else:
+                    previous = None
+                    while True:
+                        current = team.results(store.db,[job])
+                        if not current:
+                            raise ValueError("unknown task")
+                        if current != previous:
+                            rows(current,("Task","State","Result"))
+                            previous = current
+                        if current[0][1] not in team.OPEN:
+                            break
+                        time.sleep(1)
+            elif command in ("/evidence","/drafts","/lessons","/learn","/rate","/agents","/spawn","/assign","/send","/messages","/tree","/budget","/results","/events","/subscribe","/facts","/wait"):
+                data = team.command(store,[command[1:],*value.split()],agent.session)
+                if isinstance(data,list) and data and isinstance(data[0],dict):
+                    rows([list(item.values()) for item in data],tuple(data[0]))
+                elif command == "/wait":
+                    rows(data,("Task","State","Result"))
+                elif command in ("/spawn","/assign"):
+                    ui.print(f"  Task {data['task']} queued · /wait {data['task']} or run uv run walnut worker")
+                else:
+                    ui.print(Text(str(data)))
             elif command in ("/task", "/watch"):
                 interval = None
                 if command == "/watch":

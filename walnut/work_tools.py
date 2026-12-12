@@ -16,8 +16,8 @@ def tool(tool_name, description, **properties):
 
 
 TOOLS = [
-    tool("exec", "Execute an atomic SQLite batch (last result only) or a Lua 5.4 program. Lua returns a value or one workspace request. For language skill, code is the name of a saved skill with section sql or lua.",
-         language={"type": "string", "enum": ["sql", "lua", "skill"]}, code=STR),
+    tool("exec", "Use reads for semicolon-separated read-only SQL queries (all results), sql for atomic writes (last result), lua for Lua 5.4 or skill for a saved program name. Send independent exec calls together. Lua can ask Luna several decisions in one call: return request('luna',{text='evidence',questions={valid='Is it supported?',next={question='Next step?',options={'finish','continue'}}}}).",
+         language={"type": "string", "enum": ["sql", "reads", "lua", "skill"]}, code=STR),
 ]
 
 

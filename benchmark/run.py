@@ -1,0 +1,345 @@
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import json
+import os
+import re
+from pathlib import Path
+from statistics import median
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+from walnut.openai import API, APIError
+
+BASE = Path(__file__).resolve().parent
+ROOT = BASE.parent
+SOURCES = "__init__ agent cli clock db decisions exec_runtime insights local openai outbox peers recall run schedule schedule_sqlite scheduler skills sources team terminal work_tools workspace".split()
+FILES = [
+    "pyproject.toml",
+    "walnut/PROMPT.md",
+    "knowledge/architecture.md",
+    *[f"walnut/{name}.py" for name in SOURCES],
+]
+ARMS = {
+    "solo": "Work alone without delegation.",
+    "natural": "Choose how to solve this task, including whether to delegate.",
+    "team": "Assemble a team of specialists. Decide how to divide the work and share evidence.",
+    "shared": "Assemble a team. Collect evidence once and share it with specialists for analysis.",
+    "independent": "Assemble your own team of specialists. Decide how many agents to use. Delegate early with verify=true. Have every specialist and the verifier inspect original files independently.",
+}
+
+ARMS["pooled"] = ARMS["team"]
+
+
+def snapshot():
+    data = {}
+    for name in FILES:
+        path = ROOT / name
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 500000:
+            raise ValueError(f"unsafe snapshot entry {name}")
+        data[name] = path.read_bytes()
+    return data
+
+
+def synthetic(path, body, mode):
+    if path == "/decisions":
+        return {
+            "answers": [
+                dict(
+                    name=q["name"],
+                    probability=0.1,
+                    choice=q.get("choices", [{"value": ""}])[0]["value"],
+                    confidence=1,
+                )
+                for q in body["questions"]
+            ],
+            "usage": {"input_tokens": 10},
+        }
+    history = body["input"]
+    count = sum(i.get("type") == "function_call_output" for i in history)
+    code = None
+    if not count:
+        code = 'return request("read_local",{path="walnut/agent.py"})'
+        if (
+            mode in ("team", "shared", "independent", "pooled")
+            and body["prompt_cache_key"] == "trial"
+        ):
+            code = 'return request("delegate",{tasks={"Check recovery","Check permissions"},verify=true})'
+    if code:
+        item = dict(
+            type="function_call",
+            name="exec",
+            call_id="read",
+            arguments=json.dumps(dict(language="lua", code=code)),
+        )
+    else:
+        if not any(
+            "import" in str(i.get("output")) or '"done"' in str(i.get("output"))
+            for i in history
+        ):
+            raise ValueError("offline source probe failed")
+        item = dict(
+            type="message",
+            role="assistant",
+            content=[dict(type="output_text", text="Offline probe completed.")],
+        )
+    return {"output": [item], "usage": {"input_tokens": 100, "output_tokens": 10}}
+
+
+def serve(channel, live, mode, nonce, limit):
+    api = API()
+    lock = threading.Lock()
+
+    def handle(request):
+        number, path, body = request
+        response = error = None
+        try:
+            if path not in ("/responses", "/decisions"):
+                raise ValueError("unexpected path")
+            if not live:
+                response = synthetic(path, body, mode)
+            elif path == "/responses":
+                if body["model"] != "gpt-6.2-sol" or any(
+                    t.get("type") != "function" for t in body["tools"]
+                ):
+                    raise ValueError("unsupported model or tool")
+                key = nonce + "-" + body["prompt_cache_key"]
+                if mode == "pooled":
+                    key = nonce
+                    identity = re.search(
+                        r"(?m)^Session [^\n]+ · started [^\n]+$", body["instructions"]
+                    )
+                    if identity and body["input"][-1].get("role") == "developer":
+                        body["instructions"] = body["instructions"].replace(
+                            identity[0], ""
+                        )
+                        body["input"][-1]["content"] += "\n" + identity[0]
+                response = api.respond(
+                    body["model"],
+                    body["instructions"],
+                    body["input"],
+                    body["tools"],
+                    body["reasoning"]["effort"],
+                    key,
+                    body["tool_choice"],
+                )
+            else:
+                if body["model"] != "gpt-6-luna":
+                    raise ValueError("unexpected decision model")
+                response = api.post(
+                    path,
+                    {k: body[k] for k in ("model", "input", "questions")},
+                    timeout=60,
+                    tries=3,
+                )
+        except APIError as exc:
+            error = (
+                "context_length_exceeded"
+                if "context" in str(exc).lower() and "exceed" in str(exc).lower()
+                else "provider rejected request"
+            )
+        except Exception as exc:
+            error = type(exc).__name__ + " in broker"
+        with lock:
+            channel.sendall(json.dumps([number, response, error]).encode() + b"\n")
+
+    with channel, channel.makefile("rb") as reader, ThreadPoolExecutor(12) as pool:
+        for _ in range(limit):
+            line = reader.readline(16000000)
+            if not line or not line.endswith(b"\n"):
+                return
+            pool.submit(handle, json.loads(line))
+        if reader.readline(16000000):
+            print("Model request limit exceeded", file=sys.stderr)
+            channel.shutdown(socket.SHUT_RDWR)
+
+
+def trace(state):
+    path = state / "trial.db"
+    if not path.is_file() or path.is_symlink():
+        return {}
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        calls = db.execute(
+            "SELECT session, kind,tok_in,cached,tok_out FROM _usage ORDER BY id"
+        ).fetchall()
+        reads = db.execute("""SELECT DISTINCT turn,sha256 FROM _team_evidence
+            WHERE json_extract(source,'$[0]')='read_local' AND length(excerpt)>0
+            AND coalesce(json_extract(CASE WHEN json_valid(excerpt) THEN excerpt END,'$.entries'), '')=''""").fetchall()
+        messages = db.execute(
+            "SELECT count(*),count(seen) FROM _team_messages WHERE kind='message'"
+        ).fetchone()
+        return dict(
+            calls=calls,
+            reads=reads,
+            repeated_excerpts=len(reads) - len({h for _, h in reads}),
+            messages=messages,
+        )
+    except sqlite3.Error:
+        return {}
+    finally:
+        db.close()
+
+
+def run(files, mode, prompt, args):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        source = root / "source"
+        state = root / "state"
+        state.mkdir()
+        for name, data in files.items():
+            dest = source / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        parent, child = socket.socketpair()
+        with child:
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-IB",
+                    str(BASE / "worker.py"),
+                    str(child.fileno()),
+                    mode,
+                    prompt,
+                ],
+                cwd=source,
+                env={
+                    "HOME": str(state),
+                    "TMPDIR": str(state),
+                    "TZ": "UTC",
+                    "LC_ALL": "C.UTF-8",
+                },
+                pass_fds=(child.fileno(),),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        broker = threading.Thread(
+            target=serve,
+            args=(parent, args.live, mode, uuid.uuid4().hex, args.calls),
+            daemon=True,
+        )
+        started = time.monotonic()
+        broker.start()
+        try:
+            output, _ = proc.communicate(timeout=args.timeout)
+            if proc.returncode:
+                raise RuntimeError(
+                    "broker closed" if proc.returncode == 3 else "worker failed"
+                )
+            result = json.loads(output)
+        except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+            result = dict(
+                mode=mode,
+                valid=False,
+                error=str(error)
+                if isinstance(error, RuntimeError)
+                else type(error).__name__,
+            )
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        result["trace"] = trace(state)
+        if "usage" not in result:
+            calls = result["trace"].get("calls", [])
+            result.update(
+                seconds=round(time.monotonic() - started, 3),
+                usage=dict(
+                    calls=len(calls),
+                    tokens=sum(i + o for _, _, i, _, o in calls),
+                    cached=sum(r[3] for r in calls),
+                    output=sum(r[4] for r in calls),
+                ),
+                uncached_input=sum(r[2] - r[3] for r in calls),
+            )
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="send snapshot excerpts to the configured model provider",
+    )
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--calls", type=int, default=100)
+    parser.add_argument(
+        "--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"]
+    )
+    parser.add_argument(
+        "--case", choices=["roadmap", "coordination", "parallel"], default="roadmap"
+    )
+    args = parser.parse_args()
+    if len(set(args.modes)) != len(args.modes):
+        parser.error("select each mode once")
+    if min(args.repeat, args.timeout, args.calls) < 1:
+        parser.error("limits must be positive")
+    if args.live and not API().key:
+        parser.error("live runs require OPENAI_API_KEY")
+    os.umask(0o077)
+    files = snapshot()
+    prompt = (
+        BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")
+    ).read_text()
+    hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
+    manifest = dict(
+        files=hashes,
+        snapshot=sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+        prompt=prompt,
+        arms=ARMS,
+        settings=vars(args),
+        python=sys.version,
+        models=["gpt-6.2-sol", "gpt-6-luna"],
+    )
+    out = BASE / ".runs" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
+    out.mkdir(parents=True)
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    print(out, flush=True)
+    samples = []
+    ok = True
+    for i in range(args.repeat):
+        for mode in args.modes[:: (-1 if i % 2 else 1)]:
+            result = run(files, mode, prompt + "\n" + ARMS[mode], args)
+            if args.live and result["valid"]:
+                review = out / ("review-" + uuid.uuid4().hex[:8] + ".md")
+                review.write_text(result["answer"])
+                result["review"] = review.name
+            (out / f"{i + 1}-{mode}.json").write_text(
+                json.dumps(result, indent=2, ensure_ascii=False)
+            )
+            print(mode, result["valid"], result["seconds"], result["usage"], flush=True)
+            samples.append(result)
+            ok &= result["valid"]
+
+    summary = {}
+    for mode in args.modes:
+        valid = [x for x in samples if x["mode"] == mode and x["valid"]]
+        summary[mode] = {"valid": len(valid), "total": args.repeat}
+        if valid:
+            for field in (
+                "seconds",
+                "uncached_input",
+                "tokens",
+                "parent_tokens",
+                "calls",
+                "cached",
+                "output",
+            ):
+                summary[mode]["median_" + field] = median(
+                    x[field] if field in x else x["usage"][field] for x in valid
+                )
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    return int(not ok)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

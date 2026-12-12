@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
+from . import peers, team
 from .agent import Agent, LeaseLost
 from .db import DEFAULTS, Store
 from .outbox import deliver
@@ -46,6 +47,8 @@ def show(store, session):
 def run_turns(store, turns):
     failed = False
     for session, turn in turns:
+        if session.startswith(team.PREFIX) and team.parent_task(store.db,session):
+            continue
         try:
             answer = Agent(store, session).run(turn)
             if answer is not None:
@@ -89,7 +92,10 @@ def dispatch(argv=None):
     if cmd in ("-h", "--help"):
         return help_page()
     store = Store(Path(path).expanduser())
-    if cmd == "sessions":
+    if cmd == "team":
+        output = team.command(store,args[1:])
+        print(output if isinstance(output,str) else json.dumps(output,ensure_ascii=False,indent=2))
+    elif cmd == "sessions":
         require_args(args, 1)
         sessions(store)
     elif cmd == "import":
@@ -157,14 +163,19 @@ def dispatch(argv=None):
         if cmd == "worker":
             print("Watching scheduled work every 10 seconds. Press Ctrl+C to stop.", flush=True)
         while True:
+            sync = peers.sync(store)
+            for error in sync["errors"]:
+                print(error,file=sys.stderr)
             status = tick(queue, lambda session: Agent(store, session, permissions=permissions & {"local"}),
                           emit=lambda answer: print(answer, flush=True), report=lambda error: print(error, file=sys.stderr))
+            team.run_due(store)
             wake_status = run_turns(store, workspace.awake(time.time()))
             if cmd == "tick":
                 deliver(store)
-                return max(status, wake_status)
+                return max(status, wake_status, int(bool(sync["errors"])))
             time.sleep(10)
     elif cmd == "resume":
+        team.run_due(store)
         status = run_turns(store, store.open_turns())
         deliver(store)
         return status

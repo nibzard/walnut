@@ -28,7 +28,28 @@ def opened(path):
         os.close(fd)
 
 
-def read_local(path, offset=0):
+def fit_page(text, offset, limit, more):
+    def page(size):
+        if not more and size == len(text):
+            return text
+        part = text[:size]
+        return f"Next byte offset {offset + len(part.encode())}\n{part}"
+
+    low, high = 0, len(text)
+    if len(json.dumps(page(high), ensure_ascii=False)) <= limit:
+        return page(high)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(page(mid), ensure_ascii=False)) <= limit:
+            low = mid
+        else:
+            high = mid - 1
+    if not low:
+        raise ValueError("increase max_chars or request fewer files")
+    return page(low)
+
+
+def read_local(path, offset=0, *, limit=40000):
     if type(offset) is not int or not 0 <= offset < 2**63:
         raise ValueError("use a non-negative offset within the file")
     with opened(path) as fd:
@@ -46,20 +67,38 @@ def read_local(path, offset=0):
             end = 6000
             while end > 5996 and data[end] & 0xC0 == 0x80:
                 end -= 1
-            return f"Next byte offset {offset + end}\n{data[:end].decode()}"
-        return data.decode()
+            return fit_page(data[:end].decode(), offset, limit, True)
+        return fit_page(data.decode(), offset, limit, False)
 
 
-def search_local(query, path="."):
+def search_local(query, path=".", context=0):
     if not isinstance(query, str) or not query.strip():
         raise ValueError("give a literal search term")
+    if type(context) is not int or not 0 <= context <= 5:
+        raise ValueError("use zero to five lines of context")
     term = query.casefold()
     hits = []
     scanned = skipped = 0
     deadline = time.monotonic() + 3
     with opened(path) as root:
-        if not stat.S_ISDIR(os.fstat(root).st_mode):
-            raise ValueError("search a directory")
+        info = os.fstat(root)
+        if stat.S_ISREG(info.st_mode):
+            if info.st_size > 512_000:
+                raise ValueError("use read_local for files over 512000 bytes")
+            data = os.read(root, 512_001)
+            if b"\0" in data:
+                raise ValueError("use a UTF-8 text file")
+            lines = data.decode().splitlines()
+            for index, line in enumerate(lines):
+                if term in line.casefold():
+                    start = max(index-context, hits[-1][1] if hits else 0)
+                    for n in range(start, min(index+context+1,len(lines))):
+                        hits.append([path,n+1,lines[n][:180]])
+                        if len(hits) == 30:
+                            return json.dumps(dict(matches=hits,skipped=0,limited=True))
+            return json.dumps(dict(matches=hits,skipped=0,limited=False))
+        if not stat.S_ISDIR(info.st_mode) or context:
+            raise ValueError("use a file for context or a directory for recursive search")
         for folder, dirs, files, parent in os.fwalk(".", dir_fd=root, follow_symlinks=False):
             if len(hits) >= 30 or time.monotonic() > deadline:
                 return json.dumps(dict(matches=hits, skipped=skipped, limited=True))

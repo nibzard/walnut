@@ -33,10 +33,6 @@ CREATE TABLE IF NOT EXISTS _inputs (
     artifact_id INTEGER REFERENCES _artifacts(id),
     headings TEXT NOT NULL
 ) STRICT;
-CREATE TABLE IF NOT EXISTS _wakeups (
-    turn_id INTEGER PRIMARY KEY REFERENCES _log(id),
-    due_at INTEGER NOT NULL
-) STRICT;
 """
 
 

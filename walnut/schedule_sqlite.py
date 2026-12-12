@@ -61,6 +61,8 @@ class ScheduleStore:
             )
 
     def enqueue_due(self, now):
+        if not self.db.execute("SELECT 1 FROM _schedules WHERE due_at<=? LIMIT 1", (now,)).fetchone():
+            return
         with self.store.tx():
             rows = self.db.execute(
                 "SELECT id, due_at, prompt, repeat_seconds, cadence, zone, wall FROM _schedules WHERE due_at <= ? ORDER BY due_at, id",
@@ -68,14 +70,23 @@ class ScheduleStore:
             ).fetchall()
             for schedule_id, *definition in rows:
                 occurrence, next_due = Schedule(*definition).occurrence(now)
+                assigned = self.db.execute("SELECT agent FROM _team_schedules WHERE schedule=?", (schedule_id,)).fetchone()
+                if assigned:
+                    from .team import spawn
+                    spawn(self.store,"owner",f"schedule:{schedule_id}:{occurrence}",{"agent":assigned[0],"task":definition[1]})
+                    self.db.execute("UPDATE _schedules SET due_at=? WHERE id=?", (next_due,schedule_id))
+                    continue
                 self.db.execute(
                     "INSERT INTO _jobs(schedule_id, due_at) VALUES (?, ?) ON CONFLICT(schedule_id, due_at) DO NOTHING",
                     (schedule_id, occurrence),
                 )
                 self.db.execute("UPDATE _schedules SET due_at = ? WHERE id = ?", (next_due, schedule_id))
 
-    def pending(self):
-        return [row[0] for row in self.db.execute("SELECT id FROM _jobs WHERE done = 0 ORDER BY due_at, id")]
+    def pending(self, now):
+        return [row[0] for row in self.db.execute(
+            "SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS "
+            "(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", (now,)
+        )]
 
     def start(self, job_id, make_agent):
         with self.store.tx():

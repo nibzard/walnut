@@ -6,6 +6,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
+from . import insights
 from .agent import Agent, LeaseLost
 from .db import Store
 
@@ -35,6 +36,8 @@ def run(args, path, permissions):
         options = parser.parse_args(args)
         text = options.text
         session = options.session if options.session is not None else uuid.uuid4().hex
+        if re.fullmatch(r"team-[0-9]+(?:-[a-f0-9]{32})?",session):
+            parser.error("this session ID is reserved for delegated tasks")
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,56}", session):
             parser.error("use 1–56 letters, digits, dots, underscores or hyphens for the session ID")
         reply["session"] = session
@@ -69,11 +72,12 @@ def run(args, path, permissions):
             answer = agent.run(turn)
             reply["artifacts"] = [dict(id=i, name=n, format=f) for i, n, f in db.execute(
                 "SELECT id,name,format FROM _artifacts WHERE turn_id=? ORDER BY id", (turn,))]
+            reply["usage"] = insights.stats(db,turn)[0]
             reply.update(status="paused" if answer is None else "ok", answer=answer)
             code = 3 if answer is None else 0
     except KeyboardInterrupt:
         reply["error"], code = "interrupted", 130
-    except LeaseLost as error:
+    except LeaseLost:
         reply["error"], code = f"Session {session} is busy or unfinished. Use --session {session} --resume to recover it.", 4
     except Exception as error:
         reply["error"] = str(error) or type(error).__name__

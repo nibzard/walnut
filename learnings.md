@@ -114,3 +114,56 @@
   lookups across pauses. A live 15-minute schedule had a due time 900
   seconds after the request to whole-second precision. Zagreb checks for
   March 29 and October 25, 2026 covered 23 and 25 hours respectively.
+- 2026-12-12. [Luna routing and batching](notes/luna-routing.md) compared
+  six requests on fresh databases. The final routed pass needed eight
+  main calls and seven Luna calls. Fixed low effort finished faster with
+  nine main calls. Both returned the six expected answers. The main model
+  can send several questions to Luna together. The runtime keeps approval
+  checks independent of model judgments.
+- 2026-12-12. [Team measurements](notes/team-benchmark.md) confirmed
+  overlapping workers and a verifier that waited for both. One agent
+  solved the sample expense task faster. Use the same SQLite file for
+  trusted collaborators. [Local peers](walnut/peers.py) pull only through
+  reciprocal links. Each receiver records an origin before applying an
+  item in the same transaction. An acknowledgment can arrive later.
+- 2026-12-12. The [team queue](walnut/team.py) must settle dependent
+  tasks even when all workers fail. A shared limit from a skill example
+  stopped three expense workers and left the verifier queued. Replayed
+  recovery in memory with a simulated parent and reproduced exhaustion
+  in a temporary database. Both cleared the pending waits. The
+  [team skill](walnut/skills.py) now uses configured limits by default.
+- 2026-12-12. [Team limits](knowledge/teams.md) apply across child
+  requests. The live expense analysis and independent verification
+  finished with four completed tasks and 60,110 child tokens. New teams
+  default to no cumulative token or time limit. The configured model
+  endpoint returned no context size. Verified [compaction](walnut/agent.py)
+  with simulated overflow and a configured threshold. A single estimated
+  rate converts an optional cost limit into a token limit.
+- 2026-12-12. The [roadmap audit](notes/roadmap-audit.md) measured its
+  usage before generating the final reply. A runtime footer can include
+  that call and distinguish cached input from other tokens.
+- 2026-12-12. [Team research](knowledge/teams.md) now records direct
+  read grants against the directory identity. A simulated team without
+  permission captured no sources. The approved offline team read sources
+  independently. A 42-column chat displayed assignments and a footer
+  including the final model call. Two completed turns with the same
+  eligible query produced a reusable read-only skill.
+- 2026-12-12. The [roadmap experiment](notes/roadmap-audit.md) uses a
+  fresh process and database per arm. Synthetic runs check isolation and
+  reporting. Score actual answers separately from successful execution.
+- 2026-12-12. In the [live roadmap pair](notes/roadmap-audit.md),
+  four completed assignments did not guarantee a final team answer.
+  The broker hit its 100-request limit during parent synthesis. The
+  final failed trial JSON lacked the usage visible during execution.
+- 2026-12-12. [Eight live coordination trials](notes/coordination-benchmark.md)
+  showed that natural delegation stayed solo on a two-file audit. Both
+  requested teams hit the benchmark call limit. A separate batch read
+  exposed a continuation offset that skips text after truncation.
+- 2026-12-12. [Team research](notes/team-research.md) found no first-call
+  worker cache hits in the short parallel case. Keep session keys separate.
+  Journal new source references before appending the live clock. A simulated
+  provider interruption preserved pending mail across resume. The live
+  consultation smoke check recorded one tool-free call.
+- 2026-12-12. [File pagination](walnut/local.py) now measures the encoded
+  output before assigning a byte offset. Two 24,003-byte UTF-8 files with
+  escapes round-tripped exactly in one series of batched reads.

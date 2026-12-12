@@ -4,37 +4,60 @@
 
 # Walnut
 
-Walnut is a knowledge-work agent that lives in one SQLite file. That file
-holds your conversations, your data, the agent's procedures, and a journal
-of every step. If a run stops, Walnut continues from the journal.
+Walnut is a command-line assistant for working with files, spreadsheets,
+and recurring tasks. It saves conversations, imported data, reusable skills,
+and a journal of each step in one SQLite database.
 
-```text
-   you ──▶ walnut ──▶ model ──▶ exec ──▶ SQL or Lua ──▶ ~/.walnut.db
-```
+The main model plans the work and runs tools. Luna helps it choose relevant
+context, decide how much reasoning to use, and check answers. Walnut
+enforces permissions and uses the journal to resume interrupted work.
 
-This README starts simple and goes deeper section by section. Stop reading
-when you have what you need.
-
-1. [Quick start](#quick-start): first answer in one minute
-2. [Everyday use](#everyday-use): chat, files, and outputs
-3. [Teach Walnut](#teach-walnut): skills and saved knowledge
-4. [Automate](#automate): schedules, webhooks, and secrets
-5. [Call Walnut from another agent](#call-walnut-from-another-agent)
-6. [How it works](#how-it-works): execution, permissions, and recovery
-7. [Reference](#reference): commands, settings, and exit codes
+[Quick start](#quick-start) · [Everyday use](#everyday-use) ·
+[Skills](#teach-walnut) · [Automation](#automate) ·
+[Teams](#work-with-other-walnuts) · [Agent mode](#call-walnut-from-another-agent) · [Luna](#luna-decisions) ·
+[Benchmarks](#benchmark-results) · [Reference](#reference)
 
 ## Quick start
 
-You need Python 3.11 or later, [uv](https://docs.astral.sh/uv/), and an
-OpenAI API key.
+Install [uv](https://docs.astral.sh/uv/) and use Python 3.11 or later
+with SQLite full-text search (FTS5). Set `OPENAI_API_KEY` in your shell
+to use the main model and Luna. From the repository root, start chat.
 
 ```sh
-export OPENAI_API_KEY=sk-...
+uv run walnut
+```
+
+Try these messages one at a time. When Walnut asks to read local files,
+check the folder before you type `yes`.
+
+```text
+What files are in examples/?
+Read examples/meeting-notes.txt and examples/travel-policy.md. Which receipts are missing?
+/usage
+/exit
+```
+
+Type `/` to browse commands. To ask once and return to the shell, pass a
+quoted prompt.
+
+```sh
 uv run walnut "What is 16 + 17?"
 ```
 
-Walnut creates `~/.walnut.db` on the first run. To use another file, set
-`WALNUT_DB`:
+### Try a spreadsheet
+
+Import the [sample expenses](examples/expenses.csv) and check the result.
+
+```sh
+uv run walnut import examples/expenses.csv
+uv run walnut "Count all rows in the imported expenses.csv and total the Amount (EUR) column."
+```
+
+The sample contains **47 expenses totaling €10,195.15**. The import runs
+locally. Model requests can include imported data and file excerpts.
+
+Walnut creates `~/.walnut.db` on first use. To keep a project separate,
+set `WALNUT_DB` before you import files or start chat.
 
 ```sh
 export WALNUT_DB=./project.db
@@ -46,8 +69,8 @@ Run `uv run walnut --help` to see all commands.
 
 ### Chat
 
-Run `uv run walnut` to open a chat. Each new chat continues the latest
-conversation in the same database.
+Run `uv run walnut` to continue the latest conversation. Use `--new` to
+start a separate conversation in the same workspace.
 
 | You want to | Run |
 | --- | --- |
@@ -73,6 +96,10 @@ Inside the chat, these commands are available:
 | `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
 | `/tasks`, `/result JOB`, `/cancel ID` | Review jobs, read an answer, or stop a schedule |
 | `/undo [TURN]` | Confirm a reversal of tracked SQLite changes |
+| `/agents`, `/tree`, `/budget` | Inspect a team and its limits |
+| `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
+| `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
+| `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
 | `/exit` | Leave the chat |
 
@@ -112,10 +139,11 @@ What format do I prefer for weekly reports?
 /skill weekly_brief
 ```
 
-A new chat shares the workspace. On each regular chat turn, Walnut includes up
-to ten recent preferences, five matching skill descriptions, and excerpts from
-three other chats. SQLite full-text search (FTS5) matches words in questions
-and answers. For “where did we leave off?”, Walnut selects recent turns.
+A new chat shares the workspace. Walnut considers ten recent preferences,
+five matching skills, four imported table schemas and three prior turns.
+Luna can select a skill, filter unrelated history and omit irrelevant schemas.
+The main model can query SQLite for more detail. Full-text search matches
+words in questions and answers. For “where did we leave off?”, Walnut selects recent turns.
 Walnut indexes existing conversations when you first open the database.
 Scheduled jobs and agent sessions do not participate in automatic chat recall.
 
@@ -141,14 +169,16 @@ through this permission. Directory listings and file excerpts go to the
 model and stay in the SQLite journal. Closing chat leaves earlier results
 in the journal.
 
-A turn resumed by another process
-loses local access. Start a new turn with the flag to read again.
+A resumed chat loses local access. Start a new turn to grant access again.
+Existing direct assignments retain their scoped read grant.
 For a single request, use `uv run walnut --allow-local "List this folder"`.
 
 Ask Walnut to find a phrase in local files. Search checks names and text,
 skips files over 512,000 bytes for content, and stops after 30 matches,
-2,000 files, or about three seconds. Narrow your search to a subfolder
-when you reach a limit.
+2,000 files, or about three seconds. Narrow the search to a subfolder
+or a single file. In one file, request up to five lines of context on
+each side of a match. File pages report the next byte offset after the
+displayed text, including when multiple files share a response.
 
 Use `uv run walnut --review` to enable local reads and review each proposed
 edit or command in interactive chat. Try “Show the current Git branch.”
@@ -165,17 +195,18 @@ If Walnut stops after approval, verify the outcome before you retry.
 Import a file, ask a question, and export the result:
 
 ```sh
-uv run walnut import expenses.xlsx
-uv run walnut "Find the three largest expenses and save a chart."
+uv run walnut import examples/expenses.xlsx
+uv run walnut "Find the three largest expenses in expenses.xlsx and save an SVG chart."
 uv run walnut artifacts
-uv run walnut export 3 chart.svg
+uv run walnut export ID chart.svg
 ```
 
 - `import` loads XLSX and CSV files into SQLite tables. It also accepts
   Markdown, plain text, and JSON.
 - `artifacts` lists saved outputs. Add an ID to see where an output came
   from, for example `uv run walnut artifacts 3`.
-- `export ID PATH` writes a saved output to disk.
+- Replace `ID` with the chart ID from `artifacts`. Choose a new file name
+  for the export.
 
 Walnut can also research the web:
 
@@ -200,15 +231,17 @@ uv run walnut backup snapshot.db
 
 ### Give extra permissions
 
-By default, the model cannot delete or change existing data, and it cannot
-send webhooks. Grant these permissions for one turn only:
+By default, Walnut blocks destructive SQL and webhook requests. To grant
+access for a single request, put the flag before the prompt.
 
 ```sh
 uv run walnut --allow-destructive "Remove duplicate rows from expenses."
 uv run walnut --allow-delivery "Post the weekly summary to our webhook."
 ```
 
-These two permissions apply to each turn you start with the flags and persist during recovery.
+In interactive chat, these flags apply to each new turn. Both grants
+persist when Walnut recovers a turn. Delivery also permits messages to
+configured peers. Children do not inherit either grant.
 
 ### Skip approvals for trusted work
 
@@ -231,9 +264,16 @@ do not inherit automatic approval. Schedules you create remain queued.
 
 ### Skills
 
-A skill is a short procedure stored in the `skills` table. The model finds
-and reads skills when it needs them. Walnut can suggest matching skills by name and section. The model queries
-the database for their contents.
+A skill is a short procedure stored in the `skills` table. Walnut matches
+skills by name and section. When Luna selects one, Walnut supplies up to
+1,200 characters of its contents. The main model can query the full text.
+
+| Try in chat | What you can inspect |
+| --- | --- |
+| `/skill batch` | Read several tables or files together |
+| `/skill luna` | Ask several questions about the same evidence |
+| `/skill workspace` | Save preferences and schedule work |
+| `/skill luna_report` | Inspect the SQL that counts routing and review decisions |
 
 The model uses queries like these to discover skills:
 
@@ -360,6 +400,47 @@ A payload refers to the secret as `{{secret:SLACK_TOKEN}}`. Walnut fills it
 in only at delivery time, only for the bound hosts, and only over HTTPS.
 Error messages hide secret values.
 
+## Work with other Walnuts
+
+Walnut can delegate work to other Walnuts in the same SQLite workspace.
+Try this after the [spreadsheet example](#try-a-spreadsheet).
+
+```text
+Delegate two tasks. Count expenses and sum the amounts. Have a verifier check both results.
+/tree
+/results
+/budget
+```
+
+The parent runs independent tasks concurrently and waits for their results.
+The verifier starts when both tasks finish. Luna can suggest a division of
+work, identify duplicate assignments, and flag conflicting results.
+
+Use `uv run walnut team --help` for the shell commands. For background work,
+run `uv run walnut worker` with the same database. Children share workspace
+data. Direct delegates and verifiers inherit approved local reads for the
+same directory. Background and nested assignments do not. Children receive
+no command, edit, destructive SQL or delivery grant.
+
+A worker sees the team objective, a short list of sibling tasks and
+recent evidence references. New direct messages arrive before the next
+main model request. For a second opinion, Walnut can use `consult` to
+send one question and selected evidence to a single tool-free model call.
+
+Use `/evidence` for shared source excerpts, `/lessons` to inspect team
+outcomes and `/drafts` for reusable read-only queries. The chat footer
+includes the final response and the team's recorded consumption.
+See the [isolated roadmap benchmark](benchmark/README.md) to compare
+solo and team runs on the same source snapshot.
+
+In a [sample expense comparison](notes/team-benchmark.md), one agent
+finished in 8.34 seconds. Two workers and a verifier took 16.40 seconds
+including coordination. Both returned the correct count and total.
+
+See [Run a team of Walnuts](knowledge/teams.md) for budgets, cancellation,
+message delivery, event subscriptions, and sharing selected items between
+two local databases. Each database owner must configure the link.
+
 ## Call Walnut from another agent
 
 `walnut run` runs one turn without a terminal. It writes one line of
@@ -385,7 +466,8 @@ A typical response:
 - Without `--session`, each call starts a new conversation and returns its
   ID. Pass that ID to continue.
 - `--resume` recovers an unfinished turn without a new message. It keeps the
-  original permissions except for local file access.
+  explicit destructive SQL and delivery grants. Local access and automatic
+  approval expire.
 - `walnut log agent-review` shows the journal for `--session review`.
 - `--non-interactive` and `--json` at the top level are aliases for `run`.
 
@@ -396,27 +478,35 @@ for `walnut deliver` or `walnut tick`.
 
 ## How it works
 
-```text
-         Strong model
-       plans and learns
-               │
-              exec
-          ┌────┴────┐
-         SQL       Lua
-          │         │
-          └────┬────┘
-             SQLite
-               │
-       Cheap decision model (Luna)
-```
+1. Walnut records your request in SQLite and finds relevant context.
+2. Luna suggests effort, relevant context, and whether to delegate.
+3. The main model uses `exec` to query data, run skills, or ask Luna for advice.
+4. Walnut checks permissions and records tool results in the journal.
+5. For eligible drafts, Luna checks for unsupported claims and unfinished work.
+   The main model can revise its answer once.
 
-### One tool: `exec`
+### The `exec` tool
 
 The model has one tool, `exec`. It writes SQL for database work and Lua for
 other calculations. Lua runs in a bounded subprocess. Lua can return a
 workspace request for sources, artifacts, and other host work.
 
-In SQL mode, the model can send several statements in one call:
+Use `reads` for several read-only SQL statements. Each result gets a
+number. The batch shares the output and time limits. It rejects writes
+even with destructive access. For example, use
+`SELECT count(*) FROM skills; SELECT count(*) FROM walnut_memory;`.
+
+Lua can return a list of up to eight independent file or artifact reads.
+Each uses the same permissions as a single read. See `/skill batch`.
+
+```lua
+return {
+  request("read_local", {path="examples/meeting-notes.txt"}),
+  request("read_local", {path="examples/travel-policy.md"})
+}
+```
+
+In `sql` mode, the model can send several statements in one call.
 
 ```sql
 CREATE TABLE totals AS SELECT category, sum(amount) AS total
@@ -435,7 +525,7 @@ The owner command `walnut sql` runs one statement outside the sandbox.
 
 ### Permissions
 
-The runtime, not the prompt, enforces permissions. The model can read its
+The runtime enforces permissions. The model can read its
 own tables and some harness tables, such as `_log`, `_usage`, and
 `_decisions`. It cannot attach databases, open transactions, or create
 temporary objects. It can only add rows to `outbox`. Destructive SQL and
@@ -443,14 +533,29 @@ webhook delivery need the flags in [Give extra permissions](#give-extra-permissi
 
 ### Recovery
 
-Walnut commits each SQLite effect and its journal result together. Network calls happen outside write transactions. If a turn stops,
+Walnut commits each SQLite effect and its journal result together. Network
+calls happen outside write transactions. If a turn stops,
 `walnut resume`, `/resume`, or `walnut run --resume` continues from the
 last committed step.
 
 ### Luna decisions
 
-Luna is a cheap model for many small judgments. The model calls it
-through Lua:
+Ask Walnut to “Use Luna to check whether the evidence supports this
+answer and decide what to do next.” The main model can send up to eight
+named questions about one input in one Lua request. Each question
+returns a probability or a choice. See `/skill luna`.
+
+```lua
+return request("luna", {
+  text="The invoice lists 4 EUR and 6 EUR. The draft says 10 EUR.",
+  questions={
+    supported="Does the evidence support the draft?",
+    action={question="What remains?", options={"finish","correct","gather evidence"}}
+  }
+})
+```
+
+These single-question and batch forms also work.
 
 ```lua
 return request("decide", {text="Due today", question="Is this urgent?"})
@@ -477,24 +582,66 @@ SELECT item, answer FROM _decisions WHERE turn = 2 AND call_id = 'example';
 - Inputs and answers stay in the database as readable data. Send only data
   that is suitable for the model provider.
 
-By default, Luna also selects the reasoning effort of the main model. To
-compare with a fixed effort:
+Walnut combines effort selection and applicable questions about memory,
+skills, spreadsheet schemas and compaction in one routing request.
+With routing off, Walnut uses fixed effort and unfiltered candidates.
+A routing failure also uses this fallback.
 
-```sh
-uv run walnut config route 0
-uv run walnut config effort medium
-uv run walnut usage
-uv run walnut config route 1
-```
+For medium or high effort, or after at least two tool results, Luna also
+checks a draft against excerpts from the request and the last four results.
+It flags contradictions and missing deliverables. A probability of at least
+0.85 on either question asks the main model to reconsider once. This
+advice cannot grant permissions or prove an answer correct. An unavailable
+review leaves the draft unchanged.
+
+Use `uv run walnut config luna_review 0` to disable automatic draft review.
+Use `1` to enable it. Direct Luna requests remain available independently.
+Run the `luna_report` skill to count saved routing and review decisions.
+Use `uv run walnut usage` to inspect calls by type. Look for `luna:route`,
+`luna:review`, and `luna:questions` for direct multi-question requests.
+
+### Benchmark results
+
+On December 12, 2026, we compared six requests in fresh workspaces.
+They covered arithmetic, preferences, a saved skill, spreadsheet analysis,
+two local files, and a follow-up question.
+
+| Run | Correct | Main calls | Luna calls | Total input tokens | Elapsed time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Baseline](https://github.com/nibzard/walnut/tree/a7a1072) | 6/6 | 13 | 6 | 18,022 | 15.90 s |
+| Luna routing enabled | 6/6 | 8 | 7 | 12,166 | 10.45 s |
+| Fixed low effort | 6/6 | 9 | 0 | 9,219 | 9.13 s |
+
+The routed run used the fewest main-model calls. Fixed low effort finished
+fastest. Automatic review was enabled in both updated runs. No draft in
+the fixed run met the review criteria. This small sample does not establish
+a general speedup or a cost reduction. See the [method, prompts, and
+additional runs](notes/luna-routing.md).
+
+To try fixed effort, set `route` to `0` and `effort` to `low`. Restore
+`route` to `1` to use Luna routing again. These settings persist in the
+workspace. Disabling routing still allows draft review and direct Luna calls.
 
 ### Context and caching
 
-The main model receives stable session instructions, a session cache key,
-and the growing conversation. The provider can reuse the prompt prefix.
+Walnut reads new journal rows as a turn progresses. It rebuilds the
+conversation from SQLite after a restart. Stable instructions come first,
+with the live clock and current permissions at the end of each request.
+The provider can reuse the prompt prefix.
 `uv run walnut usage` shows cached and uncached input tokens and the cache
 percentage. Times add up across calls, including concurrent calls.
 
-When usage reaches `compact_at`, Walnut summarizes the completed steps and
+By default Walnut uses the available context for each model request.
+If the provider reports a context overflow, Walnut summarizes history and
+retries. If the summary request also overflows, Walnut uses progressively
+shorter excerpts from the start and end. The middle can be omitted from
+the summary. A request that still cannot fit returns an error.
+
+Set `context_window` to a known model capacity to compact at 90% of it.
+A positive `compact_at` overrides that threshold. At 80% of a configured
+threshold, Luna can recommend an early summary at a turn
+boundary and select details to retain. The full threshold still applies
+during long tasks. When Walnut compacts, it summarizes completed steps and
 keeps the current request. A long turn can compact more than one time. The
 full journal stays in `_log`. A new summary changes the prompt prefix.
 
@@ -521,7 +668,8 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut schedule WHEN PROMPT` | Schedule work |
 | `walnut schedules` | List upcoming work |
 | `walnut cancel-schedule ID` | Cancel a schedule and its unstarted jobs |
-| `walnut worker` | Process scheduled jobs and due wakeups until interrupted |
+| `walnut team --help` | Show agent, task, messaging and peer commands |
+| `walnut worker` | Check peers, scheduled jobs, delegated work and due wakeups |
 | `walnut tick` | Run due jobs and send queued webhooks |
 | `walnut resume` | Recover open turns and send queued webhooks |
 | `walnut secret NAME HOSTS` | Read a secret from standard input for comma-separated hosts |
@@ -535,16 +683,26 @@ Run `uv run walnut config` to see the current values. Run
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `model` | `gpt-6.2-sol` | Main model |
-| `luna` | `gpt-6-luna` | Cheap decision model |
-| `route` | `1` | Let Luna select reasoning effort (`1`) or not (`0`) |
+| `luna` | `gpt-6-luna` | Decision model |
+| `route` | `1` | Ask Luna to select effort and relevant context |
+| `luna_review` | `1` | Check substantive drafts and allow one reconsideration |
 | `effort` | `medium` | Reasoning effort when `route` is `0` |
 | `recall` | `1` | Include relevant prior chats, preferences, and skill names |
 | `luna_workers` | `12` | Concurrent Luna calls (1 to 32) |
-| `compact_at` | `100000` | Token count that starts compaction |
+| `context_window` | `0` | Model capacity in tokens. Zero uses provider overflow signals |
+| `compact_at` | `0` | Optional explicit threshold in tokens |
 | `max_rows` | `50` | Rows returned to the model for each result |
 | `max_chars` | `8000` | Characters returned to the model for each result |
 | `sql_timeout` | `10` | Seconds for each SQL batch |
 | `lease` | `120` | Seconds that a worker holds a session |
+| `team_workers` | `4` | Concurrent tasks per process |
+| `team_max_agents` | `5` | Assignments per budget, including verifiers |
+| `auto_skills` | `1` | Capture eligible read queries and save repeated ones as skills |
+| `team_max_depth` | `2` | Maximum delegation depth |
+| `team_max_tokens` | `0` | Shared child token limit. Zero disables it |
+| `team_cents_per_million` | `0` | Estimated price per million child tokens. Zero disables estimates |
+| `team_max_cents` | `0` | Optional estimated cost limit. Requires a price |
+| `team_deadline_seconds` | `0` | Seconds from queue creation. Zero disables the deadline |
 
 ### Environment variables
 
@@ -567,6 +725,7 @@ Run `uv run walnut config` to see the current values. Run
 
 ## Learn more
 
+- [Luna benchmark and method](notes/luna-routing.md)
 - [Walnut in two pictures](knowledge/architecture.md)
 - [HTML spec](walnut-spec.html): the database and the run loop
 - [Knowledge index](knowledge/index.md): decisions, intent, and records

@@ -1,0 +1,143 @@
+# Compare a solo Walnut with a team
+
+Run from the repository root. The default uses synthetic model replies in solo, natural and team modes.
+It exercises delegation, concurrent readers, independent verification,
+usage accounting and isolation without sending data to a provider.
+
+```sh
+uv run python3 benchmark/run.py
+```
+
+This requires a Linux x86-64 or ARM64 host with Landlock version 3 or
+later, `libseccomp.so.2`, and the project virtual environment. The runner
+fails if it cannot apply the restrictions. No container service or root
+access is needed.
+
+## Run a live comparison
+
+Review the [file list](run.py) and [prompt](prompt.md) first. Live runs
+send model inputs, including selected source text, to your configured
+provider. The broker reads `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
+Each repetition runs every selected mode and can incur substantial charges.
+
+```sh
+uv run python3 benchmark/run.py --live --case coordination --repeat 2 --calls 50 --timeout 180
+uv run python3 benchmark/run.py --live --case roadmap --modes solo shared independent
+uv run python3 benchmark/run.py --live --case parallel --modes solo team pooled --repeat 2 --calls 50 --timeout 180
+```
+
+1. The runner snapshots the listed working files once, including local
+   edits. It rejects symlinks. It hashes each file and records the prompt,
+   arm instructions, models and settings in `manifest.json`.
+2. Each arm gets a new process, source copy, home, temporary directory,
+   SQLite database, model cache key prefix and empty conversation. Recall
+   is disabled. The order alternates each repetition.
+3. The solo arm disables delegation. Other modes allow five assignments.
+   Natural lets Walnut choose. Team requests delegation with no prescribed
+   research method. Shared asks the parent to collect evidence once.
+   Independent requests direct inspection by each agent and verification.
+4. Results go to the printed directory under `benchmark/.runs/`. The
+   directory is hidden and Git ignores it. The trial database and source
+   copy are temporary. Keep the matching source revision for review.
+5. Check `summary.json` for completion counts and medians over valid
+   runs. Inspect each trial for individual tasks, source operations,
+   answers and usage. Review failures before comparing medians.
+
+A valid run returns an answer, has a file read or search somewhere
+in the trial and completes all assignments. Team, shared and independent
+modes require delegation. Only independent requires a dependent task and
+source operations by every worker. These checks cover execution. A
+nonempty search term can return zero matches. Verify evidence sharing,
+source support and verifier behavior manually.
+
+The trace retains journaled call usage, direct message counts (sent and
+marked seen), and hashes of nonempty file excerpts by turn. Repeated
+excerpts count additional turns that read an identical excerpt. Overlapping
+ranges with different content and search results are outside this metric.
+Repeated reading can be intentional. When a worker fails, the runner
+collects the available trace before removing private state. Usage can omit
+in-flight requests. Treat it as a lower bound. Keep failures in the
+completion count even when medians exclude them.
+
+## Score the coordination case
+
+Use [four source questions](coordination.md) for a focused comparison.
+Award one point for each correct answer with a relevant function and
+accurate explanation. Recheck the following reference behavior against
+the source snapshot if the implementation changes.
+
+- `Agent._model` polls up to eight new direct messages before each main
+  request. Messages sent after the poll wait for a later request.
+- `Agent._route` filters open assignments by owner. A separate startup
+  snapshot in `team.execute` lists up to eight siblings.
+- `team.execute` includes the first 3,000 characters per dependency.
+- `team.execute` rejects a different approved directory identity.
+
+Record the proposed improvement separately. Compare the same snapshot,
+question and limits. Avoid generalizing this narrow case to large audits.
+
+## Score the parallel case
+
+The [parallel case](parallel.md) asks three questions about separate
+modules. Award one point per correctly explained answer with a relevant
+function. For this snapshot, `recall_window` spans November 30 through
+December 6, 2026 in local time. `fetch` accepts exactly 2,000,000 bytes
+for its size check. `run_lua` allows 32,000 characters and four seconds.
+
+The pooled arm uses the team prompt. Its broker gives main model calls
+one key per trial and moves the session identity from the instructions
+to the end of each request. This is a joint experiment. It cannot isolate
+the effect of either change. Compare cached input divided by total input,
+uncached input, output, elapsed time and scores. The trace lists session,
+call type, input, cached input and output in that order. Check first calls
+separately. A high overall cache share can come from within-session reuse.
+
+## Score the roadmap case
+
+Score each randomly named `review-*.md` before opening its trial JSON.
+Answers may reveal their own strategy. Check claims against the files
+with matching hashes. Assign one point for each item below.
+
+- Each of the three ranked recommendations cites a real file and
+  function or line. Award one point per recommendation, up to three.
+- Each cited implementation supports the specific claim. Award one point
+  per recommendation, up to three.
+- The answer explains why the top item takes priority.
+- It challenges a recommendation with a credible counterargument.
+- It identifies an unresolved question and a way to resolve it.
+- It gives measurable release checks for all three changes.
+
+Record the score out of ten, unsupported claims and important missed
+issues. Compare paired scores, wall time, uncached input, output and
+parent share of total tokens. Inspect the specialist and verifier answers
+for corrections that reached the final answer. Separate evidence quality
+from speed. Synthetic scores and token counts have no predictive value.
+
+## Isolation and limits
+
+The [worker](worker.py) applies [Landlock and seccomp](isolation.py)
+before importing the snapshot. It can read the selected files, Python
+runtime libraries and a few system files. It writes only in private
+state. It starts without credentials or inherited standard input. Startup
+probes reject host file access, source writes and new network sockets.
+The source excludes Git history, local databases, benchmark code, results,
+research notes and previous audit answers.
+
+The only model channel is an inherited socket to a trusted broker.
+The broker accepts the configured response and decision models and
+rejects hosted search tools. It has no provider traffic in offline mode.
+The request limit counts broker requests per arm, including Luna.
+Provider retries and requests already in flight can outlast the worker.
+A fresh cache prefix cannot guarantee a cold provider cache. Compare
+reported cached tokens. The clock, model service and host load can vary.
+
+Use a trusted checkout, dependencies and broker. These controls limit
+accidental disclosure and state reuse. They do not isolate kernel
+metadata or defend against hostile native code. Files on the allowlist
+can contain sensitive text. Keep secrets out of those files and treat
+saved reports as private. Use separate virtual machines for untrusted
+runtime changes.
+
+See the [first live coordination comparison](../notes/coordination-benchmark.md) for scores and limits.
+
+See [team research](../notes/team-research.md) for the updated coordination and parallel results.

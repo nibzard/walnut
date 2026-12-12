@@ -12,7 +12,7 @@ import sqlite3 as sq
 import time
 import tempfile
 
-from . import recall
+from . import insights, recall, team
 from .skills import PREVIOUS, SKILLS
 
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"
@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS _log (id INTEGER PRIMARY KEY, session TEXT NOT NULL, 
 CREATE INDEX IF NOT EXISTS _log_session ON _log (session, id);
 CREATE INDEX IF NOT EXISTS _log_session_turn ON _log (session, turn);
 CREATE INDEX IF NOT EXISTS _log_summary ON _log (session) WHERE kind = 'summary';
+CREATE TABLE IF NOT EXISTS _wakeups (
+    turn_id INTEGER PRIMARY KEY REFERENCES _log(id),
+    due_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS _wakeups_due ON _wakeups(due_at,turn_id);
 CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL);
 CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS _runs (session TEXT PRIMARY KEY, owner TEXT, until REAL);
@@ -49,8 +54,8 @@ CREATE TABLE IF NOT EXISTS _secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL,
 
 SOUL = "You are Walnut, a small and careful agent. You answer briefly and plainly."
 
-DEFAULTS = {"recall": 1, "model": "gpt-6.2-sol", "luna": "gpt-6-luna", "route": 1, "luna_workers": 12, "effort": "medium",
-            "compact_at": 100_000, "max_rows": 50, "max_chars": 8000, "sql_timeout": 10, "lease": 120}
+DEFAULTS = {"auto_skills": 1, "team_workers": 4, **{"team_" + k:v for k,v in team.LIMITS.items()}, "recall": 1, "model": "gpt-6.2-sol", "luna": "gpt-6-luna", "route": 1, "luna_review": 1, "luna_workers": 12, "effort": "medium",
+            "compact_at": 0, "context_window": 0, "team_cents_per_million": 0, "max_rows": 50, "max_chars": 8000, "sql_timeout": 10, "lease": 120}
 
 # The sandbox. Names are checked per action: (indexes of the args that are object names).
 NAMES = {sq.SQLITE_INSERT: (0,), sq.SQLITE_UPDATE: (0,), sq.SQLITE_DELETE: (0,), sq.SQLITE_CREATE_TABLE: (0,),
@@ -87,7 +92,7 @@ class Store:
         for pragma in ("journal_mode = WAL", "synchronous = FULL", "foreign_keys = ON", "recursive_triggers = ON"):
             self.db.execute(f"PRAGMA {pragma}")
         with self.tx():
-            for stmt in filter(str.strip, (WORLD + HARNESS).split(";\n")):
+            for stmt in filter(str.strip, (WORLD + HARNESS + team.SCHEMA + insights.SCHEMA).split(";\n")):
                 self.db.execute(stmt)
             recall.install(self.db)
             if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES ('_general_skills_v2')").rowcount:
@@ -96,6 +101,11 @@ class Store:
                     if row and hashlib.sha256(row[0].encode()).hexdigest() == digest:
                         self.db.execute("DELETE FROM skills WHERE skill=? AND section=?", key)
                         self.db.execute("DELETE FROM _skill_seeds WHERE skill=?", key[:1])
+            if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES ('_team_defaults_v3')").rowcount:
+                skill, section, body = next(item for item in SKILLS if item[0] == "team")
+                old = self.db.execute("SELECT body FROM skills WHERE skill=? AND section=?", (skill, section)).fetchone()
+                if old and hashlib.sha256(old[0].encode()).hexdigest() in {"a6d06cdf863757298aed96cbda707515f0ee6a4b744afd8613fbc8f6dda65ee2", "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7"}:
+                    self.db.execute("UPDATE skills SET body=? WHERE skill=? AND section=?", (body, skill, section))
             for skill, section, body in SKILLS:
                 if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES (?)", (skill,)).rowcount:
                     self.db.execute("INSERT OR IGNORE INTO skills VALUES (?, ?, ?)", (skill, section, body))
@@ -148,7 +158,7 @@ class Store:
             if action == sq.SQLITE_FUNCTION:
                 return sq.SQLITE_DENY if b == "load_extension" else sq.SQLITE_OK
             if action == sq.SQLITE_READ:
-                return sq.SQLITE_DENY if a.startswith("_") and a not in READABLE else sq.SQLITE_OK
+                return sq.SQLITE_DENY if a.startswith("_") and a not in READABLE and a not in team.READABLE else sq.SQLITE_OK
             if action in NAMES:
                 names = [(a, b)[i] for i in NAMES[action] if (a, b)[i]]
                 if any(n.lower().startswith("_") for n in names):
@@ -238,6 +248,11 @@ class Store:
         self.db.execute("INSERT INTO _usage (session, kind, model, tok_in, cached, tok_out, secs, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (session, kind, model, u.get("input_tokens", 0), (u.get("input_tokens_details") or {}).get("cached_tokens", 0),
                          u.get("output_tokens", 0), round(secs, 2), time.time()))
+
+        self.db.execute("INSERT INTO _usage_turns SELECT last_insert_rowid(),turn FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1", (session,))
+        if session.startswith(team.PREFIX):
+            self.db.execute("UPDATE _team_budgets SET tokens=tokens+? WHERE id=(SELECT budget FROM _team_tasks WHERE session=?)",
+                            (u.get("input_tokens",0)+u.get("output_tokens",0),session))
 
     def open_turns(self):
         """Sessions whose last turn has no end: a crash or a kill left them."""
