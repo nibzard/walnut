@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.svg" alt="Walnut, a smiling walnut kernel shaped like a brain" width="180">
+  <img src="logo.svg" alt="Walnut, a smiling round walnut with a leaf" width="180">
 </p>
 
 # Walnut
