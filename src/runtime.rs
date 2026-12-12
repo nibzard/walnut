@@ -84,6 +84,7 @@ pub fn start_in(
             &deser_json::to_string(&permissions)?,
         )?;
     };
+    crate::local::begin(turn);
     Ok(turn)
 }
 
@@ -167,9 +168,7 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         )?;
         return Ok(Next::Continue);
     }
-    let grant = |key: &str| {
-        db.query_row("SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value=?)",params![session,turn,key],|r|r.get::<_,bool>(0))
-    };
+    let granted = crate::local::grants(db, session, turn)?;
     let setting = |key: &str, default: usize| {
         db.query_row(
             "SELECT CAST(v AS INTEGER) FROM _config WHERE k=?",
@@ -180,8 +179,8 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         .map(|n| n.unwrap_or(default))
     };
     let policy = Policy {
-        destructive: grant("destructive")?,
-        delivery: grant("delivery")?,
+        destructive: granted.contains("destructive"),
+        delivery: granted.contains("delivery"),
         reads: language == "reads",
         max_rows: setting("max_rows", 50)?,
         max_chars: setting("max_chars", 8000)?,

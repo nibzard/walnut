@@ -69,12 +69,17 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         |r| r.get(0),
     )?;
     let instructions = format!(
-        "{}\nLua may return request(operation, arguments) for luna, decide, choose, decide_batch, list_artifacts, read_artifact, save_artifact or sleep_until. Save requested preferences in walnut_memory(fact). Never save secrets.",
+        "{}\nLua may return request(operation, arguments) for luna, decide, choose, decide_batch, list_artifacts, read_artifact, save_artifact, sleep_until, read_local, search_local, edit_local or command. Save requested preferences in walnut_memory(fact). Never save secrets.",
         prompt(db, session)?
     );
+    let input: String = db.query_row(
+        "SELECT json_insert(?1,'$[#]',json_object('role','developer','content',?2))",
+        params![history, developer(db, session, turn)?],
+        |r| r.get(0),
+    )?;
     let body: String = db.query_row(
         include_str!("../sql/respond.sql"),
-        params![model, instructions, history, TOOLS, session, turn],
+        params![model, instructions, input, TOOLS, session, turn],
         |r| r.get(0),
     )?;
     let (due, has_model, retain, just_compacted): (bool, bool, String, bool) = db.query_row(
@@ -204,4 +209,75 @@ impl Compaction<'_> {
         tx.commit()?;
         Ok(true)
     }
+}
+
+fn stamp(at: jiff::Timestamp) -> Result<String> {
+    Ok(at
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string())
+}
+
+fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
+    let now = jiff::ZonedDateTime::now();
+    let zone = now.time_zone().iana_name().unwrap_or("");
+    let short = now.strftime("%Z").to_string();
+    let label = if regex::Regex::new(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+$")?.is_match(zone) {
+        format!("{zone} ({short})")
+    } else {
+        short
+    };
+    let (requested, previous): (f64, Option<f64>) = db.query_row(
+        "SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
+        params![session, turn],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let at = |seconds: f64| jiff::Timestamp::from_second(seconds as i64);
+    let unix = now.timestamp().as_second();
+    let mut text = format!(
+        "Local time {} {} {label} · UTC {} · Unix {unix}\nRequest received {} · elapsed {} seconds",
+        now.strftime("%A"),
+        stamp(now.timestamp())?,
+        now.timestamp().strftime("%Y-%m-%d %H:%M:%S"),
+        stamp(at(requested)?)?,
+        (now.timestamp().as_duration().as_secs_f64() - requested) as i64,
+    );
+    if let Some(previous) = previous {
+        text.push_str(&format!(
+            "\nPrevious request {} · gap {} seconds",
+            stamp(at(previous)?)?,
+            (requested - previous).round_ties_even()
+        ));
+    }
+    text.push_str("\nUse the live clock for now. Interpret relative dates at request time in local time unless specified. For journal dates use datetime(at,'unixepoch','localtime'). Check the offset on the target date. For delays in schedule or sleep_until use after=SECONDS instead of when, relative to request receipt.\n");
+    let granted = crate::local::grants(db, session, turn)?;
+    let (approve, declined) = crate::local::with(|a| (a.approve.is_some(), a.declined));
+    let auto = granted.contains("yolo");
+    let mut info = vec![format!(
+        "Turn permissions: {}",
+        if granted.is_empty() {
+            "default".into()
+        } else {
+            granted.iter().cloned().collect::<Vec<_>>().join(", ")
+        }
+    )];
+    if !granted.contains("local") && !granted.contains("ask") {
+        info.push("No local access. Start interactive walnut-rs or use --allow-local.".into());
+    } else if declined {
+        info.push("Local access declined. Do not retry.".into());
+    } else {
+        info.push(r#"Use relative paths. For independent lookups start with one Lua list of up to eight literal searches: return {request("search_local",{path="file",query="symbol",context=2}),request("search_local",{path=".",query="text"})}. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request("read_local",{path="file",offset=0}) using returned byte offsets."#.into());
+        if auto || (approve && (granted.contains("review") || granted.contains("ask"))) {
+            info.push(r#"Lua request("edit_local",{path="file",old="unique",new="text"}) or request("command",{argv={"git","status"}})."#.into());
+            if !auto {
+                info.push(
+                    "Call tools directly. Terminal asks for approval. Never retry a denial.".into(),
+                );
+            }
+        } else {
+            info.push("Read only. Use --review for commands and edits.".into());
+        }
+    }
+    text.push_str(&info.join(" "));
+    Ok(text)
 }

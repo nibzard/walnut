@@ -1451,6 +1451,7 @@ dependencies = [
  "mlua",
  "regex",
  "rusqlite",
+ "rustix",
  "sha2",
  "tempfile",
  "ureq",

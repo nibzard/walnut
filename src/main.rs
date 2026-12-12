@@ -1,6 +1,7 @@
 mod artifact;
 mod chat;
 mod decisions;
+mod local;
 mod lua;
 mod model;
 mod outbox;
@@ -112,17 +113,43 @@ fn main() -> Result<()> {
     while args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "--allow-local" | "--allow-delivery" | "--allow-destructive"
+            "--allow-local" | "--allow-delivery" | "--allow-destructive" | "--review" | "--yolo"
         )
     }) {
-        grants.push(args.remove(0)[8..].to_string());
+        match args.remove(0).as_str() {
+            "--review" => grants.extend(["local".to_string(), "review".to_string()]),
+            "--yolo" => grants.extend(["local".to_string(), "yolo".to_string()]),
+            flag => grants.push(flag[8..].to_string()),
+        }
     }
+    grants.sort();
+    grants.dedup();
+    let has = |g: &str| grants.iter().any(|s| s == g);
+    let cmd = args.first().map(String::as_str);
+    if has("yolo") && has("review") {
+        return Err("choose either --review or --yolo".into());
+    }
+    if has("yolo") && matches!(cmd, Some("worker" | "tick" | "resume")) {
+        return Err("--yolo applies only to new requests".into());
+    }
+    if has("review")
+        && (!matches!(args.as_slice(), [] | [_])
+            || !matches!(cmd, None | Some("--new" | "-c"))
+            || !std::io::IsTerminal::is_terminal(&std::io::stdin())
+            || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
+    {
+        return Err("--review requires interactive chat without a prompt".into());
+    }
+    local::configure(&grants, None);
     if args.is_empty() {
         return chat::chat(&args, &grants);
     }
     if matches!(args[0].as_str(), "run" | "--json" | "--non-interactive") {
         let mut opts = args[1..].to_vec();
-        opts.extend(grants.iter().map(|g| format!("--allow-{g}")));
+        opts.extend(grants.iter().map(|g| match g.as_str() {
+            "yolo" => "--yolo".to_string(),
+            _ => format!("--allow-{g}"),
+        }));
         return run::command(&opts);
     }
     if args == ["deliver"] {

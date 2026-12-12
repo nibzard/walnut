@@ -1,0 +1,643 @@
+use crate::Result;
+use rustix::{
+    fs::{self, AtFlags, CWD, FileType, Mode, OFlags},
+    io::Errno,
+};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs::File,
+    io::{Read, Seek, Write},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::FileExt, process::ExitStatusExt},
+    },
+    process::{Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use wait_timeout::ChildExt;
+
+#[derive(Debug)]
+pub struct Denied(pub String);
+
+impl fmt::Display for Denied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Denied {}
+
+pub fn denied<T>(text: &str) -> Result<T> {
+    Err(Box::new(Denied(text.into())))
+}
+
+pub type Approve = fn(&str) -> bool;
+
+#[derive(Default)]
+pub struct Access {
+    pub permissions: BTreeSet<String>,
+    pub approve: Option<Approve>,
+    pub ask_local: bool,
+    pub declined: bool,
+    pub local_turn: Option<i64>,
+}
+
+static ACCESS: Mutex<Option<Access>> = Mutex::new(None);
+
+pub fn with<T>(f: impl FnOnce(&mut Access) -> T) -> T {
+    let mut guard = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(Access::default))
+}
+
+pub fn configure(permissions: &[String], approve: Option<Approve>) {
+    with(|a| {
+        a.permissions = permissions.iter().cloned().collect();
+        a.ask_local = approve.is_some() && !a.permissions.contains("local");
+        a.approve = approve;
+        a.declined = false;
+        a.local_turn = None;
+    })
+}
+
+pub fn begin(turn: i64) {
+    with(|a| {
+        a.declined = false;
+        a.local_turn = (a.permissions.contains("local") || a.ask_local).then_some(turn);
+    })
+}
+
+pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTreeSet<String>> {
+    let mut grants = db
+        .prepare("SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))")?
+        .query_map(rusqlite::params![session, turn], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    with(|a| {
+        if a.local_turn != Some(turn) {
+            for key in ["local", "review", "yolo", "ask"] {
+                grants.remove(key);
+            }
+        } else if grants.contains("yolo") && a.permissions.contains("yolo") {
+            grants.insert("destructive".into());
+        } else {
+            grants.remove("yolo");
+        }
+        if a.local_turn == Some(turn) && a.ask_local {
+            grants.insert("ask".into());
+        }
+    });
+    Ok(grants)
+}
+
+pub fn py(text: &str) -> String {
+    encode(text, true)
+}
+
+fn encode(text: &str, ascii: bool) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            '\u{20}'.. if !ascii => out.push(c),
+            _ => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub fn json_len(text: &str) -> usize {
+    2 + text
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\0'..='\u{1f}' => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+}
+
+fn parts(path: &str) -> Result<Vec<&str>> {
+    let parts: Vec<_> = path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if path.starts_with('/') || parts.iter().any(|p| p.starts_with('.')) {
+        return Err("use a relative path without hidden names or parent traversal".into());
+    }
+    Ok(parts)
+}
+
+fn opened(path: &str) -> Result<OwnedFd> {
+    let parts = parts(path)?;
+    let mut fd = fs::openat(
+        CWD,
+        ".",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(std::io::Error::from)?;
+    for (index, part) in parts.iter().enumerate() {
+        let mut flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        if index + 1 < parts.len() {
+            flags |= OFlags::DIRECTORY;
+        }
+        fd = fs::openat(&fd, *part, flags, Mode::empty()).map_err(std::io::Error::from)?;
+    }
+    Ok(fd)
+}
+
+fn kind(mode: u32) -> FileType {
+    FileType::from_raw_mode(mode as _)
+}
+
+fn read_upto(file: &File, offset: u64, size: usize) -> Result<Vec<u8>> {
+    let mut data = vec![0; size];
+    let mut filled = 0;
+    while filled < size {
+        let n = file.read_at(&mut data[filled..], offset + filled as u64)?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    data.truncate(filled);
+    Ok(data)
+}
+
+fn visible(fd: &OwnedFd) -> Result<Vec<(String, FileType)>> {
+    let mut names = Vec::new();
+    for entry in fs::Dir::read_from(fd).map_err(std::io::Error::from)? {
+        let entry = entry.map_err(std::io::Error::from)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') {
+            names.push((name, entry.file_type()));
+        }
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(names)
+}
+
+fn fit_page(text: &str, offset: u64, limit: usize, more: bool) -> Result<String> {
+    let ends: Vec<usize> = text.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let page = |size: usize| {
+        if !more && size == ends.len() {
+            return text.to_string();
+        }
+        let part = &text[..if size == 0 { 0 } else { ends[size - 1] }];
+        format!("Next byte offset {}\n{part}", offset + part.len() as u64)
+    };
+    let (mut low, mut high) = (0, ends.len());
+    if json_len(&page(high)) <= limit {
+        return Ok(page(high));
+    }
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if json_len(&page(mid)) <= limit {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    if low == 0 {
+        return Err("increase max_chars or request fewer files".into());
+    }
+    Ok(page(low))
+}
+
+pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
+    if offset < 0 {
+        return Err("use a non-negative offset within the file".into());
+    }
+    let fd = opened(path)?;
+    let info = fs::fstat(&fd).map_err(std::io::Error::from)?;
+    match kind(info.st_mode) {
+        FileType::Directory => {
+            let names = visible(&fd)?;
+            let page: Vec<_> = names
+                .iter()
+                .skip(offset as usize)
+                .take(100)
+                .map(|(n, _)| py(n))
+                .collect();
+            Ok(format!(
+                "{{\"total\": {}, \"entries\": [{}]}}",
+                names.len(),
+                page.join(", ")
+            ))
+        }
+        FileType::RegularFile => {
+            let data = read_upto(&File::from(fd), offset as u64, 6001)?;
+            if data.contains(&0) {
+                return Err("use a UTF-8 text file".into());
+            }
+            if data.len() > 6000 {
+                let mut end = 6000;
+                while end > 5996 && data[end] & 0xC0 == 0x80 {
+                    end -= 1;
+                }
+                return fit_page(
+                    std::str::from_utf8(&data[..end])?,
+                    offset as u64,
+                    limit,
+                    true,
+                );
+            }
+            fit_page(std::str::from_utf8(&data)?, offset as u64, limit, false)
+        }
+        _ => Err("only directories and regular files are supported".into()),
+    }
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if matches!(
+            c,
+            '\n' | '\r'
+                | '\u{b}'
+                | '\u{c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        ) {
+            out.push(&text[start..i]);
+            start = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|(_, n)| *n == '\n') {
+                chars.next();
+                start += 1;
+            }
+        }
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+pub fn clip(text: &str, size: usize) -> &str {
+    text.char_indices()
+        .nth(size)
+        .map_or(text, |(i, _)| &text[..i])
+}
+
+fn joined(base: &[&str], rest: &[&str]) -> String {
+    let all: Vec<&str> = base.iter().chain(rest).copied().collect();
+    if all.is_empty() {
+        ".".into()
+    } else {
+        all.join("/")
+    }
+}
+
+enum Hit {
+    Name(String),
+    Line(String, usize, String),
+}
+
+impl Hit {
+    fn json(&self, ascii: bool) -> String {
+        match self {
+            Hit::Name(p) => format!("[{}]", encode(p, ascii)),
+            Hit::Line(p, n, l) => format!("[{}, {n}, {}]", encode(p, ascii), encode(l, ascii)),
+        }
+    }
+}
+
+struct Search<'a> {
+    term: String,
+    base: Vec<&'a str>,
+    hits: Vec<Hit>,
+    scanned: usize,
+    skipped: usize,
+    deadline: Instant,
+}
+
+impl Search<'_> {
+    fn over(&self) -> bool {
+        self.hits.len() >= 30 || Instant::now() > self.deadline
+    }
+
+    fn scan(&mut self, relative: &str) -> Result<()> {
+        let fd = opened(relative)?;
+        let data = read_upto(&File::from(fd), 0, 512_001)?;
+        if data.contains(&0) {
+            self.skipped += 1;
+            return Ok(());
+        }
+        for (number, line) in lines(std::str::from_utf8(&data)?).iter().enumerate() {
+            if line.to_lowercase().contains(&self.term) {
+                self.hits.push(Hit::Line(
+                    relative.into(),
+                    number + 1,
+                    clip(line, 180).into(),
+                ));
+                if self.hits.len() >= 30 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, fd: &OwnedFd, folder: &mut Vec<String>) -> Result<bool> {
+        if self.over() {
+            return Ok(true);
+        }
+        let (mut dirs, mut files) = (Vec::new(), Vec::new());
+        for (name, ty) in visible(fd).unwrap_or_default() {
+            let is_dir = match ty {
+                FileType::Directory => true,
+                FileType::Symlink | FileType::Unknown => {
+                    fs::statat(fd, name.as_str(), AtFlags::empty())
+                        .is_ok_and(|s| kind(s.st_mode) == FileType::Directory)
+                }
+                _ => false,
+            };
+            if is_dir {
+                if name != "node_modules" && name != "__pycache__" {
+                    dirs.push(name)
+                }
+            } else {
+                files.push(name)
+            }
+        }
+        let base = self.base.clone();
+        let path = |folder: &Vec<String>, name: &str| {
+            let rest: Vec<&str> = folder.iter().map(String::as_str).chain([name]).collect();
+            joined(&base, &rest)
+        };
+        for name in &dirs {
+            if name.to_lowercase().contains(&self.term) && self.hits.len() < 30 {
+                self.hits.push(Hit::Name(path(folder, name) + "/"));
+            }
+        }
+        for name in &files {
+            if self.hits.len() >= 30 || self.scanned >= 2000 || Instant::now() > self.deadline {
+                return Ok(true);
+            }
+            self.scanned += 1;
+            let relative = path(folder, name);
+            if name.to_lowercase().contains(&self.term) {
+                self.hits.push(Hit::Name(relative.clone()));
+            }
+            let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                .map(|s| kind(s.st_mode) == FileType::RegularFile && s.st_size <= 512_000);
+            match regular {
+                Ok(true) => {
+                    if self.scan(&relative).is_err() {
+                        self.skipped += 1
+                    }
+                }
+                _ => self.skipped += 1,
+            }
+        }
+        for name in dirs {
+            let flags = OFlags::RDONLY
+                | OFlags::DIRECTORY
+                | OFlags::NOFOLLOW
+                | OFlags::NONBLOCK
+                | OFlags::CLOEXEC;
+            let Ok(child) = fs::openat(fd, name.as_str(), flags, Mode::empty()) else {
+                continue;
+            };
+            folder.push(name);
+            let stop = self.walk(&child, folder)?;
+            folder.pop();
+            if stop {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn report(hits: &[Hit], skipped: usize, limited: bool, ascii: bool) -> String {
+    let matches: Vec<_> = hits.iter().map(|h| h.json(ascii)).collect();
+    format!(
+        "{{\"matches\": [{}], \"skipped\": {skipped}, \"limited\": {}}}",
+        matches.join(", "),
+        if limited { "true" } else { "false" }
+    )
+}
+
+pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Result<String> {
+    if query.trim().is_empty() {
+        return Err("give a literal search term".into());
+    }
+    if !(0..=5).contains(&context) {
+        return Err("use zero to five lines of context".into());
+    }
+    let mut search = Search {
+        term: query.to_lowercase(),
+        base: parts(path)?,
+        hits: Vec::new(),
+        scanned: 0,
+        skipped: 0,
+        deadline: Instant::now() + Duration::from_secs(3),
+    };
+    let root = opened(path)?;
+    let info = fs::fstat(&root).map_err(std::io::Error::from)?;
+    let limited = match kind(info.st_mode) {
+        FileType::RegularFile => {
+            if info.st_size > 512_000 {
+                return Err("use read_local for files over 512000 bytes".into());
+            }
+            let data = read_upto(&File::from(root), 0, 512_001)?;
+            if data.contains(&0) {
+                return Err("use a UTF-8 text file".into());
+            }
+            let text = std::str::from_utf8(&data)?;
+            let lines = lines(text);
+            let context = context as usize;
+            let mut limited = false;
+            'outer: for (index, line) in lines.iter().enumerate() {
+                if line.to_lowercase().contains(&search.term) {
+                    let last = match search.hits.last() {
+                        Some(Hit::Line(_, n, _)) => *n,
+                        _ => 0,
+                    };
+                    let start = index.saturating_sub(context).max(last);
+                    for (n, line) in lines
+                        .iter()
+                        .enumerate()
+                        .take((index + context + 1).min(lines.len()))
+                        .skip(start)
+                    {
+                        search
+                            .hits
+                            .push(Hit::Line(path.into(), n + 1, clip(line, 180).into()));
+                        if search.hits.len() == 30 {
+                            limited = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            limited
+        }
+        FileType::Directory if context == 0 => {
+            let stopped = search.walk(&root, &mut Vec::new())?;
+            stopped || search.hits.len() >= 30
+        }
+        _ => return Err("use a file for context or a directory for recursive search".into()),
+    };
+    let mut result = report(&search.hits, search.skipped, limited, true);
+    while !search.hits.is_empty() && json_len(&result) > limit {
+        search.hits.pop();
+        result = report(&search.hits, search.skipped, true, false);
+    }
+    Ok(result)
+}
+
+fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let fd = match fs::openat(parent, name, flags, Mode::empty()) {
+        Err(Errno::NOENT) => return Ok((None, 0o600)),
+        other => other.map_err(std::io::Error::from)?,
+    };
+    let info = fs::fstat(&fd).map_err(std::io::Error::from)?;
+    if kind(info.st_mode) != FileType::RegularFile || info.st_size > 1_000_000 || info.st_nlink != 1
+    {
+        return Err("edit a single regular text file up to 1 MB".into());
+    }
+    let mut data = Vec::new();
+    File::from(fd).take(1_000_001).read_to_end(&mut data)?;
+    if data.contains(&0) || data.len() > 1_000_000 {
+        return Err("not a supported text file".into());
+    }
+    Ok((Some(String::from_utf8(data)?), info.st_mode as u32 & 0o777))
+}
+
+pub fn edit_local(
+    approve: &mut dyn FnMut(&str) -> Result<bool>,
+    path: &str,
+    old: &str,
+    new: &str,
+    token: &str,
+) -> Result<String> {
+    if path.starts_with('/') {
+        return Err("use a relative path without hidden names or parent traversal".into());
+    }
+    let name = path
+        .split('/')
+        .rfind(|p| !p.is_empty() && *p != ".")
+        .unwrap_or("");
+    if name.is_empty() || name.starts_with('.') {
+        return Err("give a visible filename and text".into());
+    }
+    let all = parts(path)?;
+    let parent = opened(&all[..all.len() - 1].join("/"))?;
+    let (before, mode) = current(&parent, name)?;
+    if before.is_none() && !old.is_empty() {
+        return Err("file missing".into());
+    }
+    if let Some(text) = &before
+        && (old.is_empty() || text.matches(old).count() != 1)
+    {
+        return Err("old must match exactly once in an existing file".into());
+    }
+    let after = match &before {
+        None => new.to_string(),
+        Some(text) => text.replacen(old, new, 1),
+    };
+    if before.as_deref() == Some(after.as_str()) || after.contains('\0') {
+        return Err("give a text change".into());
+    }
+    let cwd = std::env::current_dir()?;
+    if !approve(&format!(
+        "Write {path:?} in {cwd:?}\nReplace {old:?}\nWith {new:?}"
+    ))? {
+        return denied("edit declined");
+    }
+    let tmp = format!(".walnut-{token}");
+    let fd = fs::openat(
+        &parent,
+        tmp.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(std::io::Error::from)?;
+    let result = (|| -> Result<()> {
+        let mut file = File::from(fd);
+        file.write_all(after.as_bytes())?;
+        fs::fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(std::io::Error::from)?;
+        fs::fsync(&file).map_err(std::io::Error::from)?;
+        if current(&parent, name)? != (before.clone(), mode) {
+            return Err("file changed during approval".into());
+        }
+        if before.is_none() {
+            fs::linkat(&parent, tmp.as_str(), &parent, name, AtFlags::empty())
+        } else {
+            fs::renameat(&parent, tmp.as_str(), &parent, name)
+        }
+        .map_err(std::io::Error::from)?;
+        Ok(())
+    })();
+    match fs::unlinkat(&parent, tmp.as_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => (),
+        Err(e) => return Err(std::io::Error::from(e).into()),
+    }
+    result?;
+    Ok(format!("Saved {path}"))
+}
+
+pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -> Result<String> {
+    if argv.is_empty() {
+        return Err("give a list of command arguments".into());
+    }
+    let cwd = std::env::current_dir()?;
+    if !approve(&format!(
+        "Run {argv:?} in {cwd:?}\nFull user access outside this folder. Output goes to the model."
+    ))? {
+        return denied("command declined");
+    }
+    let mut output = tempfile::tempfile()?;
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output.try_clone()?)
+        .spawn()?;
+    let Some(status) = child.wait_timeout(Duration::from_secs(20))? else {
+        let _ = child.kill();
+        child.wait()?;
+        return Err("command timed out after 20 seconds".into());
+    };
+    output.rewind()?;
+    let mut data = Vec::new();
+    output.take(6001).read_to_end(&mut data)?;
+    let code = status
+        .code()
+        .unwrap_or_else(|| -status.signal().unwrap_or(0));
+    Ok(format!(
+        "Exit {code}\n{}{}",
+        String::from_utf8_lossy(&data[..data.len().min(6000)]),
+        if data.len() > 6000 {
+            "\n[truncated]"
+        } else {
+            ""
+        }
+    ))
+}

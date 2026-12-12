@@ -253,3 +253,8 @@
 - 2026-12-12. [Decision recovery](notes/rust-parity.md#luna-and-conversation-summaries-on-2026-12-12)
   can save completed answers while slower requests are pending. A channel
   lets the SQLite owner record each response as it arrives.
+- 2026-12-12. [Local tools](notes/rust-parity.md#local-tools-on-2026-12-12)
+  keep approval state in the process, not in SQLite. Grant local access
+  only for turns that the process started, so `resume` cannot reuse an
+  earlier `--yolo`. Python trims search results with a second encoding
+  that does not escape non-ASCII text. Match it when comparing outputs.

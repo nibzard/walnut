@@ -2,6 +2,13 @@ use crate::{Result, runtime, store};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::io::{self, IsTerminal, Read, Write};
 
+fn approve(description: &str) -> bool {
+    println!("{description}");
+    print!("  Type yes to approve this action > ");
+    let mut line = String::new();
+    io::stdout().flush().is_ok() && io::stdin().read_line(&mut line).is_ok() && line.trim() == "yes"
+}
+
 fn fresh(db: &Connection) -> Result<String> {
     Ok(db.query_row(
         "SELECT strftime('%Y%m%d-%H%M%S-','now','localtime')||lower(hex(randomblob(2)))",
@@ -29,6 +36,17 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         return Ok(());
     }
     let (mut db, _) = store::open()?;
+    if interactive {
+        crate::local::configure(grants, Some(approve));
+        if grants.iter().any(|g| g == "yolo") {
+            println!("  YOLO · commands, edits and destructive SQL run without approval");
+        } else if !grants.is_empty() {
+            println!("  Allowed in this chat · {}", grants.join(", "));
+        }
+        if crate::local::with(|a| a.ask_local) {
+            println!("  Local files and commands · ask before use");
+        }
+    }
     let last:Option<String>=db.query_row("SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).optional()?;
     let mut session = match last {
         Some(s) if !new => s,
@@ -57,7 +75,27 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
                     continue;
                 }
                 "/help" => {
-                    println!("/new /sessions /log /usage /exit");
+                    println!("/new /sessions /log /usage /permissions /exit");
+                    continue;
+                }
+                "/permissions" => {
+                    let (granted, ask) = crate::local::with(|a| {
+                        (
+                            a.permissions.iter().cloned().collect::<Vec<_>>(),
+                            a.ask_local,
+                        )
+                    });
+                    println!(
+                        "  {}",
+                        if granted.is_empty() {
+                            "Default workspace access".into()
+                        } else {
+                            granted.join(", ")
+                        }
+                    );
+                    if ask && !granted.iter().any(|g| g == "local") {
+                        println!("  Local reads · ask before first use");
+                    }
                     continue;
                 }
                 "/sessions" => {

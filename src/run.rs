@@ -34,6 +34,7 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
             "--allow-destructive" | "--allow-delivery" | "--allow-local" => {
                 grants.push(arg[8..].to_string())
             }
+            "--yolo" => grants.extend(["local".to_string(), "yolo".to_string()]),
             "--" if prompt.is_none() => {
                 prompt = Some(iter.next().ok_or("missing prompt")?.clone());
             }
@@ -42,6 +43,12 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
             _ => return Err("provide a single quoted prompt".into()),
         }
     }
+    grants.sort();
+    grants.dedup();
+    if resume && grants.iter().any(|g| g == "yolo") {
+        return Err("--yolo applies only to new requests".into());
+    }
+    crate::local::configure(&grants, None);
     if resume && (name.is_none() || prompt.is_some()) {
         return Err("--resume requires --session ID and no prompt".into());
     }
@@ -117,7 +124,9 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     if args == ["--help"] || args == ["-h"] {
-        println!("walnut-rs run [--db PATH] [--session ID] [--text | --json] [--resume | PROMPT]");
+        println!(
+            "walnut-rs run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--resume | PROMPT]"
+        );
         return Ok(());
     }
     let text = args.iter().any(|a| a == "--text");

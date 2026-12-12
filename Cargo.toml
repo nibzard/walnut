@@ -12,6 +12,7 @@ jiff = "1.1.1"
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 sha2 = "0.11.3"
 tempfile = "3.27.0"
 ureq = "3.6.0"

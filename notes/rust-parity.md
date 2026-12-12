@@ -11,7 +11,7 @@ define the transaction and permission requirements.
 - [x] Support prompts, new and continued conversations, run, model calls, recall and usage accounting.
 - [x] Execute saved SQL, reads and Lua programs with versioned results.
 - [x] Port Luna questions, batch decisions, routing and draft review.
-- [ ] Port local tools, owner review and permission prompts.
+- [x] Port local tools, owner review and permission prompts.
 - [x] Port import, artifact inspection, export and input provenance.
 - [ ] Fetch and search public sources and record source artifacts.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
@@ -139,3 +139,39 @@ summary request as too long. The shortened retry succeeded. Both cases
 retained the active request. These checks used loopback services. Live
 model quality and usage remain unmeasured. Routing for team assignments
 and review of delegated results await team integration.
+
+## Local tools on 2026-12-12
+
+The [local module](../src/local.rs) ports `read_local`, `search_local`,
+`edit_local` and `command` from [Python](../walnut/local.py). Each path
+component opens with `O_NOFOLLOW` below the working directory. The
+[tool dispatcher](../src/tools.rs) runs file access, approval prompts and
+commands outside the write transaction. It records each approval and each
+result in an owned transaction. Lua lists of up to eight reads share the
+output limit, as in Python.
+
+Process state replaces the Python `Agent` fields. `--review`, `--yolo` and
+the ask-before-reads prompt in interactive chat apply only to turns that
+the current process started. A resumed turn loses local access. `--yolo`
+also grants destructive SQL. The model receives the live clock and the
+turn permissions in a final developer message.
+
+A loopback service compared outputs with the Python functions on one tree.
+The tree had a symbolic link to a file and a link to a parent directory.
+It also had hidden names, `node_modules`, binary data and a CRLF line.
+Directory listings, recursive and file searches, context lines and skip
+counts matched. A 9000-character file with escapes and emoji matched on a
+single read and in a three-item list. A trimmed search matched too. Python
+re-encodes a trimmed search without ASCII escapes.
+
+A pseudo-terminal checked approved and declined edits under `--review`.
+It also checked a declined command and the ask-before-reads prompt in
+plain chat, both approved and declined. `--yolo` created a file, kept an
+executable mode and refused an ambiguous match and a symbolic link.
+A command reported its exit status and combined output. A command stopped
+after 20 seconds.
+
+Approval text uses Rust debug quoting in place of Python `ascii()`. Error
+messages for system calls and missing arguments differ in wording. Case
+folding uses `to_lowercase`. Schedule approval and team delegation of
+approved reads await those features.
