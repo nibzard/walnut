@@ -2,7 +2,8 @@ import http.client
 import json
 import time
 
-from .schedule import parse_due
+from .schedule import Schedule, parse_due
+from .schedule_sqlite import ScheduleStore
 from .sources import fetch
 
 STR = {"type": "string"}
@@ -20,7 +21,22 @@ TOOLS = [
 ]
 
 
-def prepare(name, args, search):
+def prepare(name, args, search, approve=None):
+    if name == "schedule":
+        if not approve:
+            raise PermissionError("schedule work in interactive chat or use walnut schedule")
+        when = args.get("when", "now")
+        due = int(time.time()) if when == "now" else parse_due(when)
+        every = args.get("every")
+        if every is not None and type(every) is not int:
+            raise ValueError("use whole seconds")
+        if not isinstance(args["prompt"], str):
+            raise ValueError("use a text prompt")
+        schedule = Schedule(due, args["prompt"], every)
+        repeat = f"every {every} seconds" if every else "once"
+        if not approve(f"Queue {ascii(schedule.prompt)} at {ascii(when)}, {repeat}. Each run uses model tokens."):
+            raise PermissionError("schedule declined")
+        return schedule
     if name == "search_sources":
         return search(args["query"])
     if name == "fetch_source":
@@ -33,6 +49,11 @@ def prepare(name, args, search):
 
 def apply(workspace, name, args, prepared, session, turn):
     match name:
+        case "schedule":
+            number = ScheduleStore(workspace.store).add(prepared)
+            return f"Queued schedule {number}. Run uv run walnut worker or tick. Check /tasks and stop with /cancel {number}."
+        case "read_local" | "search_local" | "edit_local" | "command":
+            return prepared
         case "search_sources":
             result, usage, model, seconds = prepared
             workspace.store.usage(session, "search", model, usage, seconds)

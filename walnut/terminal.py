@@ -10,6 +10,10 @@ from rich.table import Table
 from rich.text import Text
 
 from .agent import Agent
+from .clock import clock_text
+from .local import read_local
+from .schedule import Schedule
+from .schedule_sqlite import ScheduleStore
 from .outbox import deliver
 
 GOLD = "bold #d7a65a"
@@ -17,7 +21,7 @@ GREEN = "bold #79b99c"
 MUTED = "dim"
 HELP = [
     ("Conversation", [
-        ("walnut", "Open chat · continue the latest conversation"),
+        ("walnut", "Continue chat · ask before local access"),
         ('walnut "prompt"', "Ask once and return to the shell"),
         ("walnut --new [prompt]", "Start a fresh conversation"),
         ("walnut -c [prompt]", "Continue the latest conversation"),
@@ -37,15 +41,24 @@ HELP = [
         ("schedule WHEN PROMPT", "Schedule work · see schedule --help"),
         ("schedules", "List upcoming work"),
         ("cancel-schedule ID", "Cancel a schedule and unstarted jobs"),
+        ("worker", "Run scheduled and paused work every 10 seconds"),
         ("tick", "Run due jobs and send queued webhooks"),
         ("resume", "Recover open turns and send queued webhooks"),
         ("secret NAME HOSTS", "Read a secret from stdin for comma-separated hosts"),
         ("deliver", "Send queued webhooks")]),
 ]
 COMMANDS = [
+    ("/help", "List chat commands"), ("/clock", "Show local time, UTC and Unix time"),
     ("/new", "Start a conversation"), ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"), ("/resume", "Continue unfinished work"),
     ("/skills", "Browse saved skills"), ("/artifacts", "List saved files"),
+    ("/memory", "Show saved preferences"), ("/remember TEXT", "Save a preference"),
+    ("/forget ID", "Remove a saved preference"), ("/history", "Show recent turns"),
+    ("/files [PATH]", "List saved files or inspect a local path"),
+    ("/permissions", "Show active permissions"), ("/undo [TURN]", "Review and undo SQLite changes"),
+    ("/task PROMPT", "Queue a background task"), ("/watch SECONDS PROMPT", "Repeat a task"),
+    ("/tasks", "Show schedules and recent results"), ("/cancel ID", "Stop a schedule"),
+    ("/result JOB", "Read a job result"), ("/skill NAME", "Read a saved skill"),
     ("/usage", "Show session usage"), ("/exit", "Leave chat"),
 ]
 
@@ -74,7 +87,9 @@ def help_page():
     for title, entries in HELP:
         ui.print("\n  " + title, style="bold")
         listing(ui, entries)
-    ui.print("\n  Permissions   --allow-destructive   --allow-delivery")
+    ui.print("\n  Permissions   --allow-destructive   --allow-delivery   --allow-local")
+    ui.print("  Review        --review   Read locally and approve edits and commands")
+    ui.print("  YOLO          --yolo   Skip approval for commands, edits, schedules and SQL", style=GOLD)
     ui.print("  Agent mode    walnut run --help\n  Workspace     $WALNUT_DB or ~/.walnut.db\n", style=MUTED)
 
 
@@ -117,35 +132,84 @@ def sessions(store):
         "GROUP BY session ORDER BY max(id) DESC LIMIT 12"), ("Session", "Turns", "Last message"))
 
 
+def chat_input(store):
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.output import create_output
+
+    class SlashCommands(Completer):
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            if not text.startswith("/") or document.text_after_cursor:
+                return
+            command, space, prefix = text.partition(" ")
+            if not space:
+                for usage, description in COMMANDS:
+                    name = usage.split()[0]
+                    if name.startswith(command):
+                        yield Completion(name, start_position=-len(command), display=usage, display_meta=description)
+                return
+            queries = {
+                "/skill": "SELECT DISTINCT skill FROM skills ORDER BY skill",
+                "/switch": "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50",
+                "/forget": "SELECT id FROM walnut_memory ORDER BY id DESC",
+                "/cancel": "SELECT id FROM _schedules WHERE due_at IS NOT NULL ORDER BY id DESC",
+                "/result": "SELECT id FROM _jobs WHERE done AND turn_id IS NOT NULL ORDER BY id DESC LIMIT 50",
+                "/undo": "SELECT DISTINCT turn FROM _undo ORDER BY turn DESC LIMIT 50",
+            }
+            if command in queries:
+                for (value,) in store.db.execute(queries[command]):
+                    if str(value).startswith(prefix):
+                        yield Completion(str(value), start_position=-len(prefix))
+
+    output = create_output()
+    if hasattr(output, "enable_cpr"):
+        output.enable_cpr = False
+    return PromptSession("  › ", completer=SlashCommands(), complete_while_typing=True,
+                         reserve_space_for_menu=6, output=output)
+
+
 def chat(store, session, permissions, prompt):
     ui = console()
     interactive = not prompt
     if interactive:
+        reader = chat_input(store)
+
+    def approve(description):
+        if status is not None:
+            status.stop()
         try:
-            import readline
-            commands = [key.split()[0] for key, _ in COMMANDS] + ["/help"]
-            readline.set_completer_delims(" ")
-            readline.set_completer(lambda prefix, index: ([c for c in commands if c.startswith(prefix)] + [None])[index])
-            readline.parse_and_bind("bind ^I rl_complete" if "libedit" in readline.__doc__ else "tab: complete")
-        except ImportError:
-            pass
+            ui.print(Text(description, style=GOLD))
+            return ui.input("  Type yes to approve this action > ").strip() == "yes"
+        finally:
+            if status is not None:
+                status.start()
 
     def open_chat(session):
         agent = Agent(store, session, permissions=permissions)
         if interactive:
+            agent.approve = approve
+            agent.ask_local = "local" not in agent.permissions
             heading(ui, agent.cfg["model"])
             ui.print("  " + agent.session + "  ·  " + store.path, style=MUTED)
-            if permissions:
+            if "yolo" in permissions:
+                ui.print("  YOLO · commands, edits, schedules and destructive SQL run without approval", style="bold red")
+            elif permissions:
                 ui.print("  Allowed in this chat · " + ", ".join(sorted(permissions)), style=GOLD)
+            if agent.ask_local:
+                ui.print("  Local files and commands · ask before use", style=MUTED)
             previous = store.db.execute("SELECT json_extract(body,'$') FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1",
                                         (agent.session,)).fetchone()
             if previous:
                 ui.print("  Last message   " + " ".join(previous[0].split())[:90], style=MUTED)
-            ui.print(Text.assemble(("  /help", GREEN), ("  commands   ", MUTED), ("/new", GREEN), ("  fresh chat   ", MUTED),
+            ui.print(Text.assemble(("  /", GREEN), ("  commands   ", MUTED), ("/new", GREEN), ("  fresh chat   ", MUTED),
                                    ("Tab", GREEN), ("  complete   ", MUTED), ("Ctrl+D", GREEN), ("  exit\n", MUTED)))
         return agent
 
+    status = None
+
     def work(message):
+        nonlocal status
         started = time.monotonic()
         with ui.status("Thinking", spinner="dots", spinner_style=GOLD) as status:
             def progress(event):
@@ -156,7 +220,10 @@ def chat(store, session, permissions, prompt):
                     line = "Thinking"
                 status.update(Text(line[:80], style=MUTED))
             agent.say = progress
-            answer = agent.ask(message) if message is not None else agent.resume()
+            try:
+                answer = agent.ask(message) if message is not None else agent.resume()
+            finally:
+                status = None
         if answer is None:
             paused = agent.session in dict(store.open_turns())
             ui.print("  Paused · run walnut tick when due" if paused else "  No unfinished work.", style=GOLD)
@@ -167,6 +234,9 @@ def chat(store, session, permissions, prompt):
         deliver(store)
 
     agent = open_chat(session)
+    if interactive:
+        queue = ScheduleStore(store)
+        last_job = store.db.execute("SELECT coalesce(max(id),0) FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'").fetchone()[0]
     if prompt and session in dict(store.open_turns()):
         work(None)
         if session in dict(store.open_turns()):
@@ -177,7 +247,14 @@ def chat(store, session, permissions, prompt):
         ui.print("  Unfinished work · /resume to continue", style=GOLD)
     while True:
         try:
-            line = ui.input(Text("  › ", style=GREEN)).strip()
+            completed = store.db.execute(
+                "SELECT l.id,j.id FROM _log l JOIN _jobs j ON j.turn_id=l.turn "
+                "WHERE l.kind='end' AND l.id>? ORDER BY l.id DESC LIMIT 1", (last_job,)
+            ).fetchone()
+            if completed:
+                last_job, job = completed
+                ui.print(f"  Job {job} finished · /result {job} or /tasks", style=GOLD)
+            line = reader.prompt().strip()
             while line.endswith("\\"):
                 line = line[:-1] + "\n" + ui.input(Text("  · ", style=MUTED)).rstrip()
             command, _, value = line.partition(" ")
@@ -198,6 +275,72 @@ def chat(store, session, permissions, prompt):
                     ui.print("  Use an ID from /sessions.", style=GOLD)
                 else:
                     agent = open_chat(value)
+            elif line == "/permissions":
+                ui.print("  " + (", ".join(sorted(agent.permissions)) or "Default workspace access"))
+                if "yolo" in agent.permissions:
+                    ui.print("  YOLO · commands, edits, schedules and destructive SQL run without approval", style="bold red")
+                if agent.ask_local:
+                    ui.print("  Edits and commands require approval for each action.")
+                    if "local" not in agent.permissions:
+                        ui.print("  Local reads require approval for this chat.")
+                if "local" in agent.permissions:
+                    ui.print(Text("  Local folder " + os.getcwd()))
+            elif line == "/clock":
+                ui.print(Text(clock_text()))
+            elif line == "/history":
+                rows(store.db.execute(
+                    "SELECT turn,datetime(at,'unixepoch','localtime'),substr(json_extract(body,'$'),1,120) FROM _log "
+                    "WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20", (agent.session,)
+                ), ("Turn","Local time","Question"))
+            elif line == "/memory":
+                rows(store.db.execute("SELECT id,fact FROM walnut_memory ORDER BY id DESC"), ("ID","Preference"))
+            elif command == "/remember" and value.strip():
+                with store.tx():
+                    store.db.execute("INSERT OR IGNORE INTO walnut_memory(fact) VALUES (?)", (value.strip(),))
+                ui.print("  Saved.")
+            elif command == "/forget":
+                with store.tx():
+                    deleted = store.db.execute("DELETE FROM walnut_memory WHERE id=?", (int(value),)).rowcount
+                ui.print("  Removed from preferences. History remains." if deleted else "  Unknown preference.")
+            elif command == "/files":
+                if not value:
+                    rows(agent.workspace.artifacts(), ("ID","Name","Format","Source"))
+                agent.local_declined = False
+                if agent.allow_reads():
+                    data = read_local(value or ".")
+                    ui.print(Text(data))
+            elif command == "/skill":
+                rows(store.db.execute("SELECT section,body FROM skills WHERE skill=?", (value,)), ("Section","Body"))
+            elif command == "/undo":
+                turn = int(value) if value else store.db.execute("SELECT max(turn) FROM _undo").fetchone()[0]
+                changes = store.db.execute("SELECT count(*) FROM _undo WHERE turn=?", (turn,)).fetchone()[0]
+                if not changes:
+                    ui.print("  Nothing to undo.")
+                elif "yolo" in agent.permissions or ui.input(f"  Undo {changes} SQLite changes from turn {turn}? Type yes > ") == "yes":
+                    ui.print(f"  Reversed {store.undo(turn)[1]} changes.")
+            elif command in ("/task", "/watch"):
+                interval = None
+                if command == "/watch":
+                    seconds, _, value = value.partition(" ")
+                    interval = int(seconds)
+                schedule = Schedule(int(time.time()), value, interval)
+                number = queue.add(schedule)
+                ui.print(f"  Schedule {number} queued. Run uv run walnut worker in another terminal.")
+            elif command == "/cancel":
+                queue.cancel(int(value))
+                ui.print("  Schedule stopped. Started jobs can finish.")
+            elif line == "/tasks":
+                rows((r for r in queue.schedules() if r[1]), ("ID","Next UTC","Seconds","Cadence","Zone","Task"))
+                rows(store.db.execute(
+                    "SELECT j.id,j.schedule_id,CASE WHEN j.done AND j.turn_id IS NULL THEN 'cancelled' "
+                    "WHEN j.done THEN 'done' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END, "
+                    "substr(json_extract(l.body,'$.answer'),1,150) FROM _jobs j LEFT JOIN _log l "
+                    "ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end' ORDER BY j.id DESC LIMIT 15"
+                ), ("Job","Schedule","State","Result"))
+                rows(store.open_turns(), ("Open session","Turn"))
+            elif command == "/result":
+                result = store.db.execute("SELECT json_extract(l.body,'$.answer') FROM _jobs j JOIN _log l ON l.turn=j.turn_id AND l.kind='end' WHERE j.id=?", (int(value),)).fetchone()
+                ui.print(Text(result[0] if result else "No result yet. Check /tasks."))
             elif line == "/skills":
                 rows(store.db.execute("SELECT skill,section FROM skills ORDER BY skill,section"), ("Skill","Section"))
             elif line == "/artifacts":

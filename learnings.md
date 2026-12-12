@@ -74,3 +74,43 @@
   reference. Subcommands other than `run` and `schedule` do not parse
   `--help`. `secret --help` and `undo --help` fail, `import --help` looks
   for a file named `--help`, and `deliver --help` sends queued webhooks.
+- 2026-12-12. [Local reads](walnut/local.py) use the existing Lua
+  request path. [The agent](walnut/agent.py) checks both the journal and
+  the turn it started. A new process can have a different working folder.
+  A temporary workspace check confirmed that a resumed turn cannot read
+  files, even when the new process has `--allow-local`.
+- 2026-12-12. Added `examples/` with CSV, XLSX, Markdown, text, and JSON
+  files for manual tests. All five import into a temporary database, and
+  the two expense tables hold the same 47 rows and 10,195.15 EUR total.
+  The [workspace](walnut/workspace.py) reads an XLSX formula result only
+  from the cached value, so a workbook from openpyxl loads NULL there.
+  Date cells load as text with a midnight time. An empty cell loads as
+  empty text from CSV and as NULL from XLSX. A sheet that starts with a
+  title row narrower than its data fails the full workbook import. Model
+  answers on these files are not checked.
+- 2026-12-12. [Chat recall](walnut/recall.py) indexes completed human
+  chats in SQLite FTS5. A live run saved a report preference and skill.
+  Another chat found the preference and an earlier source lookup. A later
+  chat read the skill and produced three bullets. The first three turns
+  used 10 model calls, 7,872 input tokens, 421 output tokens, and 11.87
+  seconds of model time. Luna used three calls and 1.16 seconds. This
+  sample cannot establish a speed or quality improvement.
+- 2026-12-12. The [worker](walnut/cli.py) ran a recurring job twice.
+  The second job received the first answer. A separate queued job counted
+  15 skills, matching the database query. [Reviewed actions](walnut/agent.py)
+  record approval before execution. If interrupted, inspect the outcome
+  because SQLite cannot roll back a local command or edit.
+- 2026-12-12. [Plain chat](walnut/terminal.py) previously required a
+  restart for local access. A live chat now lists examples and summarizes
+  meeting notes after one read approval. Git required a separate approval.
+  A new chat asked again. Declining left local reads off.
+- 2026-12-12. [Chat completion](walnut/terminal.py) uses the command
+  list for both help and live suggestions. A terminal check completed
+  `/per` and `/skill prog`. [Turn permissions](walnut/agent.py) derive
+  destructive access from `--yolo` only for newly started turns. A second
+  agent could not resume that access in a temporary workspace.
+- 2026-12-12. The [clock](walnut/clock.py) refreshes for each main
+  model call. Request timestamps in the journal anchor delays and date
+  lookups across pauses. A live 15-minute schedule had a due time 900
+  seconds after the request to whole-second precision. Zagreb checks for
+  March 29 and October 25, 2026 covered 23 and 25 hours respectively.

@@ -1,0 +1,48 @@
+ID,Date,Project,Category,Vendor,Description,Amount (EUR),Paid by,Receipt,Status
+1,2026-01-05,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, January (first invoice)",149.00,Josip Horvat,inv-260105.pdf,Approved
+2,2026-01-15,OPS,Office,"Paperclip & Co. Office Supplies, Inc.","Printer paper, toner and pens",86.40,Ana Kovačić,inv-260115.pdf,Approved
+3,2026-01-21,ATLAS,Meals,Café Central Zagreb,"Lunch with the Atlas team, two persons",38.50,Elena Müller,inv-260121.pdf,Approved
+4,2026-01-29,ORAH-WEB,Hardware,Müller Bürotechnik,Monitor 27 inch,289.00,Marko Barić,inv-260129.pdf,Approved
+5,2026-02-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, February",149.00,Josip Horvat,inv-260201.pdf,Approved
+6,2026-02-03,ORION,Travel,AdriaJet Airways,"Flight Zagreb to Berlin, round trip",187.90,Elena Müller,inv-260203.pdf,Approved
+7,2026-02-04,ORION,Travel,Hotel Kesten,"Hotel Kesten Berlin, two nights",236.00,Elena Müller,inv-260204.pdf,Approved
+8,2026-02-05,ORION,Travel,Zagreb Taxi Coop,Taxi to the airport,23.80,Elena Müller,,Approved
+9,2026-02-19,ORAH-WEB,Training,CodeCraft Academy,"SQL course, three seats",450.00,Josip Horvat,inv-260219.pdf,Approved
+10,2026-02-27,OPS,Meals,Café Central Zagreb,"Team dinner, five persons",122.00,Marko Barić,inv-260227.pdf,Approved
+11,2026-03-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, March",149.00,Josip Horvat,inv-260301.pdf,Approved
+12,2026-03-09,ORAH-WEB,Software,VectorLab Software,"Design tool licenses, annual plan",960.00,Elena Müller,inv-260309.pdf,Approved
+13,2026-03-16,ORION,Travel,Continental Railways,"Train Zagreb to Ljubljana, two persons",58.60,Josip Horvat,inv-260316.pdf,Approved
+14,2026-03-24,OPS,Office,"Paperclip & Co. Office Supplies, Inc.",Whiteboard and markers,64.90,Ana Kovačić,inv-260324.pdf,Approved
+15,2026-03-30,ATLAS,Meals,Bistro Kruna,"Client dinner, six persons",196.00,Ana Kovačić,inv-260330.pdf,Pending
+16,2026-04-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, April",149.00,Josip Horvat,inv-260401.pdf,Approved
+17,2026-04-07,OPS,Hardware,Müller Bürotechnik,"Standing desks, two",780.00,Ana Kovačić,inv-260407.pdf,Approved
+18,2026-04-15,LUMEN,Software,CartKit Software,"Online shop app, yearly plan",180.00,Sophie Dubois,inv-260415.pdf,Approved
+19,2026-04-17,ORION,Travel,AdriaJet Airways,"Flight Zagreb to Zurich, round trip",142.30,Sophie Dubois,inv-260417.pdf,Approved
+20,2026-04-23,ORAH-WEB,Training,CodeCraft Academy,"Accessibility workshop, one seat",180.00,Elena Müller,inv-260423.pdf,Pending
+21,2026-04-28,OPS,Office,"Paperclip & Co. Office Supplies, Inc.","Coffee, tea and snacks",57.30,Ana Kovačić,,Approved
+22,2026-05-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, May",149.00,Josip Horvat,inv-260501.pdf,Approved
+23,2026-05-06,ATLAS,Meals,Bistro Kruna,"Working lunch with the Atlas team, two persons",46.70,Sophie Dubois,inv-260506.pdf,Approved
+24,2026-05-19,ORION,Travel,Hotel Kesten,"Hotel Kesten Zurich, one night",118.00,Sophie Dubois,inv-260519.pdf,Approved
+25,2026-05-26,ORAH-WEB,Hardware,TechWorld Computers d.o.o.,"External SSD, 2 TB",129.00,Marko Barić,inv-260526.pdf,Approved
+26,2026-06-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, June",149.00,Josip Horvat,inv-260601.pdf,Approved
+27,2026-06-10,ORAH-WEB,Hardware,TechWorld Computers d.o.o.,Credit note: external SSD returned as defective,-129.00,Marko Barić,credit-260610.pdf,Approved
+28,2026-06-18,ORAH-WEB,Travel,AdriaJet Airways,"Flight Zagreb to Stockholm, AdriaDevConf",215.40,Josip Horvat,inv-260618.pdf,Approved
+29,2026-06-19,ORAH-WEB,Training,AdriaDevConf,"AdriaDevConf 2026, two tickets",580.00,Josip Horvat,inv-260619.pdf,Approved
+30,2026-06-30,OPS,Meals,Café Central Zagreb,"Team dinner after the conference, four persons",98.60,Marko Barić,inv-260630.pdf,Approved
+31,2026-07-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, July",149.00,Josip Horvat,inv-260701.pdf,Approved
+32,2026-07-15,OPS,Office,"Paperclip & Co. Office Supplies, Inc.",Desk lamps and monitor arms,132.50,Ana Kovačić,inv-260715.pdf,Approved
+33,2026-07-22,ORAH-WEB,Software,VectorLab Software,"Design tool license, one extra seat",240.00,Elena Müller,,Pending
+34,2026-08-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, August",149.00,Josip Horvat,inv-260801.pdf,Approved
+35,2026-09-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, September",149.00,Josip Horvat,inv-260901.pdf,Approved
+36,2026-09-09,ORION,Hardware,TechWorld Computers d.o.o.,Laptop 14 inch for Elena,1249.00,Ana Kovačić,inv-260909.pdf,Approved
+37,2026-09-17,ATLAS,Travel,Continental Railways,"Train Zagreb to Split, two persons",94.20,Ana Kovačić,inv-260917.pdf,Approved
+38,2026-09-24,ATLAS,Meals,Bistro Kruna,"Catering for the Atlas workshop, eight persons",76.80,Sophie Dubois,inv-260924.pdf,Pending
+39,2026-10-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, October",149.00,Josip Horvat,inv-261001.pdf,Approved
+40,2026-10-09,OPS,Office,"Paperclip & Co. Office Supplies, Inc.","Chairs for the meeting room, four",612.00,Ana Kovačić,inv-261009.pdf,Approved
+41,2026-10-13,ORION,Travel,Hotel Aurelia,"Hotel Aurelia Vienna, two nights",356.00,Elena Müller,inv-261013.pdf,Approved
+42,2026-10-21,ORAH-WEB,Software,VectorLab Software,"Stock photos, yearly plan",96.00,Elena Müller,inv-261021.pdf,Rejected
+43,2026-11-01,OPS,Software,Nimbus Cloud Software GmbH,"Cloud hosting, November",149.00,Josip Horvat,inv-261101.pdf,Approved
+44,2026-11-11,ORAH-WEB,Training,CodeCraft Academy,"Lua workshop, two seats",300.00,Marko Barić,,Pending
+45,2026-11-18,OPS,Hardware,Müller Bürotechnik,Projector lamp,74.50,Marko Barić,inv-261118.pdf,Approved
+46,2026-11-25,OPS,Meals,Café Central Zagreb,"Team dinner, four persons",101.40,Ana Kovačić,inv-261125.pdf,Approved
+47,2026-11-27,OPS,Office,"Paperclip & Co. Office Supplies, Inc.","Printer toner, two packs",112.35,Ana Kovačić,inv-261127.pdf,Approved

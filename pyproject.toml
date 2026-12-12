@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "lupa>=2.8",
     "openpyxl>=3.1.5",
+    "prompt-toolkit>=3.0.50",
     "rich>=15.0.0",
 ]
 

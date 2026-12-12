@@ -1,0 +1,208 @@
+{
+  "exported_at": "2026-12-01T08:00:00+01:00",
+  "workspace": "Studio Orah",
+  "count": 9,
+  "invoices": [
+    {
+      "number": "2026-001",
+      "client": "Atlas Logistics d.o.o.",
+      "project": "ATLAS",
+      "issued": "2026-01-31",
+      "due": "2026-03-02",
+      "paid": "2026-02-27",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Discovery workshop",
+          "quantity": 1,
+          "unit_price": 900.0,
+          "amount": 900.0
+        },
+        {
+          "description": "Project management, January",
+          "quantity": 20,
+          "unit_price": 55.0,
+          "amount": 1100.0
+        }
+      ],
+      "total": 2000.0
+    },
+    {
+      "number": "2026-002",
+      "client": "Orion Foods d.o.o.",
+      "project": "ORION",
+      "issued": "2026-02-27",
+      "due": "2026-03-29",
+      "paid": "2026-03-25",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Brand audit",
+          "quantity": 1,
+          "unit_price": 1800.0,
+          "amount": 1800.0
+        },
+        {
+          "description": "Logo concepts",
+          "quantity": 3,
+          "unit_price": 450.0,
+          "amount": 1350.0
+        }
+      ],
+      "total": 3150.0
+    },
+    {
+      "number": "2026-003",
+      "client": "Atlas Logistics d.o.o.",
+      "project": "ATLAS",
+      "issued": "2026-02-27",
+      "due": "2026-03-29",
+      "paid": "2026-03-20",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Booking flow design",
+          "quantity": 30,
+          "unit_price": 60.0,
+          "amount": 1800.0
+        }
+      ],
+      "total": 1800.0
+    },
+    {
+      "number": "2026-004",
+      "client": "Orion Foods d.o.o.",
+      "project": "ORION",
+      "issued": "2026-03-31",
+      "due": "2026-04-30",
+      "paid": "2026-05-06",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Visual identity, phase one",
+          "quantity": 1,
+          "unit_price": 2600.0,
+          "amount": 2600.0
+        },
+        {
+          "description": "Icon set",
+          "quantity": 24,
+          "unit_price": 25.0,
+          "amount": 600.0
+        }
+      ],
+      "total": 3200.0
+    },
+    {
+      "number": "2026-005",
+      "client": "Lumen Books d.o.o.",
+      "project": "LUMEN",
+      "issued": "2026-04-30",
+      "due": "2026-05-30",
+      "paid": "2026-05-28",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Shop setup",
+          "quantity": 1,
+          "unit_price": 1400.0,
+          "amount": 1400.0
+        },
+        {
+          "description": "Product photos, retouch",
+          "quantity": 60,
+          "unit_price": 12.5,
+          "amount": 750.0
+        }
+      ],
+      "total": 2150.0
+    },
+    {
+      "number": "2026-006",
+      "client": "Atlas Logistics d.o.o.",
+      "project": "ATLAS",
+      "issued": "2026-06-30",
+      "due": "2026-07-30",
+      "paid": "2026-07-14",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Beta testing support",
+          "quantity": 16,
+          "unit_price": 55.0,
+          "amount": 880.0
+        }
+      ],
+      "total": 880.0
+    },
+    {
+      "number": "2026-007",
+      "client": "Orion Foods d.o.o.",
+      "project": "ORION",
+      "issued": "2026-08-31",
+      "due": "2026-09-30",
+      "paid": "2026-10-02",
+      "status": "paid",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Brand guidelines document",
+          "quantity": 1,
+          "unit_price": 2200.0,
+          "amount": 2200.0
+        }
+      ],
+      "total": 2200.0
+    },
+    {
+      "number": "2026-008",
+      "client": "Lumen Books d.o.o.",
+      "project": "LUMEN",
+      "issued": "2026-10-30",
+      "due": "2026-11-29",
+      "paid": null,
+      "status": "overdue",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Shop maintenance, September and October",
+          "quantity": 2,
+          "unit_price": 350.0,
+          "amount": 700.0
+        },
+        {
+          "description": "Theme update",
+          "quantity": 1,
+          "unit_price": 600.0,
+          "amount": 600.0
+        }
+      ],
+      "total": 1300.0
+    },
+    {
+      "number": "2026-009",
+      "client": "Atlas Logistics d.o.o.",
+      "project": "ATLAS",
+      "issued": "2026-12-01",
+      "due": "2026-12-31",
+      "paid": null,
+      "status": "sent",
+      "currency": "EUR",
+      "lines": [
+        {
+          "description": "Support retainer, December",
+          "quantity": 1,
+          "unit_price": 700.0,
+          "amount": 700.0
+        }
+      ],
+      "total": 700.0
+    }
+  ]
+}

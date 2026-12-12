@@ -1,0 +1,40 @@
+STUDIO ORAH - MONTHLY EXPENSE REVIEW
+Date: Thursday 3 December 2026, 10:00 to 10:40
+Place: meeting room Lab and video call
+Attendees: Ana Kovačić, Josip Horvat, Elena Müller, Marko Barić, Sophie Dubois
+Notes: Sophie Dubois
+
+1. OPEN CLAIMS
+   Five claims wait for approval:
+   - the client dinner from 30 March
+   - the accessibility workshop from 23 April
+   - the VectorLab license for the extra seat from 22 July
+   - the catering for the Atlas workshop from 24 September
+   - the Lua workshop from 11 November
+   One claim was rejected in 2026: stock photos from 21 October (96 EUR).
+   The photos were for a private project.
+
+2. MISSING RECEIPTS
+   - Marko uploads the receipt for the Lua workshop.
+   - Elena sends the VectorLab invoice for the extra seat from 22 July.
+   - Ana checks the office supplies order from 28 April (57.30 EUR).
+     She returns the amount if there is no receipt.
+   - The taxi from 5 February (23.80 EUR) is below the receipt limit.
+
+3. DECISIONS
+   - Design tool licenses move to annual billing from 1 January 2027.
+   - Receipts are due within 14 days from 1 January 2027. The current
+     limit stays at 30 days.
+   - The team keeps the monthly hosting plan (149 EUR) until Josip
+     compares two other offers.
+
+4. ACTION ITEMS
+   - Marko: upload the Lua workshop receipt by 11 December.
+   - Elena: send the VectorLab invoice by 11 December.
+   - Ana: check the order from 28 April by 18 December.
+   - Josip: send the hosting comparison by 15 December.
+   - Sophie: remind Atlas Logistics about invoice 2026-008. It is due
+     since 29 November.
+
+5. NEXT MEETING
+   Thursday 7 January 2027, 10:00, meeting room Lab

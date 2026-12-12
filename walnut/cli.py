@@ -67,10 +67,22 @@ def dispatch(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     path = os.environ.get("WALNUT_DB", "~/.walnut.db")
     permissions = set()
-    while args and args[0] in {"--allow-destructive", "--allow-delivery"}:
-        permissions.add(args.pop(0).removeprefix("--allow-"))
+    while args and args[0] in {"--allow-destructive", "--allow-delivery", "--allow-local", "--review", "--yolo"}:
+        flag = args.pop(0)
+        if flag == "--yolo":
+            permissions.add("yolo")
+        elif flag == "--review":
+            permissions.update(("local", "review"))
+        else:
+            permissions.add(flag.removeprefix("--allow-"))
     cmd = args[0] if args else None
 
+    if "yolo" in permissions and "review" in permissions:
+        raise SystemExit("choose either --review or --yolo")
+    if "yolo" in permissions and cmd in ("worker", "tick", "resume"):
+        raise SystemExit("--yolo applies only to new requests")
+    if "review" in permissions and (args not in ([], ["--new"], ["-c"]) or not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise SystemExit("--review requires interactive chat without a prompt")
     if cmd in ("run", "--non-interactive", "--json"):
         return run(args[1:], path, permissions)
     from .terminal import chat, help_page, rows as print_rows, sessions
@@ -138,14 +150,20 @@ def dispatch(argv=None):
     elif cmd == "cancel-schedule":
         require_args(args, 2)
         ScheduleStore(store).cancel(int(args[1]))
-    elif cmd == "tick":
-        if len(args) != 1:
-            raise SystemExit("usage: walnut tick")
-        status = tick(ScheduleStore(store), lambda session: Agent(store, session),
-                      report=lambda error: print(error, file=sys.stderr))
-        wake_status = run_turns(store, Workspace(store).awake(time.time()))
-        deliver(store)
-        return max(status, wake_status)
+    elif cmd in ("tick", "worker"):
+        require_args(args, 1)
+        queue = ScheduleStore(store)
+        workspace = Workspace(store)
+        if cmd == "worker":
+            print("Watching scheduled work every 10 seconds. Press Ctrl+C to stop.", flush=True)
+        while True:
+            status = tick(queue, lambda session: Agent(store, session, permissions=permissions & {"local"}),
+                          emit=lambda answer: print(answer, flush=True), report=lambda error: print(error, file=sys.stderr))
+            wake_status = run_turns(store, workspace.awake(time.time()))
+            if cmd == "tick":
+                deliver(store)
+                return max(status, wake_status)
+            time.sleep(10)
     elif cmd == "resume":
         status = run_turns(store, store.open_turns())
         deliver(store)

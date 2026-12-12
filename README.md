@@ -66,17 +66,101 @@ Inside the chat, these commands are available:
 | `/new` | Start a new conversation in this workspace |
 | `/resume` | Recover the unfinished turn of the current conversation |
 | `/skills` and `/artifacts` | Browse procedures and saved files |
+| `/memory`, `/remember TEXT`, `/forget ID` | Inspect, save, or remove preferences |
+| `/clock` | Show local time, Coordinated Universal Time (UTC), and Unix time |
+| `/history` and `/skill NAME` | Review recent questions or read a skill |
+| `/permissions` and `/files [PATH]` | Check access and inspect files |
+| `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
+| `/tasks`, `/result JOB`, `/cancel ID` | Review jobs, read an answer, or stop a schedule |
+| `/undo [TURN]` | Confirm a reversal of tracked SQLite changes |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
 | `/exit` | Leave the chat |
 
 Chat tips:
 
-- Press Tab to complete commands when readline is available.
+- Type `/` to see commands and descriptions. Keep typing to filter the list.
+  Use the arrow keys to select a suggestion or Tab to complete it.
+  Press Enter to submit.
+- Type `/skill ` to complete a saved skill name. Walnut also suggests
+  identifiers for `/switch`, `/forget`, `/cancel`, `/result`, and `/undo`.
 - End a line with a backslash (`\`) to continue on the next line.
 - Press Ctrl+C to interrupt work. Press Ctrl+D to leave.
 - Set `NO_COLOR=1` to disable color. Piped output stays plain.
 
+### Time and dates
+
+Walnut reads the computer clock before each main model call. It includes
+the local date, time zone, UTC offset, request time, and elapsed time.
+Use `/clock` to check the time without a model call. Use `/history` to see
+local request times. The schedule list uses UTC.
+
+“Today” and “yesterday” use local midnight boundaries. “Last week” means
+the previous Monday through Sunday. These lookups include the current chat.
+A request such as “Run this task in 15 minutes” measures the delay from
+when Walnut received the request. Actual execution depends on the worker
+or the next `tick`.
+
+### Remember preferences and find earlier work
+
+Try these messages in one chat.
+
+```text
+/remember Use three bullets for weekly reports.
+Save my weekly report procedure as a skill called weekly_brief.
+/new
+What format do I prefer for weekly reports?
+/skill weekly_brief
+```
+
+A new chat shares the workspace. On each regular chat turn, Walnut includes up
+to ten recent preferences, five matching skill descriptions, and excerpts from
+three other chats. SQLite full-text search (FTS5) matches words in questions
+and answers. For “where did we leave off?”, Walnut selects recent turns.
+Walnut indexes existing conversations when you first open the database.
+Scheduled jobs and agent sessions do not participate in automatic chat recall.
+
+Use `uv run walnut config recall 0` to disable automatic recall on the next
+launch. Use `1` to enable it. This setting does not restrict SQL access.
+`/forget` removes a preference. Earlier messages and journal records remain
+searchable. Use a separate `WALNUT_DB` for work that needs isolation.
+
 ### Work with files
+
+Run `uv run walnut` in a folder that contains only files you want to share.
+Ask “What is in the examples folder?” or “Summarize the meeting notes.”
+Walnut asks before the first local read. Check the folder and type `yes`
+to allow reads for this chat. Each edit and command needs separate approval.
+Use `/permissions` to check access. Starting a new chat, switching chats,
+or exiting clears the interactive grant.
+
+Use `uv run walnut --allow-local` for read-only access from the start.
+This mode disables edits and commands.
+Walnut can list folders and read UTF-8 text below the launch folder.
+It skips hidden names and cannot follow symbolic links or write local files
+through this permission. Directory listings and file excerpts go to the
+model and stay in the SQLite journal. Closing chat leaves earlier results
+in the journal.
+
+A turn resumed by another process
+loses local access. Start a new turn with the flag to read again.
+For a single request, use `uv run walnut --allow-local "List this folder"`.
+
+Ask Walnut to find a phrase in local files. Search checks names and text,
+skips files over 512,000 bytes for content, and stops after 30 matches,
+2,000 files, or about three seconds. Narrow your search to a subfolder
+when you reach a limit.
+
+Use `uv run walnut --review` to enable local reads and review each proposed
+edit or command in interactive chat. Try “Show the current Git branch.”
+Read the proposed arguments or replacement text. Type `yes` to proceed.
+Walnut can create a text file or replace one unique passage in an existing
+file up to 1 MB. It checks for changes before replacing the file.
+
+**Commands run with your full account access.** They can read secrets,
+change files outside the folder, or access the network. Walnut sends command
+output to the model. Only approve commands you understand. The command
+timeout is 20 seconds. SQLite undo cannot reverse commands or file edits.
+If Walnut stops after approval, verify the outcome before you retry.
 
 Import a file, ask a question, and export the result:
 
@@ -124,15 +208,32 @@ uv run walnut --allow-destructive "Remove duplicate rows from expenses."
 uv run walnut --allow-delivery "Post the weekly summary to our webhook."
 ```
 
-A permission applies to that turn and stays with it during recovery.
+These two permissions apply to each turn you start with the flags and persist during recovery.
+
+### Skip approvals for trusted work
+
+```sh
+uv run walnut --yolo
+uv run walnut --yolo "Show the current Git branch"
+uv run walnut run --yolo "List the files in examples"
+```
+
+**Use `--yolo` only with trusted content.** It enables local reads, edits,
+commands, schedules, destructive SQL, and chat undo without confirmation.
+Commands have your full account access. They can delete files or send data
+over the network. The built-in webhook queue still requires `--allow-delivery`.
+
+The flag applies to new turns in this process, including new chats. Restart
+without the flag to restore prompts. Resumed turns and background workers
+do not inherit automatic approval. Schedules you create remain queued.
 
 ## Teach Walnut
 
 ### Skills
 
 A skill is a short procedure stored in the `skills` table. The model finds
-and reads skills when it needs them. The initial prompt does not include
-skill bodies, the database schema, or saved facts.
+and reads skills when it needs them. Walnut can suggest matching skills by name and section. The model queries
+the database for their contents.
 
 The model uses queries like these to discover skills:
 
@@ -210,7 +311,29 @@ Manage schedules:
 
 ### Run due work
 
-Nothing runs until something calls `tick`:
+In chat, ask Walnut to schedule a task and review its request. You can also
+queue work directly with these commands.
+
+```text
+/task Summarize the imported expenses.
+/watch 3600 Count saved artifacts and report changes since the previous run.
+/tasks
+```
+
+Start `uv run walnut worker` in another terminal with the same database.
+It checks due work and paused turns every ten seconds between batches.
+The worker prints results. Chat shows a notice at the next prompt.
+Use `/result JOB` to read an answer. Use `/cancel ID` with the schedule ID
+to stop future runs. Each run uses model tokens. Repeated jobs get up to
+2,000 characters from the previous completed result for comparison.
+
+The worker has no local access by default. Running
+`uv run walnut --allow-local worker` grants **all newly started scheduled
+jobs** read access to that folder. Each job runs independently of the chat.
+Use a self-contained prompt and name any required skill or saved artifact.
+Stop the worker with Ctrl+C. Schedules remain in SQLite.
+
+For a single pass, run the following command.
 
 ```sh
 uv run walnut tick
@@ -222,7 +345,7 @@ Run `uv run walnut resume` to recover unfinished turns by hand.
 
 ### Webhooks and secrets
 
-The model sends data out of Walnut only through the `outbox` table. It adds
+Walnut queues webhook deliveries in the `outbox` table. It adds
 a webhook row inside its transaction. Then `walnut deliver` or
 `walnut tick` sends the row with an idempotency key. Delivery retries a
 failed row up to five times.
@@ -262,7 +385,7 @@ A typical response:
 - Without `--session`, each call starts a new conversation and returns its
   ID. Pass that ID to continue.
 - `--resume` recovers an unfinished turn without a new message. It keeps the
-  original permissions.
+  original permissions except for local file access.
 - `walnut log agent-review` shows the journal for `--session review`.
 - `--non-interactive` and `--json` at the top level are aliases for `run`.
 
@@ -320,8 +443,7 @@ webhook delivery need the flags in [Give extra permissions](#give-extra-permissi
 
 ### Recovery
 
-Every step goes into the `_log` journal in the same transaction as its
-effect. Network calls happen outside write transactions. If a turn stops,
+Walnut commits each SQLite effect and its journal result together. Network calls happen outside write transactions. If a turn stops,
 `walnut resume`, `/resume`, or `walnut run --resume` continues from the
 last committed step.
 
@@ -399,6 +521,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut schedule WHEN PROMPT` | Schedule work |
 | `walnut schedules` | List upcoming work |
 | `walnut cancel-schedule ID` | Cancel a schedule and its unstarted jobs |
+| `walnut worker` | Process scheduled jobs and due wakeups until interrupted |
 | `walnut tick` | Run due jobs and send queued webhooks |
 | `walnut resume` | Recover open turns and send queued webhooks |
 | `walnut secret NAME HOSTS` | Read a secret from standard input for comma-separated hosts |
@@ -415,6 +538,7 @@ Run `uv run walnut config` to see the current values. Run
 | `luna` | `gpt-6-luna` | Cheap decision model |
 | `route` | `1` | Let Luna select reasoning effort (`1`) or not (`0`) |
 | `effort` | `medium` | Reasoning effort when `route` is `0` |
+| `recall` | `1` | Include relevant prior chats, preferences, and skill names |
 | `luna_workers` | `12` | Concurrent Luna calls (1 to 32) |
 | `compact_at` | `100000` | Token count that starts compaction |
 | `max_rows` | `50` | Rows returned to the model for each result |

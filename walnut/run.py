@@ -24,7 +24,8 @@ def run(args, path, permissions):
     formats = parser.add_mutually_exclusive_group()
     formats.add_argument("--text", action="store_true", help="write only the answer and send diagnostics to stderr")
     formats.add_argument("--json", action="store_true", help="return JSON (default)")
-    for permission in ("destructive", "delivery"):
+    parser.add_argument("--yolo", action="store_true", help="auto-approve local actions, scheduling and destructive SQL for a new turn")
+    for permission in ("destructive", "delivery", "local"):
         parser.add_argument("--allow-" + permission, action="store_true")
     parser.add_argument("prompt", nargs="?", help="quoted prompt or - for stdin. Omit to read a pipe")
     reply = dict(status="error", session=None, turn=None, answer=None, artifacts=[], error=None)
@@ -37,7 +38,11 @@ def run(args, path, permissions):
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,56}", session):
             parser.error("use 1–56 letters, digits, dots, underscores or hyphens for the session ID")
         reply["session"] = session
+        if options.yolo:
+            permissions.add("yolo")
         if options.resume:
+            if "yolo" in permissions:
+                parser.error("--yolo applies only to new requests")
             if not options.session or options.prompt is not None:
                 parser.error("--resume requires --session ID and no prompt")
         else:
@@ -48,7 +53,7 @@ def run(args, path, permissions):
                 prompt = sys.stdin.read()
             if not prompt.strip():
                 parser.error("the prompt is empty")
-        permissions.update(p for p in ("delivery", "destructive") if getattr(options, "allow_" + p))
+        permissions.update(p for p in ("delivery", "destructive", "local") if getattr(options, "allow_" + p))
         code = 1
         store = Store(Path(options.db).expanduser())
         with closing(store.db) as db:

@@ -12,11 +12,13 @@ import sqlite3 as sq
 import time
 import tempfile
 
+from . import recall
 from .skills import PREVIOUS, SKILLS
 
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"
 
 WORLD = f"""
+CREATE TABLE IF NOT EXISTS walnut_memory (id INTEGER PRIMARY KEY AUTOINCREMENT, fact TEXT NOT NULL UNIQUE) STRICT;
 CREATE TABLE IF NOT EXISTS soul (text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS skills (skill TEXT NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (skill, section));
 CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload JSON NOT NULL, key TEXT UNIQUE,
@@ -47,7 +49,7 @@ CREATE TABLE IF NOT EXISTS _secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL,
 
 SOUL = "You are Walnut, a small and careful agent. You answer briefly and plainly."
 
-DEFAULTS = {"model": "gpt-6.2-sol", "luna": "gpt-6-luna", "route": 1, "luna_workers": 12, "effort": "medium",
+DEFAULTS = {"recall": 1, "model": "gpt-6.2-sol", "luna": "gpt-6-luna", "route": 1, "luna_workers": 12, "effort": "medium",
             "compact_at": 100_000, "max_rows": 50, "max_chars": 8000, "sql_timeout": 10, "lease": 120}
 
 # The sandbox. Names are checked per action: (indexes of the args that are object names).
@@ -87,6 +89,7 @@ class Store:
         with self.tx():
             for stmt in filter(str.strip, (WORLD + HARNESS).split(";\n")):
                 self.db.execute(stmt)
+            recall.install(self.db)
             if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES ('_general_skills_v2')").rowcount:
                 for key, digest in PREVIOUS.items():
                     row = self.db.execute("SELECT body FROM skills WHERE skill=? AND section=?", key).fetchone()
@@ -221,6 +224,9 @@ class Store:
     # The journal
 
     def log(self, session, turn, kind, body=None):
+        if kind == "end" and not session.startswith(("agent-", "scheduled-")):
+            self.db.execute("INSERT INTO _recall(rowid,question,answer) SELECT id,json_extract(body,'$'),? FROM _log WHERE id=? AND kind='user'",
+                            (body["answer"], turn))
         return self.db.execute("INSERT INTO _log (session, turn, kind, body, at) VALUES (?, ?, ?, ?, ?)",
                                (session, turn, kind, json.dumps(body), time.time())).lastrowid
 

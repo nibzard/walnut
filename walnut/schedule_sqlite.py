@@ -90,6 +90,14 @@ class ScheduleStore:
             agent = make_agent(f"scheduled-{job_id}")
             if turn_id is None:
                 turn_id = agent.start(prompt)
+                previous = self.db.execute(
+                    "SELECT j.id,datetime(j.due_at,'unixepoch'),substr(json_extract(l.body,'$.answer'),1,2000) "
+                    "FROM _jobs j JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end' "
+                    "WHERE j.schedule_id=(SELECT schedule_id FROM _jobs WHERE id=?) AND j.id<? AND j.done=1 ORDER BY j.id DESC LIMIT 1",
+                    (job_id, job_id),
+                ).fetchone()
+                if previous:
+                    self.store.log(agent.session, turn_id, "context", {"previous run (job, due UTC, result)": previous})
                 self.db.execute("UPDATE _jobs SET turn_id = ? WHERE id = ?", (turn_id, job_id))
             return agent, turn_id
 
