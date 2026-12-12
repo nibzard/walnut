@@ -17,7 +17,7 @@ define the transaction and permission requirements.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
 - [x] Port team commands, peers, messages, delegation and shared work.
 - [x] Check interactive terminal behavior and adapters.
-- [ ] Compare behavior, latency and usage on isolated workspaces. Record gaps.
+- [x] Compare behavior, latency and usage on isolated workspaces. Record gaps.
 - [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
 - [ ] Package the native executable and verify installation without Python.
 
@@ -297,4 +297,49 @@ Known differences:
   exits at once.
 - The approval answer stays on screen. In Python, the spinner redraw
   hides it.
+
+## Behavior, latency and usage on 2026-12-12
+
+Each run used a new workspace and a loopback model service. No provider
+received data. Times come from an x86-64 Linux host with the release
+build, 15 runs each.
+
+| Command | Python with `uv run` | Python virtual environment | Walnut RS |
+|---|---:|---:|---:|
+| `--help` | 136 ms, 33 MB | 123 ms, 33 MB | 1.5 ms, 11 MB |
+| `sql SELECT 1` | 135 ms, 35 MB | 121 ms, 35 MB | 2.5 ms, 11 MB |
+| `config` | 133 ms, 35 MB | 121 ms, 35 MB | 2.6 ms, 11 MB |
+| `sessions` | 134 ms, 35 MB | 121 ms, 35 MB | 2.2 ms, 11 MB |
+| `team tree` | 133 ms, 35 MB | 120 ms, 35 MB | 2.4 ms, 11 MB |
+| Turn with five SQL calls | 278 ms | 263 ms | 121 ms |
+
+The table shows median wall time and peak resident memory. The turn
+time includes six loopback responses and every SQLite commit. With a
+real provider, model latency dominates the turn, so these savings
+matter most for CLI commands, workers and team scheduling.
+
+Behavior and usage were compared through the parsed `/responses` and
+`/decisions` bodies, not only the resulting tables. Token usage depends
+on these inputs. The comparison covered one turn with compaction, six
+team scenarios with and without Luna, and three chat scenarios. Every
+scenario sent the same number of requests. The request text matched
+except where it names the program: `walnut-rs` replaces `uv run walnut`.
+That makes Rust requests 0.1% to 0.3% shorter.
+
+The comparison found defects that table checks had missed. Commit
+37b43f0 fixed them:
+
+- The prompt, tool description and compaction request came from an
+  older Python version.
+- The session start line used the current UTC time on every call. This
+  also changed the cached prompt prefix each minute.
+- Context, mail, review drafts and progress evidence used compact JSON
+  instead of Python formatting. Review evidence was a string and in the
+  wrong order.
+- The Luna progress judge never ran for assignments.
+- The Lua `schedule` operation was missing.
+- Later chat turns lost an approved local read grant in the journal.
+
+The program name in prompts remains an open choice. Change it when the
+native executable gets its final name.
 

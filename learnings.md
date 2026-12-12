@@ -279,4 +279,10 @@
   marker occurrences across the whole screen, not only the last lines.
   `pkill -f PATTERN` can match the shell that runs it, so stop helper
   servers by process ID.
+- 2026-12-12. [Request comparisons](notes/rust-parity.md#behavior-latency-and-usage-on-2026-12-12)
+  find defects that table comparisons miss. Log every model request,
+  parse the JSON, normalize session IDs and times, and diff field by
+  field. A quiet child session can hide a failing Luna call, because
+  progress lines for `agent-` sessions go nowhere. In SQLite, an outer
+  `ORDER BY` after an aggregate does not order the aggregate input.
 
