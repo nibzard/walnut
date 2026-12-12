@@ -12,6 +12,7 @@ mod sandbox;
 mod schedule;
 mod sources;
 mod store;
+mod team;
 mod tools;
 mod undo;
 use deser::{Deserialize, Serialize};
@@ -97,7 +98,14 @@ fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
     }
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(e) = dispatch() {
+        eprintln!("Walnut · {e}");
+        std::process::exit(1);
+    }
+}
+
+fn dispatch() -> Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     if args == ["--lua-child"] {
         return lua::child();
@@ -170,7 +178,7 @@ fn main() -> Result<()> {
             }
             "deliver" => Err("usage: walnut-rs deliver".into()),
             "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
-            "team" => Err("command not yet available".into()),
+            "team" => team::command(&args[1..]),
             flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
                 Err("unknown option".into())
             }

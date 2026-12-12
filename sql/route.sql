@@ -3,7 +3,7 @@ WITH selected AS (
   FROM json_each(?1,'$."matching skills"') v JOIN skills s ON s.skill=v.value->>0 AND s.section=v.value->>1
   WHERE CAST(v.key AS TEXT)=?2->>'$.skill.choice'
 ), filtered AS (
-  SELECT json_group_object(key,json(value)) AS data FROM json_each(?1)
+  SELECT json_group_object(key,CASE WHEN type IN ('object','array') THEN json(value) ELSE value END) AS data FROM json_each(?1)
   WHERE key!='imports'
   AND (key NOT LIKE 'past chats%' OR coalesce(?2->>'$.memory.probability',1)>=0.25)
   AND (key!='matching skills' OR (coalesce(?2->>'$.skill.choice','')!='none' AND NOT EXISTS(SELECT 1 FROM selected)))

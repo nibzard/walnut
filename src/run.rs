@@ -94,7 +94,7 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
         })?,
     };
     reply.turn = Some(turn);
-    reply.answer = runtime::drive(&mut db, &session, turn)?;
+    reply.answer = runtime::run(&mut db, &session, turn)?;
     reply.artifacts = db
         .prepare("SELECT id,name,format FROM _artifacts WHERE turn_id=? ORDER BY id")?
         .query_map([turn], |r| {

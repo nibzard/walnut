@@ -41,7 +41,8 @@ pub struct Access {
     pub approve: Option<Approve>,
     pub ask_local: bool,
     pub declined: bool,
-    pub local_turn: Option<i64>,
+    pub chat: Option<(i64, bool)>,
+    pub children: BTreeSet<i64>,
 }
 
 static ACCESS: Mutex<Option<Access>> = Mutex::new(None);
@@ -57,14 +58,24 @@ pub fn configure(permissions: &[String], approve: Option<Approve>) {
         a.ask_local = approve.is_some() && !a.permissions.contains("local");
         a.approve = approve;
         a.declined = false;
-        a.local_turn = None;
+        a.chat = None;
+        a.children.clear();
     })
 }
 
-pub fn begin(turn: i64) {
+pub fn begin(session: &str, turn: i64) {
+    if session.starts_with(crate::team::PREFIX) {
+        return;
+    }
     with(|a| {
         a.declined = false;
-        a.local_turn = (a.permissions.contains("local") || a.ask_local).then_some(turn);
+        a.chat = (a.permissions.contains("local") || a.ask_local).then_some((turn, a.ask_local));
+    })
+}
+
+pub fn adopt(turn: i64) {
+    with(|a| {
+        a.children.insert(turn);
     })
 }
 
@@ -74,7 +85,11 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
         .query_map(rusqlite::params![session, turn], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
     with(|a| {
-        if a.local_turn != Some(turn) {
+        let owned = match a.chat {
+            Some((t, ask)) if t == turn => Some(ask),
+            _ => a.children.contains(&turn).then_some(false),
+        };
+        if owned.is_none() {
             for key in ["local", "review", "yolo", "ask"] {
                 grants.remove(key);
             }
@@ -83,7 +98,7 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
         } else {
             grants.remove("yolo");
         }
-        if a.local_turn == Some(turn) && a.ask_local {
+        if owned == Some(true) {
             grants.insert("ask".into());
         }
     });

@@ -253,7 +253,7 @@ impl Call<'_> {
     }
 }
 
-fn judge(
+pub fn judge(
     db: &mut Connection,
     session: &str,
     turn: i64,
@@ -328,18 +328,25 @@ pub fn review(
     owner: &str,
     answer: &str,
 ) -> Result<bool> {
-    let draft:String=db.query_row("SELECT json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
+    let draft:String=db.query_row("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
+    SELECT json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
     (SELECT json_group_array(excerpt) FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id),
-    'draft',substr(?2,1,3000)) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
-    let choices = judge(
-        db,
-        session,
-        turn,
-        owner,
-        "review",
-        &draft,
-        include_str!("../sql/review.json"),
+    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',(SELECT json_group_array(o) FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)) ELSE '{}' END) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
+    let joined: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
+        [turn],
+        |r| r.get(0),
     )?;
+    let questions: String = if joined {
+        db.query_row(
+            "SELECT json_insert(?1,'$[#]',json_object('name','conflict','type','predicate','instructions','Do the workers disagree about a material fact that the draft leaves unresolved?'))",
+            [include_str!("../sql/review.json")],
+            |r| r.get(0),
+        )?
+    } else {
+        include_str!("../sql/review.json").into()
+    };
+    let choices = judge(db, session, turn, owner, "review", &draft, &questions)?;
     let flags: String = db.query_row(
         "SELECT json_group_array(key) FROM json_each(?) WHERE value->>'probability'>=0.85",
         [choices],

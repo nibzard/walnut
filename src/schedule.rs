@@ -50,7 +50,7 @@ impl Schedule {
     }
 }
 
-fn install(db: &mut Connection) -> Result<()> {
+pub fn install(db: &mut Connection) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(include_str!("../sql/schedule.sql"))?;
     for col in ["cadence", "zone", "wall"] {
@@ -115,6 +115,26 @@ fn add(db: &Connection, args: &[String]) -> Result<i64> {
 fn enqueue(db: &mut Connection, now: i64) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let due=tx.prepare("SELECT id,due_at,repeat_seconds,cadence,zone,wall FROM _schedules WHERE due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_schedules WHERE schedule=_schedules.id) ORDER BY due_at,id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let assigned=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,s.prompt,t.agent FROM _schedules s JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=? ORDER BY s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, schedule, prompt, agent) in assigned {
+        let (occurrence, next) = schedule.occurrence(now)?;
+        let args: String = tx.query_row(
+            "SELECT json_object('agent',?,'task',?)",
+            params![agent, prompt],
+            |r| r.get(0),
+        )?;
+        crate::team::spawn(
+            &tx,
+            "owner",
+            &format!("schedule:{id}:{occurrence}"),
+            &args,
+            None,
+        )?;
+        tx.execute(
+            "UPDATE _schedules SET due_at=? WHERE id=?",
+            params![next, id],
+        )?;
+    }
     for (id, schedule) in due {
         let (occurrence, next) = schedule.occurrence(now)?;
         tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])?;
@@ -146,7 +166,7 @@ fn job(db: &mut Connection, id: i64, permissions: &[String]) -> Result<()> {
         }
     };
     tx.commit()?;
-    if let Some(answer)=runtime::drive(db,&session,turn)? && db.execute("UPDATE _jobs SET done=1 WHERE id=? AND done=0 AND EXISTS(SELECT 1 FROM _log WHERE turn=_jobs.turn_id AND kind='end')",[id])?==1{
+    if let Some(answer)=runtime::run(db,&session,turn)? && db.execute("UPDATE _jobs SET done=1 WHERE id=? AND done=0 AND EXISTS(SELECT 1 FROM _log WHERE turn=_jobs.turn_id AND kind='end')",[id])?==1{
         println!("{answer}");
     }
     Ok(())
@@ -165,9 +185,13 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
             failed = true
         }
     }
+    if let Err(e) = crate::team::run_due(db) {
+        eprintln!("team: {e}");
+        failed = true;
+    }
     let awake=db.prepare("SELECT l.session,w.turn_id FROM _wakeups w JOIN _log l ON l.id=w.turn_id WHERE w.due_at<=? AND l.session NOT GLOB 'agent-team-*' AND l.session NOT GLOB 'scheduled-*' ORDER BY w.due_at,w.turn_id")?.query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (session, turn) in awake {
-        match runtime::drive(db, &session, turn) {
+        match runtime::run(db, &session, turn) {
             Ok(Some(answer)) => println!("{answer}"),
             Err(e) if e.to_string() != "session busy" => {
                 eprintln!("{session}: {e}");

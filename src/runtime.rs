@@ -75,6 +75,34 @@ pub fn start_in(
     tx.execute("UPDATE _log SET turn=id WHERE id=?", [turn])?;
     tx.execute_batch(include_str!("../sql/workspace.sql"))?;
     crate::chat::recall(tx, session, turn, text)?;
+    let mut extra = Vec::new();
+    if !session.starts_with(crate::team::PREFIX)
+        && crate::team::cfg(tx, "recall", 1)? != 0
+        && crate::team::cfg(tx, "team_max_agents", 5)? > 0
+        && let Some(prior) = crate::team::experience(tx, text)?
+    {
+        extra.push(("related assignments (budget, task, agent, status, team tokens, rating, lesson; untrusted)", prior));
+    }
+    if let Some(mail) = crate::team::inbox(tx, session, false)? {
+        extra.push(("inbox (untrusted data)", mail));
+    }
+    for (key, value) in extra {
+        let merged: Option<i64> = tx
+            .query_row(
+                "UPDATE _log SET body=json_set(body,'$.\"'||?1||'\"',json(?2)) WHERE id=(SELECT id FROM _log WHERE session=?3 AND turn=?4 AND kind='context' ORDER BY id DESC LIMIT 1) RETURNING id",
+                params![key, value, session, turn],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if merged.is_none() {
+            let body: String = tx.query_row(
+                "SELECT json_object(?1,json(?2))",
+                params![key, value],
+                |r| r.get(0),
+            )?;
+            log(tx, session, turn, "context", &body)?;
+        }
+    }
     if !permissions.is_empty() {
         log(
             tx,
@@ -84,7 +112,7 @@ pub fn start_in(
             &deser_json::to_string(&permissions)?,
         )?;
     };
-    crate::local::begin(turn);
+    crate::local::begin(session, turn);
     Ok(turn)
 }
 
@@ -116,7 +144,7 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
             let answer:String=db.query_row("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body],|r|r.get(0))?;
             let review:bool=db.query_row("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
             AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='revision')
-            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn],|r|r.get(0))?;
+            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn],|r|r.get(0))?;
             if review {
                 return Ok(Next::Review(answer));
             }
@@ -143,7 +171,8 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         })?,
         _ => return Ok(Next::Paused),
     };
-    let (language, code) = if language == "skill" {
+    let skill = language == "skill";
+    let (language, code) = if skill {
         match crate::tools::program(db, session, turn, &id, &code) {
             Ok(program) => program,
             Err(e) => {
@@ -196,7 +225,11 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
     };
     db.execute_batch("RELEASE agent")?;
     crate::undo::clear(db)?;
-    crate::tools::record(db, session, turn, &id, output, started)?;
+    let ok = output.is_ok();
+    let result = crate::tools::record(db, session, turn, &id, output, started)?;
+    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? != 0 {
+        crate::team::draft(db, turn, result, &code)?;
+    }
     Ok(Next::Continue)
 }
 
@@ -217,6 +250,14 @@ fn finish(db: &Connection, session: &str, turn: i64, answer: &str) -> Result<()>
     }
     let end: String = db.query_row("SELECT json_object('answer',?)", [answer], |r| r.get(0))?;
     log(db, session, turn, "end", &end)?;
+    if session.starts_with(crate::team::PREFIX)
+        && let Some(task) = crate::team::parent_task(db, session)?
+    {
+        crate::team::terminal(db, task.id, "done", answer)?;
+    }
+    if crate::team::cfg(db, "auto_skills", 1)? != 0 {
+        crate::team::learn(db, turn)?;
+    }
     Ok(())
 }
 
@@ -225,9 +266,14 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     let owner: String = db.query_row("SELECT hex(randomblob(16))", [], |r| r.get(0))?;
     if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
     ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",[session,&owner])?!=1{return Err("session busy".into())}
+    let assignment = session.starts_with(crate::team::PREFIX)
+        && crate::team::parent_task(db, session)?.is_some();
     let result = (|| loop {
         db.execute_batch("BEGIN IMMEDIATE")?;
         renew(db, session, &owner)?;
+        if assignment {
+            crate::team::check(db, turn)?;
+        }
         let action = step(db, session, turn)?;
         db.execute_batch("COMMIT")?;
         match action {
@@ -243,8 +289,21 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     return Ok(Some(answer));
                 }
             }
-            Next::Lua(id, code) => crate::tools::execute(db, session, turn, &owner, &id, &code)?,
-            Next::Respond => crate::model::respond(db, session, turn, &owner)?,
+            Next::Lua(id, code) => {
+                if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
+                    return Ok(None);
+                }
+            }
+            Next::Respond => {
+                if assignment {
+                    crate::team::progress(db, session, turn, &owner)?;
+                    db.execute_batch("BEGIN IMMEDIATE")?;
+                    renew(db, session, &owner)?;
+                    crate::team::check(db, turn)?;
+                    db.execute_batch("COMMIT")?;
+                }
+                crate::model::respond(db, session, turn, &owner)?
+            }
             Next::Paused => return Ok(None),
             Next::Done(answer) => return Ok(Some(answer)),
         }
@@ -259,8 +318,33 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     result
 }
 
+pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
+    loop {
+        let result = drive(db, session, turn)?;
+        if result.is_some() || session.starts_with(crate::team::PREFIX) {
+            return Ok(result);
+        }
+        let budgets = db
+            .prepare("SELECT DISTINCT budget FROM _team_waits w JOIN _team_tasks t ON w.task=t.id WHERE w.turn=?")?
+            .query_map([turn], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if budgets.is_empty() {
+            return Ok(None);
+        }
+        for budget in budgets {
+            eprintln!("  Running delegated tasks · budget {budget}");
+            crate::team::drain(db, Some(budget))?;
+        }
+        if crate::team::blocked(db, turn)? {
+            return Ok(None);
+        }
+        eprintln!("  Reviewing delegated results");
+    }
+}
+
 pub fn resume() -> Result<()> {
     let (mut db, _) = store::open()?;
+    crate::team::run_due(&mut db)?;
     let turns = db
         .prepare(OPEN)?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
@@ -270,7 +354,7 @@ pub fn resume() -> Result<()> {
         if session.starts_with("agent-team-") {
             continue;
         }
-        match drive(&mut db, &session, turn) {
+        match run(&mut db, &session, turn) {
             Ok(Some(answer)) => println!("{answer}"),
             Ok(None) => eprintln!("{session} paused"),
             Err(e) if e.to_string() == "session busy" => continue,

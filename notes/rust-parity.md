@@ -15,7 +15,7 @@ define the transaction and permission requirements.
 - [x] Port import, artifact inspection, export and input provenance.
 - [x] Fetch and search public sources and record source artifacts.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
-- [ ] Port team commands, peers, messages, delegation and shared work.
+- [ ] Port team commands, peers, messages, delegation and shared work. Peer sync remains.
 - [ ] Check interactive terminal behavior and adapters.
 - [ ] Compare behavior, latency and usage on isolated workspaces. Record gaps.
 - [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
@@ -204,3 +204,45 @@ multicast and 6to4. Python decodes `latin-1` as ISO-8859-1 and
 the Windows-1252 numeric replacements stay undecoded. ureq requests gzip
 and has a 60-second total timeout. Python has a 15-second timeout for
 each socket operation.
+
+## Teams on 2026-12-12
+
+The [team module](../src/team.rs) ports the [Python team runtime](../walnut/team.py)
+and the [insights](../walnut/insights.py) it uses. It covers `spawn`,
+`delegate`, `wait`, `send`, `publish`, `remember_fact`, `verify_fact`,
+`cancel_task` and `consult`, plus budgets, rates, dependencies, events,
+subscriptions, evidence, query drafts and the `walnut-rs team` reports.
+Workers run on scoped threads, each with its own SQLite connection. A
+waiting turn returns without a result. `runtime::run` drains the budget
+and drives the turn again, as `Agent.run` does in Python.
+
+Access state now holds the chat turn and a set of child turns. A delegate
+inherits local reads only when the parent turn had them and the working
+directory still matches the recorded root. Children cannot edit or run
+commands.
+
+A threaded loopback service answered parent and child sessions from
+scripts. The same scripts ran against both runtimes. A Bash script diffed
+tasks, budgets, dependencies, agents, messages, events, facts, reviews,
+waits, roots, evidence, results, journal kinds, context rows and usage.
+Seven scenarios matched with one worker:
+
+- delegation with a verifier
+- every operation, with 13 error paths
+- delegated local reads and a refused edit
+- a token budget that ran out
+- six identical rounds that stopped a stalled child
+- nested delegation at depth 2
+- a scheduled team agent run by `tick`
+
+With four workers, only the order of messages and events differed. Thirty
+`walnut-rs team` commands printed the same output as Python.
+
+Two latent defects surfaced. [Route SQL](../sql/route.sql) failed on string
+context values. The `team retire` command needed the schedule tables. The
+CLI now prints errors as `Walnut · message`, as Python does.
+
+Peer linking, sync, cross-workspace sends, requests, shares and accepts
+remain open. The commands return an error until the peer port. The Luna
+stall check runs only on the 12-round cadence or after three repeats, and
+the loopback answers never flagged a stall.

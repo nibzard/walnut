@@ -53,7 +53,7 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         _ => fresh(&db)?,
     };
     if let Some(turn) = runtime::open_turn(&db, &session)? {
-        match runtime::drive(&mut db, &session, turn)? {
+        match runtime::run(&mut db, &session, turn)? {
             Some(answer) => println!("{answer}"),
             None => return Err("this session is paused".into()),
         }
@@ -114,7 +114,7 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
             }
         }
         let turn = runtime::start(&mut db, &session, &prompt, grants)?;
-        match runtime::drive(&mut db, &session, turn)? {
+        match runtime::run(&mut db, &session, turn)? {
             Some(answer) => println!("{answer}"),
             None => {
                 println!("Paused session {session}");

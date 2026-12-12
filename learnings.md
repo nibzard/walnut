@@ -263,3 +263,9 @@
   `proxy(None)`, because ureq otherwise reads proxy settings from the
   environment and resolves the proxy host. Live pages showed that named
   entities need the full HTML5 table to match Python text.
+- 2026-12-12. [Team parity checks](notes/rust-parity.md#teams-on-2026-12-12)
+  need one worker for exact comparisons. Parallel children change turn
+  IDs, message order and which sibling evidence a child sees. SQLite
+  subquery results lose their JSON type, so wrap them in `json()` inside
+  `json_object`. Context values can be plain strings, so build context
+  objects by JSON type.
