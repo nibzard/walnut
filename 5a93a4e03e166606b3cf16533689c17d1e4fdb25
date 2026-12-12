@@ -1,0 +1,1 @@
+Checks used a loopback model service and two live public pages (example.com and sqlite.org windowfunctions). Scratch comparison binary lives in /tmp/wrs-check/html, outside the repository, because AGENTS.md forbids tests.
