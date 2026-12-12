@@ -1447,6 +1447,7 @@ dependencies = [
  "csv-core",
  "deser",
  "deser-json",
+ "encoding_rs",
  "jiff 1.1.1",
  "mlua",
  "regex",

@@ -151,6 +151,65 @@ pub fn execute(
             }
             _ => None,
         };
+        let local = match (
+            local,
+            db.query_row("SELECT ?->>'operation'", [json], |r| {
+                r.get::<_, Option<String>>(0)
+            })?
+            .as_deref(),
+        ) {
+            (None, Some("search_sources")) => {
+                let query = db
+                    .query_row("SELECT CASE WHEN json_type(?1,'$.arguments.query')='text' THEN ?1->>'$.arguments.query' END", [json], |r| r.get::<_, Option<String>>(0))?
+                    .ok_or_else(|| "give a text query".into());
+                let found: Result<_> = query.and_then(|q| crate::sources::search(db, &q));
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                runtime::renew(&tx, session, owner)?;
+                let result = match found {
+                    Ok((result, response, model, seconds)) => {
+                        crate::model::usage(
+                            &tx, session, turn, "search", &model, &response, seconds,
+                        )?;
+                        Ok(result)
+                    }
+                    Err(e) => Err(e),
+                };
+                record(&tx, session, turn, id, result, started)?;
+                tx.commit()?;
+                return Ok(());
+            }
+            (None, Some("fetch_source")) => {
+                let url = db
+                    .query_row("SELECT CASE WHEN json_type(?1,'$.arguments.url')='text' THEN ?1->>'$.arguments.url' END", [json], |r| r.get::<_, Option<String>>(0))?
+                    .ok_or_else(|| "give a text URL".into());
+                let fetched: Result<_> = url.and_then(|u| crate::sources::fetch(&u));
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                runtime::renew(&tx, session, owner)?;
+                tx.execute_batch("SAVEPOINT work_tool")?;
+                let result = fetched.and_then(|(url, content)| {
+                    let id = Artifact {
+                        name: local::clip(&url, 200),
+                        format: "txt",
+                        content: content.as_bytes(),
+                        source: Some(&url),
+                        inputs: &[],
+                    }
+                    .save(&tx, Some(session), Some(turn))?;
+                    Ok(format!(
+                        "Source artifact {id}\nURL: {url}\n{}",
+                        local::clip(&content, 6000)
+                    ))
+                });
+                if result.is_err() {
+                    tx.execute_batch("ROLLBACK TO work_tool")?;
+                }
+                tx.execute_batch("RELEASE work_tool")?;
+                record(&tx, session, turn, id, result, started)?;
+                tx.commit()?;
+                return Ok(());
+            }
+            (local, _) => local,
+        };
         if let Some(result) = local {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             runtime::renew(&tx, session, owner)?;

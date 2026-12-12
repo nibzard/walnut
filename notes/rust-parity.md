@@ -13,7 +13,7 @@ define the transaction and permission requirements.
 - [x] Port Luna questions, batch decisions, routing and draft review.
 - [x] Port local tools, owner review and permission prompts.
 - [x] Port import, artifact inspection, export and input provenance.
-- [ ] Fetch and search public sources and record source artifacts.
+- [x] Fetch and search public sources and record source artifacts.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
 - [ ] Port team commands, peers, messages, delegation and shared work.
 - [ ] Check interactive terminal behavior and adapters.
@@ -175,3 +175,32 @@ Approval text uses Rust debug quoting in place of Python `ascii()`. Error
 messages for system calls and missing arguments differ in wording. Case
 folding uses `to_lowercase`. Schedule approval and team delegation of
 approved reads await those features.
+
+## Public sources on 2026-12-12
+
+The [sources module](../src/sources.rs) ports `search_sources` and
+`fetch_source` from [Python](../walnut/sources.py). A fetch resolves the
+host, keeps the first public address and pins the connection to it with a
+custom ureq resolver. Each redirect repeats the URL, port and address
+checks, up to five hops. Requests and searches run outside the write
+transaction. The artifact, usage row and result commit together.
+
+A loopback model service returned a search with action sources and URL
+annotations. The source list and order matched the Python rules. The run
+recorded one `search` usage row. Live fetches of `https://example.com/` and
+an HTTP page on sqlite.org that redirects to HTTPS saved text identical to
+the Python `fetch` output. Loopback and private addresses, a non-default
+port, credentials, FTP and an HTTP 404 returned the Python errors.
+
+A scratch binary outside the repository compared HTML text extraction
+and redirect joins with Python on crafted inputs. The inputs included
+script and style bodies, comments, quoted `>` in attributes, `<br/>`,
+uppercase tags, a bare `<` and trailing text. The outputs matched. The
+[entity table](../data/entities.tsv) comes from Python `html.entities.html5`.
+
+The address check is stricter than Python `is_global`. It also rejects
+multicast and 6to4. Python decodes `latin-1` as ISO-8859-1 and
+`encoding_rs` uses windows-1252. Entities without a final semicolon and
+the Windows-1252 numeric replacements stay undecoded. ureq requests gzip
+and has a 60-second total timeout. Python has a 15-second timeout for
+each socket operation.

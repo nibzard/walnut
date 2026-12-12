@@ -258,3 +258,8 @@
   only for turns that the process started, so `resume` cannot reuse an
   earlier `--yolo`. Python trims search results with a second encoding
   that does not escape non-ASCII text. Match it when comparing outputs.
+- 2026-12-12. [Public sources](notes/rust-parity.md#public-sources-on-2026-12-12)
+  pin each connection to the checked address with a ureq `Resolver`. Set
+  `proxy(None)`, because ureq otherwise reads proxy settings from the
+  environment and resolves the proxy host. Live pages showed that named
+  entities need the full HTML5 table to match Python text.

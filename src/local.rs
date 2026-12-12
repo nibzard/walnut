@@ -94,7 +94,7 @@ pub fn py(text: &str) -> String {
     encode(text, true)
 }
 
-fn encode(text: &str, ascii: bool) -> String {
+pub fn encode(text: &str, ascii: bool) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -264,7 +264,7 @@ pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
     }
 }
 
-fn lines(text: &str) -> Vec<&str> {
+pub fn lines(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();

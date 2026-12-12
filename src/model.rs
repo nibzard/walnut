@@ -69,7 +69,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         |r| r.get(0),
     )?;
     let instructions = format!(
-        "{}\nLua may return request(operation, arguments) for luna, decide, choose, decide_batch, list_artifacts, read_artifact, save_artifact, sleep_until, read_local, search_local, edit_local or command. Save requested preferences in walnut_memory(fact). Never save secrets.",
+        "{}\nLua may return request(operation, arguments) for luna, decide, choose, decide_batch, list_artifacts, read_artifact, save_artifact, sleep_until, search_sources, fetch_source, read_local, search_local, edit_local or command. Save requested preferences in walnut_memory(fact). Never save secrets.",
         prompt(db, session)?
     );
     let input: String = db.query_row(

@@ -10,6 +10,7 @@ mod run;
 mod runtime;
 mod sandbox;
 mod schedule;
+mod sources;
 mod store;
 mod tools;
 mod undo;
