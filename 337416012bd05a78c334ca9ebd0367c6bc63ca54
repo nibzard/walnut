@@ -1,0 +1,1 @@
+Context: the user asked to remove all comments and docstrings, because code must explain itself. Comments became names where that helped. Design rules moved to knowledge/topics/sqlite-runtime.md. Before and after this change, 8 tests fail and test_compaction_keeps_the_turn_and_a_summary hangs. pytest is not in .venv.
