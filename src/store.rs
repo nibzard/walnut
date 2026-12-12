@@ -1,0 +1,109 @@
+use crate::Result;
+use deser::Deserialize;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+use std::{env, time::Duration};
+
+#[derive(Deserialize)]
+pub struct Seeds {
+    soul: String,
+    skills: Vec<(String, String, String)>,
+    previous: Vec<(String, String, String)>,
+    pub defaults: Vec<(String, String, bool)>,
+}
+
+fn claim(db: &Connection, key: &str) -> Result<bool> {
+    Ok(db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES (?)", [key])? == 1)
+}
+
+fn digest(db: &Connection, skill: &str, section: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT body FROM skills WHERE skill=? AND section=?",
+            [skill, section],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|body| {
+            Sha256::digest(body)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }))
+}
+
+fn seed(db: &Connection, data: &Seeds) -> Result<()> {
+    if claim(db, "_general_skills_v2")? {
+        for (skill, section, old) in &data.previous {
+            if digest(db, skill, section)?.as_ref() == Some(old) {
+                db.execute(
+                    "DELETE FROM skills WHERE skill=? AND section=?",
+                    [skill, section],
+                )?;
+                db.execute("DELETE FROM _skill_seeds WHERE skill=?", [skill])?;
+            }
+        }
+    }
+    let team = claim(db, "_team_defaults_v3")?;
+    let luna = claim(db, "_luna_defaults_v2")?;
+    for (skill, section, body) in &data.skills {
+        let hashes: &[&str] = match skill.as_str() {
+            "team" if team => &[
+                "a6d06cdf863757298aed96cbda707515f0ee6a4b744afd8613fbc8f6dda65ee2",
+                "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7",
+            ],
+            "luna" if luna => &["92ed6e5c7eabc5d0ec3bd52ee772e07809b253e0e025b8aa7814d89075e9426b"],
+            _ => &[],
+        };
+        if !hashes.is_empty()
+            && digest(db, skill, section)?.is_some_and(|s| hashes.contains(&s.as_str()))
+        {
+            db.execute(
+                "UPDATE skills SET body=? WHERE skill=? AND section=?",
+                [body, skill, section],
+            )?;
+        }
+        if claim(db, skill)? {
+            db.execute(
+                "INSERT OR IGNORE INTO skills VALUES(?,?,?)",
+                params![skill, section, body],
+            )?;
+        }
+    }
+    db.execute(
+        "INSERT INTO soul SELECT ? WHERE NOT EXISTS(SELECT 1 FROM soul)",
+        [&data.soul],
+    )?;
+    Ok(())
+}
+
+pub fn open() -> Result<(Connection, Seeds)> {
+    let path = env::var("WALNUT_DB").unwrap_or_else(|_| "~/.walnut.db".into());
+    open_path(&path)
+}
+
+pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => env::home_dir().ok_or("missing home directory")?.join(rest),
+        None => path.into(),
+    };
+    let mut db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(30))?;
+    db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    db.execute_batch(
+        "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;",
+    )?;
+    let data = deser_json::from_str(include_str!("../sql/seeds.json"))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(include_str!("../sql/schema.sql"))?;
+    if !tx.table_exists(None, "_recall")? {
+        tx.execute_batch("CREATE VIRTUAL TABLE _recall USING fts5(question, answer, tokenize='porter unicode61');
+        INSERT INTO _recall(rowid,question,answer)
+        SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
+        FROM _log e JOIN _log u ON u.id=e.turn
+        WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
+    }
+    seed(&tx, &data)?;
+    tx.commit()?;
+    Ok((db, data))
+}

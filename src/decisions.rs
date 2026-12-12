@@ -1,0 +1,356 @@
+use crate::{Result, model, runtime, sandbox};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, types::Value};
+use std::time::Instant;
+
+fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String> {
+    if key.trim().is_empty() {
+        return Err("use nonempty question names".into());
+    }
+    let (text, options, levels): (Option<String>, Option<String>, Option<String>) = db.query_row(
+        "SELECT ?1->>'question',?1->'options',?1->'levels'",
+        [spec],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let text = text.unwrap_or_else(|| {
+        if options.is_some() {
+            "Choose the best match.".into()
+        } else {
+            String::new()
+        }
+    });
+    if text.trim().is_empty() {
+        return Err("supply a question".into());
+    }
+    if let Some(levels) = levels {
+        let valid:bool=db.query_row("SELECT json_type(?1)='array' AND count(*) BETWEEN 2 AND 10 AND count(DISTINCT value->>'label')=count(*) AND count(*) FILTER(WHERE json_type(value,'$.label')='text' AND json_type(value,'$.description')='text' AND trim(value->>'label')<>'' AND trim(value->>'description')<>'')=count(*) FROM json_each(?1)",[&levels],|r|r.get(0))?;
+        if !valid || options.is_some() {
+            return Err("use 2 to 10 distinct levels with descriptions and no options".into());
+        }
+        return Ok(db.query_row("SELECT json_object('name',?1,'type','score','instructions',?2,'levels',json_group_array(json_object('label',value->>'label','description',value->>'description'))) FROM json_each(?3)",params![key,text,levels],|r|r.get(0))?);
+    }
+    if mode == "choose" || (mode != "decide" && options.is_some()) {
+        let options = options.ok_or("supply choices")?;
+        let valid:bool=db.query_row("SELECT json_type(?1)='array' AND count(*)>=2 AND count(DISTINCT value)=count(*) AND count(*) FILTER(WHERE type='text' AND trim(value)<>'')=count(*) FROM json_each(?1)",[&options],|r|r.get(0))?;
+        if !valid {
+            return Err("use at least two distinct text options".into());
+        }
+        return Ok(db.query_row("SELECT json_object('name',?1,'type','choice','instructions',?2,'choices',json_group_array(json_object('value',value,'description',value))) FROM json_each(?3)",params![key,text,options],|r|r.get(0))?);
+    }
+    Ok(db.query_row(
+        "SELECT json_object('name',?,'type','predicate','instructions',?)",
+        params![key, text],
+        |r| r.get(0),
+    )?)
+}
+
+fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
+    if matches!(mode, "route" | "review") {
+        return Ok(db.query_row("SELECT ?->'questions'", [args], |r| r.get(0))?);
+    }
+    if mode != "luna" {
+        return question(db, "q", args, mode);
+    }
+    let mut stmt=db.prepare("SELECT key,CASE type WHEN 'text' THEN json_object('question',value) WHEN 'object' THEN value END FROM json_each(?1,'$.questions') WHERE json_type(?1,'$.questions')='object' ORDER BY key LIMIT 401")?;
+    let mut rows = stmt.query([args])?;
+    let mut specs = Vec::new();
+    while let Some(row) = rows.next()? {
+        specs.push(question(
+            db,
+            &row.get::<_, String>(0)?,
+            &row.get::<_, String>(1)?,
+            mode,
+        )?);
+    }
+    if !(1..=400).contains(&specs.len()) {
+        return Err("use one to 400 named questions".into());
+    }
+    Ok(format!("[{}]", specs.join(",")))
+}
+
+struct Group {
+    model: String,
+    question: String,
+    input: String,
+    body: String,
+}
+
+fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<String> {
+    let multi = spec.trim_start().starts_with('[');
+    let list = if multi {
+        spec.to_owned()
+    } else {
+        format!("[{spec}]")
+    };
+    let mut stmt=db.prepare("SELECT q.value->>'name',q.value->>'type',a.value FROM json_each(?1) q LEFT JOIN json_each(?2,'$.answers') a ON a.value->>'name'=q.value->>'name' ORDER BY q.key")?;
+    let mut rows = stmt.query([list.as_str(), response])?;
+    let mut answers = Vec::new();
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(0)?;
+        let kind: String = r.get(1)?;
+        let Some(answer) = r.get::<_, Option<String>>(2)? else {
+            if mode == "route" {
+                continue;
+            }
+            return Err(format!("missing Luna answer for {name}").into());
+        };
+        let field = if kind == "predicate" {
+            "probability"
+        } else {
+            &kind
+        };
+        let clean:String=db.query_row("SELECT CASE WHEN ?1->>'type'='refusal' THEN json_object('type','refusal') WHEN json_type(?1,'$.'||?2) IS NOT NULL THEN
+        json_patch(json_object(?2,json(?1->?2)),CASE WHEN ?2='probability' THEN '{}' ELSE json_patch('{}',json_object('confidence',json(?1->'confidence'),'probabilities',json(?1->'probabilities'))) END) END",params![answer,field],|r|r.get(0))?;
+        if !multi {
+            return Ok(clean);
+        }
+        answers.push(format!("{}:{clean}", deser_json::to_string(&name)?));
+    }
+    Ok(format!("{{{}}}", answers.join(",")))
+}
+
+pub struct Call<'a> {
+    pub session: &'a str,
+    pub turn: i64,
+    pub owner: &'a str,
+    pub id: &'a str,
+    pub mode: &'a str,
+}
+
+impl Call<'_> {
+    fn prepare(&self, db: &mut Connection, args: &str) -> Result<()> {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM _decisions WHERE turn=? AND call_id=?)",
+            params![self.turn, self.id],
+            |r| r.get(0),
+        )?;
+        if exists {
+            return Ok(());
+        }
+        let spec = questions(db, self.mode, args)?;
+        let inputs = if self.mode == "decide_batch" {
+            let sql: String = db.query_row("SELECT ?->>'query'", [args], |r| r.get(0))?;
+            sandbox::decision_inputs(db, &sql)?
+        } else {
+            let text: String = db.query_row("SELECT ?->>'text'", [args], |r| r.get(0))?;
+            if text.chars().count() > 50000 {
+                return Err("text exceeds 50000 characters".into());
+            }
+            vec![(Value::Integer(0), text)]
+        };
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        runtime::renew(&tx, self.session, self.owner)?;
+        for (item, text) in inputs {
+            tx.execute("INSERT INTO _decisions(turn,call_id,item,model,question,input) VALUES(?,?,?,coalesce((SELECT v FROM _config WHERE k='luna'),'gpt-6-luna'),?,?)",params![self.turn,self.id,item,spec,text])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn save(
+        &self,
+        db: &mut Connection,
+        g: &Group,
+        cached: Option<String>,
+        response: &str,
+        elapsed: f64,
+    ) -> Result<()> {
+        let answer = match cached.as_ref() {
+            Some(s) => s.clone(),
+            None => extract(db, self.mode, response, &g.question)?,
+        };
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        runtime::renew(&tx, self.session, self.owner)?;
+        if cached.is_none() {
+            let kind = if self.mode == "luna" {
+                "questions"
+            } else {
+                self.mode
+            };
+            model::usage(
+                &tx,
+                self.session,
+                self.turn,
+                &format!("luna:{kind}"),
+                &g.model,
+                response,
+                elapsed,
+            )?;
+        }
+        let items=tx.prepare("UPDATE _decisions SET answer=? WHERE turn=? AND call_id=? AND model=? AND question=? AND input=? AND answer IS NULL RETURNING item")?.query_map(params![answer,self.turn,self.id,g.model,g.question,g.input],|r|r.get::<_,Value>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (i, item) in items.iter().enumerate() {
+            let event:String=tx.query_row("SELECT json_patch(json_object('call_id',?1,'item',?2,'cached',json(CASE WHEN ?3 THEN 'true' ELSE 'false' END)),CASE WHEN ?3 THEN '{}' ELSE json_object('cache_write_tokens',coalesce(?4->>'$.usage.input_tokens_details.cache_write_tokens',0)) END)",params![self.id,item,cached.is_some()||i>0,response],|r|r.get(0))?;
+            runtime::log(&tx, self.session, self.turn, "decision", &event)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn run(&self, db: &mut Connection, args: &str) -> Result<String> {
+        self.prepare(db, args)?;
+        let groups=db.prepare("SELECT model,question,input,json_object('model',model,'input',input,'questions',json(CASE WHEN json_type(question)='array' THEN question ELSE json_array(json(question)) END))
+        FROM _decisions WHERE turn=? AND call_id=? AND answer IS NULL GROUP BY model,question,input ORDER BY min(rowid)")?.query_map(params![self.turn,self.id],|r|Ok(Group{model:r.get(0)?,question:r.get(1)?,input:r.get(2)?,body:r.get(3)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let fresh: bool = db.query_row("SELECT coalesce(?->>'fresh',0)", [args], |r| r.get(0))?;
+        let mut misses = Vec::new();
+        for group in groups {
+            let cached = if fresh {
+                None
+            } else {
+                db.query_row("SELECT answer FROM _decisions WHERE model=? AND json(question)=json(?) AND input=? AND answer IS NOT NULL ORDER BY rowid DESC LIMIT 1",params![group.model,group.question,group.input],|r|r.get(0)).optional()?
+            };
+            if cached.is_some() {
+                self.save(db, &group, cached, "{}", 0.)?
+            } else {
+                misses.push(group)
+            }
+        }
+        let workers:u32=db.query_row("SELECT min(32,max(1,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_workers'),12)))",[],|r|r.get(0))?;
+        for chunk in misses.chunks(workers as usize) {
+            std::thread::scope(|scope| -> Result<()> {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                for group in chunk {
+                    let sender = sender.clone();
+                    scope.spawn(move || {
+                        let start = Instant::now();
+                        let result =
+                            model::post("/decisions", &group.body).map_err(|e| e.to_string());
+                        let _ = sender.send((group, result, start.elapsed().as_secs_f64()));
+                    });
+                }
+                drop(sender);
+                let mut failure = None;
+                for (group, result, elapsed) in receiver {
+                    let saved = match result {
+                        Ok(response) => self.save(db, group, None, &response, elapsed),
+                        Err(e) => Err(e.into()),
+                    };
+                    if let Err(e) = saved {
+                        failure = Some(e)
+                    }
+                }
+                failure.map_or(Ok(()), Err)
+            })?;
+        }
+        let (count,answer,limit):(i64,Option<String>,i64)=db.query_row("SELECT count(*),answer,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000) FROM _decisions WHERE turn=? AND call_id=?",params![self.turn,self.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let answer = answer.unwrap_or_default();
+        if self.mode == "decide_batch"
+            || (matches!(self.mode, "luna" | "choose" | "decide")
+                && answer.chars().count() as i64 > limit)
+        {
+            return Ok(db.query_row(
+                "SELECT json_object('table','_decisions','turn',?,'call_id',?,'rows',?)",
+                params![self.turn, self.id, count],
+                |r| r.get(0),
+            )?);
+        }
+        if self.mode == "decide" {
+            return Ok(
+                db.query_row("SELECT coalesce(?1->'probability',?1)", [answer], |r| {
+                    r.get(0)
+                })?,
+            );
+        }
+        Ok(answer)
+    }
+}
+
+fn judge(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    mode: &str,
+    text: &str,
+    questions: &str,
+) -> Result<String> {
+    let text = text.chars().take(50000).collect::<String>();
+    let args: String = db.query_row(
+        "SELECT json_object('text',?,'questions',json(?))",
+        [text.as_str(), questions],
+        |r| r.get(0),
+    )?;
+    let call = Call {
+        session,
+        turn,
+        owner,
+        id: &format!("internal:{mode}"),
+        mode,
+    };
+    match call.run(db, &args) {
+        Ok(value) => Ok(value),
+        Err(e) if e.to_string() == "session busy" => Err(e),
+        Err(e) => {
+            eprintln!("Luna {mode} unavailable: {e}");
+            Ok("{}".into())
+        }
+    }
+}
+
+pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<()> {
+    let mut context = "{}".to_string();
+    for row in db
+        .prepare("SELECT body FROM _log WHERE turn=? AND kind='context' ORDER BY id")?
+        .query_map([turn], |r| r.get::<_, String>(0))?
+    {
+        context = db.query_row("SELECT json_patch(?,?)", [context, row?], |r| r.get(0))?;
+    }
+    let questions: String = db.query_row(
+        include_str!("../sql/routing.sql"),
+        params![include_str!("../sql/route.json"), context, session],
+        |r| r.get(0),
+    )?;
+    let enabled: bool = db.query_row(
+        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='route'),1)",
+        [],
+        |r| r.get(0),
+    )?;
+    let choices = if enabled && questions != "[]" {
+        let text:String=db.query_row("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context],|r|r.get(0))?;
+        judge(db, session, turn, owner, "route", &text, &questions)?
+    } else {
+        "{}".into()
+    };
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    runtime::renew(&tx, session, owner)?;
+    let route: String = tx.query_row(
+        include_str!("../sql/route.sql"),
+        params![context, choices],
+        |r| r.get(0),
+    )?;
+    runtime::log(&tx, session, turn, "route", &route)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn review(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    answer: &str,
+) -> Result<bool> {
+    let draft:String=db.query_row("SELECT json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
+    (SELECT json_group_array(excerpt) FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id),
+    'draft',substr(?2,1,3000)) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
+    let choices = judge(
+        db,
+        session,
+        turn,
+        owner,
+        "review",
+        &draft,
+        include_str!("../sql/review.json"),
+    )?;
+    let flags: String = db.query_row(
+        "SELECT json_group_array(key) FROM json_each(?) WHERE value->>'probability'>=0.85",
+        [choices],
+        |r| r.get(0),
+    )?;
+    if flags == "[]" {
+        return Ok(false);
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    runtime::renew(&tx, session, owner)?;
+    runtime::log(&tx, session, turn, "revision", &flags)?;
+    tx.commit()?;
+    Ok(true)
+}

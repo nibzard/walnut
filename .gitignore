@@ -8,3 +8,4 @@ __pycache__/
 *.db-shm
 .env
 .ruff_cache/
+/target

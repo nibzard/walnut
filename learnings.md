@@ -229,3 +229,27 @@
   Walnut. Keep its late import exception local to that file. The
   [cleanup comparison](notes/simplification-review.md#python-cleanup-on-2026-12-12)
   records the offline runs and nine existing test failures.
+- 2026-12-12. The [Rust prototype](notes/rust-recovery.md) uses an immediate
+  transaction to check the request key before writing a fact. Concurrent
+  retries return the original receipt. Lean checks the decision model only.
+- 2026-12-12. The [Rust parity checklist](notes/rust-parity.md) tracks the full
+  command surface separately from the first recovery prototype.
+- 2026-12-12. [Workspace checks](notes/rust-parity.md#workspace-checks-on-2026-12-12)
+  confirmed that both runtimes can open the same SQLite database. Preserve
+  skill seed markers so deleted skills stay deleted.
+- 2026-12-12. [SQL recovery](notes/rust-parity.md#sql-recovery-on-2026-12-12)
+  must check the journal insert count. SQLite can ignore a write without
+  returning an error. Print results only after commit.
+- 2026-12-12. The [model loop checks](notes/rust-parity.md#model-loop-on-2026-12-12)
+  used a second SQLite connection during each model request. This checks
+  writer availability and lets the fixture simulate a change of lease owner.
+- 2026-12-12. [Concurrent delivery](notes/rust-parity.md#automation-on-2026-12-12)
+  can send two requests for one row. Both carried the same key. Use the
+  current row status when recording each response so a late failure cannot
+  erase success.
+- 2026-12-12. [File comparisons](notes/rust-parity.md#files-and-lua-on-2026-12-12)
+  showed that csv-core skips blank records. Preserve blank rows at record
+  boundaries so row positions match Python imports.
+- 2026-12-12. [Decision recovery](notes/rust-parity.md#luna-and-conversation-summaries-on-2026-12-12)
+  can save completed answers while slower requests are pending. A channel
+  lets the SQLite owner record each response as it arrives.

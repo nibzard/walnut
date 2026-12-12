@@ -1,0 +1,166 @@
+mod artifact;
+mod chat;
+mod decisions;
+mod lua;
+mod model;
+mod outbox;
+mod owner;
+mod run;
+mod runtime;
+mod sandbox;
+mod schedule;
+mod store;
+mod tools;
+mod undo;
+use deser::{Deserialize, Serialize};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use std::{env, error::Error, time::Duration};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Deserialize)]
+#[deser(deny_unknown_fields)]
+struct Request {
+    key: String,
+    fact: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    id: i64,
+    inserted: bool,
+}
+
+enum Decision {
+    Apply,
+    Replay(Receipt),
+    Conflict,
+}
+
+fn decide(fact: &str, prior: Option<(String, Receipt)>) -> Decision {
+    match prior {
+        None => Decision::Apply,
+        Some((saved, receipt)) if saved == fact => Decision::Replay(receipt),
+        Some(_) => Decision::Conflict,
+    }
+}
+
+fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
+    if req.key.trim().is_empty() || req.fact.trim().is_empty() {
+        return Err("key and fact must be nonempty".into());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.prepare("SELECT id, fact FROM walnut_memory")?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS _rs_memory (
+        key TEXT PRIMARY KEY, fact TEXT NOT NULL, result TEXT NOT NULL
+    ) STRICT;",
+    )?;
+    let prior = tx
+        .query_row(
+            "SELECT fact, result FROM _rs_memory WHERE key = ?",
+            [&req.key],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let saved = match prior {
+        Some((fact, json)) => Some((fact, deser_json::from_str(&json)?)),
+        None => None,
+    };
+    match decide(&req.fact, saved) {
+        Decision::Conflict => Err("key already used for a different fact".into()),
+        Decision::Replay(receipt) => Ok(receipt),
+        Decision::Apply => {
+            let inserted = tx.execute(
+                "INSERT INTO walnut_memory(fact) VALUES (?)
+                ON CONFLICT(fact) DO NOTHING",
+                [&req.fact],
+            )? == 1;
+            let id = tx.query_row(
+                "SELECT id FROM walnut_memory WHERE fact = ?",
+                [&req.fact],
+                |r| r.get(0),
+            )?;
+            let receipt = Receipt { id, inserted };
+            if tx.execute(
+                "INSERT INTO _rs_memory(key, fact, result) VALUES (?, ?, ?)",
+                params![req.key, req.fact, deser_json::to_string(&receipt)?],
+            )? != 1
+            {
+                return Err("missing journal result".into());
+            }
+            tx.commit()?;
+            Ok(receipt)
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--lua-child"] {
+        return lua::child();
+    }
+    let usage = r#"Usage: walnut-rs remember WORKSPACE '{"key":"step-1","fact":"hello"}'"#;
+    if args == ["--help"] || args == ["-h"] {
+        println!(
+            "walnut-rs run | import | artifacts | export | sql | config | sessions | log | usage | backup | undo | secret | resume | schedule | schedules | cancel-schedule | tick | worker | deliver"
+        );
+        println!("{usage}");
+        return Ok(());
+    }
+    let mut grants = Vec::new();
+    while args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "--allow-local" | "--allow-delivery" | "--allow-destructive"
+        )
+    }) {
+        grants.push(args.remove(0)[8..].to_string());
+    }
+    if args.is_empty() {
+        return chat::chat(&args, &grants);
+    }
+    if matches!(args[0].as_str(), "run" | "--json" | "--non-interactive") {
+        let mut opts = args[1..].to_vec();
+        opts.extend(grants.iter().map(|g| format!("--allow-{g}")));
+        return run::command(&opts);
+    }
+    if args == ["deliver"] {
+        let (db, _) = store::open()?;
+        println!("sent {}", outbox::deliver(&db)?);
+        return Ok(());
+    }
+    if args == ["resume"] {
+        return runtime::resume();
+    }
+    if args[0] != "remember" {
+        return match args[0].as_str() {
+            "sql" | "config" | "sessions" | "log" | "usage" | "backup" | "undo" | "secret"
+            | "resume" => owner::run(&args[0], &args[1..]),
+            "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
+                schedule::command(&args[0], &args[1..], &grants)
+            }
+            "deliver" => Err("usage: walnut-rs deliver".into()),
+            "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
+            "team" => Err("command not yet available".into()),
+            flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
+                Err("unknown option".into())
+            }
+            _ => chat::chat(&args, &grants),
+        };
+    }
+    let [cmd, path, json] = args.as_slice() else {
+        return Err(usage.into());
+    };
+    if cmd != "remember" {
+        return Err(usage.into());
+    }
+    let req = deser_json::from_str(json)?;
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.busy_timeout(Duration::from_secs(30))?;
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
+    )?;
+    println!("{}", deser_json::to_string(&remember(&mut db, req)?)?);
+    Ok(())
+}

@@ -1,0 +1,141 @@
+# Walnut RS implementation checklist
+
+Baseline on 2026-12-12 at c677280. The [Python command dispatcher](../walnut/cli.py)
+and its help output define the command list. The [runtime rules](../knowledge/topics/sqlite-runtime.md)
+define the transaction and permission requirements.
+
+- [x] Check [one recoverable operation](rust-recovery.md) on a disposable Python workspace.
+- [x] Open new and existing workspaces. Preserve schema, settings, skills and history.
+- [x] Implement owner SQL, backup, undo, usage, config, sessions and log.
+- [x] Enforce agent permissions. Commit results with effects and recover interrupted turns under leases.
+- [x] Support prompts, new and continued conversations, run, model calls, recall and usage accounting.
+- [x] Execute saved SQL, reads and Lua programs with versioned results.
+- [x] Port Luna questions, batch decisions, routing and draft review.
+- [ ] Port local tools, owner review and permission prompts.
+- [x] Port import, artifact inspection, export and input provenance.
+- [ ] Fetch and search public sources and record source artifacts.
+- [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
+- [ ] Port team commands, peers, messages, delegation and shared work.
+- [ ] Check interactive terminal behavior and adapters.
+- [ ] Compare behavior, latency and usage on isolated workspaces. Record gaps.
+- [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
+- [ ] Package the native executable and verify installation without Python.
+
+Which Rust functions can Anneal check directly?
+
+## Workspace checks on 2026-12-12
+
+The [Rust store](../src/store.rs) embeds [schema SQL](../sql/schema.sql)
+and [defaults](../sql/seeds.json) from [Python](../walnut/db.py) at c677280.
+Keep these files in sync when changing either runtime.
+
+Fresh databases agreed on schema object names and types, skill rows, seed
+markers and soul. A Python open preserved a Rust config change and an edited
+skill. The [owner commands](../src/owner.rs) matched redirected Python output
+for config, sessions, usage and log on sample rows. Undo applied a Python
+journal entry. SQLite reported a clean snapshot after backup.
+
+Interactive output, historical migration fixtures and general agent undo
+tracking still need checks. The owner SQL command assumes trusted input.
+
+## SQL recovery on 2026-12-12
+
+The [runtime](../src/runtime.rs) holds an immediate transaction while it
+checks for a live lease, finds a pending SQL call and records the result.
+It skips sleeping turns and team sessions. The [authorizer](../src/sandbox.rs)
+limits access during preparation and execution. [Temporary triggers](../src/undo.rs)
+record inverse statements for ordinary rowid tables.
+
+Three concurrent resumes processed six calls once each. A failed read of
+_secrets rolled back a preceding insert. A read-only write, an ungranted
+update and an ungranted outbox insert failed. Undo reversed four changes.
+A live lease deferred work. Suppressing the journal insert rolled back the
+fact and its undo row. After removing the fault, two resumes produced one
+fact and one result.
+
+The command currently stops at the next model or non-SQL step. How should
+the model loop handle errors that cause SQLite to abort the outer transaction?
+Virtual table creation is currently denied. The checks cover selected paths,
+not every SQLite operation or concurrency schedule.
+
+## Model loop on 2026-12-12
+
+The [Rust runtime](../src/runtime.rs) now continues beyond SQL to the
+[Responses client](../src/model.rs). It claims a lease, commits before the
+request and checks the owner before saving model output and usage.
+[Agent mode](../src/run.rs) supports named sessions, standard input, text
+or JSON output, separate databases and explicit resume. [Chat](../src/chat.rs)
+supports continued and fresh sessions, saved facts and matching past chats.
+
+A loopback service returned an SQL call, failed the next request, then
+answered the resumed turn. The two requests after SQL had identical input.
+Python saw one fact and one result. The service acquired an immediate write
+transaction during each request. When the service changed the lease owner,
+the old worker discarded the response and preserved the new lease.
+A separate chat sequence checked session reuse, new sessions and recall.
+
+No live model was used. The tool list currently advertises SQL and reads.
+Luna routing and review, compaction, date-specific recall, team turns,
+other tools, delivery and full terminal behavior remain open.
+
+## Automation on 2026-12-12
+
+The [scheduler](../src/schedule.rs) follows the [Python queue](../walnut/schedule_sqlite.py).
+Two concurrent ticks completed four jobs with one local model request per
+job. One-time, hourly, daily and weekly occurrences agreed with Python.
+The calendar anchors included the spring gap and autumn overlap in Zagreb.
+An interrupted completion reused the saved answer. The next recurring job
+received the preceding result. Legacy schedule migration preserved the prompt.
+Cancellation marked an unstarted job done.
+
+The [outbox](../src/outbox.rs) uses the [Python retry rules](../walnut/outbox.py).
+Loopback checks confirmed stable keys, blocked redirects, the five-attempt
+limit and refusal of credentials on plain HTTP or an unapproved host.
+Two workers sent the same key. The later failure left the earlier success
+intact. A receiver must deduplicate requests for exactly-once effects.
+[Lean](../formal/lean/Outbox.lean) checks four properties of the abstract
+status and attempt count. It does not check the SQL or HTTP client.
+
+Team schedules and peer synchronization await team integration. Positive
+HTTPS credential delivery and long-running worker behavior need checks.
+
+## Files and Lua on 2026-12-12
+
+The [artifact implementation](../src/artifact.rs) matched [Python](../walnut/workspace.py)
+on a CSV with a byte order mark, quoted newline, blank row and short row.
+The workbook sample had two sheets, dates, numeric values and Unicode.
+Both implementations produced the same headings, sample rows and digests.
+Export preserved bytes and refused to replace an existing file.
+Oversized files, excess rows and excess columns left no artifacts or tables.
+Unusual spreadsheet formats and duration cells still need comparison.
+
+The [Lua child](../src/lua.rs) follows the [Python execution limits](../walnut/exec_runtime.py).
+It runs outside the SQLite write transaction. The [tool dispatcher](../src/tools.rs)
+renews the lease before applying effects. A saved Lua skill wrote an artifact
+with one source. A missing input rolled back a second artifact. Saved reads
+and Lua programs recorded successful results and a version hash. The child
+rejected excess memory and timed out an infinite loop. A sleeping turn
+returned the same artifact on resume without repeating the call.
+
+The child limits string sizes in bytes. Python counts characters for some
+limits. Request lists and tools beyond artifacts and sleep remain open.
+
+## Luna and conversation summaries on 2026-12-12
+
+The [decision engine](../src/decisions.rs) follows the [Python behavior](../walnut/decisions.py).
+The local service checked predicates, choices, scores, cached answers, batch
+inputs, routing, skill selection and a flagged draft. The sample turn made
+five Luna calls and three model calls. The usage totals matched the fixture.
+A batch query against the secrets table failed before any input was sent.
+
+With two workers, one response committed while the second request waited.
+After terminating the Rust process, editing the source table and expiring
+the lease, the resumed worker requested only the unfinished item. It used
+the saved text. The same check passed with one worker.
+
+The [model loop](../src/model.rs) summarized history at a configured threshold
+and after a simulated context overflow. The fixture rejected the first
+summary request as too long. The shortened retry succeeded. Both cases
+retained the active request. These checks used loopback services. Live
+model quality and usage remain unmeasured. Routing for team assignments
+and review of delegated results await team integration.
