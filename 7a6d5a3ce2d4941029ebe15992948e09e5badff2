@@ -1,0 +1,29 @@
+# Context
+
+## Background
+Work from 2026-12-12, after a7a1072. Several features changed
+walnut/agent.py at the same time, so they land in one commit.
+
+## Why This Way
+- Procedure hints moved from the turn prompt into skills. AGENTS.md
+  prefers SQL and short, editable skills to new Python workflows.
+- One routing request to Luna replaced one question per call. On six
+  requests, main-model calls fell from 13 to 8 (notes/luna-routing.md).
+- Teams cost tokens on small tasks. Solo took 8.34 s and a team with
+  a verifier took 16.40 s on the sample expenses
+  (notes/team-benchmark.md). Delegation stays optional.
+- New teams have no cumulative token or time limit. An early shared
+  limit from a skill example stopped three workers and left a
+  verifier queued (learnings.md).
+
+## Gotchas
+- The README benchmark numbers come from small samples. They do not
+  show a general speedup or a cost reduction.
+- benchmark/.runs/ is ignored and holds private trial reports.
+- The research notes name local run IDs. The run data is not in the
+  repository.
+
+## Related
+- notes/luna-routing.md, notes/team-benchmark.md, notes/team-research.md
+- notes/roadmap-audit.md, notes/coordination-benchmark.md
+- knowledge/teams.md, benchmark/README.md, learnings.md
