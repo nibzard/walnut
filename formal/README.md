@@ -34,3 +34,12 @@ check_walnut_model LegacyRetry Outbox
 When a transaction boundary or retry rule changes, compare its source with
 the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions
 and record the new [results](../notes/formal-verification.md).
+
+## Check the Lean models
+
+Install Lean 4. The recorded run used Lean 4.36.0. Run each file from the
+repository root. Each command prints nothing on success.
+
+```bash
+for f in formal/lean/*.lean; do lean "$f" || break; done
+```

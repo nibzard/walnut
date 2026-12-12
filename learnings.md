@@ -290,4 +290,6 @@
   `/lib64`, the system library folder, time zone data and the
   executable. Rust panics on a closed stdout pipe unless the program
   restores the default `SIGPIPE` action.
-
+- 2026-12-12. [Grants.lean](formal/lean/Grants.lean) checks the permission
+  rules of `local::grants`. Anneal Profile v1 refuses string and set code
+  and needs Nix. See the [dependency list](notes/rust-parity.md#lean-anneal-and-trusted-dependencies-on-2026-12-12).

@@ -18,10 +18,11 @@ define the transaction and permission requirements.
 - [x] Port team commands, peers, messages, delegation and shared work.
 - [x] Check interactive terminal behavior and adapters.
 - [x] Compare behavior, latency and usage on isolated workspaces. Record gaps.
-- [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
+- [x] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
 - [x] Package the native executable and verify installation without Python.
 
-Which Rust functions can Anneal check directly?
+Which Rust functions can Anneal check directly? See
+[Lean, Anneal and trusted dependencies](#lean-anneal-and-trusted-dependencies-on-2026-12-12).
 
 ## Workspace checks on 2026-12-12
 
@@ -376,3 +377,40 @@ Open questions: Should the installed command be named `walnut`? Prompts
 and hints currently say `walnut-rs`. Which other targets need release
 builds, for example ARM64 Linux and macOS?
 
+## Lean, Anneal and trusted dependencies on 2026-12-12
+
+[Grants.lean](../formal/lean/Grants.lean) models `local::grants` in
+[local.rs](../src/local.rs). The `files` permission stands for `local`.
+Lean 4.36.0 checks five theorems:
+
+- A turn without an owner loses `local`, `review`, `yolo` and `ask`.
+- `yolo` survives only when this process also holds `yolo`.
+- `destructive` comes from the log, or from `yolo` in an owned turn.
+- Only an interactive chat turn adds `ask`.
+- The function adds no permission other than `destructive` and `ask`.
+
+Run `lean formal/lean/Grants.lean`. The command prints nothing on success.
+A changed theorem with a false claim failed as expected. The model does
+not check the SQL that reads the logged permissions.
+
+[Anneal](https://github.com/google/anneal) 0.2.0-alpha was evaluated from
+its documentation only. Profile v1 accepts scalar functions without
+pointers or calls that return, or whole crates without dependencies.
+Strings, slices and collections need the experimental Profile v2.
+`local::grants` and `decide` in [main.rs](../src/main.rs) use strings and
+sets, so Profile v1 refuses them. A scalar kernel, such as a grants
+bitmask, could fit. Setup builds pinned tools with Nix. This machine has
+no Nix, and installing it needs owner approval. No Anneal run exists yet.
+
+Trusted code outside this crate:
+
+- 21 direct crates and 139 crates in total (`cargo tree -e normal`).
+- Bundled C: SQLite 3.55.0 (`libsqlite3-sys` 0.41.0), Lua 5.4.9
+  (`lua-src` 551.1.1 through `mlua` with `lua54`) and AWS-LC
+  (`aws-lc-sys` 0.48.0 through `aws-lc-rs` 1.20.0 for `rustls` in `ureq`).
+- `unsafe` in this crate: the `SIGPIPE` reset in [main.rs](../src/main.rs)
+  and `sqlite3_complete` in [sandbox.rs](../src/sandbox.rs).
+- System: `libc`, `libm`, `libgcc_s` and time zone files.
+
+Open questions: Should an Anneal trial run after a Nix install? Should
+`grants` move to a scalar bitmask so that Anneal can check the Rust code?
