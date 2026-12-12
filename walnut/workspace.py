@@ -63,7 +63,8 @@ class Workspace:
         return self.db.execute(
             "SELECT a.id, a.name, a.format, a.source_url, a.session, a.turn_id, a.digest, a.created_at, "
             "(SELECT group_concat(input_id) FROM _provenance WHERE artifact_id = a.id) "
-            "FROM _artifacts a WHERE a.id = ?", (artifact,),
+            "FROM _artifacts a WHERE a.id = ?",
+            (artifact,),
         ).fetchall()
 
     def read(self, artifact):
@@ -73,8 +74,10 @@ class Workspace:
         return row[0]
 
     def wait(self, turn, due_at):
-        self.db.execute("INSERT INTO _wakeups VALUES (?, ?) ON CONFLICT(turn_id) DO UPDATE SET due_at = excluded.due_at",
-                        (turn, due_at))
+        self.db.execute(
+            "INSERT INTO _wakeups VALUES (?, ?) ON CONFLICT(turn_id) DO UPDATE SET due_at = excluded.due_at",
+            (turn, due_at),
+        )
 
     def sleeping(self, turn, now):
         return self.db.execute("SELECT 1 FROM _wakeups WHERE turn_id = ? AND due_at > ?", (turn, now)).fetchone()
@@ -82,7 +85,8 @@ class Workspace:
     def awake(self, now):
         return self.db.execute(
             "SELECT l.session, w.turn_id FROM _wakeups w JOIN _log l ON l.id = w.turn_id "
-            "WHERE w.due_at <= ? ORDER BY w.due_at, w.turn_id", (now,),
+            "WHERE w.due_at <= ? ORDER BY w.due_at, w.turn_id",
+            (now,),
         ).fetchall()
 
     def finish(self, turn):
@@ -108,14 +112,18 @@ class Workspace:
             raise ValueError(f"expected 1–{COLUMNS} columns")
         columns = ", ".join(f"c{i} ANY" for i in range(1, len(headings) + 1))
         self.db.execute(f"CREATE TABLE {ident(table)} ({columns}) STRICT")
-        self.db.execute("INSERT INTO _inputs VALUES (?, ?, ?)", (table, artifact, json.dumps([str(h) if h is not None else "" for h in headings])))
+        self.db.execute(
+            "INSERT INTO _inputs VALUES (?, ?, ?)",
+            (table, artifact, json.dumps([str(h) if h is not None else "" for h in headings])),
+        )
 
         def data():
             for number, row in enumerate(rows, 1):
                 if number > ROWS or len(row) > len(headings):
                     raise ValueError(f"sheet exceeds {ROWS} rows or has data beyond its headings")
-                yield tuple(value if value is None or isinstance(value, (int, float, str)) else str(value)
-                            for value in row) + (None,) * (len(headings) - len(row))
+                yield tuple(
+                    value if value is None or isinstance(value, (int, float, str)) else str(value) for value in row
+                ) + (None,) * (len(headings) - len(row))
 
         self.db.executemany(f"INSERT INTO {ident(table)} VALUES ({','.join('?' for _ in headings)})", data())
         return table

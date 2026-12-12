@@ -17,9 +17,11 @@ OPENER = urllib.request.build_opener(NoRedirect())
 def webhook(p, key):
     body = p.get("body")
     data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json", **{
-        name: value for name, value in p.get("headers", {}).items() if name.lower() != "idempotency-key"},
-        "Idempotency-Key": key}
+    headers = {
+        "Content-Type": "application/json",
+        **{name: value for name, value in p.get("headers", {}).items() if name.lower() != "idempotency-key"},
+        "Idempotency-Key": key,
+    }
     req = urllib.request.Request(p["url"], data, headers, method=p.get("method", "POST"))
     with OPENER.open(req, timeout=30) as r:
         return r.status
@@ -50,16 +52,18 @@ def fill(payload, secrets):
 def deliver(store, say=print, tries=5):
     secrets = {n: (v, h) for n, v, h in store.db.execute("SELECT name, value, hosts FROM _secrets")}
     values = [re.escape(v) for v, _ in secrets.values() if v]
-    redact = lambda s: re.sub("|".join(values), "***", s) if values else s
     sent = 0
     for id, kind, payload, key in store.db.execute(
-            "SELECT id, kind, payload, key FROM outbox WHERE status = 'pending' ORDER BY id").fetchall():
+        "SELECT id, kind, payload, key FROM outbox WHERE status = 'pending' ORDER BY id"
+    ).fetchall():
         try:
             HANDLERS[kind](fill(payload, secrets), key or f"walnut-outbox-{id}")
             error = None
             sent += 1
         except Exception as e:
-            error = redact(f"{type(e).__name__}: {e}")
+            error = f"{type(e).__name__}: {e}"
+            if values:
+                error = re.sub("|".join(values), "***", error)
             say(f"  outbox {id}: {error}")
         with store.tx():
             store.db.execute(

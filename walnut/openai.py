@@ -23,7 +23,9 @@ class API:
             raise APIError("OPENAI_API_KEY is not set")
         data = json.dumps(body).encode() if body is not None else None
         for attempt in range(tries):
-            req = urllib.request.Request(self.base + path, data, {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+            req = urllib.request.Request(
+                self.base + path, data, {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
+            )
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     return json.load(r)
@@ -34,26 +36,43 @@ class API:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 if attempt == tries - 1:
                     raise APIError(str(e)) from None
-            time.sleep(min(30, 2 ** attempt) * (0.5 + random.random()))
+            time.sleep(min(30, 2**attempt) * (0.5 + random.random()))
 
     def models(self):
         result = self.request("/models", timeout=10, tries=1)
         return sorted({item["id"] for item in result["data"] if item.get("id")})
 
     def respond(self, model, instructions, input, tools, effort, cache_key, tool_choice="auto"):
-        return self.post("/responses", {
-            "model": model, "instructions": instructions, "input": input, "tools": tools, "tool_choice": tool_choice,
-            "reasoning": {"effort": effort}, "store": False, "include": ["reasoning.encrypted_content"],
-            "prompt_cache_key": cache_key})
+        return self.post(
+            "/responses",
+            {
+                "model": model,
+                "instructions": instructions,
+                "input": input,
+                "tools": tools,
+                "tool_choice": tool_choice,
+                "reasoning": {"effort": effort},
+                "store": False,
+                "include": ["reasoning.encrypted_content"],
+                "prompt_cache_key": cache_key,
+            },
+        )
 
     def search(self, model, query):
-        return self.post("/responses", {
-            "model": model, "input": query, "store": False,
-            "instructions": "Search the web for relevant primary sources. Prefer official and original sources.",
-            "tools": [{"type": "web_search"}], "tool_choice": {"type": "web_search"},
-            "include": ["web_search_call.action.sources"], "reasoning": {"effort": "low"},
-            "max_tool_calls": 3,
-        })
+        return self.post(
+            "/responses",
+            {
+                "model": model,
+                "input": query,
+                "store": False,
+                "instructions": "Search the web for relevant primary sources. Prefer official and original sources.",
+                "tools": [{"type": "web_search"}],
+                "tool_choice": {"type": "web_search"},
+                "include": ["web_search_call.action.sources"],
+                "reasoning": {"effort": "low"},
+                "max_tool_calls": 3,
+            },
+        )
 
     def decide(self, model, input, questions):
         r = self.post("/decisions", {"model": model, "input": input, "questions": questions}, timeout=60, tries=3)

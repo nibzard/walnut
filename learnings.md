@@ -225,3 +225,7 @@
 - 2026-12-12. [Ruff settings](pyproject.toml) use the project's Python
   minimum and a 120-character line length. The first [repository checks](README.md#check-python-code)
   reported 34 lint findings and 23 files with formatting differences.
+- 2026-12-12. The benchmark worker must restrict access before importing
+  Walnut. Keep its late import exception local to that file. The
+  [cleanup comparison](notes/simplification-review.md#python-cleanup-on-2026-12-12)
+  records the offline runs and nine existing test failures.

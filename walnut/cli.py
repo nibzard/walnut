@@ -15,9 +15,7 @@ from .workspace import Workspace
 
 
 def last_session(store):
-    row = store.db.execute(
-        f"SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    row = store.db.execute(f"SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1").fetchone()
     return row and row[0]
 
 
@@ -46,7 +44,7 @@ def run_turns(store, turns):
 
     failed = False
     for session, turn in turns:
-        if session.startswith(team.PREFIX) and team.parent_task(store.db,session):
+        if session.startswith(team.PREFIX) and team.parent_task(store.db, session):
             continue
         try:
             answer = Agent(store, session).run(turn)
@@ -83,19 +81,23 @@ def dispatch(argv=None):
         raise SystemExit("choose either --review or --yolo")
     if "yolo" in permissions and cmd in ("worker", "tick", "resume"):
         raise SystemExit("--yolo applies only to new requests")
-    if "review" in permissions and (args not in ([], ["--new"], ["-c"]) or not sys.stdin.isatty() or not sys.stdout.isatty()):
+    if "review" in permissions and (
+        args not in ([], ["--new"], ["-c"]) or not sys.stdin.isatty() or not sys.stdout.isatty()
+    ):
         raise SystemExit("--review requires interactive chat without a prompt")
     if cmd in ("run", "--non-interactive", "--json"):
         from .run import run
 
         return run(args[1:], path, permissions)
-    from .terminal import chat, help_page, rows as print_rows, sessions
+    from .terminal import chat, help_page, sessions
+    from .terminal import rows as print_rows
+
     if cmd in ("-h", "--help"):
         return help_page()
     store = Store(Path(path).expanduser())
     if cmd == "team":
-        output = team.command(store,args[1:])
-        print(output if isinstance(output,str) else json.dumps(output,ensure_ascii=False,indent=2))
+        output = team.command(store, args[1:])
+        print(output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, indent=2))
     elif cmd == "sessions":
         require_args(args, 1)
         sessions(store)
@@ -109,12 +111,18 @@ def dispatch(argv=None):
             print_rows(workspace.artifacts(), ("ID", "Name", "Format", "Source") if sys.stdout.isatty() else ())
         else:
             require_args(args, 2)
-            print_rows(workspace.provenance(int(args[1])), ("id", "name", "format", "url", "session", "turn", "sha256", "created", "input_ids"))
+            print_rows(
+                workspace.provenance(int(args[1])),
+                ("id", "name", "format", "url", "session", "turn", "sha256", "created", "input_ids"),
+            )
     elif cmd == "export":
         require_args(args, 3)
         data = Workspace(store).read(int(args[1]))
         if Path(args[2]).suffix.lower() in {".svg", ".html", ".htm"}:
-            print("This file can contain active content. Inspect it as text before opening it in a browser.", file=sys.stderr)
+            print(
+                "This file can contain active content. Inspect it as text before opening it in a browser.",
+                file=sys.stderr,
+            )
         with Path(args[2]).open("xb") as file:
             file.write(data)
     elif cmd == "backup":
@@ -125,12 +133,15 @@ def dispatch(argv=None):
             raise SystemExit("usage: walnut usage [SESSION]")
         session = args[1] if len(args) == 2 else None
         headers = ("kind", "model", "calls", "input", "cached", "uncached", "cache_pct", "output", "seconds")
-        print_rows(store.db.execute(
-            "SELECT kind, model, count(*), sum(tok_in), sum(cached), sum(tok_in-cached), "
-            "coalesce(round(100.0*sum(cached)/nullif(sum(tok_in),0),1),0), sum(tok_out), round(sum(secs), 2) "
-            "FROM _usage WHERE (? IS NULL OR session = ?) GROUP BY kind, model ORDER BY kind, model",
-            (session, session),
-        ), headers)
+        print_rows(
+            store.db.execute(
+                "SELECT kind, model, count(*), sum(tok_in), sum(cached), sum(tok_in-cached), "
+                "coalesce(round(100.0*sum(cached)/nullif(sum(tok_in),0),1),0), sum(tok_out), round(sum(secs), 2) "
+                "FROM _usage WHERE (? IS NULL OR session = ?) GROUP BY kind, model ORDER BY kind, model",
+                (session, session),
+            ),
+            headers,
+        )
     elif cmd == "schedule":
         parser = argparse.ArgumentParser(prog="walnut schedule")
         parser.add_argument("when", help="ISO 8601 date and time with a UTC offset")
@@ -153,7 +164,9 @@ def dispatch(argv=None):
         print(ScheduleStore(store).add(schedule))
     elif cmd == "schedules":
         require_args(args, 1)
-        print_rows(ScheduleStore(store).schedules(), ("id", "next UTC", "interval seconds", "cadence", "zone", "prompt"))
+        print_rows(
+            ScheduleStore(store).schedules(), ("id", "next UTC", "interval seconds", "cadence", "zone", "prompt")
+        )
     elif cmd == "cancel-schedule":
         require_args(args, 2)
         ScheduleStore(store).cancel(int(args[1]))
@@ -169,9 +182,13 @@ def dispatch(argv=None):
         while True:
             sync = peers.sync(store)
             for error in sync["errors"]:
-                print(error,file=sys.stderr)
-            status = tick(queue, lambda session: Agent(store, session, permissions=permissions & {"local"}),
-                          emit=lambda answer: print(answer, flush=True), report=lambda error: print(error, file=sys.stderr))
+                print(error, file=sys.stderr)
+            status = tick(
+                queue,
+                lambda session: Agent(store, session, permissions=permissions & {"local"}),
+                emit=lambda answer: print(answer, flush=True),
+                report=lambda error: print(error, file=sys.stderr),
+            )
             team.run_due(store)
             wake_status = run_turns(store, workspace.awake(time.time()))
             if cmd == "tick":
@@ -203,7 +220,9 @@ def dispatch(argv=None):
                 print(f"{k} = {v}" + ("" if k in DEFAULTS and DEFAULTS[k] == v else "  (set)"))
     elif cmd == "secret":
         with store.tx():
-            store.db.execute("INSERT OR REPLACE INTO _secrets VALUES (?, ?, ?)", (args[1], sys.stdin.readline().strip(), args[2]))
+            store.db.execute(
+                "INSERT OR REPLACE INTO _secrets VALUES (?, ?, ?)", (args[1], sys.stdin.readline().strip(), args[2])
+            )
         print(f"stored {args[1]} for {args[2]}")
     elif cmd == "deliver":
         print(f"sent {deliver(store)}")

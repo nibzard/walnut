@@ -3,7 +3,6 @@ import json
 import os
 import re
 
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS _team_roots (
  task INTEGER PRIMARY KEY REFERENCES _team_tasks, path TEXT, device INTEGER, inode INTEGER
@@ -99,15 +98,10 @@ def promote(store, number, name):
     with store.tx():
         db = store.db
         row = db.execute(
-            "SELECT query FROM ("
-            + REPORTS["drafts"]
-            + ") WHERE id=? AND promoted IS NULL",
+            "SELECT query FROM (" + REPORTS["drafts"] + ") WHERE id=? AND promoted IS NULL",
             (number,),
         ).fetchone()
-        if (
-            not row
-            or db.execute("SELECT 1 FROM skills WHERE skill=?", (name,)).fetchone()
-        ):
+        if not row or db.execute("SELECT 1 FROM skills WHERE skill=?", (name,)).fetchone():
             raise ValueError("choose a completed draft and a new skill name")
         with store.sandbox(store.config()["sql_timeout"], read_only=True):
             db.execute("EXPLAIN " + row[0]).fetchall()

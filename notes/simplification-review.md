@@ -68,3 +68,22 @@ Retiring an agent cancelled all five schedules with one schema inspection.
 Retiring an agent without schedules did not create schedule tables.
 The checks covered agent validation, chat listing, switch completion,
 the latest chat, and recovery with no open turn.
+
+## Python cleanup on 2026-12-12
+
+[Ruff](../pyproject.toml) passed lint and formatting checks across 59 files.
+The [benchmark worker](../benchmark/worker.py) keeps its late imports so
+that it can restrict access before loading Walnut. Only that file permits
+late imports. The offline solo, natural and team runs passed.
+
+[Progress detection](../walnut/agent.py) now pairs requests with results
+in one loop. [Team reports](../walnut/team.py) read column names once per
+cursor. Focused checks covered repeated rounds, report columns, recall
+filtering, local file replacement and [secret redaction](../walnut/outbox.py).
+
+The [existing suite](../tests/test_walnut.py) passed 21 cases and failed
+the same nine on commit `3374160` and after cleanup. Both runs used a
+four-second timeout per case. The failures cover journal order, batch
+errors, query timeouts, two permission cases, reflection, undo, compaction
+and delivery. Open question: Which expectations still match current
+runtime behavior?

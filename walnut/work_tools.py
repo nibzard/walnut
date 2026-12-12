@@ -10,14 +10,27 @@ STR = {"type": "string"}
 
 
 def tool(tool_name, description, **properties):
-    return {"type": "function", "name": tool_name, "description": description, "strict": True,
-            "parameters": {"type": "object", "properties": properties, "required": list(properties),
-                           "additionalProperties": False}}
+    return {
+        "type": "function",
+        "name": tool_name,
+        "description": description,
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+            "additionalProperties": False,
+        },
+    }
 
 
 TOOLS = [
-    tool("exec", "Use reads for semicolon-separated read-only SQL queries (all results), sql for atomic writes (last result), lua for Lua 5.4 or skill for a saved program name. Send independent exec calls together. Lua can ask Luna several decisions in one call: return request('luna',{text='evidence',questions={valid='Is it supported?',next={question='Next step?',options={'finish','continue'}}}}).",
-         language={"type": "string", "enum": ["sql", "reads", "lua", "skill"]}, code=STR),
+    tool(
+        "exec",
+        "Use reads for semicolon-separated read-only SQL queries (all results), sql for atomic writes (last result), lua for Lua 5.4 or skill for a saved program name. Send independent exec calls together. Lua can ask Luna several decisions in one call: return request('luna',{text='evidence',questions={valid='Is it supported?',next={question='Next step?',options={'finish','continue'}}}}).",
+        language={"type": "string", "enum": ["sql", "reads", "lua", "skill"]},
+        code=STR,
+    ),
 ]
 
 
@@ -69,7 +82,7 @@ def apply(workspace, name, args, prepared, session, turn):
             offset = args["offset"]
             if offset < 0:
                 raise ValueError("use a non-negative offset")
-            return content[offset:offset + 6000]
+            return content[offset : offset + 6000]
         case "save_artifact":
             format_ = args["format"]
             if format_ not in {"md", "txt", "csv", "json", "svg", "html"}:

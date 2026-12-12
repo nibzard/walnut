@@ -1,10 +1,10 @@
 import ctypes as c
 import errno
 import os
-from pathlib import Path
 import platform
 import resource
 import sys
+from pathlib import Path
 
 
 def restrict(source, state):
@@ -59,7 +59,24 @@ def restrict(source, state):
     ctx = c.c_void_p(sec.seccomp_init(0x7FFF0000))
     if not ctx:
         raise RuntimeError("seccomp initialization failed")
-    for name in "socket connect bind listen accept accept4 ptrace process_vm_readv process_vm_writev pidfd_getfd io_uring_setup mount unshare setns bpf open_by_handle_at".split():
+    for name in [
+        "socket",
+        "connect",
+        "bind",
+        "listen",
+        "accept",
+        "accept4",
+        "ptrace",
+        "process_vm_readv",
+        "process_vm_writev",
+        "pidfd_getfd",
+        "io_uring_setup",
+        "mount",
+        "unshare",
+        "setns",
+        "bpf",
+        "open_by_handle_at",
+    ]:
         number = sec.seccomp_syscall_resolve_name(name.encode())
         if number >= 0 and sec.seccomp_rule_add(ctx, 0x50000 | errno.EPERM, number, 0):
             raise RuntimeError("seccomp rule failed")

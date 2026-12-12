@@ -50,8 +50,9 @@ def run_lua(code):
     if not isinstance(code, str) or len(code) > 32_000:
         raise ValueError("Lua code must be at most 32000 characters")
     try:
-        process = subprocess.run([sys.executable, "-m", "walnut.exec_runtime"], input=code,
-                                 text=True, capture_output=True, timeout=4, env={})
+        process = subprocess.run(
+            [sys.executable, "-m", "walnut.exec_runtime"], input=code, text=True, capture_output=True, timeout=4, env={}
+        )
     except subprocess.TimeoutExpired as error:
         raise ValueError("Lua execution exceeded 4 seconds") from error
     if process.returncode:

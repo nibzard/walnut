@@ -39,8 +39,12 @@ def fetch(url):
         public = [address[4][0] for address in addresses if ipaddress.ip_address(address[4][0]).is_global]
         if not public:
             raise ValueError("source host has no public address")
-        connection = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(parsed.hostname, port, timeout=15)
-        connection._create_connection = lambda address, *args: socket.create_connection((public[0], address[1]), *args)
+        connection = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(
+            parsed.hostname, port, timeout=15
+        )
+        connection._create_connection = lambda address, *args, ip=public[0]: socket.create_connection(
+            (ip, address[1]), *args
+        )
         target = parsed.path or "/"
         if parsed.query:
             target += "?" + parsed.query
@@ -64,7 +68,8 @@ def fetch(url):
         if content_type == "text/html":
             parser = PageText()
             parser.feed(text)
-            text = "\n".join(line for part in "".join(parser.parts).splitlines()
-                             if (line := re.sub(r"\s+", " ", part).strip()))
+            text = "\n".join(
+                line for part in "".join(parser.parts).splitlines() if (line := re.sub(r"\s+", " ", part).strip())
+            )
         return url, text
     raise ValueError("source exceeded the redirect limit")

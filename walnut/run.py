@@ -17,15 +17,20 @@ class Arguments(argparse.ArgumentParser):
 
 
 def run(args, path, permissions):
-    parser = Arguments(prog="walnut run", allow_abbrev=False,
-                       description="Run one turn without a terminal. Write one JSON object to stdout.")
+    parser = Arguments(
+        prog="walnut run",
+        allow_abbrev=False,
+        description="Run one turn without a terminal. Write one JSON object to stdout.",
+    )
     parser.add_argument("--session", metavar="ID", help="create or continue a named agent conversation")
     parser.add_argument("--resume", action="store_true", help="resume the open turn in --session without new input")
     parser.add_argument("--db", default=path, help="use a separate SQLite workspace")
     formats = parser.add_mutually_exclusive_group()
     formats.add_argument("--text", action="store_true", help="write only the answer and send diagnostics to stderr")
     formats.add_argument("--json", action="store_true", help="return JSON (default)")
-    parser.add_argument("--yolo", action="store_true", help="auto-approve local actions, scheduling and destructive SQL for a new turn")
+    parser.add_argument(
+        "--yolo", action="store_true", help="auto-approve local actions, scheduling and destructive SQL for a new turn"
+    )
     permission_names = ("destructive", "delivery", "local")
     for permission in permission_names:
         parser.add_argument("--allow-" + permission, action="store_true")
@@ -37,7 +42,7 @@ def run(args, path, permissions):
         options = parser.parse_args(args)
         text = options.text
         session = options.session if options.session is not None else uuid.uuid4().hex
-        if re.fullmatch(r"team-[0-9]+(?:-[a-f0-9]{32})?",session):
+        if re.fullmatch(r"team-[0-9]+(?:-[a-f0-9]{32})?", session):
             parser.error("this session ID is reserved for delegated tasks")
         if not re.fullmatch(r"[a-zA-Z0-9._-]{1,56}", session):
             parser.error("use 1–56 letters, digits, dots, underscores or hyphens for the session ID")
@@ -71,15 +76,20 @@ def run(args, path, permissions):
                 turn = agent.start(prompt)
             reply["turn"] = turn
             answer = agent.run(turn)
-            reply["artifacts"] = [dict(id=i, name=n, format=f) for i, n, f in db.execute(
-                "SELECT id,name,format FROM _artifacts WHERE turn_id=? ORDER BY id", (turn,))]
-            reply["usage"] = insights.stats(db,turn)[0]
+            reply["artifacts"] = [
+                dict(id=i, name=n, format=f)
+                for i, n, f in db.execute("SELECT id,name,format FROM _artifacts WHERE turn_id=? ORDER BY id", (turn,))
+            ]
+            reply["usage"] = insights.stats(db, turn)[0]
             reply.update(status="paused" if answer is None else "ok", answer=answer)
             code = 3 if answer is None else 0
     except KeyboardInterrupt:
         reply["error"], code = "interrupted", 130
     except LeaseLost:
-        reply["error"], code = f"Session {session} is busy or unfinished. Use --session {session} --resume to recover it.", 4
+        reply["error"], code = (
+            f"Session {session} is busy or unfinished. Use --session {session} --resume to recover it.",
+            4,
+        )
     except Exception as error:
         reply["error"] = str(error) or type(error).__name__
     if text:

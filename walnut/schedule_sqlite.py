@@ -42,7 +42,14 @@ class ScheduleStore:
         with self.store.tx():
             return self.db.execute(
                 "INSERT INTO _schedules(due_at, prompt, repeat_seconds, cadence, zone, wall) VALUES (?, ?, ?, ?, ?, ?)",
-                (schedule.due_at, schedule.prompt, schedule.repeat_seconds, schedule.cadence, schedule.zone, schedule.wall),
+                (
+                    schedule.due_at,
+                    schedule.prompt,
+                    schedule.repeat_seconds,
+                    schedule.cadence,
+                    schedule.zone,
+                    schedule.wall,
+                ),
             ).lastrowid
 
     def schedules(self):
@@ -70,11 +77,19 @@ class ScheduleStore:
             ).fetchall()
             for schedule_id, *definition in rows:
                 occurrence, next_due = Schedule(*definition).occurrence(now)
-                assigned = self.db.execute("SELECT agent FROM _team_schedules WHERE schedule=?", (schedule_id,)).fetchone()
+                assigned = self.db.execute(
+                    "SELECT agent FROM _team_schedules WHERE schedule=?", (schedule_id,)
+                ).fetchone()
                 if assigned:
                     from .team import spawn
-                    spawn(self.store,"owner",f"schedule:{schedule_id}:{occurrence}",{"agent":assigned[0],"task":definition[1]})
-                    self.db.execute("UPDATE _schedules SET due_at=? WHERE id=?", (next_due,schedule_id))
+
+                    spawn(
+                        self.store,
+                        "owner",
+                        f"schedule:{schedule_id}:{occurrence}",
+                        {"agent": assigned[0], "task": definition[1]},
+                    )
+                    self.db.execute("UPDATE _schedules SET due_at=? WHERE id=?", (next_due, schedule_id))
                     continue
                 self.db.execute(
                     "INSERT INTO _jobs(schedule_id, due_at) VALUES (?, ?) ON CONFLICT(schedule_id, due_at) DO NOTHING",
@@ -83,10 +98,14 @@ class ScheduleStore:
                 self.db.execute("UPDATE _schedules SET due_at = ? WHERE id = ?", (next_due, schedule_id))
 
     def pending(self, now):
-        return [row[0] for row in self.db.execute(
-            "SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS "
-            "(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", (now,)
-        )]
+        return [
+            row[0]
+            for row in self.db.execute(
+                "SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS "
+                "(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id",
+                (now,),
+            )
+        ]
 
     def start(self, job_id, make_agent):
         with self.store.tx():
@@ -114,8 +133,10 @@ class ScheduleStore:
 
     def finish(self, job_id):
         with self.store.tx():
-            return bool(self.db.execute(
-                "UPDATE _jobs SET done = 1 WHERE id = ? AND done = 0 AND EXISTS "
-                "(SELECT 1 FROM _log WHERE turn = _jobs.turn_id AND kind = 'end')",
-                (job_id,),
-            ).rowcount)
+            return bool(
+                self.db.execute(
+                    "UPDATE _jobs SET done = 1 WHERE id = ? AND done = 0 AND EXISTS "
+                    "(SELECT 1 FROM _log WHERE turn = _jobs.turn_id AND kind = 'end')",
+                    (job_id,),
+                ).rowcount
+            )

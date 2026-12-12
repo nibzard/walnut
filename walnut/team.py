@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, suppress
 
 from . import insights
 
@@ -120,9 +120,10 @@ def address(db, session):
 
 
 def registered_agent(db, name):
-    return db.execute(
-        "SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (name,)
-    ).fetchone() is not None
+    return (
+        db.execute("SELECT 1 FROM _team_agents WHERE name=? AND active AND kind!='temporary'", (name,)).fetchone()
+        is not None
+    )
 
 
 def spawn(store, owner, scope, args, parent=None):
@@ -348,8 +349,9 @@ def operation(agent, turn, call, name, args, permissions):
             else:
                 waiting = ids(args["tasks"])
             if name == "delegate" and "local" in permissions and not parent:
-                db.executemany("INSERT OR IGNORE INTO _team_roots VALUES (?,?,?,?)",
-                               [(job, *insights.root()) for job in waiting])
+                db.executemany(
+                    "INSERT OR IGNORE INTO _team_roots VALUES (?,?,?,?)", [(job, *insights.root()) for job in waiting]
+                )
             for job in waiting:
                 if not db.execute("SELECT 1 FROM _team_tasks WHERE id=? AND owner=?", (job, owner)).fetchone():
                     raise ValueError("wait only for your own assignments")
@@ -506,7 +508,7 @@ def execute(store, task, api=None):
             siblings = db.execute(
                 "SELECT agent,substr(task,1,180) FROM _team_tasks WHERE budget=? AND id<>? "
                 "AND parent IS (SELECT parent FROM _team_tasks WHERE id=?) ORDER BY id LIMIT 8",
-                (budget,task,task),
+                (budget, task, task),
             ).fetchall()
             store.log(
                 session,
@@ -583,7 +585,9 @@ def sources(db, budget, turn, since):
         """SELECT e.id,substr(e.source,1,140) FROM _team_evidence e
            WHERE e.turn IN (SELECT turn FROM _team_tasks WHERE budget=? UNION ALL
            SELECT cast(substr(scope,6) AS INTEGER) FROM _team_budgets WHERE id=? AND scope LIKE 'turn:%')
-           AND e.turn<>? AND e.id>? ORDER BY e.id DESC LIMIT 8""", (budget,budget,turn,since)).fetchall()
+           AND e.turn<>? AND e.id>? ORDER BY e.id DESC LIMIT 8""",
+        (budget, budget, turn, since),
+    ).fetchall()
 
 
 def inbox(db, session, direct=False):
@@ -591,7 +595,7 @@ def inbox(db, session, direct=False):
     rows = db.execute(
         "SELECT id,sender,substr(body,1,1500) FROM _team_messages WHERE recipient=? AND seen IS NULL "
         "AND (?=0 OR kind='message') ORDER BY id LIMIT 8",
-        (name,direct),
+        (name, direct),
     ).fetchall()
     if rows:
         db.executemany("UPDATE _team_messages SET seen=unixepoch() WHERE id=?", [(r[0],) for r in rows])
@@ -611,10 +615,8 @@ def run_due(store):
         )"""
     ).fetchall()
     for session, turn in waiting:
-        try:
+        with suppress(LeaseLost):
             Agent(store, session).run(turn)
-        except LeaseLost:
-            pass
     return count
 
 
@@ -661,22 +663,25 @@ def command(store, args, owner="owner"):
     if not args or args[0] in ("help", "--help"):
         return HELP
     op, *rest = args
-    if op == "learn" and len(rest)==2:
-        return insights.promote(store,int(rest[0]),rest[1])
-    if op == "rate" and len(rest)>=3 and rest[1] in ("good","bad"):
+    if op == "learn" and len(rest) == 2:
+        return insights.promote(store, int(rest[0]), rest[1])
+    if op == "rate" and len(rest) >= 3 and rest[1] in ("good", "bad"):
         with store.tx():
-            db.execute("INSERT OR REPLACE INTO _team_ratings VALUES (?,?,?)",
-                       (int(rest[0]),1 if rest[1]=="good" else -1,text(" ".join(rest[2:]),1000)))
+            db.execute(
+                "INSERT OR REPLACE INTO _team_ratings VALUES (?,?,?)",
+                (int(rest[0]), 1 if rest[1] == "good" else -1, text(" ".join(rest[2:]), 1000)),
+            )
         return "Saved team feedback"
     if op in REPORTS:
         query = REPORTS[op]
         if op == "evidence" and rest:
             query = "SELECT * FROM _team_evidence"
-        if rest and op in ("tree", "results", "budget","drafts","lessons","evidence"):
+        if rest and op in ("tree", "results", "budget", "drafts", "lessons", "evidence"):
             cursor = db.execute("SELECT * FROM (" + query + ") WHERE id=?", (int(rest[0]),))
         else:
             cursor = db.execute(query + " LIMIT 100")
-        return [dict(zip([c[0] for c in cursor.description], r)) for r in cursor]
+        columns = [column[0] for column in cursor.description]
+        return [dict(zip(columns, row, strict=True)) for row in cursor]
     if op == "sync":
         return peers.sync(store)
     if op == "run":

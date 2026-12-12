@@ -14,16 +14,28 @@ class Fake:
         done = sum(1 for i in input if i.get("type") == "function_call_output")
         if done < len(self.script):
             q = self.script[done]
-            return {"output": [{"type": "function_call", "call_id": f"call_{done}", "name": "sql", "arguments": json.dumps({"query": q})}],
-                    "usage": {"input_tokens": 100, "output_tokens": 10}}
+            return {
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": f"call_{done}",
+                        "name": "sql",
+                        "arguments": json.dumps({"query": q}),
+                    }
+                ],
+                "usage": {"input_tokens": 100, "output_tokens": 10},
+            }
         last = next((i["output"] for i in reversed(input) if i.get("type") == "function_call_output"), "")
         return {"output": [msg(f"done: {last}")], "usage": {"input_tokens": 100, "output_tokens": 10}}
 
     def decide(self, model, input, questions):
         q = questions[0]
         self.calls.append(("decide", q["name"]))
-        a = {"allowed": {"probability": self.guard}, "worth": {"probability": self.worth},
-             "effort": {"choice": self.effort, "confidence": 0.9}}.get(q["name"], {"probability": 0.5})
+        a = {
+            "allowed": {"probability": self.guard},
+            "worth": {"probability": self.worth},
+            "effort": {"choice": self.effort, "confidence": 0.9},
+        }.get(q["name"], {"probability": 0.5})
         return {q["name"]: {"name": q["name"], **a}}, {"input_tokens": 50}
 
 

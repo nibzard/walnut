@@ -1,11 +1,7 @@
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import json
 import os
 import re
-from pathlib import Path
-from statistics import median
 import socket
 import sqlite3
 import subprocess
@@ -14,12 +10,40 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+from statistics import median
 
 from walnut.openai import API, APIError
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent
-SOURCES = "__init__ agent cli clock db decisions exec_runtime insights local openai outbox peers recall run schedule schedule_sqlite scheduler skills sources team terminal work_tools workspace".split()
+SOURCES = [
+    "__init__",
+    "agent",
+    "cli",
+    "clock",
+    "db",
+    "decisions",
+    "exec_runtime",
+    "insights",
+    "local",
+    "openai",
+    "outbox",
+    "peers",
+    "recall",
+    "run",
+    "schedule",
+    "schedule_sqlite",
+    "scheduler",
+    "skills",
+    "sources",
+    "team",
+    "terminal",
+    "work_tools",
+    "workspace",
+]
 FILES = [
     "pyproject.toml",
     "walnut/PROMPT.md",
@@ -66,10 +90,7 @@ def synthetic(path, body, mode):
     code = None
     if not count:
         code = 'return request("read_local",{path="walnut/agent.py"})'
-        if (
-            mode in ("team", "shared", "independent", "pooled")
-            and body["prompt_cache_key"] == "trial"
-        ):
+        if mode in ("team", "shared", "independent", "pooled") and body["prompt_cache_key"] == "trial":
             code = 'return request("delegate",{tasks={"Check recovery","Check permissions"},verify=true})'
     if code:
         item = dict(
@@ -79,10 +100,7 @@ def synthetic(path, body, mode):
             arguments=json.dumps(dict(language="lua", code=code)),
         )
     else:
-        if not any(
-            "import" in str(i.get("output")) or '"done"' in str(i.get("output"))
-            for i in history
-        ):
+        if not any("import" in str(i.get("output")) or '"done"' in str(i.get("output")) for i in history):
             raise ValueError("offline source probe failed")
         item = dict(
             type="message",
@@ -105,20 +123,14 @@ def serve(channel, live, mode, nonce, limit):
             if not live:
                 response = synthetic(path, body, mode)
             elif path == "/responses":
-                if body["model"] != "gpt-6.2-sol" or any(
-                    t.get("type") != "function" for t in body["tools"]
-                ):
+                if body["model"] != "gpt-6.2-sol" or any(t.get("type") != "function" for t in body["tools"]):
                     raise ValueError("unsupported model or tool")
                 key = nonce + "-" + body["prompt_cache_key"]
                 if mode == "pooled":
                     key = nonce
-                    identity = re.search(
-                        r"(?m)^Session [^\n]+ · started [^\n]+$", body["instructions"]
-                    )
+                    identity = re.search(r"(?m)^Session [^\n]+ · started [^\n]+$", body["instructions"])
                     if identity and body["input"][-1].get("role") == "developer":
-                        body["instructions"] = body["instructions"].replace(
-                            identity[0], ""
-                        )
+                        body["instructions"] = body["instructions"].replace(identity[0], "")
                         body["input"][-1]["content"] += "\n" + identity[0]
                 response = api.respond(
                     body["model"],
@@ -166,15 +178,11 @@ def trace(state):
         return {}
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     try:
-        calls = db.execute(
-            "SELECT session, kind,tok_in,cached,tok_out FROM _usage ORDER BY id"
-        ).fetchall()
+        calls = db.execute("SELECT session, kind,tok_in,cached,tok_out FROM _usage ORDER BY id").fetchall()
         reads = db.execute("""SELECT DISTINCT turn,sha256 FROM _team_evidence
             WHERE json_extract(source,'$[0]')='read_local' AND length(excerpt)>0
             AND coalesce(json_extract(CASE WHEN json_valid(excerpt) THEN excerpt END,'$.entries'), '')=''""").fetchall()
-        messages = db.execute(
-            "SELECT count(*),count(seen) FROM _team_messages WHERE kind='message'"
-        ).fetchone()
+        messages = db.execute("SELECT count(*),count(seen) FROM _team_messages WHERE kind='message'").fetchone()
         return dict(
             calls=calls,
             reads=reads,
@@ -230,17 +238,13 @@ def run(files, mode, prompt, args):
         try:
             output, _ = proc.communicate(timeout=args.timeout)
             if proc.returncode:
-                raise RuntimeError(
-                    "broker closed" if proc.returncode == 3 else "worker failed"
-                )
+                raise RuntimeError("broker closed" if proc.returncode == 3 else "worker failed")
             result = json.loads(output)
         except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
             result = dict(
                 mode=mode,
                 valid=False,
-                error=str(error)
-                if isinstance(error, RuntimeError)
-                else type(error).__name__,
+                error=str(error) if isinstance(error, RuntimeError) else type(error).__name__,
             )
         finally:
             if proc.poll() is None:
@@ -272,12 +276,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calls", type=int, default=100)
-    parser.add_argument(
-        "--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"]
-    )
-    parser.add_argument(
-        "--case", choices=["roadmap", "coordination", "parallel"], default="roadmap"
-    )
+    parser.add_argument("--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"])
+    parser.add_argument("--case", choices=["roadmap", "coordination", "parallel"], default="roadmap")
     args = parser.parse_args()
     if len(set(args.modes)) != len(args.modes):
         parser.error("select each mode once")
@@ -287,9 +287,7 @@ def main():
         parser.error("live runs require OPENAI_API_KEY")
     os.umask(0o077)
     files = snapshot()
-    prompt = (
-        BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")
-    ).read_text()
+    prompt = (BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")).read_text()
     hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
     manifest = dict(
         files=hashes,
@@ -313,9 +311,7 @@ def main():
                 review = out / ("review-" + uuid.uuid4().hex[:8] + ".md")
                 review.write_text(result["answer"])
                 result["review"] = review.name
-            (out / f"{i + 1}-{mode}.json").write_text(
-                json.dumps(result, indent=2, ensure_ascii=False)
-            )
+            (out / f"{i + 1}-{mode}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
             print(mode, result["valid"], result["seconds"], result["usage"], flush=True)
             samples.append(result)
             ok &= result["valid"]
@@ -334,9 +330,7 @@ def main():
                 "cached",
                 "output",
             ):
-                summary[mode]["median_" + field] = median(
-                    x[field] if field in x else x["usage"][field] for x in valid
-                )
+                summary[mode]["median_" + field] = median(x[field] if field in x else x["usage"][field] for x in valid)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     return int(not ok)
 

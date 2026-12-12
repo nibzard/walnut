@@ -2,6 +2,7 @@ import time
 
 from .agent import LeaseLost
 
+
 def tick(queue, make_agent, emit=print, report=print, now=None):
     now = int(time.time()) if now is None else now
     queue.enqueue_due(now)

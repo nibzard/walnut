@@ -1,12 +1,12 @@
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import secrets
 import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager, suppress
+from pathlib import Path
 
 
 @contextmanager
@@ -56,7 +56,7 @@ def read_local(path, offset=0, *, limit=40000):
         mode = os.fstat(fd).st_mode
         if stat.S_ISDIR(mode):
             names = sorted(name for name in os.listdir(fd) if not name.startswith("."))
-            page = names[offset:offset + 100]
+            page = names[offset : offset + 100]
             return json.dumps({"total": len(names), "entries": page})
         if not stat.S_ISREG(mode):
             raise ValueError("only directories and regular files are supported")
@@ -91,12 +91,12 @@ def search_local(query, path=".", context=0):
             lines = data.decode().splitlines()
             for index, line in enumerate(lines):
                 if term in line.casefold():
-                    start = max(index-context, hits[-1][1] if hits else 0)
-                    for n in range(start, min(index+context+1,len(lines))):
-                        hits.append([path,n+1,lines[n][:180]])
+                    start = max(index - context, hits[-1][1] if hits else 0)
+                    for n in range(start, min(index + context + 1, len(lines))):
+                        hits.append([path, n + 1, lines[n][:180]])
                         if len(hits) == 30:
-                            return json.dumps(dict(matches=hits,skipped=0,limited=True))
-            return json.dumps(dict(matches=hits,skipped=0,limited=False))
+                            return json.dumps(dict(matches=hits, skipped=0, limited=True))
+            return json.dumps(dict(matches=hits, skipped=0, limited=False))
         if not stat.S_ISDIR(info.st_mode) or context:
             raise ValueError("use a file for context or a directory for recursive search")
         for folder, dirs, files, parent in os.fwalk(".", dir_fd=root, follow_symlinks=False):
@@ -140,6 +140,7 @@ def edit_local(approve, path, old, new):
     if not target.name or target.name.startswith(".") or not isinstance(new, str) or not isinstance(old, str):
         raise ValueError("give a visible filename and text")
     with opened(target.parent) as parent:
+
         def current():
             try:
                 fd = os.open(target.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
@@ -179,17 +180,17 @@ def edit_local(approve, path, old, new):
             else:
                 os.replace(tmp, target.name, src_dir_fd=parent, dst_dir_fd=parent)
         finally:
-            try:
+            with suppress(FileNotFoundError):
                 os.unlink(tmp, dir_fd=parent)
-            except FileNotFoundError:
-                pass
     return f"Saved {path}"
 
 
 def command(approve, argv):
     if not isinstance(argv, list) or not argv or not all(isinstance(s, str) for s in argv):
         raise ValueError("give a list of command arguments")
-    if not approve(f"Run {ascii(argv)} in {ascii(os.getcwd())}\nFull user access outside this folder. Output goes to the model."):
+    if not approve(
+        f"Run {ascii(argv)} in {ascii(os.getcwd())}\nFull user access outside this folder. Output goes to the model."
+    ):
         raise PermissionError("command declined")
     with tempfile.TemporaryFile() as output:
         try:
@@ -198,4 +199,8 @@ def command(approve, argv):
             raise ValueError("command timed out after 20 seconds") from error
         output.seek(0)
         data = output.read(6001)
-        return f"Exit {result.returncode}\n" + data[:6000].decode(errors="replace") + ("\n[truncated]" if len(data) > 6000 else "")
+        return (
+            f"Exit {result.returncode}\n"
+            + data[:6000].decode(errors="replace")
+            + ("\n[truncated]" if len(data) > 6000 else "")
+        )

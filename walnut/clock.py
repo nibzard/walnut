@@ -1,8 +1,8 @@
-from datetime import datetime, timedelta, timezone
 import os
-from pathlib import Path
 import re
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 
 def local_stamp(at):
@@ -12,7 +12,7 @@ def local_stamp(at):
 def clock_text(requested=None):
     now = time.time()
     local = datetime.fromtimestamp(now).astimezone()
-    utc = datetime.fromtimestamp(now, timezone.utc)
+    utc = datetime.fromtimestamp(now, UTC)
     zone = os.environ.get("TZ") or str(Path("/etc/localtime").resolve()).partition("/zoneinfo/")[2]
     label = local.tzname()
     if zone and re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+", zone):
