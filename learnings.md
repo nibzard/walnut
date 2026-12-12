@@ -285,4 +285,9 @@
   field. A quiet child session can hide a failing Luna call, because
   progress lines for `agent-` sessions go nowhere. In SQLite, an outer
   `ORDER BY` after an aggregate does not order the aggregate input.
+- 2026-12-12. [Packaging checks](notes/rust-parity.md#packaging-on-2026-12-12)
+  can prove that no Python is needed with `bwrap`. Bind only `/lib`,
+  `/lib64`, the system library folder, time zone data and the
+  executable. Rust panics on a closed stdout pipe unless the program
+  restores the default `SIGPIPE` action.
 

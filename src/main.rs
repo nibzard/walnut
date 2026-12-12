@@ -101,6 +101,9 @@ fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
 }
 
 fn main() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     if let Err(e) = dispatch() {
         eprintln!("Walnut · {e}");
         std::process::exit(1);

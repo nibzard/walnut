@@ -19,7 +19,7 @@ define the transaction and permission requirements.
 - [x] Check interactive terminal behavior and adapters.
 - [x] Compare behavior, latency and usage on isolated workspaces. Record gaps.
 - [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
-- [ ] Package the native executable and verify installation without Python.
+- [x] Package the native executable and verify installation without Python.
 
 Which Rust functions can Anneal check directly?
 
@@ -342,4 +342,37 @@ The comparison found defects that table checks had missed. Commit
 
 The program name in prompts remains an open choice. Change it when the
 native executable gets its final name.
+
+## Packaging on 2026-12-12
+
+Install the native executable from the repository root:
+
+```sh
+cargo install --locked --path . --root "$HOME/.local"
+```
+
+The command installs `walnut-rs`. The release profile strips symbols
+and uses link-time optimization, so the x86-64 executable is 11.8 MB
+instead of 16.2 MB. A release build takes about 105 seconds. Startup
+time did not change.
+
+The executable links only `libc`, `libm` and `libgcc_s`. It embeds the
+prompt, SQL files, HTML entities, SQLite and Lua. TLS uses compiled-in
+WebPKI roots, so it needs no system certificate store. It reads time zone
+data from `/usr/share/zoneinfo` and `/etc/localtime`.
+
+A `bwrap` root without Python or a shell checked the installed file.
+The root held only system libraries, time zone data, the executable and
+a work folder. These commands passed against a loopback model service:
+`--help`, owner SQL, CSV import, a model turn with a Lua child process,
+`schedule`, `schedules`, `tick`, `team tree` and `backup`. `strace`
+showed no process starts except the executable itself.
+
+The check found one defect. Output to a closed pipe, such as
+`walnut-rs --help | head -3`, made Rust panic. The executable now
+restores the default `SIGPIPE` action and exits with status 141.
+
+Open questions: Should the installed command be named `walnut`? Prompts
+and hints currently say `walnut-rs`. Which other targets need release
+builds, for example ARM64 Linux and macOS?
 

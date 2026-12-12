@@ -1598,6 +1598,7 @@ dependencies = [
  "deser-json",
  "encoding_rs",
  "jiff 1.1.1",
+ "libc",
  "mlua",
  "pulldown-cmark",
  "regex",
