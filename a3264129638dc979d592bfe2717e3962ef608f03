@@ -1,0 +1,2 @@
+- Port walnut/peers.py: link, unlink, sync, queue, share, accept.
+- Wire cross-workspace send and owner reply outbox delivery.
