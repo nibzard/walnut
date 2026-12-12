@@ -1,0 +1,1 @@
+Matches Agent.say calls in walnut/agent.py. Checked with /tmp/wrs-check/say/run.sh: identical stdout and stderr.
