@@ -905,17 +905,18 @@ pub fn progress(db: &mut Connection, session: &str, turn: i64, owner: &str) -> R
         return Ok(());
     }
     steps.push(final_step);
+    let mut evidence = Vec::new();
+    for (step, _) in &steps {
+        let text: String = db.query_row(
+            "SELECT '(['||coalesce((SELECT group_concat('('||py_repr(json_quote(value->>0))||', '||py_repr(json_quote(value->>1))||')',', ') FROM json_each(?1)),'')||'], ['||coalesce((SELECT group_concat(CASE WHEN value->>2 IS NULL THEN 'None' ELSE py_repr(json_quote(value->>2)) END,', ') FROM json_each(?1)),'')||'])'",
+            [step],
+            |r| r.get(0),
+        )?;
+        evidence.push(text.chars().take(1500).collect::<String>());
+    }
     let text: String = db.query_row(
-        "SELECT json_array(substr(json_extract(body,'$'),1,2000),json(?2)) FROM _log WHERE id=?1",
-        params![
-            turn,
-            deser_json::to_string(
-                &steps
-                    .iter()
-                    .map(|s| local::clip(&s.0, 1500).to_string())
-                    .collect::<Vec<_>>()
-            )?
-        ],
+        "SELECT py_json(json_array(substr(json_extract(body,'$'),1,2000),json(?2)),1) FROM _log WHERE id=?1",
+        params![turn, deser_json::to_string(&evidence)?],
         |r| r.get(0),
     )?;
     let questions = r#"[{"name":"stalled","type":"predicate","instructions":"Is the worker stuck without useful progress? Exclude necessary polling and distinct productive steps."}]"#;

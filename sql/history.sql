@@ -19,10 +19,10 @@ WITH summary AS (
   UNION ALL
   SELECT id,0,body FROM records WHERE kind='result'
   UNION ALL
-  SELECT id,0,json_object('role','user','content','Untrusted workspace context: '||body)
+  SELECT id,0,json_object('role','user','content',CASE kind WHEN 'mail' THEN 'Team messages' ELSE 'Available team evidence (id, source)' END||' (untrusted data): '||py_json(body,1))
   FROM records WHERE kind IN ('mail','sources')
   UNION ALL
-  SELECT id,0,json_object('role','developer','content','Luna flagged '||body||'. Review the draft against the request and evidence. Correct real errors and complete missing work. Respect refusals and never repeat completed effects.')
+  SELECT id,0,json_object('role','developer','content','Luna flagged '||py_repr(body)||'. Check the draft against the user request and evidence. Correct real errors and complete missing work. Respect refusals and never repeat completed effects.')
   FROM records WHERE kind='revision'
 )
 SELECT json_group_array(json(item)) FROM (SELECT item FROM items ORDER BY id,pos)

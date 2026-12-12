@@ -367,7 +367,10 @@ impl Chat {
     fn work(&mut self, message: Option<&str>) -> Result<i32> {
         let started = Instant::now();
         let turn = match message {
-            Some(text) => runtime::start(&mut self.db, &self.session, text, &self.grants)?,
+            Some(text) => {
+                let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
+                runtime::start(&mut self.db, &self.session, text, &granted)?
+            }
             None => match self.open_turn()? {
                 Some(turn) => turn,
                 None => {

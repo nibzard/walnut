@@ -162,6 +162,53 @@ pub fn repr(text: &str) -> String {
     out
 }
 
+pub fn dumps(json: &str, ascii: bool, repr_mode: bool) -> Result<String> {
+    let mut out = String::with_capacity(json.len() + json.len() / 8);
+    let mut chars = json.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                let mut raw = String::from('"');
+                let mut escaped = false;
+                for d in chars.by_ref() {
+                    raw.push(d);
+                    if escaped {
+                        escaped = false
+                    } else if d == '\\' {
+                        escaped = true
+                    } else if d == '"' {
+                        break;
+                    }
+                }
+                let text: String = deser_json::from_str(&raw)?;
+                out.push_str(&if repr_mode {
+                    repr(&text)
+                } else {
+                    encode(&text, ascii)
+                });
+            }
+            ',' => out.push_str(", "),
+            ':' => out.push_str(": "),
+            c if c.is_whitespace() => (),
+            c if c.is_ascii_alphabetic() && repr_mode => {
+                let mut word = String::from(c);
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_alphabetic()) {
+                    word.push(*d);
+                    chars.next();
+                }
+                out.push_str(match word.as_str() {
+                    "null" => "None",
+                    "true" => "True",
+                    "false" => "False",
+                    other => other,
+                });
+            }
+            c => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
 pub fn py(text: &str) -> String {
     encode(text, true)
 }

@@ -95,6 +95,16 @@ pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
         None => path.into(),
     };
     let mut db = Connection::open(path)?;
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
+        | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("py_json", 2, flags, |ctx| {
+        crate::local::dumps(&ctx.get::<String>(0)?, ctx.get::<bool>(1)?, false)
+            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+    })?;
+    db.create_scalar_function("py_repr", 1, flags, |ctx| {
+        crate::local::dumps(&ctx.get::<String>(0)?, false, true)
+            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+    })?;
     db.busy_timeout(Duration::from_secs(30))?;
     db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     db.execute_batch(

@@ -70,33 +70,103 @@ fn apply(db: &Connection, session: &str, turn: i64, json: &str) -> Result<String
     let Some(op) = op else { return Ok(json.into()) };
     let args: String = db.query_row("SELECT ?->'arguments'", [json], |r| r.get(0))?;
     match op.as_str(){
-        "list_artifacts"=>Ok(db.query_row("SELECT json_group_array(json_array(id,name,format,source_url)) FROM (SELECT * FROM _artifacts ORDER BY id DESC LIMIT 50)",[],|r|r.get(0))?),
+        "list_artifacts"=>Ok(db.query_row("SELECT py_json(json_group_array(json_array(id,name,format,source_url)),0) FROM (SELECT * FROM _artifacts ORDER BY id DESC LIMIT 50)",[],|r|r.get(0))?),
         "read_artifact"=>{
             let (id,offset):(i64,u32)=db.query_row("SELECT ?1->>'artifact_id',coalesce(?1->>'offset',0)",[args],|r|Ok((r.get(0)?,r.get(1)?)))?;
             Ok(String::from_utf8_lossy(&artifact::read(db,id)?).chars().skip(offset as usize).take(6000).collect())
         }
         "save_artifact"=>{
             let (name,format,content):(String,String,String)=db.query_row("SELECT ?1->>'name',?1->>'format',?1->>'content'",[&args],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            if !matches!(format.as_str(),"md"|"txt"|"csv"|"json"|"svg"|"html"){return Err("unsupported artifact format".into())}
+            if !matches!(format.as_str(),"md"|"txt"|"csv"|"json"|"svg"|"html"){return Err("use Markdown, plain text, CSV, JSON, SVG, or HTML".into())}
             if format=="json" && !db.query_row("SELECT json_valid(?)",[&content],|r|r.get::<_,bool>(0))?{return Err("invalid JSON".into())}
             let inputs=db.prepare("SELECT value FROM json_each(?,'$.inputs')")?.query_map([args],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             let id=Artifact{name:&name,format:&format,content:content.as_bytes(),source:None,inputs:&inputs}.save(db,Some(session),Some(turn))?;
             Ok(format!("Saved artifact {id}"))
         }
         "sleep_until"=>{
-            let (when,after):(Option<String>,Option<i64>)=db.query_row("SELECT ?1->>'when',?1->>'after'",[args],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            let due=match (when,after){
-                (Some(when),None)=>when.parse::<jiff::Timestamp>()?.as_second(),
-                (None,Some(seconds)) if seconds>0=>db.query_row("SELECT CAST(at AS INTEGER) FROM _log WHERE id=?",[turn],|r|r.get::<_,i64>(0))?.checked_add(seconds).ok_or("time overflow")?,
-                _=>return Err("choose a wake time or positive delay".into())
-            };
-            let stamp=jiff::Timestamp::from_second(due)?;
-            if stamp<=jiff::Timestamp::now(){return Err("choose a future wake time".into())}
+            let when=when(db,turn,&args)?.ok_or("choose a wake time")?;
+            let due=when.parse::<jiff::Timestamp>().map_err(|_|"the due time must include a UTC offset")?.as_second();
+            if due as f64<=jiff::Timestamp::now().as_duration().as_secs_f64(){return Err("choose a future wake time".into())}
             db.execute("INSERT INTO _wakeups VALUES(?,?) ON CONFLICT(turn_id) DO UPDATE SET due_at=excluded.due_at",[turn,due])?;
-            Ok(format!("Paused until {stamp}"))
+            Ok(format!("Paused until {when}"))
         }
         _=>Err(format!("unknown tool {op}").into())
     }
+}
+
+fn when(db: &Connection, turn: i64, args: &str) -> Result<Option<String>> {
+    let (when, after, kind): (Option<String>, Option<i64>, Option<String>) = db.query_row(
+        "SELECT ?1->>'when',CASE WHEN json_type(?1,'$.after')='integer' THEN ?1->>'after' END,json_type(?1,'$.after')",
+        [args],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if kind.is_none() {
+        return Ok(when);
+    }
+    match (when, after) {
+        (None, Some(delay)) if delay > 0 => {
+            let requested: f64 =
+                db.query_row("SELECT at FROM _log WHERE id=?", [turn], |r| r.get(0))?;
+            let due = (requested + delay as f64) as i64;
+            Ok(Some(crate::model::stamp(jiff::Timestamp::from_second(
+                due,
+            )?)?))
+        }
+        _ => Err("use a positive whole number of seconds for after and omit when".into()),
+    }
+}
+
+fn schedule(
+    db: &Connection,
+    session: &str,
+    turn: i64,
+    args: &str,
+) -> Result<(i64, String, Option<i64>)> {
+    let auto = local::grants(db, session, turn)?.contains("yolo");
+    let approve = local::with(|a| a.approve);
+    if !auto && approve.is_none() {
+        return Err("schedule work in interactive chat or use walnut-rs schedule".into());
+    }
+    let when = when(db, turn, args)?.unwrap_or_else(|| "now".into());
+    let due = if when == "now" {
+        jiff::Timestamp::now().as_second()
+    } else {
+        when.parse::<jiff::Timestamp>()
+            .map_err(|_| "the due time must include a UTC offset")?
+            .as_second()
+    };
+    let (every_type, every, prompt_type, prompt): (Option<String>, Option<i64>, Option<String>, Option<String>) = db.query_row(
+        "SELECT json_type(?1,'$.every'),CASE WHEN json_type(?1,'$.every')='integer' THEN ?1->>'every' END,json_type(?1,'$.prompt'),?1->>'prompt'",
+        [args],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    if every_type.is_some_and(|t| t != "integer" && t != "null") {
+        return Err("use whole seconds".into());
+    }
+    let prompt = match (prompt_type.as_deref(), prompt) {
+        (None, _) => return Err("'prompt'".into()),
+        (Some("text"), Some(p)) => p,
+        _ => return Err("use a text prompt".into()),
+    };
+    if prompt.trim().is_empty() {
+        return Err("the prompt must contain text".into());
+    }
+    if every.is_some_and(|n| n <= 0) {
+        return Err("the interval must be positive".into());
+    }
+    let repeat = match every {
+        Some(n) => format!("every {n} seconds"),
+        None => "once".into(),
+    };
+    let text = format!(
+        "Queue {} at {}, {repeat}. Each run uses model tokens.",
+        local::repr(&prompt),
+        local::repr(&when)
+    );
+    if !auto && !approve.is_some_and(|f| f(&text)) {
+        return Err("schedule declined".into());
+    }
+    Ok((due, prompt, every))
 }
 
 fn finish(
@@ -319,6 +389,30 @@ pub fn execute(
                     Err(e)
                 }
             };
+            tx.execute_batch("RELEASE work_tool")?;
+            record(&tx, session, turn, id, result, started)?;
+            tx.commit()?;
+            Ok(false)
+        }
+        "schedule" => {
+            let prepared = schedule(db, session, turn, &args);
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            runtime::renew(&tx, session, owner)?;
+            tx.execute_batch("SAVEPOINT work_tool")?;
+            let result = prepared.and_then(|(due, prompt, every)| {
+                crate::schedule::install_in(&tx)?;
+                tx.execute(
+                    "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (?,?,?)",
+                    rusqlite::params![due, prompt, every],
+                )?;
+                let n = tx.last_insert_rowid();
+                Ok(format!(
+                    "Queued schedule {n}. Run walnut-rs worker or tick. Check /tasks and stop with /cancel {n}."
+                ))
+            });
+            if result.is_err() {
+                tx.execute_batch("ROLLBACK TO work_tool")?;
+            }
             tx.execute_batch("RELEASE work_tool")?;
             record(&tx, session, turn, id, result, started)?;
             tx.commit()?;

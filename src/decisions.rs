@@ -44,7 +44,7 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
 }
 
 fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
-    if matches!(mode, "route" | "review") {
+    if matches!(mode, "route" | "review") || mode.starts_with("progress-") {
         return Ok(db.query_row("SELECT ?->'questions'", [args], |r| r.get(0))?);
     }
     if mode != "luna" {
@@ -291,7 +291,12 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
         .prepare("SELECT body FROM _log WHERE turn=? AND kind='context' ORDER BY id")?
         .query_map([turn], |r| r.get::<_, String>(0))?
     {
-        context = db.query_row("SELECT json_patch(?,?)", [context, row?], |r| r.get(0))?;
+        let row = row?;
+        context = if context == "{}" {
+            row
+        } else {
+            db.query_row("SELECT json_patch(?,?)", [context, row], |r| r.get(0))?
+        };
     }
     let questions: String = db.query_row(
         include_str!("../sql/routing.sql"),
@@ -332,9 +337,9 @@ pub fn review(
     answer: &str,
 ) -> Result<bool> {
     let draft:String=db.query_row("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
-    SELECT json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
-    (SELECT json_group_array(excerpt) FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id),
-    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',(SELECT json_group_array(o) FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)) ELSE '{}' END) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
+    SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
+    json((SELECT json_group_array(excerpt) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id))),
+    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
     let joined: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
         [turn],

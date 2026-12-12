@@ -52,17 +52,22 @@ impl Schedule {
 
 pub fn install(db: &mut Connection) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(include_str!("../sql/schedule.sql"))?;
+    install_in(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn install_in(db: &Connection) -> Result<()> {
+    db.execute_batch(include_str!("../sql/schedule.sql"))?;
     for col in ["cadence", "zone", "wall"] {
-        if !tx.query_row(
+        if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('_schedules') WHERE name=?)",
             [col],
             |r| r.get::<_, bool>(0),
         )? {
-            tx.execute_batch(&format!("ALTER TABLE _schedules ADD COLUMN {col} TEXT"))?;
+            db.execute_batch(&format!("ALTER TABLE _schedules ADD COLUMN {col} TEXT"))?;
         }
     }
-    tx.commit()?;
     Ok(())
 }
 
