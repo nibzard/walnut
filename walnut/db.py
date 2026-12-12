@@ -1,0 +1,270 @@
+"""walnut.db: the world, the journal and the sandbox, in one SQLite file.
+
+Tables without a leading underscore are the agent's world. Tables with one are the harness's: the agent may read
+some of them and write none. One connection does both, so an effect of the agent and the row that records it commit
+in the same transaction.
+"""
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3 as sq
+import time
+import tempfile
+
+from .skills import PREVIOUS, SKILLS
+
+NOW = "((julianday('now') - 2440587.5) * 86400.0)"
+
+WORLD = f"""
+CREATE TABLE IF NOT EXISTS soul (text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS skills (skill TEXT NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (skill, section));
+CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload JSON NOT NULL, key TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending', attempts INT NOT NULL DEFAULT 0, error TEXT, at REAL DEFAULT {NOW});
+"""
+
+HARNESS = """
+CREATE TABLE IF NOT EXISTS _skill_runs (
+  turn INTEGER, call_id TEXT, skill TEXT, language TEXT, code TEXT, version TEXT, usage_id INTEGER,
+  result_id INTEGER, ok INTEGER, seconds REAL, PRIMARY KEY(turn, call_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _decisions (
+  turn INTEGER, call_id TEXT, item ANY, model TEXT, question TEXT, input TEXT, answer TEXT,
+  PRIMARY KEY(turn, call_id, item)
+) STRICT;
+CREATE INDEX IF NOT EXISTS _decision_cache ON _decisions(model, question, input) WHERE answer IS NOT NULL;
+CREATE TABLE IF NOT EXISTS _skill_seeds (skill TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS _log (id INTEGER PRIMARY KEY, session TEXT NOT NULL, turn INT NOT NULL, kind TEXT NOT NULL, body JSON, at REAL);
+CREATE INDEX IF NOT EXISTS _log_session ON _log (session, id);
+CREATE INDEX IF NOT EXISTS _log_session_turn ON _log (session, turn);
+CREATE INDEX IF NOT EXISTS _log_summary ON _log (session) WHERE kind = 'summary';
+CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL);
+CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS _runs (session TEXT PRIMARY KEY, owner TEXT, until REAL);
+CREATE TABLE IF NOT EXISTS _config (k TEXT PRIMARY KEY, v);
+CREATE TABLE IF NOT EXISTS _secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, hosts TEXT NOT NULL);
+"""
+
+SOUL = "You are Walnut, a small and careful agent. You answer briefly and plainly."
+
+DEFAULTS = {"model": "gpt-6.2-sol", "luna": "gpt-6-luna", "route": 1, "luna_workers": 12, "effort": "medium",
+            "compact_at": 100_000, "max_rows": 50, "max_chars": 8000, "sql_timeout": 10, "lease": 120}
+
+# The sandbox. Names are checked per action: (indexes of the args that are object names).
+NAMES = {sq.SQLITE_INSERT: (0,), sq.SQLITE_UPDATE: (0,), sq.SQLITE_DELETE: (0,), sq.SQLITE_CREATE_TABLE: (0,),
+         sq.SQLITE_DROP_TABLE: (0,), sq.SQLITE_CREATE_VIEW: (0,), sq.SQLITE_DROP_VIEW: (0,), sq.SQLITE_CREATE_INDEX: (0, 1),
+         sq.SQLITE_DROP_INDEX: (0, 1), sq.SQLITE_CREATE_TRIGGER: (0, 1), sq.SQLITE_DROP_TRIGGER: (0, 1),
+         sq.SQLITE_ALTER_TABLE: (1,), sq.SQLITE_CREATE_VTABLE: (0,), sq.SQLITE_DROP_VTABLE: (0,),
+         sq.SQLITE_REINDEX: (0,), sq.SQLITE_ANALYZE: (0,)}
+DENIED = {sq.SQLITE_ATTACH, sq.SQLITE_DETACH, sq.SQLITE_TRANSACTION, sq.SQLITE_SAVEPOINT,
+          sq.SQLITE_CREATE_TEMP_TABLE, sq.SQLITE_CREATE_TEMP_INDEX, sq.SQLITE_CREATE_TEMP_TRIGGER, sq.SQLITE_CREATE_TEMP_VIEW,
+          sq.SQLITE_DROP_TEMP_TABLE, sq.SQLITE_DROP_TEMP_INDEX, sq.SQLITE_DROP_TEMP_TRIGGER, sq.SQLITE_DROP_TEMP_VIEW}
+READ_PRAGMAS = {"table_info", "table_xinfo", "table_list", "index_list", "index_info", "index_xinfo", "foreign_key_list",
+                "data_version"}  # fts5 asks for data_version itself
+READABLE = {"_log", "_usage", "_config", "_inputs", "_decisions", "_helpers", "_skill_runs"}  # harness tables the agent may read
+APPEND_ONLY = {"outbox"}  # the agent adds rows; only the harness changes them
+DESTRUCTIVE = {sq.SQLITE_DELETE, sq.SQLITE_UPDATE, sq.SQLITE_DROP_TABLE, sq.SQLITE_DROP_VIEW, sq.SQLITE_DROP_INDEX,
+               sq.SQLITE_DROP_TRIGGER, sq.SQLITE_DROP_VTABLE, sq.SQLITE_ALTER_TABLE}
+UNDO_DDL = {sq.SQLITE_CREATE_TABLE: "TABLE", sq.SQLITE_CREATE_VTABLE: "TABLE", sq.SQLITE_CREATE_VIEW: "VIEW",
+            sq.SQLITE_CREATE_INDEX: "INDEX", sq.SQLITE_CREATE_TRIGGER: "TRIGGER"}
+SCHEMA_CHANGE = {sq.SQLITE_CREATE_TABLE, sq.SQLITE_DROP_TABLE, sq.SQLITE_ALTER_TABLE}
+
+
+def ident(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def literal(text):
+    return "'" + text.replace("'", "''") + "'"
+
+
+class Store:
+    def __init__(self, path):
+        self.path = str(path)
+        self.db = sq.connect(self.path, isolation_level=None, check_same_thread=False, timeout=30)
+        for pragma in ("journal_mode = WAL", "synchronous = FULL", "foreign_keys = ON", "recursive_triggers = ON"):
+            self.db.execute(f"PRAGMA {pragma}")
+        with self.tx():
+            for stmt in filter(str.strip, (WORLD + HARNESS).split(";\n")):
+                self.db.execute(stmt)
+            if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES ('_general_skills_v2')").rowcount:
+                for key, digest in PREVIOUS.items():
+                    row = self.db.execute("SELECT body FROM skills WHERE skill=? AND section=?", key).fetchone()
+                    if row and hashlib.sha256(row[0].encode()).hexdigest() == digest:
+                        self.db.execute("DELETE FROM skills WHERE skill=? AND section=?", key)
+                        self.db.execute("DELETE FROM _skill_seeds WHERE skill=?", key[:1])
+            for skill, section, body in SKILLS:
+                if self.db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES (?)", (skill,)).rowcount:
+                    self.db.execute("INSERT OR IGNORE INTO skills VALUES (?, ?, ?)", (skill, section, body))
+            if not self.db.execute("SELECT 1 FROM soul").fetchone():
+                self.db.execute("INSERT INTO soul VALUES (?)", (SOUL,))
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS _turn (n, destructive INTEGER NOT NULL)")
+        self.db.execute("INSERT INTO temp._turn SELECT NULL, 0 WHERE NOT EXISTS (SELECT 1 FROM temp._turn)")
+        self.install_undo()
+
+    def backup(self, path):
+        with tempfile.NamedTemporaryFile(dir=path.parent) as snapshot:
+            with contextlib.closing(sq.connect(snapshot.name)) as destination:
+                self.db.backup(destination)
+            os.link(snapshot.name, path)
+
+    # Transactions
+
+    @contextlib.contextmanager
+    def tx(self):
+        """BEGIN IMMEDIATE ... COMMIT. Nested calls join the open one."""
+        if self.db.in_transaction:
+            yield
+            return
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+
+    # The sandbox
+
+    @contextlib.contextmanager
+    def sandbox(self, timeout, *, read_only=False, delivery=False):
+        """Run the agent's SQL: the authorizer checks every table it touches, and a slow query is interrupted.
+        Setting the authorizer expires cached statements, so nothing the harness prepared runs unchecked."""
+        seen, end = [], time.monotonic() + timeout
+
+        def authorize(action, a, b, schema, origin):
+            if read_only and action not in {sq.SQLITE_SELECT, sq.SQLITE_READ, sq.SQLITE_FUNCTION, sq.SQLITE_RECURSIVE, sq.SQLITE_PRAGMA}:
+                return sq.SQLITE_DENY
+            if (origin or "").startswith("_"):  # inside a harness trigger
+                return sq.SQLITE_OK
+            if action in DENIED or schema == "temp":
+                return sq.SQLITE_DENY
+            if action == sq.SQLITE_PRAGMA:
+                return sq.SQLITE_OK if a in READ_PRAGMAS else sq.SQLITE_DENY
+            if action == sq.SQLITE_FUNCTION:
+                return sq.SQLITE_DENY if b == "load_extension" else sq.SQLITE_OK
+            if action == sq.SQLITE_READ:
+                return sq.SQLITE_DENY if a.startswith("_") and a not in READABLE else sq.SQLITE_OK
+            if action in NAMES:
+                names = [(a, b)[i] for i in NAMES[action] if (a, b)[i]]
+                if any(n.lower().startswith("_") for n in names):
+                    return sq.SQLITE_DENY
+                if any(n.lower() in APPEND_ONLY for n in names) and (action != sq.SQLITE_INSERT or not delivery):
+                    return sq.SQLITE_DENY
+                seen.append((action, names[0]))
+            return sq.SQLITE_OK
+
+        self.db.set_authorizer(authorize)
+        self.db.set_progress_handler(lambda: time.monotonic() > end, 10_000)
+        try:
+            yield seen
+        finally:
+            self.db.set_authorizer(None)
+            self.db.set_progress_handler(None, 0)
+
+    # Undo: temp triggers write the inverse of every change to _undo, under the turn in temp._turn
+
+    def install_undo(self):
+        for (name,) in self.db.execute("SELECT name FROM sqlite_temp_master WHERE type = 'trigger' AND name LIKE '\\_undo\\_%' ESCAPE '\\'").fetchall():
+            self.db.execute(f"DROP TRIGGER temp.{ident(name)}")
+        tables = self.db.execute("SELECT name, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table' "
+                                 "AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").fetchall()
+        for i, (table, without_rowid) in enumerate(tables):
+            table_name = ident(table)
+            self.db.execute(
+                f"CREATE TEMP TRIGGER _undo_guard_{i} BEFORE DELETE ON main.{table_name} "
+                "WHEN EXISTS (SELECT 1 FROM temp._turn WHERE n IS NOT NULL AND destructive = 0) "
+                "BEGIN SELECT RAISE(ABORT, 'this turn needs --allow-destructive permission'); END"
+            )
+            if without_rowid:
+                continue
+            cols = [r[0] for r in self.db.execute("SELECT name FROM pragma_table_info(?)", (table,))]
+            t = ident(table)
+            names = ", ".join(map(ident, cols))
+            values = " || ',' || ".join(f"quote(OLD.{ident(c)})" for c in cols)
+            sets = " || ', ' || ".join(f"{literal(ident(c) + ' = ')} || quote(OLD.{ident(c)})" for c in cols)
+            inverse = {
+                "INSERT": f"{literal(f'DELETE FROM {t} WHERE rowid = ')} || NEW.rowid",
+                "DELETE": f"{literal(f'INSERT INTO {t} (rowid, {names}) VALUES (')} || OLD.rowid || ',' || {values} || ')'",
+                "UPDATE": f"{literal(f'UPDATE {t} SET ')} || {sets} || ', rowid = ' || OLD.rowid || ' WHERE rowid = ' || NEW.rowid",
+            }
+            for op, expr in inverse.items():
+                self.db.execute(f"CREATE TEMP TRIGGER _undo_{i}_{op.lower()} AFTER {op} ON main.{t} BEGIN "
+                                f"INSERT INTO _undo (turn, sql) SELECT n, {expr} FROM temp._turn WHERE n IS NOT NULL; END")
+
+    def set_turn(self, turn, destructive=False):
+        self.db.execute("UPDATE temp._turn SET n = ?, destructive = ?", (turn, destructive))
+
+    def after(self, turn, seen):
+        """After the agent's statement: record how to undo what it created, and watch new tables. Returns a note."""
+        for action, name in seen:
+            if action in UNDO_DDL:
+                self.db.execute("INSERT INTO _undo (turn, sql) VALUES (?, ?)", (turn, f"DROP {UNDO_DDL[action]} IF EXISTS {ident(name)}"))
+        if any(a in SCHEMA_CHANGE for a, _ in seen):
+            self.install_undo()
+        lost = sorted({n for a, n in seen if a in (sq.SQLITE_DROP_TABLE, sq.SQLITE_ALTER_TABLE, sq.SQLITE_DROP_VTABLE)})
+        return f"\n(not undoable: {', '.join(lost)})" if lost else ""
+
+    def undo(self, turn=None):
+        """Reverse the changes of one turn, the last that made any by default. Returns (turn, statements)."""
+        with self.tx():
+            turn = turn or self.db.execute("SELECT max(turn) FROM _undo").fetchone()[0]
+            rows = self.db.execute("SELECT sql FROM _undo WHERE turn = ? ORDER BY id DESC", (turn,)).fetchall()
+            self.set_turn(None)
+            for (stmt,) in rows:
+                self.db.execute(stmt)
+            self.db.execute("DELETE FROM _undo WHERE turn = ?", (turn,))
+            self.install_undo()
+        return turn, len(rows)
+
+    # The journal
+
+    def log(self, session, turn, kind, body=None):
+        return self.db.execute("INSERT INTO _log (session, turn, kind, body, at) VALUES (?, ?, ?, ?, ?)",
+                               (session, turn, kind, json.dumps(body), time.time())).lastrowid
+
+    def rows(self, session, turn=None, since=0):
+        q = "SELECT id, turn, kind, body FROM _log WHERE session = ? AND id >= ?" + (" AND turn = ?" if turn else "") + " ORDER BY id"
+        return [(i, t, k, json.loads(b)) for i, t, k, b in self.db.execute(q, (session, since, turn) if turn else (session, since))]
+
+    def usage(self, session, kind, model, u, secs):
+        self.db.execute("INSERT INTO _usage (session, kind, model, tok_in, cached, tok_out, secs, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (session, kind, model, u.get("input_tokens", 0), (u.get("input_tokens_details") or {}).get("cached_tokens", 0),
+                         u.get("output_tokens", 0), round(secs, 2), time.time()))
+
+    def open_turns(self):
+        """Sessions whose last turn has no end: a crash or a kill left them."""
+        return self.db.execute("SELECT session, max(turn) FROM _log WHERE turn > 0 GROUP BY session "
+                               "HAVING max(CASE WHEN kind = 'end' THEN turn END) IS NOT max(turn)").fetchall()
+
+    # Leases: one worker drives a session at a time; a dead worker's lease runs out
+
+    def claim(self, session, owner, secs):
+        with self.tx():
+            row = self.db.execute("SELECT owner, until FROM _runs WHERE session = ?", (session,)).fetchone()
+            if row and row[0] != owner and row[1] > time.time():
+                return False
+            self.db.execute("INSERT INTO _runs VALUES (?, ?, ?) ON CONFLICT (session) DO UPDATE SET owner = excluded.owner, "
+                            "until = excluded.until", (session, owner, time.time() + secs))
+        return True
+
+    def renew(self, session, owner, secs):
+        with self.tx():
+            return bool(self.db.execute(
+                "UPDATE _runs SET until = ? WHERE session = ? AND owner = ?",
+                (time.time() + secs, session, owner),
+            ).rowcount)
+
+    def release(self, session, owner):
+        with self.tx():
+            self.db.execute("UPDATE _runs SET until = 0 WHERE session = ? AND owner = ?", (session, owner))
+
+    # Everything else
+
+    def config(self):
+        cfg = dict(DEFAULTS)
+        for k, v in self.db.execute("SELECT k, v FROM _config"):
+            if k not in ("reflect", "learn_after"):
+                cfg[k] = type(DEFAULTS[k])(v) if k in DEFAULTS else v
+        return cfg

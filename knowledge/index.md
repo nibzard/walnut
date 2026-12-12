@@ -1,0 +1,14 @@
+# Walnut knowledge
+
+This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
+
+- [Walnut in two pictures](architecture.md)
+- [Runtime decisions](topics/sqlite-runtime.md)
+- [Project intent](projects/walnut/intent.md)
+- [Dated records](records/)
+- [Research notes](../notes/sqlite-runtime.md) and [implementation learnings](../learnings.md)
+
+Start here to find context. Read records as history, references as current
+understanding, and specs as intended behavior. Verify current state in its
+source. Use a spec only when the current request covers it. Skip revoked
+notes and follow replacement links from superseded notes.

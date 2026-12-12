@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walnut — Product and architecture spec</title>
+<style>
+:root{color-scheme:light;--paper:#f7f4ed;--ink:#252c26;--muted:#4e5e52;--line:#c9d1c5;--green:#253e32;--mint:#e7eee2;--white:#fffcf6}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.6 system-ui,sans-serif}a{color:inherit;text-underline-offset:.2em}header{background:var(--green);color:var(--white)}.wrap{width:min(100% - 2.5rem,68rem);margin-inline:auto}nav{display:flex;flex-wrap:wrap;gap:.45rem 1.4rem;padding:1.2rem 0;border-bottom:1px solid #799084;font-size:.9rem}.hero{padding:clamp(2rem,7vw,5rem) 0}.eyebrow{font-size:.85rem;letter-spacing:.11em;text-transform:uppercase}h1,h2{font-family:Georgia,serif;font-weight:normal;line-height:1.04;margin:0}h1{font-size:clamp(4rem,12vw,8rem);letter-spacing:-.07em}h2{font-size:clamp(2rem,5vw,3rem);letter-spacing:-.035em}h3{line-height:1.25;margin:.2rem 0 .45rem}p{margin:.5rem 0 0;max-width:70ch}.hero p:last-child{font-size:clamp(1.05rem,3vw,1.35rem);max-width:45ch}section{padding:clamp(2rem,5vw,3.8rem) 0;border-bottom:1px solid var(--line);scroll-margin-top:1rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem;margin-top:1.4rem}.card,.node{background:var(--white);border:1px solid var(--line);border-radius:.7rem;padding:1rem}.card p,.node span,figcaption,footer{color:var(--muted)}figure{margin:1.5rem 0 0}.flow{display:flex;align-items:stretch;gap:.6rem}.node{flex:1}.node strong,.node span{display:block}.node.core{background:var(--mint);border-color:#8eaa96}.arrow{align-self:center;color:var(--green);font-size:1.35rem}figcaption{font-size:.9rem;margin-top:.7rem}table{width:100%;border-collapse:collapse;margin-top:1.25rem;font-size:.94rem}th,td{text-align:left;vertical-align:top;padding:.65rem .7rem;border-bottom:1px solid var(--line)}thead{background:var(--mint)}th[scope=row]{width:23%}ol{padding-left:1.45rem}li+li{margin-top:.65rem}code{font-size:.9em;background:var(--mint);padding:.12em .26em;border-radius:.2em;overflow-wrap:anywhere}footer{padding:1.3rem 0 2.5rem;font-size:.9rem}.schema{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem;margin-top:1.2rem}.schema dl{margin:.65rem 0 0}.schema dt{font-weight:650;margin-top:.55rem}.schema dd{margin:0;color:var(--muted)}pre{overflow:auto;background:var(--green);color:var(--white);border-radius:.7rem;padding:1rem;line-height:1.5}pre code{background:transparent;padding:0}.note{border-left:3px solid #6f8d77;padding:.25rem .9rem;margin-top:1.2rem}.relation{background:var(--mint);border-radius:.7rem;padding:.8rem 1rem;margin-top:1rem}.relation p{margin:0}.relation p+p{margin-top:.45rem}@media(max-width:42rem){.flow{flex-direction:column}.arrow{transform:rotate(90deg)}th,td{padding:.5rem .3rem}}@media print{header{background:white;color:black}nav{display:none}.hero{padding:1rem 0}section{padding:1.3rem 0}figure,.card,tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+<div class="wrap">
+<nav aria-label="Contents"><a href="#product">Product</a><a href="#architecture">Architecture</a><a href="#database">Database</a><a href="#helpers">Helpers</a><a href="#automation">Automation</a><a href="#recovery">Recovery</a><a href="#workflows">Workflows</a><a href="#build">Build plan</a></nav>
+<div class="hero">
+<p class="eyebrow">Product and architecture spec</p>
+<h1>Walnut</h1>
+<p>A general-purpose agent for knowledge work. Give it an assignment, get a deliverable, and resume the work after an interruption.</p>
+</div>
+</div>
+</header>
+<main class="wrap">
+<section id="product">
+<h2>What Walnut does</h2>
+<p>You give Walnut a goal and relevant material. Walnut gathers evidence, works through the task, and returns something you can use. The workspace holds the inputs, progress, and results so you can review or continue the work later.</p>
+<div class="grid">
+<article class="card"><h3>Research</h3><p>Compare sources, record evidence, and write a brief with citations.</p></article>
+<article class="card"><h3>Analyze</h3><p>Inspect a spreadsheet, calculate results, and explain them with a chart.</p></article>
+<article class="card"><h3>Draft and revise</h3><p>Use your notes and references to write a document. Save revisions and the sources behind them.</p></article>
+</div>
+</section>
+<section id="architecture">
+<h2>One durable workspace</h2>
+<p>SQLite holds the state of the work. An OpenAI model chooses the next action. The Walnut runtime checks permissions, runs the action, and records the result. Add capabilities for new kinds of work through that same loop.</p>
+<figure>
+<div class="flow">
+<div class="node"><strong>You</strong><span>Goal, inputs, and permissions</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node"><strong>Walnut runtime</strong><span>Reads state, checks actions, and records progress</span></div><div class="arrow" aria-hidden="true">↔</div>
+<div class="node core"><strong>SQLite workspace</strong><span>Journal, tasks, memory, and deliverable records</span></div>
+</div>
+<figcaption>The runtime also calls the OpenAI model and invokes the capabilities allowed for the assignment.</figcaption>
+</figure>
+<table>
+<thead><tr><th scope="col">Component</th><th scope="col">Implementation</th><th scope="col">Design considerations</th></tr></thead>
+<tbody>
+<tr><th scope="row">Model</th><td>OpenAI Responses API (application programming interface) drives the turn. Luna chooses reasoning effort and answers explicit decision requests. The runtime checks explicit permission for destructive changes.</td><td>Keep OpenAI as the model provider. Measure Luna’s effect on latency, cost, and quality. Enforce authorization in the runtime and run network requests outside write transactions.</td></tr>
+<tr><th scope="row">Workspace</th><td>SQLite stores the journal, skills, decisions, artifacts, and model-defined tables.</td><td>A turn represents the assignment. Artifact records link to the producing turn and its inputs.</td></tr>
+<tr><th scope="row">Capabilities</th><td>The model uses one exec tool. It writes restricted SQL (Structured Query Language) or Lua. A Lua program can return a workspace request for a source or artifact. An authorized outbox supports webhook delivery.</td><td>Use bounded SQL for analysis. Fetch sources outside write transactions. Import CSV and XLSX, and export Markdown, text, CSV, JSON, or charts.</td></tr>
+<tr><th scope="row">Interface</th><td>The command-line interface continues the latest interactive conversation across invocations. It can also schedule jobs and import and export artifacts.</td><td>Inspect a deliverable by ID to see its input IDs, content hash, and producing turn.</td></tr>
+</tbody>
+</table>
+</section>
+<section id="database">
+<h2>Database layout</h2>
+<p>Walnut stores work and runtime state in one SQLite database. Runtime code owns the control tables. The workspace stores durable inputs, deliverables, and scheduled runs.</p>
+<div class="schema">
+<article class="card">
+<h3>Workspace data</h3>
+<dl>
+<dt><code>soul</code></dt><dd>Agent identity.</dd>
+<dt><code>skills</code></dt><dd>Short procedures the model can discover and edit. The model creates additional tables and indexes as needed.</dd>
+<dt><code>outbox</code></dt><dd>Queued webhook requests and delivery status.</dd>
+</dl>
+</article>
+<article class="card">
+<h3>Runtime state</h3>
+<dl>
+<dt><code>_log</code></dt><dd>Journal entries keyed by session and turn. Model requests, results, and answers can be reconstructed from it.</dd>
+<dt><code>_schedules</code>, <code>_jobs</code></dt><dd>Due times, fixed repeat intervals, and queued occurrences linked to their journal turns.</dd>
+<dt><code>_runs</code>, <code>_undo</code></dt><dd>Session leases and inverse changes for undo.</dd>
+<dt><code>_usage</code>, <code>_config</code>, <code>_secrets</code></dt><dd>Model usage, runtime settings, and credentials subject to runtime access rules.</dd>
+</dl>
+</article>
+<article class="card">
+<h3>Inputs and deliverables</h3>
+<dl>
+<dt><code>_artifacts</code>, <code>_provenance</code>, <code>_inputs</code></dt><dd>Saved content, its producing turn and input references, and the tables loaded from spreadsheets.</dd>
+<dt><code>_decisions</code></dt><dd>Saved inputs, questions, models, and answers for Luna decisions.</dd>
+</dl>
+</article>
+</div>
+<figure>
+<div class="relation">
+<p><strong>Assignment</strong> → one or more <strong>runs</strong> → ordered <strong>journal entries</strong></p>
+<p><strong>Schedule occurrence</strong> → one <strong>job</strong> → the <strong>same run</strong> across retries</p>
+<p><strong>Producing step</strong> → <strong>artifact</strong> → references to its source inputs</p>
+</div>
+<figcaption>The journal records what happened during a run.</figcaption>
+</figure>
+<p class="note">Use typed columns for state, identifiers, and due times. Keep flexible inputs in JSON. Give large files a content hash and store their location and provenance in SQLite. Save the file before committing its database reference.</p>
+</section>
+<section id="helpers">
+<h2>Tools Walnut can write</h2>
+<p>Save a reusable calculation as a view. Save instructions and examples as a skill. The model chooses which skills to read through SQL.</p>
+<pre><code>CREATE VIEW spending AS
+SELECT category, SUM(amount_cents) AS total_cents
+FROM expenses GROUP BY category;</code></pre>
+<p>For repeated judgments, use <code>decide_batch</code> with a query that selects IDs and text. Walnut saves the rows before calling Luna. Each answer commits with its journal entry. On recovery, Walnut skips completed rows.</p>
+</section>
+<section id="automation">
+<h2>Scheduled work and wakeups</h2>
+<p>SQLite stores when work is due and what a worker has completed. A systemd timer or supervised worker supplies the wakeup. Both scheduled and interrupted work can use the same journal.</p>
+<figure>
+<div class="flow">
+<div class="node"><strong>System timer</strong><span>Starts Walnut periodically and after downtime.</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node core"><strong>SQLite queue</strong><span>Creates one job per due occurrence and grants a time-limited claim.</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node"><strong>Worker</strong><span>Starts or resumes the linked run and commits progress.</span></div>
+</div>
+<figcaption><code>walnut tick</code> connects the timer to the queue and the existing run loop.</figcaption>
+</figure>
+<div class="grid">
+<article class="card"><h3>Recurring schedules</h3><p>Walnut stores due times in UTC (Coordinated Universal Time) and supports one-time runs, fixed intervals, and daily or weekly calendar recurrence in a named time zone. After downtime it queues the latest missed occurrence.</p></article>
+<article class="card"><h3>One-time wakeups</h3><p>Schedule a prompt with an explicit UTC offset. The worker creates its turn when it becomes due. The agent can pause an existing turn until a deadline. The worker reopens the same turn when it becomes due.</p></article>
+<article class="card"><h3>Expired claims</h3><p>The runtime renews the session claim between steps and checks its owner before journal writes. If a worker stops, the next worker can take over after the claim expires.</p></article>
+</div>
+<p class="note">Example. Schedule a research brief for a specific date and time. If Walnut stops after committing evidence, the next worker resumes the same turn.</p>
+</section>
+<section id="recovery">
+<h2>How work resumes</h2>
+<figure>
+<div class="flow">
+<div class="node"><strong>Save the request</strong><span>Start the turn in the journal.</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node"><strong>Save the model reply</strong><span>Record the requested actions.</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node core"><strong>Commit the action</strong><span>Save the local SQL change and its result in one transaction.</span></div><div class="arrow" aria-hidden="true">→</div>
+<div class="node"><strong>Continue or finish</strong><span>Send results back to the model or save the final answer.</span></div>
+</div>
+<figcaption>The journal tells a restarted process which actions still need results.</figcaption>
+</figure>
+<div class="grid">
+<article class="card"><h3>Local changes</h3><p>If the process stops before commit, SQLite rolls the change back. After commit, Walnut finds the result and moves on.</p></article>
+<article class="card"><h3>Model requests</h3><p>If the process stops before saving the reply, Walnut can repeat the request. The repeated request can incur another charge.</p></article>
+<article class="card"><h3>External actions</h3><p>The receiver can finish an action before Walnut records it. Use a stable request key when the receiver supports deduplication. Reconcile uncertain outcomes before retrying other consequential actions.</p></article>
+</div>
+</section>
+<section id="workflows">
+<h2>Two tests of the design</h2>
+<div class="grid">
+<article class="card"><h3>Compare sources and write a brief</h3>
+<ol><li>Save each source with its URL and retrieval date.</li><li>Record findings with links to the evidence.</li><li>Resume after an interruption between research and writing.</li><li>Export a brief whose citations lead back to the saved sources.</li></ol></article>
+<article class="card"><h3>Analyze a spreadsheet</h3>
+<ol><li>Preserve the original file and record its columns.</li><li>Save assumptions, transformations, and calculations.</li><li>Resume after an interruption before chart generation.</li><li>Export a chart and a short explanation. Check the totals against the input.</li></ol></article>
+</div>
+</section>
+<section id="build">
+<h2>Implementation and next decisions</h2>
+<ol>
+<li><strong>Run Walnut with uv.</strong> Use <code>uv run walnut --help</code> to see the workspace, scheduling, and inspection commands.</li>
+<li><strong>Protect owner actions.</strong> Use <code>--allow-destructive</code> for a turn that can modify or remove existing data. Webhook delivery uses its own <code>--allow-delivery</code> permission.</li>
+<li><strong>Inspect deliverables.</strong> Use <code>walnut artifacts ID</code> to find the sources and producing turn. Use <code>walnut export ID PATH</code> to write the artifact.</li>
+<li><strong>Run a worker.</strong> Use <code>walnut tick</code> or install the supplied systemd timer. It wakes due schedules and paused turns.</li>
+<li><strong>Measure routing.</strong> Use <code>walnut usage</code> to compare calls, model time, and tokens with Luna routing enabled and disabled.</li>
+</ol>
+<h3>Open decisions</h3>
+<p>Choose wake latency, the default policy for missed schedules, and how SQLite references large files. Decide how users review external actions and which export formats the first release supports.</p>
+</section>
+</main>
+<footer class="wrap">Prototype references · <code>walnut/agent.py</code> · <code>walnut/db.py</code> · <code>walnut/openai.py</code> · <code>walnut/outbox.py</code> · <code>tests/test_walnut.py</code><p>Design references · <a href="https://sqlite.org/appfunc.html">SQLite functions</a> · <a href="https://sqlite.org/lang_returning.html">SQLite RETURNING</a> · <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html">systemd timers</a></p></footer>
+</body>
+</html>

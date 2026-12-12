@@ -1,0 +1,25 @@
+[project]
+name = "walnut"
+version = "0.1.0"
+description = "A small agent that lives in one SQLite file: its world, its journal and its sandbox."
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "lupa>=2.8",
+    "openpyxl>=3.1.5",
+    "rich>=15.0.0",
+]
+
+[project.scripts]
+walnut = "walnut.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["walnut"]
+
+[tool.setuptools.package-data]
+walnut = ["PROMPT.md"]

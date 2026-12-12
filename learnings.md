@@ -1,0 +1,76 @@
+# Walnut learnings
+
+- 2026-12-11. SQLite can hold Walnut's work, helper definitions, and pending
+  jobs. Use a host timer for wakeups and keep network calls outside write
+  transactions. Add checked lease renewal and claim generations before
+  running competing workers.
+  [SQLite runtime research](notes/sqlite-runtime.md)
+- 2026-12-11. The scheduler coalesces missed fixed intervals and reuses the
+  existing session lease. A stopped scheduled turn resumed with one committed
+  SQL effect in a local smoke run with a stub model.
+  [Systemd adapter](adapters/systemd/README.md)
+- 2026-12-11. Live OpenAI runs saved a cited brief with source IDs and
+  produced spreadsheet totals of 92, a versioned SQL helper, a chart, and an
+  exported Markdown artifact. A single routing comparison produced the same
+  totals both ways, so it does not establish a general latency benefit.
+- 2026-12-11. A reopened database retained an agent's paused turn and resumed
+  it once. Weekly 09:00 scheduling in Europe/Zagreb kept its local time
+  through the spring offset change. A SQLite backup passed an integrity check.
+- 2026-12-12. Adopted OAK for project memory. Start at the
+  [knowledge index](knowledge/index.md). The root agent instructions are
+  pending user approval.
+- 2026-12-12. The user approved the project agent instructions. See
+  [AGENTS.md](AGENTS.md) for the OAK entry.
+- 2026-12-12. The CLI continues the latest interactive conversation in the
+  same database. Start a separate conversation with `--new`. The model receives
+  one `exec` tool. SQL runs in the workspace, and Lua runs in a bounded subprocess.
+- 2026-12-12. [Agent SQL](walnut/agent.py) runs a batch under one savepoint.
+  Refresh undo triggers between schema changes and later writes. Reopening a
+  temporary database preserved the final result and trigger writes. A denied
+  update rolled back a preceding insert. A failed deferred constraint at commit
+  now leaves the [store](walnut/db.py) outside the transaction.
+- 2026-12-12. [Starter skills](walnut/skills.py) use the existing skills
+  table and recall index. The [store](walnut/db.py) tracks installation
+  separately so edits and deletions survive reopening. A scripted model
+  discovered a helper skill, ran its Lua examples, saved a new skill, and
+  found it through recall. Live model selection remains unmeasured.
+- 2026-12-12. [Luna decisions](walnut/decisions.py) reuse matching answers.
+  A live agent found the skill and classified two rows. A simulated crash
+  and reopen preserved the input snapshot and skipped the completed row.
+  One arithmetic comparison favored fixed effort for latency. See the
+  [measurements](notes/sqlite-runtime.md#luna-and-sqlite-on-2026-12-12).
+- 2026-12-12. New workspaces omit the dedicated memory, user, task, recall,
+  and helper schemas. Automatic reflection is retired. Existing tables
+  remain. Verified that migration preserved an edited skill, a task and
+  an old helper query. See [the diagrams](knowledge/architecture.md).
+- 2026-12-12. In a synthetic single turn with 50 results of 8,000 characters,
+  [compaction](walnut/agent.py) kept all results and added the summary.
+  [Batch decisions](walnut/decisions.py) took 2.54 seconds for 100 simulated
+  25 ms calls. Twelve workers took 0.23 seconds for calls alone. Actual
+  provider limits and end-to-end speedup remain unmeasured.
+- 2026-12-12. [Parallel decisions and prompt caching](notes/sqlite-runtime.md#parallel-decisions-skills-and-caching-on-2026-12-12)
+  measured 2.55 s versus 0.24 s on simulated calls and about 95% cached
+  input on two long live follow-ups. Keep the session prefix stable. Wait
+  for a group of Luna calls before committing answers. Routing now reuses
+  matching decisions across sessions.
+- 2026-12-12. Compaction retains the request and a summary across completed
+  tool calls. Keep full results in the journal. Executable skills pin their
+  source in _skill_runs. Distinguish execution success from task quality
+  with explicit checks in SQL.
+- 2026-12-12. [Terminal chat](walnut/terminal.py) uses a separate completion
+  binding for libedit. Verified Tab completion, multiline input, session
+  switching, and narrow tables in a terminal. [Agent mode](walnut/run.py)
+  returned one JSON line per invocation. A live subprocess recovered the
+  same turn after a missing key, retained follow-up context, and returned
+  an artifact ID. Checked exit codes 0 through 4. Agent conversations
+  share workspace data unless the caller selects another database.
+- 2026-12-12. [Journal indexes](walnut/db.py) speed up two reads in the
+  [agent loop](walnut/agent.py). On a temporary database with 10,000 rows
+  in one session, reading five rows for the latest turn took 25 µs versus
+  1,284 µs. A missing summary took 1.5 µs versus 2,361 µs. These are medians
+  of five batches of 30 reads. The indexes added 32 pages. Reopening the
+  database preserved results. The effect on write latency is unknown.
+- 2026-12-12. Rewrote the [README](README.md) from a quick start to a
+  reference. Subcommands other than `run` and `schedule` do not parse
+  `--help`. `secret --help` and `undo --help` fail, `import --help` looks
+  for a file named `--help`, and `deliver --help` sends queued webhooks.
