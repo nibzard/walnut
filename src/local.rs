@@ -105,6 +105,63 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
     Ok(grants)
 }
 
+pub fn allow_reads() -> bool {
+    let (has, ask, approve, declined) = with(|a| {
+        (
+            a.permissions.contains("local"),
+            a.ask_local,
+            a.approve,
+            a.declined,
+        )
+    });
+    if has {
+        return true;
+    }
+    let Some(approve) = approve.filter(|_| ask && !declined) else {
+        return false;
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let granted = approve(&format!(
+        "Allow reads under {} for this chat and its directly delegated researchers? File excerpts go to the model and journal.",
+        repr(&cwd.to_string_lossy())
+    ));
+    with(|a| {
+        if granted {
+            a.permissions.insert("local".into());
+        } else {
+            a.declined = true;
+        }
+    });
+    granted
+}
+
+pub fn repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c)
+            }
+            c if (' '..='~').contains(&c) => out.push(c),
+            c if (c as u32) < 0x100 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if (c as u32) < 0x10000 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push_str(&format!("\\U{:08x}", c as u32)),
+        }
+    }
+    out.push(quote);
+    out
+}
+
 pub fn py(text: &str) -> String {
     encode(text, true)
 }

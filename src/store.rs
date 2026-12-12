@@ -77,13 +77,20 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     Ok(())
 }
 
-pub fn open() -> Result<(Connection, Seeds)> {
+pub fn location() -> Result<std::path::PathBuf> {
     let path = env::var("WALNUT_DB").unwrap_or_else(|_| "~/.walnut.db".into());
-    open_path(&path)
+    Ok(match path.strip_prefix("~/") {
+        Some(rest) => env::home_dir().ok_or("missing home directory")?.join(rest),
+        None => path.into(),
+    })
+}
+
+pub fn open() -> Result<(Connection, Seeds)> {
+    open_path(&location()?.to_string_lossy())
 }
 
 pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
-    let path = match path.strip_prefix("~/") {
+    let path: std::path::PathBuf = match path.strip_prefix("~/") {
         Some(rest) => env::home_dir().ok_or("missing home directory")?.join(rest),
         None => path.into(),
     };

@@ -16,7 +16,7 @@ define the transaction and permission requirements.
 - [x] Fetch and search public sources and record source artifacts.
 - [x] Implement secret, deliver, schedule, schedules, cancel-schedule, tick, resume and worker.
 - [x] Port team commands, peers, messages, delegation and shared work.
-- [ ] Check interactive terminal behavior and adapters.
+- [x] Check interactive terminal behavior and adapters.
 - [ ] Compare behavior, latency and usage on isolated workspaces. Record gaps.
 - [ ] Extend Lean proofs, evaluate Anneal and document trusted dependencies.
 - [ ] Package the native executable and verify installation without Python.
@@ -261,4 +261,40 @@ four times: Python to Python, Rust to Rust, Python to Rust and Rust to
 Python. Every pair printed the same output, except the wording of one
 missing-file error. Python prints `[Errno 2] No such file or directory`
 with the path. Rust prints the operating system message without it.
+
+## Terminal on 2026-12-12
+
+The [terminal module](../src/terminal.rs) and the [chat module](../src/chat.rs)
+port the [Python terminal](../walnut/terminal.py). They cover the help page,
+TTY tables, the 43 chat commands, prefix matching, Tab completion, line
+continuation, the progress line, Markdown answers, approval prompts,
+`/model` and Ctrl+C handling. A TTY with a prompt now runs one rich turn
+and exits with status 3 when the turn pauses, as Python does. Outside a
+TTY, the runtime prints the same progress lines on stderr as Python.
+
+A Python driver ran both runtimes in a pseudo-terminal and rendered the
+screen with `pyte`. These comparisons matched, apart from the database
+path and timing values:
+
+- 16 chat commands with a Markdown answer, tables, lists and an ambiguous
+  prefix
+- 20 steps with SQL undo, local read approval, `/files`, schedules,
+  `/spawn`, `/wait`, `/tree`, `/agents`, line continuation and Ctrl+C
+- a one-shot prompt and Ctrl+C during a slow model call, in chat and in
+  one-shot mode
+- `--help` and seven CLI tables at widths 50, 90 and 120
+
+Known differences:
+
+- `/model` shows a numbered menu, not an arrow-key list. Tab shows
+  completions; Python also completes while you type.
+- Markdown rendering follows `rich` for paragraphs, lists, headings,
+  quotes and tables. Code blocks have no syntax colors. Table cells drop
+  inline styles.
+- Worker hints name `walnut-rs worker`, not `uv run walnut worker`.
+- Ctrl+C stops model calls at once and other work between steps. A
+  running SQL batch or local command finishes first. A second Ctrl+C
+  exits at once.
+- The approval answer stays on screen. In Python, the spinner redraw
+  hides it.
 

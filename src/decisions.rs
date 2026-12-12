@@ -277,7 +277,7 @@ pub fn judge(
     };
     match call.run(db, &args) {
         Ok(value) => Ok(value),
-        Err(e) if e.to_string() == "session busy" => Err(e),
+        Err(e) if matches!(e.to_string().as_str(), "session busy" | "interrupted") => Err(e),
         Err(e) => {
             runtime::say(session, &format!("  luna {mode} unavailable ({e})"));
             Ok("{}".into())

@@ -421,35 +421,6 @@ impl Local<'_> {
         Ok(())
     }
 
-    fn allow_reads(&self) -> bool {
-        let (has, ask, approve, declined) = local::with(|a| {
-            (
-                a.permissions.contains("local"),
-                a.ask_local,
-                a.approve,
-                a.declined,
-            )
-        });
-        if has {
-            return true;
-        }
-        let Some(approve) = approve.filter(|_| ask && !declined) else {
-            return false;
-        };
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let granted = approve(&format!(
-            "Allow reads under {cwd:?} for this chat and its directly delegated researchers? File excerpts go to the model and journal."
-        ));
-        local::with(|a| {
-            if granted {
-                a.permissions.insert("local".into());
-            } else {
-                a.declined = true;
-            }
-        });
-        granted
-    }
-
     fn run(
         &self,
         db: &mut Connection,
@@ -465,7 +436,7 @@ impl Local<'_> {
             return local::denied("local access declined for this turn");
         }
         if name != "command" && !local::with(|a| a.permissions.contains("local")) {
-            if !self.allow_reads() {
+            if !local::allow_reads() {
                 return local::denied("local access declined for this turn");
             }
             let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());

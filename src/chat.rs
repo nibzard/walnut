@@ -1,12 +1,191 @@
-use crate::{Result, runtime, store};
-use rusqlite::{Connection, OptionalExtension, params};
-use std::io::{self, IsTerminal, Read, Write};
+use crate::terminal::{self, GOLD, GREEN, MUTED, RED, paint, rows, say};
+use crate::{Result, local, runtime, store};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
+use rustyline::{
+    Context, Editor, Helper, Highlighter, Hinter, Validator, completion::Pair,
+    error::ReadlineError, history::DefaultHistory,
+};
+use std::{
+    collections::BTreeMap,
+    io::{self, IsTerminal, Read},
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+const CHAT_USER: &str =
+    "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
+
+const COMMANDS: [(&str, &str); 43] = [
+    ("/help", "List chat commands"),
+    ("/clock", "Show local time, UTC and Unix time"),
+    ("/model", "Choose the workspace model and reasoning effort"),
+    ("/new", "Start a conversation"),
+    ("/sessions", "Show recent conversations"),
+    ("/switch ID", "Open a conversation"),
+    ("/resume", "Continue unfinished work"),
+    ("/skills", "Browse saved skills"),
+    ("/artifacts", "List saved files"),
+    ("/memory", "Show saved preferences"),
+    ("/remember TEXT", "Save a preference"),
+    ("/forget ID", "Remove a saved preference"),
+    ("/history", "Show recent turns"),
+    ("/files [PATH]", "List saved files or inspect a local path"),
+    ("/permissions", "Show active permissions"),
+    ("/undo [TURN]", "Review and undo SQLite changes"),
+    ("/task PROMPT", "Queue a background task"),
+    ("/watch SECONDS PROMPT", "Repeat a task"),
+    ("/tasks", "Show schedules and recent results"),
+    ("/cancel ID", "Stop a schedule"),
+    ("/result JOB", "Read a job result"),
+    ("/skill NAME", "Read a saved skill"),
+    ("/agents", "Show agent identities and roles"),
+    ("/spawn PROMPT", "Queue a child assignment"),
+    ("/assign NAME PROMPT", "Queue work for a registered agent"),
+    ("/wait ID", "Process an assignment and show its result"),
+    ("/send NAME BODY", "Send an agent a message"),
+    ("/messages", "Read workspace messages"),
+    ("/tree", "Show tasks and dependencies"),
+    ("/budget", "Show shared token and time limits"),
+    ("/watch task ID", "Follow a delegated task"),
+    ("/cancel task ID", "Stop a task tree"),
+    ("/results [ID]", "Read delegated results"),
+    ("/events", "Show published events"),
+    ("/subscribe NAME TOPIC", "Wake an agent on events"),
+    ("/facts", "Read current attributed facts"),
+    ("/evidence [ID]", "Inspect shared sources"),
+    ("/lessons", "Review past teams"),
+    ("/rate ID good|bad LESSON", "Rate a team budget"),
+    ("/drafts [ID]", "Inspect reusable queries"),
+    ("/learn ID NAME", "Save a reviewed draft as a skill"),
+    ("/usage", "Show session usage"),
+    ("/exit", "Leave chat"),
+];
+
+type Family = Vec<((u64, u64), String)>;
+
+const TEAM: [&str; 17] = [
+    "/evidence",
+    "/drafts",
+    "/lessons",
+    "/learn",
+    "/rate",
+    "/agents",
+    "/spawn",
+    "/assign",
+    "/send",
+    "/messages",
+    "/tree",
+    "/budget",
+    "/results",
+    "/events",
+    "/subscribe",
+    "/facts",
+    "/wait",
+];
+
+#[derive(Helper, Hinter, Highlighter, Validator)]
+struct Slash {
+    db: Option<Connection>,
+}
+
+impl rustyline::completion::Completer for Slash {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _: &Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        if !line.starts_with('/') || pos != line.len() {
+            return Ok((0, Vec::new()));
+        }
+        let Some((command, prefix)) = line.split_once(' ') else {
+            let mut seen = Vec::new();
+            for (usage, _) in COMMANDS {
+                let name = usage.split(' ').next().unwrap_or(usage);
+                if name.starts_with(line) && !seen.contains(&name) {
+                    seen.push(name);
+                }
+            }
+            return Ok((
+                0,
+                seen.into_iter()
+                    .map(|name| Pair {
+                        display: name.into(),
+                        replacement: name.into(),
+                    })
+                    .collect(),
+            ));
+        };
+        let sql = match command {
+            "/wait" => "SELECT id FROM _team_tasks ORDER BY id DESC LIMIT 50",
+            "/results" => {
+                "SELECT id FROM _team_tasks WHERE finished IS NOT NULL ORDER BY id DESC LIMIT 50"
+            }
+            "/send" => "SELECT name FROM _team_agents WHERE active",
+            "/assign" => "SELECT name FROM _team_agents WHERE active AND kind!='temporary'",
+            "/skill" => "SELECT DISTINCT skill FROM skills ORDER BY skill",
+            "/switch" => {
+                "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50"
+            }
+            "/forget" => "SELECT id FROM walnut_memory ORDER BY id DESC",
+            "/cancel" => "SELECT id FROM _schedules WHERE due_at IS NOT NULL ORDER BY id DESC",
+            "/result" => {
+                "SELECT id FROM _jobs WHERE done AND turn_id IS NOT NULL ORDER BY id DESC LIMIT 50"
+            }
+            "/undo" => "SELECT DISTINCT turn FROM _undo ORDER BY turn DESC LIMIT 50",
+            _ => return Ok((0, Vec::new())),
+        };
+        let values = self
+            .db
+            .as_ref()
+            .and_then(|db| {
+                db.prepare(sql)
+                    .and_then(|mut stmt| {
+                        stmt.query_map([], |r| r.get::<_, Value>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                    })
+                    .ok()
+            })
+            .unwrap_or_default();
+        Ok((
+            command.len() + 1,
+            values
+                .iter()
+                .map(terminal::text)
+                .filter(|v| v.starts_with(prefix))
+                .map(|v| Pair {
+                    display: v.clone(),
+                    replacement: v,
+                })
+                .collect(),
+        ))
+    }
+}
+
+fn ask(prompt: &str) -> Result<Option<String>> {
+    let mut editor = Editor::<(), DefaultHistory>::new()?;
+    match editor.readline(prompt) {
+        Ok(line) => Ok(Some(line)),
+        Err(ReadlineError::Interrupted) => {
+            runtime::INTERRUPT.store(true, Ordering::SeqCst);
+            Ok(None)
+        }
+        Err(ReadlineError::Eof) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
 
 fn approve(description: &str) -> bool {
-    println!("{description}");
-    print!("  Type yes to approve this action > ");
-    let mut line = String::new();
-    io::stdout().flush().is_ok() && io::stdin().read_line(&mut line).is_ok() && line.trim() == "yes"
+    terminal::pause(|| {
+        terminal::wrapped(GOLD, description);
+        ask("  Type yes to approve this action > ")
+            .ok()
+            .flatten()
+            .is_some_and(|l| l.trim() == "yes")
+    })
 }
 
 fn fresh(db: &Connection) -> Result<String> {
@@ -17,6 +196,726 @@ fn fresh(db: &Connection) -> Result<String> {
     )?)
 }
 
+fn last_session(db: &Connection) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"),
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn table(
+    db: &Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+    headers: &[&str],
+) -> Result<()> {
+    let (_, data) = terminal::query(db, sql, values)?;
+    rows(&data, headers);
+    Ok(())
+}
+
+fn recent_models(names: &[String]) -> Result<Vec<String>> {
+    let pattern = regex::Regex::new(
+        r"^gpt-(\d+)(?:\.(\d+))?(?:-(astra|sol|terra|luna|mini|nano|pro|codex))?$",
+    )?;
+    let mut families: BTreeMap<Option<String>, Family> = BTreeMap::new();
+    for name in names {
+        if let Some(c) = pattern.captures(name) {
+            let major = c[1].parse()?;
+            let minor = c.get(2).map_or(Ok(0), |m| m.as_str().parse())?;
+            families
+                .entry(c.get(3).map(|m| m.as_str().to_string()))
+                .or_default()
+                .push(((major, minor), name.clone()));
+        }
+    }
+    let mut latest: Vec<Family> = families
+        .into_values()
+        .map(|mut models| {
+            models.sort_by(|a, b| b.cmp(a));
+            models.truncate(2);
+            models
+        })
+        .collect();
+    latest.sort_by(|a, b| b.cmp(a));
+    Ok(latest.into_iter().flatten().map(|(_, name)| name).collect())
+}
+
+fn choose(title: &str, options: &[(String, String)], default: &str) -> Result<Option<String>> {
+    say("1", &format!("  {title}"));
+    for (i, (value, label)) in options.iter().enumerate() {
+        let mark = if value == default { "›" } else { " " };
+        println!("  {} {:>2}. {label}", paint(GOLD, mark), i + 1);
+    }
+    let Some(line) = ask("  Number, or Enter for the marked choice > ")? else {
+        runtime::INTERRUPT.store(false, Ordering::SeqCst);
+        return Ok(None);
+    };
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(Some(default.into()));
+    }
+    let index: usize = line.parse().map_err(|_| "choose a listed number")?;
+    Ok(Some(
+        options
+            .get(index.wrapping_sub(1))
+            .ok_or("choose a listed number")?
+            .0
+            .clone(),
+    ))
+}
+
+struct Chat {
+    db: Connection,
+    defaults: BTreeMap<String, String>,
+    path: PathBuf,
+    session: String,
+    grants: Vec<String>,
+    interactive: bool,
+}
+
+impl Chat {
+    fn cfg(&self, key: &str) -> Result<String> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT CAST(v AS TEXT) FROM _config WHERE k=?",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?
+            .or_else(|| self.defaults.get(key).cloned())
+            .unwrap_or_default())
+    }
+
+    fn open(&mut self, session: Option<String>) -> Result<()> {
+        self.session = match session {
+            Some(s) => s,
+            None => fresh(&self.db)?,
+        };
+        local::configure(
+            &self.grants,
+            self.interactive.then_some(approve as local::Approve),
+        );
+        if !self.interactive {
+            return Ok(());
+        }
+        let fixed = self.cfg("effort_mode")? == "fixed" || self.cfg("route")? == "0";
+        let effort = if fixed {
+            self.cfg("effort")?
+        } else {
+            "auto".into()
+        };
+        terminal::heading(&format!("{} · effort {effort}", self.cfg("model")?));
+        say(
+            MUTED,
+            &format!("  {}  ·  {}", self.session, self.path.display()),
+        );
+        if self.grants.iter().any(|g| g == "yolo") {
+            say(
+                RED,
+                "  YOLO · commands, edits, schedules and destructive SQL run without approval",
+            );
+        } else if !self.grants.is_empty() {
+            say(
+                GOLD,
+                &format!("  Allowed in this chat · {}", self.grants.join(", ")),
+            );
+        }
+        if local::with(|a| a.ask_local) {
+            say(MUTED, "  Local files and commands · ask before use");
+        }
+        let previous: Option<String> = self
+            .db
+            .query_row(
+                "SELECT json_extract(body,'$') FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1",
+                [&self.session],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(previous) = previous {
+            let line: String = previous
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(90)
+                .collect();
+            say(MUTED, &format!("  Last message   {line}"));
+        }
+        println!(
+            "{}{}{}{}{}{}{}{}\n",
+            paint(GREEN, "  /"),
+            paint(MUTED, "  commands   "),
+            paint(GREEN, "/new"),
+            paint(MUTED, "  fresh chat   "),
+            paint(GREEN, "Tab"),
+            paint(MUTED, "  complete   "),
+            paint(GREEN, "Ctrl+D"),
+            paint(MUTED, "  exit"),
+        );
+        Ok(())
+    }
+
+    fn open_turn(&self) -> Result<Option<i64>> {
+        runtime::open_turn(&self.db, &self.session)
+    }
+
+    fn work(&mut self, message: Option<&str>) -> Result<i32> {
+        let started = Instant::now();
+        let turn = match message {
+            Some(text) => runtime::start(&mut self.db, &self.session, text, &self.grants)?,
+            None => match self.open_turn()? {
+                Some(turn) => turn,
+                None => {
+                    say(GOLD, "  No unfinished work.");
+                    return Ok(0);
+                }
+            },
+        };
+        let answer = {
+            let _progress = terminal::Progress::start(&self.path, turn);
+            runtime::run(&mut self.db, &self.session, turn)
+        }?;
+        let Some(answer) = answer else {
+            let Some(turn) = self.open_turn()? else {
+                say(GOLD, "  No unfinished work.");
+                return Ok(0);
+            };
+            let waiting: bool = self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM _team_waits WHERE turn=?)",
+                [turn],
+                |r| r.get(0),
+            )?;
+            say(
+                GOLD,
+                if waiting {
+                    "  Waiting for agents · /tree for status · /budget for limits · /resume to retry"
+                } else {
+                    "  Paused · run walnut tick when due"
+                },
+            );
+            return Ok(3);
+        };
+        println!(
+            "{}{}",
+            paint(GOLD, "  Walnut"),
+            paint(
+                MUTED,
+                &format!("   {:.1}s", started.elapsed().as_secs_f64())
+            )
+        );
+        terminal::answer(&answer);
+        say(
+            MUTED,
+            &format!(
+                "  {}",
+                terminal::usage_line(&terminal::stats(&self.db, turn)?)
+            ),
+        );
+        println!();
+        crate::outbox::deliver(&self.db)?;
+        Ok(0)
+    }
+
+    fn permissions(&self) {
+        let (granted, ask) = local::with(|a| (a.permissions.clone(), a.ask_local));
+        let listed: Vec<&str> = granted.iter().map(String::as_str).collect();
+        println!(
+            "  {}",
+            if listed.is_empty() {
+                "Default workspace access".into()
+            } else {
+                listed.join(", ")
+            }
+        );
+        if granted.contains("yolo") {
+            say(
+                RED,
+                "  YOLO · commands, edits, schedules and destructive SQL run without approval",
+            );
+        }
+        if ask {
+            println!("  Edits and commands require approval for each action.");
+            if !granted.contains("local") {
+                println!("  Local reads require approval for this chat.");
+            }
+        }
+        if granted.contains("local") {
+            println!(
+                "  Local folder {}",
+                std::env::current_dir().unwrap_or_default().display()
+            );
+        }
+    }
+
+    fn model(&mut self) -> Result<()> {
+        say(MUTED, "  Loading models…");
+        let models = recent_models(&crate::model::models()?)?;
+        if models.is_empty() {
+            say(
+                GOLD,
+                "  No recent GPT models found. Use walnut config model MODEL_ID to set one manually.",
+            );
+            return Ok(());
+        }
+        let current = self.cfg("model")?;
+        let options: Vec<(String, String)> =
+            models.iter().map(|m| (m.clone(), m.clone())).collect();
+        let default = if models.contains(&current) {
+            current
+        } else {
+            models[0].clone()
+        };
+        let Some(model) = choose(
+            "Model · type a number · Enter keeps the marked model · Ctrl+C to cancel",
+            &options,
+            &default,
+        )?
+        else {
+            return Ok(());
+        };
+        let fixed = self.cfg("effort_mode")? == "fixed";
+        let efforts = [
+            ("auto", "Auto · use routing settings"),
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()));
+        let marked = if fixed {
+            self.cfg("effort")?
+        } else {
+            "auto".into()
+        };
+        let Some(effort) = choose("Reasoning effort · Ctrl+C to cancel", &efforts, &marked)?
+        else {
+            return Ok(());
+        };
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO _config VALUES ('model',?)",
+            [&model],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO _config VALUES ('effort_mode',?)",
+            [if effort == "auto" { "auto" } else { "fixed" }],
+        )?;
+        if effort != "auto" {
+            tx.execute(
+                "INSERT OR REPLACE INTO _config VALUES ('effort',?)",
+                [&effort],
+            )?;
+        }
+        tx.commit()?;
+        say(GREEN, &format!("  {model} · effort {effort}"));
+        Ok(())
+    }
+
+    fn team(&mut self, command: &str, value: &str) -> Result<()> {
+        let op = &command[1..];
+        let mut args = vec![op.to_string()];
+        args.extend(value.split_whitespace().map(String::from));
+        if crate::team::is_report(op) {
+            crate::schedule::install(&mut self.db)?;
+            self.db
+                .execute_batch(include_str!("../sql/workspace.sql"))?;
+            let (sql, id) = crate::team::query(op, &args[1..])?;
+            let (headers, data) = terminal::query(&self.db, &sql, rusqlite::params_from_iter(id))?;
+            if data.is_empty() {
+                println!("[]");
+            } else {
+                rows(
+                    &data,
+                    &headers.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
+            }
+            return Ok(());
+        }
+        let out = crate::team::invoke(&mut self.db, &args, &self.session)?;
+        match command {
+            "/wait" => table(
+                &self.db,
+                "SELECT id,state,coalesce(result,'') FROM _team_tasks WHERE id=?",
+                [args[1].parse::<i64>()?],
+                &["Task", "State", "Result"],
+            )?,
+            "/spawn" | "/assign" => {
+                let task: i64 = self
+                    .db
+                    .query_row("SELECT ?->>'task'", [&out], |r| r.get(0))?;
+                println!("  Task {task} queued · /wait {task} or run walnut-rs worker");
+            }
+            _ => println!("{out}"),
+        }
+        Ok(())
+    }
+
+    fn watch(&mut self, job: i64) -> Result<()> {
+        let mut previous = None;
+        loop {
+            let (_, current) = terminal::query(
+                &self.db,
+                "SELECT id,state,coalesce(result,'') FROM _team_tasks WHERE id=?",
+                [job],
+            )?;
+            if current.is_empty() {
+                return Err("unknown task".into());
+            }
+            if previous.as_ref() != Some(&current) {
+                rows(&current, &["Task", "State", "Result"]);
+            }
+            let open = matches!(&current[0][1], Value::Text(s) if s == "queued" || s == "running");
+            previous = Some(current);
+            if !open {
+                return Ok(());
+            }
+            for _ in 0..10 {
+                if runtime::INTERRUPT.load(Ordering::SeqCst) {
+                    return Err("interrupted".into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    fn handle(&mut self, line: &str) -> Result<Option<i32>> {
+        let (command, value) = line.split_once(' ').unwrap_or((line, ""));
+        let has = |g: &str| self.grants.iter().any(|s| s == g);
+        match (line, command) {
+            ("/exit" | "/quit", _) => return Ok(Some(0)),
+            ("/help", _) => {
+                terminal::listing(
+                    &COMMANDS
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect::<Vec<_>>(),
+                );
+                say(MUTED, "  End a line with a backslash to keep writing.\n");
+            }
+            ("/model", _) => self.model()?,
+            ("/new", _) => self.open(None)?,
+            ("/sessions", _) => table(
+                &self.db,
+                &format!(
+                    "SELECT session,count(*),substr(replace(json_extract(body,'$'),char(10),' '),1,64) FROM _log WHERE {CHAT_USER} GROUP BY session ORDER BY max(id) DESC LIMIT 12"
+                ),
+                [],
+                &["Session", "Turns", "Last message"],
+            )?,
+            (_, "/switch") => {
+                let exists: bool = self.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM _log WHERE session=? AND kind='user')",
+                    [value],
+                    |r| r.get(0),
+                )?;
+                if !exists || value.starts_with("agent-") || value.starts_with("scheduled-") {
+                    say(GOLD, "  Use an ID from /sessions.");
+                } else {
+                    self.open(Some(value.into()))?;
+                }
+            }
+            ("/permissions", _) => self.permissions(),
+            ("/clock", _) => println!("{}", crate::model::clock()?),
+            ("/history", _) => table(
+                &self.db,
+                "SELECT turn,datetime(at,'unixepoch','localtime'),substr(json_extract(body,'$'),1,120) FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20",
+                [&self.session],
+                &["Turn", "Local time", "Question"],
+            )?,
+            ("/memory", _) => table(
+                &self.db,
+                "SELECT id,fact FROM walnut_memory ORDER BY id DESC",
+                [],
+                &["ID", "Preference"],
+            )?,
+            (_, "/remember") if !value.trim().is_empty() => {
+                self.db.execute(
+                    "INSERT OR IGNORE INTO walnut_memory(fact) VALUES (?)",
+                    [value.trim()],
+                )?;
+                println!("  Saved.");
+            }
+            (_, "/forget") => {
+                let deleted = self.db.execute(
+                    "DELETE FROM walnut_memory WHERE id=?",
+                    [value.parse::<i64>()?],
+                )?;
+                println!(
+                    "{}",
+                    if deleted > 0 {
+                        "  Removed from preferences. History remains."
+                    } else {
+                        "  Unknown preference."
+                    }
+                );
+            }
+            (_, "/files") => {
+                if value.is_empty() {
+                    table(
+                        &self.db,
+                        "SELECT id,name,format,source_url FROM _artifacts ORDER BY id DESC LIMIT 50",
+                        [],
+                        &["ID", "Name", "Format", "Source"],
+                    )?;
+                }
+                local::with(|a| a.declined = false);
+                if local::allow_reads() {
+                    println!(
+                        "{}",
+                        local::read_local(if value.is_empty() { "." } else { value }, 0, 40000)?
+                    );
+                }
+            }
+            (_, "/skill") => table(
+                &self.db,
+                "SELECT section,body FROM skills WHERE skill=?",
+                [value],
+                &["Section", "Body"],
+            )?,
+            (_, "/undo") => {
+                let turn: Option<i64> = if value.is_empty() {
+                    self.db
+                        .query_row("SELECT max(turn) FROM _undo", [], |r| r.get(0))?
+                } else {
+                    Some(value.parse()?)
+                };
+                let changes: i64 =
+                    self.db
+                        .query_row("SELECT count(*) FROM _undo WHERE turn=?", [turn], |r| {
+                            r.get(0)
+                        })?;
+                if changes == 0 {
+                    println!("  Nothing to undo.");
+                } else if has("yolo")
+                    || ask(&format!(
+                        "  Undo {changes} SQLite changes from turn {}? Type yes > ",
+                        turn.unwrap_or_default()
+                    ))?
+                    .is_some_and(|l| l == "yes")
+                {
+                    let (_, n) = crate::owner::undo(&mut self.db, turn)?;
+                    println!("  Reversed {n} changes.");
+                }
+            }
+            (_, "/watch" | "/cancel") if value.starts_with("task ") => {
+                let job: i64 = value[5..].parse()?;
+                if command == "/cancel" {
+                    crate::team::invoke(
+                        &mut self.db,
+                        &["cancel".into(), job.to_string()],
+                        &self.session,
+                    )?;
+                    println!("  Cancelled open assignments under task {job}.");
+                } else {
+                    self.watch(job)?;
+                }
+            }
+            (_, c) if TEAM.contains(&c) => self.team(command, value)?,
+            (_, "/task" | "/watch") => {
+                let (interval, prompt) = if command == "/watch" {
+                    let (seconds, rest) = value.split_once(' ').unwrap_or((value, ""));
+                    (Some(seconds.parse::<i64>()?), rest)
+                } else {
+                    (None, value)
+                };
+                if prompt.trim().is_empty() {
+                    return Err("the prompt must contain text".into());
+                }
+                if interval.is_some_and(|n| n <= 0) {
+                    return Err("the interval must be positive".into());
+                }
+                self.db.execute(
+                    "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (unixepoch(),?,?)",
+                    params![prompt, interval],
+                )?;
+                println!(
+                    "  Schedule {} queued. Run walnut-rs worker in another terminal.",
+                    self.db.last_insert_rowid()
+                );
+            }
+            (_, "/cancel") => {
+                crate::schedule::cancel(&mut self.db, value.parse()?)?;
+                println!("  Schedule stopped. Started jobs can finish.");
+            }
+            ("/tasks", _) => {
+                table(
+                    &self.db,
+                    "SELECT id,datetime(due_at,'unixepoch'),repeat_seconds,cadence,zone,prompt FROM _schedules WHERE due_at IS NOT NULL ORDER BY due_at,id",
+                    [],
+                    &["ID", "Next UTC", "Seconds", "Cadence", "Zone", "Task"],
+                )?;
+                table(
+                    &self.db,
+                    "SELECT j.id,j.schedule_id,CASE WHEN j.done AND j.turn_id IS NULL THEN 'cancelled' WHEN j.done THEN 'done' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END, substr(json_extract(l.body,'$.answer'),1,150) FROM _jobs j LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end' ORDER BY j.id DESC LIMIT 15",
+                    [],
+                    &["Job", "Schedule", "State", "Result"],
+                )?;
+                table(&self.db, runtime::OPEN, [], &["Open session", "Turn"])?;
+            }
+            (_, "/result") => {
+                let result: Option<Option<String>> = self
+                    .db
+                    .query_row(
+                        "SELECT json_extract(l.body,'$.answer') FROM _jobs j JOIN _log l ON l.turn=j.turn_id AND l.kind='end' WHERE j.id=?",
+                        [value.parse::<i64>()?],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match result {
+                    Some(answer) => println!("{}", answer.unwrap_or_else(|| "None".into())),
+                    None => println!("No result yet. Check /tasks."),
+                }
+            }
+            ("/skills", _) => table(
+                &self.db,
+                "SELECT skill,section FROM skills ORDER BY skill,section",
+                [],
+                &["Skill", "Section"],
+            )?,
+            ("/artifacts", _) => table(
+                &self.db,
+                "SELECT id,name,format,source_url FROM _artifacts ORDER BY id DESC LIMIT 50",
+                [],
+                &["ID", "Name", "Format", "Source"],
+            )?,
+            ("/usage", _) => table(
+                &self.db,
+                "SELECT model,count(*),sum(tok_in),sum(cached),sum(tok_out),round(sum(secs),2) FROM _usage WHERE session=? GROUP BY model",
+                [&self.session],
+                &["Model", "Calls", "Input", "Cached", "Output", "Seconds"],
+            )?,
+            ("/resume", _) => {
+                self.work(None)?;
+            }
+            _ if line.starts_with('/')
+                && value.is_empty()
+                && command.len() > 1
+                && command[1..].chars().all(char::is_alphabetic) =>
+            {
+                say(GOLD, "  Unknown command · /help lists commands");
+            }
+            _ if self.open_turn()?.is_some() => say(
+                GOLD,
+                "  Use /resume for unfinished work or /new for a fresh chat.",
+            ),
+            _ => {
+                self.work(Some(line))?;
+            }
+        }
+        Ok(None)
+    }
+
+    fn interrupted(&self) -> bool {
+        runtime::INTERRUPT.swap(false, Ordering::SeqCst)
+    }
+
+    fn repl(&mut self) -> Result<()> {
+        crate::schedule::install(&mut self.db)?;
+        self.db
+            .execute_batch(include_str!("../sql/workspace.sql"))?;
+        let mut last_job: i64 = self.db.query_row(
+            &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
+            [],
+            |r| r.get(0),
+        )?;
+        if self.open_turn()?.is_some() {
+            say(GOLD, "  Unfinished work · /resume to continue");
+        }
+        let config = rustyline::Config::builder()
+            .completion_type(rustyline::CompletionType::List)
+            .auto_add_history(true)
+            .build();
+        let mut reader = Editor::<Slash, DefaultHistory>::with_config(config)?;
+        reader.set_helper(Some(Slash {
+            db: Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok(),
+        }));
+        let names: Vec<&str> = COMMANDS
+            .iter()
+            .map(|(usage, _)| usage.split(' ').next().unwrap_or(usage))
+            .collect();
+        let mut interrupted: Option<Instant> = None;
+        loop {
+            let completed: Option<(i64, i64)> = self
+                .db
+                .query_row(
+                    "SELECT l.id,j.id FROM _log l JOIN _jobs j ON j.turn_id=l.turn WHERE l.kind='end' AND l.id>? ORDER BY l.id DESC LIMIT 1",
+                    [last_job],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((id, job)) = completed {
+                last_job = id;
+                say(
+                    GOLD,
+                    &format!("  Job {job} finished · /result {job} or /tasks"),
+                );
+            }
+            let read = reader.readline("  › ").and_then(|first| {
+                let mut line = first.trim().to_string();
+                while line.ends_with('\\') {
+                    line.pop();
+                    let more = reader.readline(&paint(MUTED, "  · "))?;
+                    line = format!("{line}\n{}", more.trim_end());
+                }
+                Ok(line)
+            });
+            let outcome = match read {
+                Ok(line) if line.is_empty() => continue,
+                Ok(mut line) => {
+                    interrupted = None;
+                    let (command, _) = line.split_once(' ').unwrap_or((&line, ""));
+                    let command = command.to_string();
+                    if command.starts_with('/') && !names.contains(&command.as_str()) {
+                        let mut matches: Vec<&str> = names
+                            .iter()
+                            .copied()
+                            .filter(|n| n.starts_with(&command))
+                            .collect();
+                        matches.sort();
+                        matches.dedup();
+                        if matches.len() > 1 {
+                            say(MUTED, &format!("  Matches · {}", matches.join("  ")));
+                            continue;
+                        }
+                        if let Some(name) = matches.first() {
+                            line = format!("{name}{}", &line[command.len()..]);
+                        }
+                    }
+                    self.handle(&line)
+                }
+                Err(ReadlineError::Eof) => {
+                    println!();
+                    return Ok(());
+                }
+                Err(ReadlineError::Interrupted) => Err("interrupted".into()),
+                Err(e) => return Err(e.into()),
+            };
+            match outcome {
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) => (),
+                Err(e) if self.interrupted() || e.to_string() == "interrupted" => {
+                    let now = Instant::now();
+                    if interrupted.is_some_and(|t| now - t <= Duration::from_secs(2)) {
+                        return Ok(());
+                    }
+                    interrupted = Some(now);
+                    say(
+                        MUTED,
+                        "\n  Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work",
+                    );
+                }
+                Err(e) => say(RED, &format!("  {e}")),
+            }
+        }
+    }
+}
+
 pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
     let new = args.first().is_some_and(|s| s == "--new");
     let mut prompt = if new || args.first().is_some_and(|s| s == "-c") {
@@ -24,33 +923,66 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
     } else {
         args.join(" ")
     };
-    let interactive = prompt.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal();
     if !io::stdin().is_terminal() {
         let mut input = String::new();
         io::stdin().read_to_string(&mut input)?;
         if !input.trim().is_empty() {
-            prompt = format!("{prompt}\n\n{input}").trim().into();
+            prompt = format!("{prompt}\n\n{}", input.trim()).trim().into();
         }
     }
-    if !interactive && prompt.is_empty() {
+    let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if !tty && prompt.is_empty() {
         return Ok(());
     }
-    let (mut db, _) = store::open()?;
-    if interactive {
-        crate::local::configure(grants, Some(approve));
-        if grants.iter().any(|g| g == "yolo") {
-            println!("  YOLO · commands, edits and destructive SQL run without approval");
-        } else if !grants.is_empty() {
-            println!("  Allowed in this chat · {}", grants.join(", "));
+    let path = store::location()?;
+    let (mut db, seeds) = store::open()?;
+    let last = if new { None } else { last_session(&db)? };
+    if tty {
+        let flag = runtime::INTERRUPT.clone();
+        signal_hook::flag::register_conditional_shutdown(
+            signal_hook::consts::SIGINT,
+            130,
+            flag.clone(),
+        )?;
+        signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
+        let mut chat = Chat {
+            db,
+            defaults: seeds
+                .defaults
+                .iter()
+                .map(|(k, v, _)| (k.clone(), v.clone()))
+                .collect(),
+            path,
+            session: String::new(),
+            grants: grants.to_vec(),
+            interactive: prompt.is_empty(),
+        };
+        chat.open(last)?;
+        if prompt.is_empty() {
+            return chat.repl();
         }
-        if crate::local::with(|a| a.ask_local) {
-            println!("  Local files and commands · ask before use");
+        let status = (|| -> Result<i32> {
+            if chat.open_turn()?.is_some() {
+                chat.work(None)?;
+                if chat.open_turn()?.is_some() {
+                    return Ok(3);
+                }
+            }
+            chat.work(Some(&prompt))
+        })();
+        match status {
+            Ok(0) => return Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(_) if chat.interrupted() => {
+                eprintln!("\nInterrupted. Use walnut resume to continue unfinished work.");
+                std::process::exit(130)
+            }
+            Err(e) => return Err(e),
         }
     }
-    let last:Option<String>=db.query_row("SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).optional()?;
-    let mut session = match last {
-        Some(s) if !new => s,
-        _ => fresh(&db)?,
+    let session = match last {
+        Some(s) => s,
+        None => fresh(&db)?,
     };
     if let Some(turn) = runtime::open_turn(&db, &session)? {
         runtime::say(&session, &format!("  resuming turn {turn}"));
@@ -59,74 +991,12 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
             None => return Err("this session is paused; use walnut tick when it is due".into()),
         }
     }
-    loop {
-        if interactive {
-            print!("walnut › ");
-            io::stdout().flush()?;
-            prompt.clear();
-            if io::stdin().read_line(&mut prompt)? == 0 {
-                break;
-            }
-            prompt = prompt.trim().into();
-            match prompt.as_str() {
-                "" => continue,
-                "/exit" | "/quit" => break,
-                "/new" => {
-                    session = fresh(&db)?;
-                    continue;
-                }
-                "/help" => {
-                    println!("/new /sessions /log /usage /permissions /exit");
-                    continue;
-                }
-                "/permissions" => {
-                    let (granted, ask) = crate::local::with(|a| {
-                        (
-                            a.permissions.iter().cloned().collect::<Vec<_>>(),
-                            a.ask_local,
-                        )
-                    });
-                    println!(
-                        "  {}",
-                        if granted.is_empty() {
-                            "Default workspace access".into()
-                        } else {
-                            granted.join(", ")
-                        }
-                    );
-                    if ask && !granted.iter().any(|g| g == "local") {
-                        println!("  Local reads · ask before first use");
-                    }
-                    continue;
-                }
-                "/sessions" => {
-                    crate::owner::run("sessions", &[])?;
-                    continue;
-                }
-                "/log" | "/usage" => {
-                    crate::owner::run(&prompt[1..], &[session.clone()])?;
-                    continue;
-                }
-                _ if prompt.starts_with('/') => {
-                    eprintln!("unknown command");
-                    continue;
-                }
-                _ => (),
-            }
-        }
-        let turn = runtime::start(&mut db, &session, &prompt, grants)?;
-        match runtime::run(&mut db, &session, turn)? {
-            Some(answer) => println!("{answer}"),
-            None => {
-                println!("Paused session {session}");
-                break;
-            }
-        }
-        crate::outbox::deliver(&db)?;
-        if !interactive {
-            break;
-        }
+    let turn = runtime::start(&mut db, &session, &prompt, grants)?;
+    match runtime::run(&mut db, &session, turn)? {
+        Some(answer) => println!("{answer}"),
+        None => println!("Paused session {session}"),
     }
+    crate::outbox::deliver(&db)?;
     Ok(())
 }
 

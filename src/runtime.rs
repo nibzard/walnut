@@ -5,7 +5,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-const OPEN: &str = "SELECT session,max(turn) FROM _log WHERE turn>0 GROUP BY session HAVING max(CASE WHEN kind='end' THEN turn END) IS NOT max(turn)";
+pub const OPEN: &str = "SELECT session,max(turn) FROM _log WHERE turn>0 GROUP BY session HAVING max(CASE WHEN kind='end' THEN turn END) IS NOT max(turn)";
 
 enum Next {
     Continue,
@@ -16,6 +16,9 @@ enum Next {
     Done(String),
     Paused,
 }
+
+pub static INTERRUPT: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    std::sync::LazyLock::new(Default::default);
 
 static SAY: std::sync::Mutex<Option<fn(&str)>> = std::sync::Mutex::new(None);
 
@@ -290,6 +293,9 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     let assignment = session.starts_with(crate::team::PREFIX)
         && crate::team::parent_task(db, session)?.is_some();
     let result = (|| loop {
+        if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("interrupted".into());
+        }
         db.execute_batch("BEGIN IMMEDIATE")?;
         renew(db, session, &owner)?;
         if assignment {

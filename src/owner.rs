@@ -1,5 +1,5 @@
 use crate::{Result, store};
-use rusqlite::{Connection, TransactionBehavior, types::ValueRef};
+use rusqlite::{Connection, TransactionBehavior};
 use std::{
     io::{self, IsTerminal},
     path::Path,
@@ -11,27 +11,15 @@ pub fn rows(
     values: impl rusqlite::Params,
     headers: &str,
 ) -> Result<()> {
-    let mut stmt = db.prepare(sql)?;
-    let count = stmt.column_count();
-    if !headers.is_empty() {
-        println!("{headers}")
-    } else if count > 0 && io::stdout().is_terminal() {
-        println!("{}", stmt.column_names().collect::<Vec<_>>().join("\t"))
-    }
-    let mut rows = stmt.query(values)?;
-    while let Some(row) = rows.next()? {
-        let mut fields = Vec::new();
-        for i in 0..count {
-            fields.push(match row.get_ref(i)? {
-                ValueRef::Null => "NULL".into(),
-                ValueRef::Integer(n) => n.to_string(),
-                ValueRef::Real(n) => format!("{n:?}"),
-                ValueRef::Text(s) => std::str::from_utf8(s)?.to_owned(),
-                ValueRef::Blob(b) => format!("b'{}'", b.escape_ascii()),
-            });
-        }
-        println!("{}", fields.join("\t"));
-    }
+    let (names, data) = crate::terminal::query(db, sql, values)?;
+    let headers: Vec<&str> = if !headers.is_empty() {
+        headers.split('\t').collect()
+    } else if !names.is_empty() && io::stdout().is_terminal() {
+        names.iter().map(String::as_str).collect()
+    } else {
+        Vec::new()
+    };
+    crate::terminal::rows(&data, &headers);
     Ok(())
 }
 
@@ -77,7 +65,7 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
     Ok(())
 }
 
-fn undo(db: &mut Connection, requested: Option<i64>) -> Result<()> {
+pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize)> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let turn: Option<i64> = tx.query_row(
         "SELECT coalesce(?,max(turn)) FROM _undo",
@@ -93,13 +81,7 @@ fn undo(db: &mut Connection, requested: Option<i64>) -> Result<()> {
     }
     tx.execute("DELETE FROM _undo WHERE turn=?", [turn])?;
     tx.commit()?;
-    match turn {
-        Some(id) if !statements.is_empty() => {
-            println!("undid turn {id}: {} changes", statements.len())
-        }
-        _ => println!("nothing to undo"),
-    }
-    Ok(())
+    Ok((turn, statements.len()))
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
@@ -120,7 +102,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
             snapshot.persist_noclobber(path)?;
         }
         "config" if args.len()<=2=>config(&db,seeds,args)?,
-        "undo" if args.len()<=1=>undo(&mut db,args.first().map(|s|s.parse()).transpose()?)?,
+        "undo" if args.len()<=1=>match undo(&mut db,args.first().map(|s|s.parse()).transpose()?)? {
+            (Some(id),n) if n>0=>println!("undid turn {id}: {n} changes"),
+            _=>println!("nothing to undo"),
+        },
         "secret" if args.len()==2=>{
             let mut value=String::new();
             io::stdin().read_line(&mut value)?;

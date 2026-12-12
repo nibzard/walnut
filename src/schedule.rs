@@ -210,6 +210,19 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub fn cancel(db: &mut Connection, id: i64) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if tx.execute("UPDATE _schedules SET due_at=NULL WHERE id=?", [id])? == 0 {
+        return Err(format!("unknown schedule {id}").into());
+    }
+    tx.execute(
+        "UPDATE _jobs SET done=1 WHERE schedule_id=? AND turn_id IS NULL",
+        [id],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     if cmd == "schedule" && args == ["--help"] {
         println!(
@@ -228,18 +241,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
             [],
             "id\tnext UTC\tinterval seconds\tcadence\tzone\tprompt",
         )?,
-        "cancel-schedule" if args.len() == 1 => {
-            let id = args[0].parse::<i64>()?;
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if tx.execute("UPDATE _schedules SET due_at=NULL WHERE id=?", [id])? == 0 {
-                return Err(format!("unknown schedule {id}").into());
-            }
-            tx.execute(
-                "UPDATE _jobs SET done=1 WHERE schedule_id=? AND turn_id IS NULL",
-                [id],
-            )?;
-            tx.commit()?;
-        }
+        "cancel-schedule" if args.len() == 1 => cancel(&mut db, args[0].parse::<i64>()?)?,
         "tick" if args.is_empty() => {
             let result = tick(&mut db, &permissions);
             outbox::deliver(&db)?;

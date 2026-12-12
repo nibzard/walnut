@@ -7,7 +7,56 @@ use std::{
 
 const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Use reads for read-only SQL queries (all results), sql for atomic writes (last result), lua for Lua 5.4 and skill for saved programs.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","lua","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
+pub fn models() -> Result<Vec<String>> {
+    let key = env::var("OPENAI_API_KEY")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .ok_or("OPENAI_API_KEY is not set")?;
+    let base = env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut response = agent
+        .get(&format!("{}/models", base.trim_end_matches('/')))
+        .header("Authorization", format!("Bearer {key}"))
+        .call()?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string()?;
+    if !(200..300).contains(&status) {
+        return Err(format!("{status} {}", text.chars().take(500).collect::<String>()).into());
+    }
+    let db = Connection::open_in_memory()?;
+    let names = db
+        .prepare("SELECT DISTINCT value->>'id' FROM json_each(?,'$.data') WHERE value->>'id' IS NOT NULL AND value->>'id'<>'' ORDER BY 1")?
+        .query_map([text], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(names)
+}
+
 pub fn post(path: &str, body: &str) -> Result<String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let (path, body) = (path.to_string(), body.to_string());
+    std::thread::spawn(move || {
+        let _ = send.send(request(&path, &body).map_err(|e| e.to_string()));
+    });
+    loop {
+        match receive.recv_timeout(Duration::from_millis(100)) {
+            Ok(result) => return result.map_err(Into::into),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("request failed".into());
+            }
+            Err(_) if crate::runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err("interrupted".into());
+            }
+            Err(_) => (),
+        }
+    }
+}
+
+fn request(path: &str, body: &str) -> Result<String> {
     let key = env::var("OPENAI_API_KEY")
         .ok()
         .filter(|s| !s.is_empty())
@@ -242,7 +291,7 @@ fn stamp(at: jiff::Timestamp) -> Result<String> {
         .to_string())
 }
 
-fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
+pub fn clock() -> Result<String> {
     let now = jiff::ZonedDateTime::now();
     let zone = now.time_zone().iana_name().unwrap_or("");
     let short = now.strftime("%Z").to_string();
@@ -251,18 +300,26 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
     } else {
         short
     };
+    Ok(format!(
+        "Local time {} {} {label} · UTC {} · Unix {}",
+        now.strftime("%A"),
+        stamp(now.timestamp())?,
+        now.timestamp().strftime("%Y-%m-%d %H:%M:%S"),
+        now.timestamp().as_second()
+    ))
+}
+
+fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
+    let now = jiff::ZonedDateTime::now();
     let (requested, previous): (f64, Option<f64>) = db.query_row(
         "SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
         params![session, turn],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let at = |seconds: f64| jiff::Timestamp::from_second(seconds as i64);
-    let unix = now.timestamp().as_second();
     let mut text = format!(
-        "Local time {} {} {label} · UTC {} · Unix {unix}\nRequest received {} · elapsed {} seconds",
-        now.strftime("%A"),
-        stamp(now.timestamp())?,
-        now.timestamp().strftime("%Y-%m-%d %H:%M:%S"),
+        "{}\nRequest received {} · elapsed {} seconds",
+        clock()?,
         stamp(at(requested)?)?,
         (now.timestamp().as_duration().as_secs_f64() - requested) as i64,
     );

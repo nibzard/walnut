@@ -14,6 +14,7 @@ mod schedule;
 mod sources;
 mod store;
 mod team;
+mod terminal;
 mod tools;
 mod undo;
 use deser::{Deserialize, Serialize};
@@ -112,13 +113,6 @@ fn dispatch() -> Result<()> {
         return lua::child();
     }
     let usage = r#"Usage: walnut-rs remember WORKSPACE '{"key":"step-1","fact":"hello"}'"#;
-    if args == ["--help"] || args == ["-h"] {
-        println!(
-            "walnut-rs run | import | artifacts | export | sql | config | sessions | log | usage | backup | undo | secret | resume | schedule | schedules | cancel-schedule | tick | worker | deliver"
-        );
-        println!("{usage}");
-        return Ok(());
-    }
     let mut grants = Vec::new();
     while args.first().is_some_and(|s| {
         matches!(
@@ -149,6 +143,10 @@ fn dispatch() -> Result<()> {
             || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
     {
         return Err("--review requires interactive chat without a prompt".into());
+    }
+    if matches!(cmd, Some("-h" | "--help")) {
+        terminal::help_page();
+        return Ok(());
     }
     local::configure(&grants, None);
     if args.is_empty() {

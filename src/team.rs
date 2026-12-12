@@ -1015,6 +1015,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
     match runtime::drive(&mut db, &session, turn) {
         Ok(_) => Ok(true),
         Err(e) if e.to_string() == "session busy" => Ok(false),
+        Err(e) if e.to_string() == "interrupted" => Err(e),
         Err(e) => {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if tx.query_row(
@@ -1080,13 +1081,18 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
                 .map(|h| match h.join() {
                     Ok(Ok(done)) => usize::from(done),
                     Ok(Err(e)) => {
-                        eprintln!("  team task: {e}");
+                        if e != "interrupted" {
+                            eprintln!("  team task: {e}");
+                        }
                         0
                     }
                     Err(_) => 0,
                 })
                 .sum::<usize>()
         });
+        if runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("interrupted".into());
+        }
         if progress == 0 {
             ready(db, budget)?;
             break;
@@ -1381,7 +1387,7 @@ fn report(db: &Connection, sql: &str, id: Option<i64>) -> Result<String> {
     })
 }
 
-fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
+fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Result<String> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let joined = |from: usize| rest[from..].join(" ");
     let out = match (op, rest.len()) {
@@ -1406,7 +1412,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
                 tx.query_row("SELECT json_object('task',?)", [joined(0)], |r| r.get(0))?;
             let scope: String =
                 tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-            pretty(&tx, &spawn(&tx, "owner", &scope, &args, None)?)?
+            pretty(&tx, &spawn(&tx, owner, &scope, &args, None)?)?
         }
         ("assign", 2..) => {
             let args: String = tx.query_row(
@@ -1416,7 +1422,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
             )?;
             let scope: String =
                 tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-            pretty(&tx, &spawn(&tx, "owner", &scope, &args, None)?)?
+            pretty(&tx, &spawn(&tx, owner, &scope, &args, None)?)?
         }
         ("add", 2..) => {
             register(&tx, &rest[0], &joined(1))?;
@@ -1468,12 +1474,12 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
             "ok".into()
         }
         ("send", 2..) if !rest[0].contains(':') => {
-            send(&tx, "owner", &rest[0], &joined(1), None, None, None)?
+            send(&tx, owner, &rest[0], &joined(1), None, None, None)?
                 .map_or_else(|| "null".into(), |id| id.to_string())
         }
         ("publish", 2..) => notify(
             &tx,
-            "owner",
+            owner,
             &rest[0],
             &text(Some(joined(1)), 12000)?,
             None,
@@ -1488,18 +1494,14 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
         }
         ("send", 2..) => crate::peers::queue(
             &tx,
-            "owner",
+            owner,
             &rest[0],
             "message",
             &text(Some(joined(1)), 12000)?,
         )?,
-        ("request", 2..) => crate::peers::queue(
-            &tx,
-            "owner",
-            &rest[0],
-            "task",
-            &text(Some(joined(1)), 12000)?,
-        )?,
+        ("request", 2..) => {
+            crate::peers::queue(&tx, owner, &rest[0], "task", &text(Some(joined(1)), 12000)?)?
+        }
         ("share", 3) => crate::peers::share(&tx, &rest[0], &rest[1], &rest[2])?,
         ("accept", 1) => crate::peers::accept(&tx, &rest[0])?,
         _ => return Err(HELP.into()),
@@ -1510,14 +1512,48 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String]) -> Result<String> {
 
 pub fn command(args: &[String]) -> Result<()> {
     let (mut db, _) = store::open()?;
-    crate::schedule::install(&mut db)?;
+    println!("{}", invoke(&mut db, args, "owner")?);
+    Ok(())
+}
+
+pub fn query(name: &str, rest: &[String]) -> Result<(String, Option<i64>)> {
+    let sql = REPORTS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, q)| *q)
+        .unwrap_or_default();
+    let sql = if name == "evidence" && !rest.is_empty() {
+        "SELECT * FROM _team_evidence"
+    } else {
+        sql
+    };
+    if !rest.is_empty()
+        && matches!(
+            name,
+            "tree" | "results" | "budget" | "drafts" | "lessons" | "evidence"
+        )
+    {
+        let id = rest[0]
+            .parse::<i64>()
+            .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })?;
+        Ok((format!("SELECT * FROM ({sql}) WHERE id=?"), Some(id)))
+    } else {
+        Ok((format!("{sql} LIMIT 100"), None))
+    }
+}
+
+pub fn is_report(name: &str) -> bool {
+    REPORTS.iter().any(|(n, q)| *n == name && !q.is_empty())
+}
+
+pub fn invoke(db: &mut Connection, args: &[String], owner: &str) -> Result<String> {
+    crate::schedule::install(db)?;
     db.execute_batch(include_str!("../sql/workspace.sql"))?;
     let Some((op, rest)) = args
         .split_first()
         .filter(|(op, _)| !matches!(op.as_str(), "help" | "--help"))
     else {
-        println!("{HELP}");
-        return Ok(());
+        return Ok(HELP.into());
     };
     let number = |s: &String| {
         s.parse::<i64>()
@@ -1573,9 +1609,9 @@ pub fn command(args: &[String]) -> Result<()> {
             )?;
             "Saved team feedback".into()
         }
-        "run" => format!("{{\n  \"processed\": {}\n}}", run_due(&mut db)?),
+        "run" => format!("{{\n  \"processed\": {}\n}}", run_due(db)?),
         "sync" => {
-            let (received, errors) = crate::peers::sync(&mut db)?;
+            let (received, errors) = crate::peers::sync(db)?;
             crate::peers::report(received, &errors)
         }
         "link" if rest.len() >= 2 => {
@@ -1584,7 +1620,7 @@ pub fn command(args: &[String]) -> Result<()> {
             if !(2..=4).contains(&fields.len()) {
                 return Err(HELP.into());
             }
-            crate::peers::link(&mut db, &fields, reply)?;
+            crate::peers::link(db, &fields, reply)?;
             "linked".into()
         }
         "wait" if !rest.is_empty() => {
@@ -1595,8 +1631,8 @@ pub fn command(args: &[String]) -> Result<()> {
                 })
                 .optional()?
                 .ok_or("unknown task")?;
-            drain(&mut db, Some(budget))?;
-            let rows = results(&db, &[task])?;
+            drain(db, Some(budget))?;
+            let rows = results(db, &[task])?;
             let items: Vec<String> = rows
                 .iter()
                 .map(|(id, state, result)| {
@@ -1614,33 +1650,10 @@ pub fn command(args: &[String]) -> Result<()> {
             }
         }
         name if REPORTS.iter().any(|(n, q)| *n == name && !q.is_empty()) => {
-            let sql = REPORTS
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, q)| *q)
-                .unwrap_or_default();
-            let sql = if name == "evidence" && !rest.is_empty() {
-                "SELECT * FROM _team_evidence"
-            } else {
-                sql
-            };
-            if !rest.is_empty()
-                && matches!(
-                    name,
-                    "tree" | "results" | "budget" | "drafts" | "lessons" | "evidence"
-                )
-            {
-                report(
-                    &db,
-                    &format!("SELECT * FROM ({sql}) WHERE id=?"),
-                    Some(number(&rest[0])?),
-                )?
-            } else {
-                report(&db, &format!("{sql} LIMIT 100"), None)?
-            }
+            let (sql, id) = query(name, rest)?;
+            report(db, &sql, id)?
         }
-        _ => owner_op(&mut db, op, rest)?,
+        _ => owner_op(db, op, rest, owner)?,
     };
-    println!("{out}");
-    Ok(())
+    Ok(out)
 }

@@ -273,3 +273,10 @@
   needs mixed-runtime runs, not only Rust against Rust. Shared bodies use
   Python JSON formatting, so a Rust peer must write `", "` separators and
   ASCII escapes for a Python peer to accept the same items.
+- 2026-12-12. [Terminal checks](notes/rust-parity.md#terminal-on-2026-12-12)
+  need a screen emulator. Raw PTY bytes hide what the user sees, because
+  spinners redraw lines. Run the driver with `uv run --with pyte`. Count
+  marker occurrences across the whole screen, not only the last lines.
+  `pkill -f PATTERN` can match the shell that runs it, so stop helper
+  servers by process ID.
+
