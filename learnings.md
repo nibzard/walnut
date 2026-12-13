@@ -400,3 +400,11 @@
   `sandbox::sql_timeout`. A fake model server at `OPENAI_BASE_URL`
   confirmed that Rust interrupts a runaway query after 0.3 seconds and
   then runs `SELECT 1`. Settings of 0 still time out every SQL call.
+- 2026-12-13. Opening a workspace with `walnut-rs` rewrites each
+  translatable Lua skill as a `python` section and keeps the Lua body in
+  `_legacy_skills`. The Python runtime could not run those skills after
+  that. It now falls back to the Lua body in `_legacy_skills`.
+- 2026-12-13. `walnut config` in Python stored any text for a numeric
+  setting, and every later command then failed in `Store.config()`. The
+  Rust `config` command rejected fractional `sql_timeout` values. Both
+  now accept only nonnegative finite numbers for numeric settings.

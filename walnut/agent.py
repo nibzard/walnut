@@ -283,6 +283,12 @@ class Agent:
             programs = self.db.execute(
                 "SELECT section, body FROM skills WHERE skill=? AND section IN ('sql','lua','reads')", (skill,)
             ).fetchall()
+            if not programs and self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='_legacy_skills'").fetchone():
+                programs = self.db.execute(
+                    "SELECT 'lua', l.body FROM _legacy_skills l JOIN skills s ON s.skill=l.skill AND s.section='python' "
+                    "WHERE l.skill=?",
+                    (skill,),
+                ).fetchall()
             if len(programs) != 1:
                 raise ValueError("the skill needs exactly one executable section named sql, reads or lua")
             language, code = programs[0]

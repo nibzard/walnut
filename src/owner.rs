@@ -34,7 +34,15 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
             .iter()
             .any(|(name, _, numeric)| name == k && *numeric)
         {
-            v.parse::<i64>()?.to_string()
+            let number = if k == "sql_timeout" {
+                v.parse::<f64>().ok().filter(|n| n.is_finite())
+            } else {
+                v.parse::<i64>().ok().map(|n| n as f64)
+            };
+            match number {
+                Some(n) if n >= 0.0 => v.trim().to_string(),
+                _ => return Err(format!("{k} must be a nonnegative number").into()),
+            }
         } else {
             v.clone()
         };

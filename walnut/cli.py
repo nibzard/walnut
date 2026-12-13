@@ -213,8 +213,16 @@ def dispatch(argv=None):
         if len(args) > 1 and args[1] in ("reflect", "learn_after"):
             raise SystemExit("automatic reflection has been removed")
         if len(args) == 3:
+            value = args[2]
+            if isinstance(DEFAULTS.get(args[1]), int | float):
+                try:
+                    value = type(DEFAULTS[args[1]])(value)
+                except ValueError:
+                    value = -1
+                if not 0 <= value < float("inf"):
+                    raise SystemExit(f"{args[1]} must be a nonnegative number")
             with store.tx():
-                store.db.execute("INSERT OR REPLACE INTO _config VALUES (?, ?)", (args[1], args[2]))
+                store.db.execute("INSERT OR REPLACE INTO _config VALUES (?, ?)", (args[1], value))
         for k, v in store.config().items():
             if len(args) < 2 or k == args[1]:
                 print(f"{k} = {v}" + ("" if k in DEFAULTS and DEFAULTS[k] == v else "  (set)"))
