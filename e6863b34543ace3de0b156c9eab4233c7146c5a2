@@ -1,0 +1,8 @@
+# Todo
+
+- Run the live bm25 comparison with the discovery benchmark. It needs
+  paid provider calls and the owner's approval.
+- Decide whether the linear cost of the scan matters for large pastes
+  in a large catalog. The bm25 index took a constant time per query.
+- Review findings not started: budget the request before sending it,
+  and make host() the only way Python invokes a tool.
