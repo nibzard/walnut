@@ -480,3 +480,45 @@
   skills changed four skill sets. The gap appears as a catalog grows. Skip
   prompts without terms. An empty FTS5 `MATCH` string raises a syntax
   error. See the [note](notes/skill-discovery.md).
+- 2026-12-13. The [Rust simplification review](notes/simplification-review.md)
+  found two different reasons for repeated reads. A team operation can
+  reuse the parent within one transaction. A worker must check the lease
+  again after it runs the model and opens another transaction.
+- 2026-12-13. [Team delegation](src/team.rs) can pass the numeric task ID
+  directly to waiters. Formatting an assignment is only necessary for
+  the model and command line. The [comparison](notes/simplification-review.md)
+  also verified first-occurrence order for repeated task IDs.
+- 2026-12-13. [Terminal tables](src/terminal.rs) can cap column widths
+  before shrinking the widest column. The [release comparison](notes/simplification-review.md)
+  matched all 80 displays and reduced median time for a long cell.
+- 2026-12-13. The existing [SQLite query helper](src/store.rs) can read
+  consecutive fields with tuple conversion. Keep explicit field handling
+  when a conversion failure has a special meaning. The [comparison](notes/simplification-review.md)
+  covers failed calls, rollback and usage links.
+- 2026-12-13. SQLite aliases let [terminal output](src/terminal.rs)
+  borrow headings directly. Fourteen query pairs produced identical
+  SQLite instructions in the [comparison](notes/simplification-review.md).
+  The [team report](src/team.rs) can encode each column name once.
+- 2026-12-13. The [user documentation](docs/index.html) is one HTML page
+  with plain CSS and JavaScript. A script builds its table of contents
+  from the headings, so a page without a script needs a static list.
+  Chrome breaks a line after a hyphen in a flag such as `--allow-local`,
+  and no CSS rule stops it. Wrap each flag in a span that does not wrap.
+  A keep-together print rule on a tall block leaves a large gap. Apply it
+  only to tables with up to four rows. `agent-browser set media` has no
+  print mode, so measure the print layout through the Chrome debugging
+  port. Serve edited files with `Cache-Control: no-store` during checks.
+  A second session changed the source during the work. Compare each
+  command, setting, and message with the source again before a release.
+  [GitHub Pages](https://nibzard.github.io/walnut/) publishes the `docs/`
+  folder from the `main` branch without a workflow file. It serves only
+  that folder, so links to other repository files need full GitHub URLs.
+  With `docs/.nojekyll`, the live page shows `{{secret:SLACK_TOKEN}}`
+  unchanged.
+- 2026-12-13. The documentation page uses a sticky top bar, a neutral
+  zinc palette with one orange accent, and system sans and mono fonts.
+  The sidebar shows the sections of the current part, so the page has no
+  "In this part" boxes. Press `/` to focus the contents filter. In a
+  container, start the browser with `agent-browser --args "--no-sandbox"`.
+  A heading anchor inside `.jump` takes the link-row style unless the
+  rule targets `.jump ol a` only.

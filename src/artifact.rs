@@ -1,15 +1,16 @@
-use crate::{Result, owner, store};
+use crate::store::Query;
+use crate::{Result, store, terminal::Output};
 use calamine::{DataRef, Reader, Xlsx};
 use chrono::Datelike;
-use rusqlite::{Connection, TransactionBehavior, params, params_from_iter, types::Value};
+use rusqlite::{Connection, params, params_from_iter, types::Value};
 use std::{
     fs::File,
-    io::{self, Cursor, IsTerminal, Read, Write},
+    io::{Cursor, Read, Write},
     path::Path,
 };
 
 const LIMIT: usize = 8_000_000;
-const LIST: &str = "SELECT id,name,format,source_url FROM _artifacts ORDER BY id DESC LIMIT 50";
+pub const LIST: &str = "SELECT id AS ID,name AS Name,format AS Format,source_url AS Source FROM _artifacts ORDER BY id DESC LIMIT 50";
 
 pub struct Artifact<'a> {
     pub name: &'a str,
@@ -205,8 +206,10 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
     let mut remaining = 32_000_000u64;
     for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        let size = std::io::copy(&mut entry.take(remaining + 1), &mut std::io::sink())?;
         remaining = remaining
-            .checked_sub(zip.by_index_raw(i)?.size())
+            .checked_sub(size)
             .ok_or("expanded workbook exceeds 32 MB")?;
     }
     let mut book = Xlsx::new(Cursor::new(data))?;
@@ -257,7 +260,7 @@ fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
     File::open(path)?
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut data)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = db.immediate()?;
     let id = Artifact {
         name,
         format: &format,
@@ -278,11 +281,7 @@ fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
 }
 
 pub fn read(db: &Connection, id: i64) -> Result<Vec<u8>> {
-    Ok(
-        db.query_row("SELECT content FROM _artifacts WHERE id=?", [id], |r| {
-            r.get(0)
-        })?,
-    )
+    Ok(db.scalar("SELECT content FROM _artifacts WHERE id=?", [id])?)
 }
 
 pub fn command(cmd: &str, args: &[String]) -> Result<()> {
@@ -290,21 +289,11 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
     db.execute_batch(include_str!("../sql/workspace.sql"))?;
     match (cmd, args) {
         ("import", [path]) => ingest(&mut db, Path::new(path))?,
-        ("artifacts", []) => owner::rows(
+        ("artifacts", []) => Output::Raw.show(&db, LIST, [])?,
+        ("artifacts", [id]) => Output::Table.show(
             &db,
-            LIST,
-            [],
-            if io::stdout().is_terminal() {
-                "ID\tName\tFormat\tSource"
-            } else {
-                ""
-            },
-        )?,
-        ("artifacts", [id]) => owner::rows(
-            &db,
-            "SELECT a.id,a.name,a.format,a.source_url,a.session,a.turn_id,a.digest,a.created_at,(SELECT group_concat(input_id) FROM _provenance WHERE artifact_id=a.id) FROM _artifacts a WHERE id=?",
+            "SELECT a.id AS id,a.name AS name,a.format AS format,a.source_url AS url,a.session AS session,a.turn_id AS turn,a.digest AS sha256,a.created_at AS created,(SELECT group_concat(input_id) FROM _provenance WHERE artifact_id=a.id) AS input_ids FROM _artifacts a WHERE id=?",
             [id.parse::<i64>()?],
-            "id\tname\tformat\turl\tsession\tturn\tsha256\tcreated\tinput_ids",
         )?,
         ("export", [id, path]) => {
             let data = read(&db, id.parse()?)?;

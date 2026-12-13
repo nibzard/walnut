@@ -1,8 +1,9 @@
+use crate::store::Query;
 use crate::{Result, runtime, store};
-use deser::{Deserialize, Serialize};
+use deser::Serialize;
 use std::io::{self, IsTerminal, Read};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 struct Artifact {
     id: i64,
     name: String,
@@ -21,12 +22,19 @@ struct Reply {
     usage: Option<std::collections::BTreeMap<String, i64>>,
 }
 
-fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
+fn execute(
+    args: &[String],
+    mut grants: Vec<String>,
+    reply: &mut Reply,
+    code: &mut i32,
+) -> Result<()> {
     let (mut name, mut path, mut prompt) = (None, None, None);
     let mut resume = false;
-    let mut grants = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if crate::permission(arg, &mut grants) {
+            continue;
+        }
         match arg.as_str() {
             "--db" | "--session" => {
                 let value = iter
@@ -43,10 +51,6 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
             _ if arg.starts_with("--session=") => name = Some(arg[10..].to_owned()),
             "--resume" => resume = true,
             "--text" | "--json" => (),
-            "--allow-destructive" | "--allow-delivery" | "--allow-local" => {
-                grants.push(arg[8..].to_string())
-            }
-            "--yolo" => grants.extend(["local".to_string(), "yolo".to_string()]),
             "--" => {
                 if let Some(value) = iter.next() {
                     if prompt.is_some() || iter.next().is_some() {
@@ -79,15 +83,15 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
             "use 1–56 letters, digits, dots, underscores or hyphens for the session ID".into(),
         );
     }
-    let id = name
-        .clone()
-        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-    reply.session = Some(id.clone());
+    let named = name.is_some();
+    let id = reply
+        .session
+        .insert(name.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()));
     if resume && grants.iter().any(|g| g == "yolo") {
         return Err("--yolo applies only to new requests".into());
     }
     crate::local::configure(&grants, None);
-    if resume && (name.is_none() || prompt.is_some()) {
+    if resume && (!named || prompt.is_some()) {
         return Err("--resume requires --session ID and no prompt".into());
     }
     if !resume {
@@ -128,12 +132,12 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let usage:String=db.query_row("WITH tasks AS (SELECT t.state,t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1),
+    let usage:String=db.scalar("WITH tasks AS (SELECT t.state,t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1),
     turns AS (SELECT ?1 AS turn UNION SELECT turn FROM tasks)
     SELECT json_object('calls',count(*),'tokens',coalesce(sum(tok_in+tok_out),0),'cached',coalesce(sum(cached),0),'output',coalesce(sum(tok_out),0),
     'parent_tokens',coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),'luna_calls',coalesce(sum(kind LIKE 'luna:%'),0),
     'agents',(SELECT count(*) FROM tasks),'completed',(SELECT count(*) FROM tasks WHERE state='done'),'artifacts',(SELECT count(*) FROM _artifacts WHERE turn_id IN turns))
-    FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn],|r|r.get(0))?;
+    FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn])?;
     reply.usage = Some(deser_json::from_str(&usage)?);
     if reply.answer.is_some() {
         reply.status = "ok";
@@ -145,7 +149,7 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
     Ok(())
 }
 
-pub fn command(args: &[String]) -> Result<()> {
+pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
     let flags = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
     if flags.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
         println!(
@@ -169,7 +173,7 @@ pub fn command(args: &[String]) -> Result<()> {
         )
         .into())
     } else {
-        execute(args, &mut reply, &mut code)
+        execute(args, grants, &mut reply, &mut code)
     };
     if let Err(e) = result {
         if e.to_string() == "session busy" {
@@ -180,12 +184,10 @@ pub fn command(args: &[String]) -> Result<()> {
     if text {
         if code == 0 {
             println!("{}", reply.answer.unwrap_or_default())
+        } else if let Some(error) = reply.error {
+            eprintln!("{error}")
         } else {
-            if let Some(error) = reply.error {
-                eprintln!("{error}")
-            } else {
-                eprintln!("Paused session {}", reply.session.unwrap_or_default())
-            }
+            eprintln!("Paused session {}", reply.session.unwrap_or_default())
         }
     } else {
         println!("{}", deser_json::to_string(&reply)?)

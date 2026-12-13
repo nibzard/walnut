@@ -1,3 +1,4 @@
+use crate::store::Query;
 use crate::{
     Result, local,
     sandbox::{self, Binding, Policy},
@@ -16,10 +17,9 @@ use std::{
 
 fn snapshot(db: &Connection) -> Result<Connection> {
     let source = db.unchecked_transaction()?;
-    let size: i64 = source.query_row(
+    let size: i64 = source.scalar(
         "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
         [],
-        |r| r.get(0),
     )?;
     if size > 128 << 20 {
         return Err("replay workspace exceeds 128 MiB".into());
@@ -34,7 +34,7 @@ fn snapshot(db: &Connection) -> Result<Connection> {
 }
 
 fn schema(db: &Connection) -> Result<String> {
-    Ok(db.query_row("SELECT digest FROM _replay_schema", [], |r| r.get(0))?)
+    Ok(db.scalar("SELECT digest FROM _replay_schema", [])?)
 }
 
 fn policy(db: &Connection) -> Result<Policy> {
@@ -96,12 +96,10 @@ fn compute(
                 .map(|(bytes, text)| (bytes.as_slice(), text.as_str())),
         )? {
             Step::Finished(json) => {
-                if resume.is_none() && db.query_row(
-                    "SELECT json_type(?1,'$.operation') IS NOT NULL OR
+                if resume.is_none() && db.scalar::<bool>("SELECT json_type(?1,'$.operation') IS NOT NULL OR
                      (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
-                    [&json], |r|r.get::<_,bool>(0),
-                )? {
+                    [&json])? {
                     return Err("replay cannot dispatch requests".into());
                 }
                 let output = local::dumps(&json, false, false)?;
@@ -112,10 +110,9 @@ fn compute(
             }
             Step::Call(request, bytes) => {
                 let sql: String = db
-                    .query_row(
+                    .scalar(
                         "SELECT ?1->>'$.arguments.code' WHERE ?1->>'operation'='reads'",
                         [request],
-                        |r| r.get(0),
                     )
                     .optional()?
                     .ok_or("only host('reads', ...) is allowed in replay")?;
@@ -128,10 +125,9 @@ fn compute(
 
 fn original(db: &mut Connection, result: i64, deadline: Instant) -> Result<(i64, String, String)> {
     let (turn, lang, code): (i64, String, String) = db
-        .query_row(
+        .tuple(
             "SELECT turn,language,code FROM _replay_examples WHERE id=?",
             [result],
-            |r| r.try_into(),
         )
         .optional()?
         .ok_or("choose a successful result from a completed turn")?;
@@ -163,9 +159,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut db = snapshot(source)?;
     let (result, proposal): (Option<i64>, Option<i64>) =
-        db.query_row("SELECT ?1->>'result',?1->>'proposal'", [args], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
+        db.tuple("SELECT ?1->>'result',?1->>'proposal'", [args])?;
     if let Some(result) = result {
         if proposal.is_some() {
             return Err("use cases to verify a proposal".into());
@@ -177,10 +171,9 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     }
     let hash = schema(&db)?;
     let (spec, frozen): (String, i64) = if let Some(id) = proposal {
-        db.query_row(
+        db.tuple(
             "SELECT spec,frozen FROM _proposals WHERE id=? AND verified IS NULL AND schema_hash=?",
             params![id, hash],
-            |r| r.try_into(),
         )
         .optional()?
         .ok_or("unknown, verified or stale proposal")?
@@ -199,19 +192,13 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     {
         return Err("use a short skill name and a description of up to 500 characters".into());
     }
-    let (training, holdout, minimum): (i64, i64, i64) = db.query_row(
-        "SELECT training,holdout,outputs FROM _learning_policy",
-        [],
-        |r| r.try_into(),
-    )?;
+    let (training, holdout, minimum): (i64, i64, i64) =
+        db.tuple("SELECT training,holdout,outputs FROM _learning_policy", [])?;
     let later = proposal.map(|_| args);
-    let cases = db
-        .prepare(include_str!("../sql/cases.sql"))?
-        .query_map(params![spec, later], |r| r.try_into())?
-        .collect::<rusqlite::Result<Vec<(i64, String, bool)>>>()?;
-    let (n,m):(i64,i64)=db.query_row(
-        "SELECT coalesce(json_array_length(?,'$.cases'),0),coalesce(json_array_length(?,'$.cases'),0)",
-        params![spec,later],|r|r.try_into())?;
+    let cases =
+        db.tuples::<(i64, String, bool)>(include_str!("../sql/cases.sql"), params![spec, later])?;
+    let (n,m):(i64,i64)=db.tuple("SELECT coalesce(json_array_length(?,'$.cases'),0),coalesce(json_array_length(?,'$.cases'),0)",
+        params![spec,later])?;
     if cases.len() as i64 != n + m
         || !(training..=8).contains(&n)
         || (later.is_some() && !(holdout..=8).contains(&m))
@@ -272,12 +259,11 @@ impl Evaluation {
             return Err("workspace changed, repeat evaluation".into());
         }
         let c: Candidate = deser_json::from_str(&spec)?;
-        if db.query_row(
+        if db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1
              UNION ALL SELECT 1 FROM _specializations WHERE skill=?1
              UNION ALL SELECT 1 FROM _proposals WHERE skill=?1 AND verified IS NOT NULL)",
             [&c.skill],
-            |r| r.get::<_, bool>(0),
         )? {
             return Err("choose an unused skill name".into());
         }
@@ -313,12 +299,11 @@ impl Evaluation {
 pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
-        let (lang, code, input, hash): (String, String, String, String) = db.query_row(
+        let (lang, code, input, hash): (String, String, String, String) = db.tuple(
             "SELECT r.language,r.code,b.input,p.schema_hash FROM _bindings b
              JOIN _skill_runs r USING(turn,call_id) JOIN _proposals p ON p.id=b.proposal
              WHERE b.turn=? AND b.call_id=?",
             params![turn, id],
-            |r| r.try_into(),
         )?;
         if hash != schema(db)? {
             return Err("stale verified skill".into());
@@ -349,18 +334,16 @@ pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<(
     {
         return Ok(());
     }
-    let draft: i64 = db.query_row(
+    let draft: i64 = db.scalar(
         "INSERT INTO _team_drafts(turn,result,query) VALUES (?,?,?)
          ON CONFLICT(query) DO UPDATE SET result=excluded.result,turn=excluded.turn RETURNING id",
         params![turn, result, sql],
-        |r| r.get(0),
     )?;
     db.execute(
         "INSERT OR IGNORE INTO _team_reuse VALUES (?,?)",
         [draft, turn],
     )?;
-    let pattern: Option<String> =
-        db.query_row("SELECT pattern FROM _learning_policy", [], |r| r.get(0))?;
+    let pattern: Option<String> = db.scalar("SELECT pattern FROM _learning_policy", [])?;
     if let Some(pattern) = pattern
         && let Ok(rule) = regex::RegexBuilder::new(&pattern)
             .size_limit(1 << 20)
@@ -392,15 +375,12 @@ pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<(
 pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
     db.execute(include_str!("../sql/retire.sql"), [])?;
     let pair: Option<(String, String, String, i64, i64, String, i64, String, i64)> = db
-        .query_row(include_str!("../sql/examples.sql"), [turn], |r| {
-            r.try_into()
-        })
+        .tuple(include_str!("../sql/examples.sql"), [turn])
         .optional()?;
     if let Some((template, source, ddl, first, second, original, a, other, b)) = pair {
         let digest = crate::sha256(format!("{template}\0{ddl}"));
         let base = format!("{}-filter-{digest:.12}", local::clip(&source, 30));
-        let name: String =
-            db.query_row(include_str!("../sql/available.sql"), [base], |r| r.get(0))?;
+        let name: String = db.scalar(include_str!("../sql/available.sql"), [base])?;
         let fresh = [0, 1, -1].into_iter().find(|v| *v != a && *v != b).unwrap();
         let prefix = original
             .trim_end()
@@ -448,10 +428,7 @@ pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
     }
     static FROM: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)").unwrap());
-    let drafts = db
-        .prepare(include_str!("../sql/repeated.sql"))?
-        .query_map([turn], |r| r.try_into())?
-        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    let drafts = db.tuples::<(i64, String)>(include_str!("../sql/repeated.sql"), [turn])?;
     for (id, query) in drafts {
         let Some(table) = FROM.captures(&query).map(|c| c[1].to_lowercase()) else {
             continue;

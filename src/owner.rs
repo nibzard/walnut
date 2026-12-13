@@ -1,27 +1,12 @@
+use crate::store::Query;
+use crate::terminal::Output;
 use crate::{Result, store};
-use rusqlite::{Connection, TransactionBehavior};
-use std::{
-    io::{self, IsTerminal},
-    path::Path,
-};
+use rusqlite::Connection;
+use std::{io, path::Path};
 
-pub fn rows(
-    db: &Connection,
-    sql: &str,
-    values: impl rusqlite::Params,
-    headers: &str,
-) -> Result<()> {
-    let (names, data) = crate::terminal::query(db, sql, values)?;
-    let headers: Vec<&str> = if !headers.is_empty() {
-        headers.split('\t').collect()
-    } else if !names.is_empty() && io::stdout().is_terminal() {
-        names.iter().map(String::as_str).collect()
-    } else {
-        Vec::new()
-    };
-    crate::terminal::rows(&data, &headers);
-    Ok(())
-}
+pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(replace(json_extract(body,'$'),char(10),' '),1,64) AS [Last message]
+        FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
+        GROUP BY session ORDER BY max(id) DESC LIMIT 12";
 
 fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<()> {
     let key = args.first();
@@ -29,6 +14,10 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
         return Err("automatic reflection has been removed".into());
     }
     if let [k, v] = args {
+        if !seeds.defaults.iter().any(|(name, _, _)| name == k) {
+            let known: Vec<&str> = seeds.defaults.iter().map(|(n, _, _)| n.as_str()).collect();
+            return Err(format!("unknown setting {k}; use one of {}", known.join(", ")).into());
+        }
         let value = if seeds
             .defaults
             .iter()
@@ -47,6 +36,9 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
                 v.parse::<i64>().ok().map(|n| n as f64)
             };
             match number {
+                Some(n) if k == "lease" && n < 10.0 => {
+                    return Err("lease must be at least 10 seconds".into());
+                }
                 Some(n) if n >= 0.0 => v.trim().to_string(),
                 _ => return Err(format!("{k} must be a nonnegative number within range").into()),
             }
@@ -55,10 +47,7 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
         };
         db.execute("INSERT OR REPLACE INTO _config VALUES(?,?)", [k, &value])?;
     }
-    let mut stmt=db.prepare("SELECT k,CAST(v AS TEXT) FROM _config WHERE k NOT IN ('reflect','learn_after') ORDER BY rowid")?;
-    let mut settings = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut settings = db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config WHERE k NOT IN ('reflect','learn_after') ORDER BY rowid",[])?;
     for (name, default, _) in seeds.defaults.drain(..) {
         let value = settings
             .iter()
@@ -81,16 +70,12 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
 }
 
 pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize)> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let turn: Option<i64> = tx.query_row(
-        "SELECT coalesce(?,max(turn)) FROM _undo",
-        [requested],
-        |r| r.get(0),
+    let tx = db.immediate()?;
+    let turn: Option<i64> = tx.scalar("SELECT coalesce(?,max(turn)) FROM _undo", [requested])?;
+    let statements = tx.column::<String>(
+        "SELECT sql FROM _undo WHERE turn=? ORDER BY id DESC",
+        [turn],
     )?;
-    let statements = tx
-        .prepare("SELECT sql FROM _undo WHERE turn=? ORDER BY id DESC")?
-        .query_map([turn], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
     for sql in &statements {
         tx.execute(sql, [])?;
     }
@@ -102,35 +87,50 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     let (mut db, seeds) = store::open()?;
     match cmd {
-        "log" if args.len()<=1=>transcript(&db,args.first())?,
-        "sql" if !args.is_empty()=>{
-            db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)?;
-            rows(&db,&args.join(" "),[],"")?
-        },
-        "sessions" if args.is_empty()=>rows(&db,"SELECT session,count(*),substr(replace(json_extract(body,'$'),char(10),' '),1,64)
-        FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
-        GROUP BY session ORDER BY max(id) DESC LIMIT 12",[],"Session\tTurns\tLast message")?,
-        "usage" if args.len()<=1=>rows(&db,"SELECT kind,model,count(*),sum(tok_in),sum(cached),sum(tok_in-cached),
-        coalesce(round(100.0*sum(cached)/nullif(sum(tok_in),0),1),0),sum(tok_out),round(sum(secs),2)
-        FROM _usage WHERE (?1 IS NULL OR session=?1) GROUP BY kind,model ORDER BY kind,model",[args.first()],"kind\tmodel\tcalls\tinput\tcached\tuncached\tcache_pct\toutput\tseconds")?,
-        "backup" if args.len()==1=>{
-            let path=Path::new(&args[0]);
-            let snapshot=tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-            db.backup("main",snapshot.path(),None::<fn(rusqlite::backup::Progress)>)?;
+        "log" if args.len() <= 1 => transcript(&db, args.first())?,
+        "sql" if !args.is_empty() => {
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER,
+                true,
+            )?;
+            Output::Raw.show(&db, &args.join(" "), [])?
+        }
+        "sessions" if args.is_empty() => Output::Table.show(&db, SESSIONS, [])?,
+        "usage" if args.len() <= 1 => Output::Table.show(
+            &db,
+            "SELECT kind AS kind,model AS model,count(*) AS calls,sum(tok_in) AS input,sum(cached) AS cached,sum(tok_in-cached) AS uncached,
+        coalesce(round(100.0*sum(cached)/nullif(sum(tok_in),0),1),0) AS cache_pct,sum(tok_out) AS output,round(sum(secs),2) AS seconds
+        FROM _usage WHERE (?1 IS NULL OR session=?1) GROUP BY kind,model ORDER BY kind,model",
+            [args.first()],
+        )?,
+        "backup" if args.len() == 1 => {
+            let path = Path::new(&args[0]);
+            let snapshot =
+                tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+            db.backup(
+                "main",
+                snapshot.path(),
+                None::<fn(rusqlite::backup::Progress)>,
+            )?;
             snapshot.persist_noclobber(path).map_err(|e| e.error)?;
         }
-        "config" if args.len()<=2=>config(&db,seeds,args)?,
-        "undo" if args.len()<=1=>match undo(&mut db,args.first().map(|s|s.parse()).transpose()?)? {
-            (Some(id),n) if n>0=>println!("undid turn {id}: {n} changes"),
-            _=>println!("nothing to undo"),
-        },
-        "secret" if args.len()==2=>{
-            let mut value=String::new();
-            io::stdin().read_line(&mut value)?;
-            db.execute("INSERT OR REPLACE INTO _secrets VALUES(?,?,?)",[args[0].as_str(),value.trim(),&args[1]])?;
-            println!("stored {} for {}",args[0],args[1]);
+        "config" if args.len() <= 2 => config(&db, seeds, args)?,
+        "undo" if args.len() <= 1 => {
+            match undo(&mut db, args.first().map(|s| s.parse()).transpose()?)? {
+                (Some(id), n) if n > 0 => println!("undid turn {id}: {n} changes"),
+                _ => println!("nothing to undo"),
+            }
         }
-        _=>return Err("unknown command or invalid arguments".into())
+        "secret" if args.len() == 2 => {
+            let mut value = String::new();
+            io::stdin().read_line(&mut value)?;
+            db.execute(
+                "INSERT OR REPLACE INTO _secrets VALUES(?,?,?)",
+                [args[0].as_str(), value.trim(), &args[1]],
+            )?;
+            println!("stored {} for {}", args[0], args[1]);
+        }
+        _ => return Err("unknown command or invalid arguments".into()),
     }
     Ok(())
 }
@@ -164,8 +164,7 @@ fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
                 }
             }
             "result" => {
-                let output: String =
-                    db.query_row("SELECT json_extract(?,'$.output')", [body], |r| r.get(0))?;
+                let output: String = db.scalar("SELECT json_extract(?,'$.output')", [body])?;
                 let mut chars = output.chars();
                 let excerpt = chars
                     .by_ref()
@@ -178,10 +177,9 @@ fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
                 );
             }
             _ => {
-                let text: String = db.query_row(
+                let text: String = db.scalar(
                     "SELECT coalesce(nullif(?1->>'effort',''),substr(?1->>'text',1,200),'')",
                     [body],
-                    |r| r.get(0),
                 )?;
                 println!("  ({kind}: {text})");
             }

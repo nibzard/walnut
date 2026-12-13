@@ -215,6 +215,17 @@ pub fn dumps(json: &str, ascii: bool, repr_mode: bool) -> Result<String> {
     Ok(out)
 }
 
+pub fn json_value(v: rusqlite::types::ValueRef<'_>, ascii: bool) -> String {
+    use rusqlite::types::ValueRef;
+    match v {
+        ValueRef::Integer(n) => n.to_string(),
+        ValueRef::Real(f) if f.is_finite() && f.fract() == 0.0 => format!("{f:.1}"),
+        ValueRef::Real(f) => f.to_string(),
+        ValueRef::Text(t) => encode(&String::from_utf8_lossy(t), ascii),
+        _ => "null".into(),
+    }
+}
+
 pub fn py(text: &str) -> String {
     encode(text, true)
 }
@@ -650,7 +661,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
         }
         _ => return Err("use a file for context or a directory for recursive search".into()),
     };
-    let mut result = report(&search.hits, search.skipped, limited, true);
+    let mut result = report(&search.hits, search.skipped, limited, false);
     while !search.hits.is_empty() && json_len(&result) > limit {
         search.hits.pop();
         result = report(&search.hits, search.skipped, true, false);

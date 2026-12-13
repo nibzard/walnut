@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::store::Query;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     env,
@@ -6,6 +7,13 @@ use std::{
 };
 
 const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For dependent steps use one Monty python script. Example: rows = host('sql', {'code':'SELECT count(*) AS n FROM skills'})\nrows if rows.startswith('error:') else int(rows.splitlines()[1]). host returns bounded text. Check errors and truncation. Each of up to 16 calls commits separately. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No top-level return, print, direct files or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
+
+pub fn configured(db: &Connection) -> Result<String> {
+    Ok(db.scalar(
+        "SELECT coalesce((SELECT v FROM _config WHERE k='model'),'gpt-6.2-sol')",
+        [],
+    )?)
+}
 
 fn endpoint(path: &str) -> Result<(String, String)> {
     let key = env::var("OPENAI_API_KEY")
@@ -27,12 +35,22 @@ pub fn models() -> Result<Vec<String>> {
     if !(200..300).contains(&status) {
         return Err(format!("{status} {}", text.chars().take(500).collect::<String>()).into());
     }
-    let db = Connection::open_in_memory()?;
-    let names = db
-        .prepare("SELECT DISTINCT value->>'id' FROM json_each(?,'$.data') WHERE value->>'id' IS NOT NULL AND value->>'id'<>'' ORDER BY 1")?
-        .query_map([text], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(names)
+    #[derive(deser::Deserialize)]
+    struct Model {
+        id: String,
+    }
+    #[derive(deser::Deserialize)]
+    struct List {
+        data: Vec<Model>,
+    }
+    let list: List = deser_json::from_str(&text)?;
+    let names: std::collections::BTreeSet<String> = list
+        .data
+        .into_iter()
+        .map(|m| m.id)
+        .filter(|id| !id.is_empty())
+        .collect();
+    Ok(names.into_iter().collect())
 }
 
 pub fn post(path: &str, body: &str) -> Result<String> {
@@ -96,10 +114,9 @@ fn request(path: &str, body: &str) -> Result<String> {
 
 pub fn prompt(db: &Connection, session: &str) -> Result<String> {
     let stored: Option<f64> = db
-        .query_row(
+        .scalar(
             "SELECT at FROM _log WHERE session=? AND kind='system' ORDER BY id LIMIT 1",
             [session],
-            |r| r.get(0),
         )
         .optional()?;
     let started = match &stored {
@@ -110,10 +127,9 @@ pub fn prompt(db: &Connection, session: &str) -> Result<String> {
         .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%Y-%m-%d %H:%M %Z")
         .to_string();
-    let soul: String = db.query_row(
+    let soul: String = db.scalar(
         "SELECT coalesce(group_concat(text,char(10)),'') FROM soul",
         [],
-        |r| r.get(0),
     )?;
     Ok(include_str!("PROMPT.md")
         .replace("{session}", session)
@@ -135,36 +151,25 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     let active_turn = Some(turn);
     #[cfg(feature = "benchmark")]
     let active_turn = active_turn.filter(|_| crate::benchmark::FULL_HISTORY.get() != Some(&true));
-    let history: String = db.query_row(
+    let history: String = db.scalar(
         include_str!("../sql/history.sql"),
         params![session, active_turn],
-        |r| r.get(0),
     )?;
-    let model: String = db.query_row(
-        "SELECT coalesce((SELECT v FROM _config WHERE k='model'),'gpt-6.2-sol')",
-        [],
-        |r| r.get(0),
-    )?;
+    let model = crate::model::configured(db)?;
     let base = prompt(db, session)?;
     let instructions = format!(
         "{base}\nUse supplied workspace metadata directly. Run relevant executable skills with the supplied language and code. Check permissions. When saving a reusable executable skill, add a short purpose in a separate description section. Skip one-off calculations. Retrieve omitted evidence from _log by ID before relying on it. Never repeat a write to recover its output. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."
     );
-    let input: String = db.query_row(
+    let input: String = db.scalar(
         "SELECT json_insert(?1,'$[#]',json_object('role','developer','content',?2))",
         params![history, developer(db, session, turn)?],
-        |r| r.get(0),
     )?;
-    let body: String = db.query_row(
+    let body: String = db.scalar(
         include_str!("../sql/respond.sql"),
         params![model, instructions, input, TOOLS, session, turn],
-        |r| r.get(0),
     )?;
-    let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) = db
-        .query_row(
-            include_str!("../sql/compact.sql"),
-            params![session, turn],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
+    let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) =
+        db.tuple(include_str!("../sql/compact.sql"), params![session, turn])?;
     let clock = timing(db, session, turn)?;
     let mut compact = Compaction {
         session,
@@ -195,14 +200,14 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     };
     let elapsed = now.elapsed().as_secs_f64();
     let tx = crate::runtime::owned(db, session, owner)?;
-    let output:String=tx.query_row("SELECT json_group_array(json_remove(value,'$.status')) FROM json_each(?1,'$.output') WHERE json_type(?1,'$.output')='array'",[&response],|r|r.get(0))?;
+    let output:String=tx.scalar("SELECT json_group_array(json_remove(value,'$.status')) FROM json_each(?1,'$.output') WHERE json_type(?1,'$.output')='array'",[&response])?;
     if output == "[]" {
         return Err("missing model output".into());
     }
     crate::runtime::log(&tx, session, turn, "model", &output)?;
     usage(&tx, session, turn, "model", &model, &response, elapsed)?;
     tx.commit()?;
-    let said: String = db.query_row("SELECT CASE WHEN EXISTS(SELECT 1 FROM json_each(?1) WHERE value->>'type'='function_call') THEN trim(coalesce((SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'),''),char(32,9,10,13,11,12)) ELSE '' END", [&output], |r| r.get(0))?;
+    let said: String = db.scalar("SELECT CASE WHEN EXISTS(SELECT 1 FROM json_each(?1) WHERE value->>'type'='function_call') THEN trim(coalesce((SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'),''),char(32,9,10,13,11,12)) ELSE '' END", [&output])?;
     if !said.is_empty() {
         crate::runtime::say(session, &format!("  {said}"));
     }
@@ -259,10 +264,9 @@ struct Compaction<'a> {
 
 impl Compaction<'_> {
     fn run(&mut self, db: &mut Connection) -> Result<bool> {
-        let mut history: String = db.query_row(
+        let mut history: String = db.scalar(
             "SELECT CASE WHEN ?1 THEN ?2 ELSE json_remove(?2,'$[#-1]') END",
             params![self.has_model, self.history],
-            |r| r.get(0),
         )?;
         if history == "[]" {
             return Ok(false);
@@ -274,21 +278,21 @@ impl Compaction<'_> {
         let started = Instant::now();
         let mut size = self.history.chars().count() / 3;
         let response = loop {
-            let request:String=db.query_row("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.instructions',?4,'$.input',json_insert(?2,'$[#]',json_object('role','developer','content',?5),'$[#]',json_object('role','user','content',?3)))",params![self.body,history,instruction,self.instructions,self.clock],|r|r.get(0))?;
+            let request:String=db.scalar("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.instructions',?4,'$.input',json_insert(?2,'$[#]',json_object('role','developer','content',?5),'$[#]',json_object('role','user','content',?3)))",params![self.body,history,instruction,self.instructions,self.clock])?;
             match post("/responses", &request) {
                 Err(e) if size > 0 && overflow(&e.to_string()) => {
-                    history=db.query_row("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64],|r|r.get(0))?;
+                    history=db.scalar("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64])?;
                     size /= 2;
                 }
                 other => break other?,
             }
         };
         let tx = crate::runtime::owned(db, self.session, self.owner)?;
-        let text:Option<String>=tx.query_row("SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[&response],|r|r.get(0))?;
+        let text:Option<String>=tx.scalar("SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[&response])?;
         let Some(text) = text.filter(|s| !s.is_empty()) else {
             return Ok(false);
         };
-        let summary:String=tx.query_row("SELECT json_object('text',?1,'keep_from',(SELECT max(id)+1 FROM _log WHERE turn=?2),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn],|r|r.get(0))?;
+        let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',(SELECT max(id)+1 FROM _log WHERE turn=?2),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn])?;
         crate::runtime::log(&tx, self.session, self.turn, "summary", &summary)?;
         usage(
             &tx,
@@ -331,11 +335,8 @@ pub fn clock() -> Result<String> {
 
 fn timing(db: &Connection, session: &str, turn: i64) -> Result<String> {
     let now = jiff::ZonedDateTime::now();
-    let (requested, previous): (f64, Option<f64>) = db.query_row(
-        "SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
-        params![session, turn],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (requested, previous): (f64, Option<f64>) = db.tuple("SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
+        params![session, turn])?;
     let at = |seconds: f64| jiff::Timestamp::from_second(seconds as i64);
     let mut text = format!(
         "{}\nRequest received {} · elapsed {} seconds",

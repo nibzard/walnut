@@ -1,4 +1,5 @@
-use crate::terminal::{self, GOLD, GREEN, MUTED, RED, paint, rows, say};
+use crate::store::Query;
+use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, paint, rows, say};
 use crate::{Result, local, runtime, store};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
@@ -16,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const TASK_HEADERS: &[&str] = &["Task", "State", "Result"];
 const CHAT_USER: &str =
     "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
 
@@ -67,25 +69,16 @@ const COMMANDS: [(&str, &str); 43] = [
 
 type Family = Vec<((u64, u64), String)>;
 
-const TEAM: [&str; 17] = [
-    "/evidence",
-    "/drafts",
-    "/lessons",
-    "/learn",
-    "/rate",
-    "/agents",
-    "/spawn",
-    "/assign",
-    "/send",
-    "/messages",
-    "/tree",
-    "/budget",
-    "/results",
-    "/events",
-    "/subscribe",
-    "/facts",
-    "/wait",
-];
+static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
+    let mut names = Vec::new();
+    for (usage, _) in COMMANDS {
+        let name = usage.split(' ').next().unwrap_or(usage);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+});
 
 #[derive(Helper, Validator)]
 struct Slash {
@@ -127,7 +120,10 @@ impl SlashHint {
         }
         let more = if visible.len() > 4 { " …" } else { "" };
         Some(Self {
-            text: format!("  [Tab: {}{more}]", visible[..visible.len().min(4)].join(" · ")),
+            text: format!(
+                "  [Tab: {}{more}]",
+                visible[..visible.len().min(4)].join(" · ")
+            ),
             suffix: None,
         })
     }
@@ -161,16 +157,12 @@ impl Completer for Slash {
             return Ok((0, Vec::new()));
         }
         let Some((command, prefix)) = line.split_once(' ') else {
-            let mut seen = Vec::new();
-            for (usage, _) in COMMANDS {
-                let name = usage.split(' ').next().unwrap_or(usage);
-                if name.starts_with(line) && !seen.contains(&name) {
-                    seen.push(name);
-                }
-            }
             return Ok((
                 0,
-                seen.into_iter()
+                NAMES
+                    .iter()
+                    .copied()
+                    .filter(|name| name.starts_with(line))
                     .map(|name| Pair {
                         display: name.into(),
                         replacement: name.into(),
@@ -200,14 +192,7 @@ impl Completer for Slash {
         let values = self
             .db
             .as_ref()
-            .and_then(|db| {
-                db.prepare(sql)
-                    .and_then(|mut stmt| {
-                        stmt.query_map([], |r| r.get::<_, Value>(0))?
-                            .collect::<rusqlite::Result<Vec<_>>>()
-                    })
-                    .ok()
-            })
+            .and_then(|db| db.column::<Value>(sql, []).ok())
             .unwrap_or_default();
         Ok((
             command.len() + 1,
@@ -248,32 +233,19 @@ fn approve(description: &str) -> bool {
 }
 
 fn fresh(db: &Connection) -> Result<String> {
-    Ok(db.query_row(
+    Ok(db.scalar(
         "SELECT strftime('%Y%m%d-%H%M%S-','now','localtime')||lower(hex(randomblob(2)))",
         [],
-        |r| r.get(0),
     )?)
 }
 
 fn last_session(db: &Connection) -> Result<Option<String>> {
     Ok(db
-        .query_row(
+        .scalar(
             &format!("SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"),
             [],
-            |r| r.get(0),
         )
         .optional()?)
-}
-
-fn table(
-    db: &Connection,
-    sql: &str,
-    values: impl rusqlite::Params,
-    headers: &[&str],
-) -> Result<()> {
-    let (_, data) = terminal::query(db, sql, values)?;
-    rows(&data, headers);
-    Ok(())
 }
 
 fn recent_models(names: &[String]) -> Result<Vec<String>> {
@@ -333,15 +305,18 @@ fn choice_index(line: &str, labels: &[String]) -> Option<usize> {
     })
 }
 
-fn choose(title: &str, options: &[(String, String)], default: &str) -> Result<Option<String>> {
+fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result<Option<&'a str>> {
     say(
         "1",
         &format!("  {title} · ↑↓ or number · Enter to confirm · Ctrl+C to cancel"),
     );
-    let labels: Vec<_> = options.iter().map(|(_, label)| label.clone()).collect();
+    let labels: Vec<_> = options
+        .iter()
+        .map(|&(_, label)| label.to_string())
+        .collect();
     let marked = options
         .iter()
-        .position(|(value, _)| value == default)
+        .position(|&(value, _)| value == default)
         .unwrap_or(0);
     for (i, label) in labels.iter().enumerate() {
         let mark = if i == marked { "›" } else { " " };
@@ -371,27 +346,23 @@ fn choose(title: &str, options: &[(String, String)], default: &str) -> Result<Op
     } else {
         choice_index(line, &labels).ok_or("choose a listed number")?
     };
-    Ok(Some(options[index].0.clone()))
+    Ok(Some(options[index].0))
 }
 
-struct Chat {
+struct Chat<'a> {
     db: Connection,
     defaults: BTreeMap<String, String>,
     path: PathBuf,
     session: String,
-    grants: Vec<String>,
+    grants: &'a [String],
     interactive: bool,
 }
 
-impl Chat {
+impl Chat<'_> {
     fn cfg(&self, key: &str) -> Result<String> {
         Ok(self
             .db
-            .query_row(
-                "SELECT CAST(v AS TEXT) FROM _config WHERE k=?",
-                [key],
-                |r| r.get(0),
-            )
+            .scalar("SELECT CAST(v AS TEXT) FROM _config WHERE k=?", [key])
             .optional()?
             .or_else(|| self.defaults.get(key).cloned())
             .unwrap_or_default())
@@ -403,7 +374,7 @@ impl Chat {
             None => fresh(&self.db)?,
         };
         local::configure(
-            &self.grants,
+            self.grants,
             self.interactive.then_some(approve as local::Approve),
         );
         if !self.interactive {
@@ -436,21 +407,12 @@ impl Chat {
         }
         let previous: Option<String> = self
             .db
-            .query_row(
-                "SELECT json_extract(body,'$') FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1",
-                [&self.session],
-                |r| r.get(0),
-            )
+            .scalar("SELECT json_extract(body,'$') FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1",
+                [&self.session])
             .optional()?;
         if let Some(previous) = previous {
-            let line: String = previous
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(90)
-                .collect();
-            say(MUTED, &format!("  Last message   {line}"));
+            let line = previous.split_whitespace().collect::<Vec<_>>().join(" ");
+            say(MUTED, &format!("  Last message   {:.90}", line));
         }
         println!(
             "{}{}{}{}{}{}{}{}\n",
@@ -494,10 +456,9 @@ impl Chat {
                 say(GOLD, "  No unfinished work.");
                 return Ok(0);
             };
-            let waiting: bool = self.db.query_row(
+            let waiting: bool = self.db.scalar(
                 "SELECT EXISTS(SELECT 1 FROM _team_waits WHERE turn=?)",
                 [turn],
-                |r| r.get(0),
             )?;
             say(
                 GOLD,
@@ -520,10 +481,7 @@ impl Chat {
         terminal::answer(&answer);
         say(
             MUTED,
-            &format!(
-                "  {}",
-                terminal::usage_line(&terminal::stats(&self.db, turn)?)
-            ),
+            &format!("  {}", terminal::stats(&self.db, turn)?.usage),
         );
         println!();
         crate::outbox::deliver(&self.db)?;
@@ -572,14 +530,8 @@ impl Chat {
             return Ok(());
         }
         let current = self.cfg("model")?;
-        let options: Vec<(String, String)> =
-            models.iter().map(|m| (m.clone(), m.clone())).collect();
-        let default = if models.contains(&current) {
-            current
-        } else {
-            models[0].clone()
-        };
-        let Some(model) = choose("Model", &options, &default)? else {
+        let options: Vec<_> = models.iter().map(|m| (m.as_str(), m.as_str())).collect();
+        let Some(model) = choose("Model", &options, &current)? else {
             return Ok(());
         };
         let fixed = self.cfg("effort_mode")? == "fixed";
@@ -588,8 +540,7 @@ impl Chat {
             ("low", "Low"),
             ("medium", "Medium"),
             ("high", "High"),
-        ]
-        .map(|(a, b)| (a.to_string(), b.to_string()));
+        ];
         let marked = if fixed {
             self.cfg("effort")?
         } else {
@@ -598,22 +549,15 @@ impl Chat {
         let Some(effort) = choose("Reasoning effort", &efforts, &marked)? else {
             return Ok(());
         };
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO _config VALUES ('model',?)",
-            [&model],
-        )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO _config VALUES ('effort_mode',?)",
-            [if effort == "auto" { "auto" } else { "fixed" }],
-        )?;
-        if effort != "auto" {
-            tx.execute(
-                "INSERT OR REPLACE INTO _config VALUES ('effort',?)",
-                [&effort],
-            )?;
+        let tx = self.db.immediate()?;
+        let mode = if effort == "auto" { "auto" } else { "fixed" };
+        {
+            let mut set = tx.prepare("INSERT OR REPLACE INTO _config VALUES (?,?)")?;
+            set.execute(["model", model])?;
+            set.execute(["effort_mode", mode])?;
+            if mode == "fixed" {
+                set.execute(["effort", effort])?;
+            }
         }
         tx.commit()?;
         say(GREEN, &format!("  {model} · effort {effort}"));
@@ -625,53 +569,40 @@ impl Chat {
         let mut args = vec![op.to_string()];
         args.extend(value.split_whitespace().map(String::from));
         if crate::team::is_report(op) {
-            crate::schedule::install(&mut self.db)?;
-            self.db
-                .execute_batch(include_str!("../sql/workspace.sql"))?;
+            crate::team::install(&mut self.db)?;
             let (sql, id) = crate::team::query(op, &args[1..])?;
-            let (headers, data) = terminal::query(&self.db, &sql, rusqlite::params_from_iter(id))?;
-            if data.is_empty() {
-                println!("[]");
-            } else {
-                rows(
-                    &data,
-                    &headers.iter().map(String::as_str).collect::<Vec<_>>(),
-                );
-            }
+            return Output::Report.show(&self.db, &sql, rusqlite::params_from_iter(id));
+        }
+        if command == "/wait" && args.len() > 1 {
+            crate::team::install(&mut self.db)?;
+            let result = crate::team::wait(&mut self.db, &args[1])?;
+            let row = result.map(|(id, state, text)| {
+                vec![Value::Integer(id), Value::Text(state), Value::Text(text)]
+            });
+            rows(row.as_slice(), TASK_HEADERS);
             return Ok(());
         }
         let out = crate::team::invoke(&mut self.db, &args, &self.session)?;
         match command {
-            "/wait" => table(
-                &self.db,
-                "SELECT id,state,coalesce(result,'') FROM _team_tasks WHERE id=?",
-                [args[1].parse::<i64>()?],
-                &["Task", "State", "Result"],
-            )?,
             "/spawn" | "/assign" => {
-                let task: i64 = self
-                    .db
-                    .query_row("SELECT ?->>'task'", [&out], |r| r.get(0))?;
+                let task: i64 = self.db.scalar("SELECT ?->>'task'", [&out])?;
                 println!("  Task {task} queued · /wait {task} or run walnut worker");
             }
-            _ => println!("{out}"),
+            _ => println!("{}", terminal::show(&out)),
         }
         Ok(())
     }
 
-    fn watch(&mut self, job: i64) -> Result<()> {
+    fn watch(&self, job: i64) -> Result<()> {
+        let mut stmt = self.db.prepare(crate::team::RESULT)?;
         let mut previous = None;
         loop {
-            let (_, current) = terminal::query(
-                &self.db,
-                "SELECT id,state,coalesce(result,'') FROM _team_tasks WHERE id=?",
-                [job],
-            )?;
+            let current = terminal::data(&mut stmt, [job])?;
             if current.is_empty() {
                 return Err("unknown task".into());
             }
             if previous.as_ref() != Some(&current) {
-                rows(&current, &["Task", "State", "Result"]);
+                rows(&current, TASK_HEADERS);
             }
             let open = matches!(&current[0][1], Value::Text(s) if s == "queued" || s == "running");
             previous = Some(current);
@@ -679,7 +610,7 @@ impl Chat {
                 return Ok(());
             }
             for _ in 0..10 {
-                if runtime::INTERRUPT.load(Ordering::SeqCst) {
+                if runtime::interrupted() {
                     return Err("interrupted".into());
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -693,29 +624,16 @@ impl Chat {
         match (line, command) {
             ("/exit" | "/quit", _) => return Ok(Some(0)),
             ("/help", _) => {
-                terminal::listing(
-                    &COMMANDS
-                        .iter()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
-                        .collect::<Vec<_>>(),
-                );
+                terminal::listing(&COMMANDS);
                 say(MUTED, "  End a line with a backslash to keep writing.\n");
             }
             ("/model", _) => self.model()?,
             ("/new", _) => self.open(None)?,
-            ("/sessions", _) => table(
-                &self.db,
-                &format!(
-                    "SELECT session,count(*),substr(replace(json_extract(body,'$'),char(10),' '),1,64) FROM _log WHERE {CHAT_USER} GROUP BY session ORDER BY max(id) DESC LIMIT 12"
-                ),
-                [],
-                &["Session", "Turns", "Last message"],
-            )?,
+            ("/sessions", _) => Output::Table.show(&self.db, crate::owner::SESSIONS, [])?,
             (_, "/switch") => {
-                let exists: bool = self.db.query_row(
+                let exists: bool = self.db.scalar(
                     "SELECT EXISTS(SELECT 1 FROM _log WHERE session=? AND kind='user')",
                     [value],
-                    |r| r.get(0),
                 )?;
                 if !exists || value.starts_with("agent-") || value.starts_with("scheduled-") {
                     say(GOLD, "  Use an ID from /sessions.");
@@ -725,18 +643,8 @@ impl Chat {
             }
             ("/permissions", _) => self.permissions(),
             ("/clock", _) => println!("{}", crate::model::clock()?),
-            ("/history", _) => table(
-                &self.db,
-                "SELECT turn,datetime(at,'unixepoch','localtime'),substr(json_extract(body,'$'),1,120) FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20",
-                [&self.session],
-                &["Turn", "Local time", "Question"],
-            )?,
-            ("/memory", _) => table(
-                &self.db,
-                "SELECT id,fact FROM walnut_memory ORDER BY id DESC",
-                [],
-                &["ID", "Preference"],
-            )?,
+            ("/history", _) => Output::Table.show(&self.db, "SELECT turn AS Turn,datetime(at,'unixepoch','localtime') AS [Local time],substr(json_extract(body,'$'),1,120) AS Question FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20", [&self.session])?,
+            ("/memory", _) => Output::Table.show(&self.db, "SELECT id AS ID,fact AS Preference FROM walnut_memory ORDER BY id DESC", [])?,
             (_, "/remember") if !value.trim().is_empty() => {
                 self.db.execute(
                     "INSERT OR IGNORE INTO walnut_memory(fact) VALUES (?)",
@@ -758,41 +666,31 @@ impl Chat {
                     }
                 );
             }
-            (_, "/files") => {
+            ("/artifacts", _) | (_, "/files") => {
                 if value.is_empty() {
-                    table(
-                        &self.db,
-                        "SELECT id,name,format,source_url FROM _artifacts ORDER BY id DESC LIMIT 50",
-                        [],
-                        &["ID", "Name", "Format", "Source"],
-                    )?;
+                    Output::Table.show(&self.db, crate::artifact::LIST, [])?;
+                }
+                if command == "/artifacts" {
+                    return Ok(None);
                 }
                 local::with(|a| a.declined = false);
                 if local::allow_reads() {
                     println!(
                         "{}",
-                        local::read_local(if value.is_empty() { "." } else { value }, 0, 40000)?
+                        terminal::show(&local::read_local(if value.is_empty() { "." } else { value }, 0, 40000)?)
                     );
                 }
             }
-            (_, "/skill") => table(
-                &self.db,
-                "SELECT section,body FROM skills WHERE skill=?",
-                [value],
-                &["Section", "Body"],
-            )?,
+            (_, "/skill") => Output::Table.show(&self.db, "SELECT section AS Section,body AS Body FROM skills WHERE skill=?", [value])?,
             (_, "/undo") => {
                 let turn: Option<i64> = if value.is_empty() {
-                    self.db
-                        .query_row("SELECT max(turn) FROM _undo", [], |r| r.get(0))?
+                    self.db.scalar("SELECT max(turn) FROM _undo", [])?
                 } else {
                     Some(value.parse()?)
                 };
-                let changes: i64 =
-                    self.db
-                        .query_row("SELECT count(*) FROM _undo WHERE turn=?", [turn], |r| {
-                            r.get(0)
-                        })?;
+                let changes: i64 = self
+                    .db
+                    .scalar("SELECT count(*) FROM _undo WHERE turn=?", [turn])?;
                 if changes == 0 {
                     println!("  Nothing to undo.");
                 } else if has("yolo")
@@ -800,7 +698,7 @@ impl Chat {
                         "  Undo {changes} SQLite changes from turn {}? Type yes > ",
                         turn.unwrap_or_default()
                     ))?
-                    .is_some_and(|l| l == "yes")
+                    .is_some_and(|l| l.trim() == "yes")
                 {
                     let (_, n) = crate::owner::undo(&mut self.db, turn)?;
                     println!("  Reversed {n} changes.");
@@ -819,7 +717,15 @@ impl Chat {
                     self.watch(job)?;
                 }
             }
-            (_, c) if TEAM.contains(&c) => self.team(command, value)?,
+            (_, "/spawn" | "/assign" | "/wait" | "/send" | "/subscribe" | "/rate" | "/learn") => {
+                self.team(command, value)?
+            }
+            (_, c)
+                if c.strip_prefix('/').is_some_and(crate::team::is_report)
+                    && NAMES.contains(&c) =>
+            {
+                self.team(command, value)?
+            }
             (_, "/task" | "/watch") => {
                 let (interval, prompt) = if command == "/watch" {
                     let (seconds, rest) = value.split_once(' ').unwrap_or((value, ""));
@@ -827,12 +733,7 @@ impl Chat {
                 } else {
                     (None, value)
                 };
-                if prompt.trim().is_empty() {
-                    return Err("the prompt must contain text".into());
-                }
-                if interval.is_some_and(|n| n <= 0) {
-                    return Err("the interval must be positive".into());
-                }
+                crate::schedule::validate(prompt, interval)?;
                 self.db.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (unixepoch(),?,?)",
                     params![prompt, interval],
@@ -847,57 +748,31 @@ impl Chat {
                 println!("  Schedule stopped. Started jobs can finish.");
             }
             ("/tasks", _) => {
-                table(
-                    &self.db,
-                    "SELECT id,datetime(due_at,'unixepoch'),repeat_seconds,cadence,zone,prompt FROM _schedules WHERE due_at IS NOT NULL ORDER BY due_at,id",
-                    [],
-                    &["ID", "Next UTC", "Seconds", "Cadence", "Zone", "Task"],
-                )?;
-                table(
-                    &self.db,
-                    "SELECT j.id,j.schedule_id,CASE WHEN j.done AND j.turn_id IS NULL THEN 'cancelled' WHEN j.done THEN 'done' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END, substr(json_extract(l.body,'$.answer'),1,150) FROM _jobs j LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end' ORDER BY j.id DESC LIMIT 15",
-                    [],
-                    &["Job", "Schedule", "State", "Result"],
-                )?;
-                table(&self.db, runtime::OPEN, [], &["Open session", "Turn"])?;
+                Output::Table.show(&self.db, "SELECT id AS ID,datetime(due_at,'unixepoch') AS [Next UTC],repeat_seconds AS Seconds,cadence AS Cadence,zone AS Zone,prompt AS Task FROM _schedules WHERE due_at IS NOT NULL ORDER BY due_at,id", [])?;
+                Output::Table.show(&self.db, "SELECT j.id AS Job,j.schedule_id AS Schedule,
+                    CASE WHEN j.done AND j.error IS NOT NULL THEN 'failed' WHEN j.done AND j.turn_id IS NULL THEN 'cancelled' WHEN j.done THEN 'done' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END AS State,
+                    substr(json_extract(l.body,'$.answer'),1,150) AS Result FROM _jobs j
+                    LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end'
+                    ORDER BY j.id DESC LIMIT 15", [])?;
+                Output::Table.show(&self.db, runtime::OPEN, [])?;
             }
             (_, "/result") => {
                 let result: Option<Option<String>> = self
                     .db
-                    .query_row(
-                        "SELECT json_extract(l.body,'$.answer') FROM _jobs j JOIN _log l ON l.turn=j.turn_id AND l.kind='end' WHERE j.id=?",
-                        [value.parse::<i64>()?],
-                        |r| r.get(0),
-                    )
+                    .scalar("SELECT json_extract(l.body,'$.answer') FROM _jobs j JOIN _log l ON l.turn=j.turn_id AND l.kind='end' WHERE j.id=?",
+                        [value.parse::<i64>()?])
                     .optional()?;
                 match result {
-                    Some(answer) => println!("{}", answer.unwrap_or_else(|| "None".into())),
+                    Some(answer) => println!("{}", terminal::show(&answer.unwrap_or_else(|| "None".into()))),
                     None => println!("No result yet. Check /tasks."),
                 }
             }
-            ("/skills", _) => table(
-                &self.db,
-                "SELECT skill,section FROM skills ORDER BY skill,section",
-                [],
-                &["Skill", "Section"],
-            )?,
-            ("/artifacts", _) => table(
-                &self.db,
-                "SELECT id,name,format,source_url FROM _artifacts ORDER BY id DESC LIMIT 50",
-                [],
-                &["ID", "Name", "Format", "Source"],
-            )?,
-            ("/usage", _) => table(
-                &self.db,
-                "SELECT model,count(*),sum(tok_in),sum(cached),sum(tok_out),round(sum(secs),2) FROM _usage WHERE session=? GROUP BY model",
-                [&self.session],
-                &["Model", "Calls", "Input", "Cached", "Output", "Seconds"],
-            )?,
+            ("/skills", _) => Output::Table.show(&self.db, "SELECT skill AS Skill,section AS Section FROM skills ORDER BY skill,section", [])?,
+            ("/usage", _) => Output::Table.show(&self.db, "SELECT model AS Model,count(*) AS Calls,sum(tok_in) AS Input,sum(cached) AS Cached,sum(tok_out) AS Output,round(sum(secs),2) AS Seconds FROM _usage WHERE session=? GROUP BY model", [&self.session])?,
             ("/resume", _) => {
                 self.work(None)?;
             }
             _ if line.starts_with('/')
-                && value.is_empty()
                 && command.len() > 1
                 && command[1..].chars().all(char::is_alphabetic) =>
             {
@@ -922,10 +797,9 @@ impl Chat {
         crate::schedule::install(&mut self.db)?;
         self.db
             .execute_batch(include_str!("../sql/workspace.sql"))?;
-        let mut last_job: i64 = self.db.query_row(
+        let mut last_job: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],
-            |r| r.get(0),
         )?;
         if self.open_turn()?.is_some() {
             say(GOLD, "  Unfinished work · /resume to continue");
@@ -938,19 +812,12 @@ impl Chat {
         reader.set_helper(Some(Slash {
             db: Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok(),
         }));
-        let names: Vec<&str> = COMMANDS
-            .iter()
-            .map(|(usage, _)| usage.split(' ').next().unwrap_or(usage))
-            .collect();
         let mut interrupted: Option<Instant> = None;
         loop {
             let completed: Option<(i64, i64)> = self
                 .db
-                .query_row(
-                    "SELECT l.id,j.id FROM _log l JOIN _jobs j ON j.turn_id=l.turn WHERE l.kind='end' AND l.id>? ORDER BY l.id DESC LIMIT 1",
-                    [last_job],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
+                .tuple("SELECT l.id,j.id FROM _log l JOIN _jobs j ON j.turn_id=l.turn WHERE l.kind='end' AND l.id>? ORDER BY l.id DESC LIMIT 1",
+                    [last_job])
                 .optional()?;
             if let Some((id, job)) = completed {
                 last_job = id;
@@ -973,15 +840,13 @@ impl Chat {
                 Ok(mut line) => {
                     interrupted = None;
                     let (command, _) = line.split_once(' ').unwrap_or((&line, ""));
-                    let command = command.to_string();
-                    if command.starts_with('/') && !names.contains(&command.as_str()) {
-                        let mut matches: Vec<&str> = names
+                    if command.starts_with('/') && !NAMES.contains(&command) {
+                        let mut matches: Vec<&str> = NAMES
                             .iter()
                             .copied()
-                            .filter(|n| n.starts_with(&command))
+                            .filter(|n| n.starts_with(command))
                             .collect();
                         matches.sort();
-                        matches.dedup();
                         if matches.len() > 1 {
                             say(MUTED, &format!("  Matches · {}", matches.join("  ")));
                             continue;
@@ -1050,14 +915,10 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
         let mut chat = Chat {
             db,
-            defaults: seeds
-                .defaults
-                .iter()
-                .map(|(k, v, _)| (k.clone(), v.clone()))
-                .collect(),
+            defaults: seeds.defaults.into_iter().map(|(k, v, _)| (k, v)).collect(),
             path,
             session: String::new(),
-            grants: grants.to_vec(),
+            grants,
             interactive: prompt.is_empty(),
         };
         chat.open(last)?;
@@ -1114,10 +975,20 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     let words = text.to_lowercase();
     let mut terms = Vec::new();
     let mut seen = HashSet::new();
-    let stop = "the and that with for this from what how can you are was were did about have had our last previous tell please would could should remember";
+    static STOP: std::sync::LazyLock<HashSet<&str>> = std::sync::LazyLock::new(|| {
+        "the and that with for this from what how can you are was were did about have had our last previous tell please would could should remember"
+            .split_whitespace()
+            .collect()
+    });
+    static RECENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b").unwrap()
+    });
+    static PERIOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap()
+    });
     for term in words.split(|c: char| !c.is_alphanumeric()) {
         if (3..=48).contains(&term.chars().count())
-            && !stop.split_whitespace().any(|w| w == term)
+            && !STOP.contains(term)
             && seen.insert(term)
         {
             terms.push(term)
@@ -1125,10 +996,9 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     }
     let earlier_terms = 12;
     let skills: String = if discover && !terms.is_empty() {
-        db.query_row(
+        db.scalar(
             include_str!("../sql/skills.sql"),
             params![deser_json::to_string(&terms)?, earlier_terms as i64],
-            |r| r.get(0),
         )?
     } else {
         "[]".into()
@@ -1145,8 +1015,8 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         }
         return Ok(());
     }
-    let recent=regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b")?.is_match(&words);
-    let period = regex::Regex::new(r"\b(today|yesterday|last week)\b")?
+    let recent = RECENT.is_match(&words);
+    let period = PERIOD
         .find(&words)
         .map(|m| m.as_str());
     let search = terms
@@ -1156,10 +1026,9 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         .collect::<Vec<_>>()
         .join(" OR ");
     let past = if let Some(period) = period {
-        db.query_row(
+        db.scalar::<String>(
             include_str!("../sql/recall-period.sql"),
             params![turn, period],
-            |r| r.get::<_, String>(0),
         )?
     } else if recent || !terms.is_empty() {
         let condition = if recent {
@@ -1170,15 +1039,15 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         let sql=format!("SELECT json_group_array(json_array(session,turn,stamp,q,a)) FROM
         (SELECT u.session,u.turn,datetime(u.at,'unixepoch','localtime') stamp,substr(question,1,200) q,substr(answer,1,450) a
         FROM _recall JOIN _log u ON u.id=_recall.rowid WHERE u.session<>?1 AND ?2 IS NOT NULL {condition} LIMIT 3)");
-        db.query_row(&sql, params![session, search], |r| r.get::<_, String>(0))?
+        db.scalar::<String>(&sql, params![session, search])?
     } else {
         "[]".into()
     };
-    let context:String=db.query_row("SELECT json_patch('{}',json_object(
+    let context:String=db.scalar("SELECT json_patch('{}',json_object(
     'saved',nullif((SELECT json_group_array(fact) FROM (SELECT substr(fact,1,300) fact FROM walnut_memory ORDER BY id DESC LIMIT 10)),'[]')->'$',
     'past chats (session, turn, local time, question, answer; up to 3)',json(CASE WHEN ?3 THEN ?1 ELSE nullif(?1,'[]') END),
     'matching skills',json(nullif(?2,'[]')),
-    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,skills,period.is_some()],|r|r.get(0))?;
+    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,skills,period.is_some()])?;
     if context != "{}" {
         runtime::log(db, session, turn, "context", &context)?;
     }

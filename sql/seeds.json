@@ -284,6 +284,11 @@
       "lease",
       "120",
       true
+    ],
+    [
+      "webhook_private",
+      "0",
+      true
     ]
   ],
   "before_monty": {

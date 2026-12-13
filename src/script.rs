@@ -9,6 +9,19 @@ use std::{
 };
 
 const MAX_SNAPSHOT: usize = 4_194_304;
+const PRELUDE: &str = "def request(operation, arguments=None):\n    return {'operation': operation, 'arguments': arguments}\ndef read(path, offset=0, size=None):\n    import base64\n    args = {'path': path, 'offset': offset}\n    if size is not None:\n        args['size'] = size\n    data = host('read_bytes', args)\n    if not data.startswith('bytes:'):\n        raise ValueError(data)\n    return base64.b64decode(data[6:])\n";
+
+fn lines(error: &str) -> String {
+    static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"File "walnut\.py", line (\d+)"#).unwrap()
+    });
+    let offset = PRELUDE.matches('\n').count();
+    LINE.replace_all(error, |c: &regex::Captures| match c[1].parse::<usize>() {
+        Ok(n) if n > offset => format!("File \"walnut.py\", line {}", n - offset),
+        _ => "File \"walnut.py\", helper".to_string(),
+    })
+    .into_owned()
+}
 
 pub enum Step {
     Finished(String),
@@ -50,18 +63,16 @@ pub fn child(resuming: bool) -> Result<()> {
         };
         let call = state.into_function_call().ok_or("expected a host call")?;
         call.resume(MontyObject::string(result), PrintWriter::Disabled)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| lines(&e.to_string()))?
     } else {
         let mut code = String::new();
         input.take(128001).read_to_string(&mut code)?;
         if code.chars().count() > 32000 {
             return Err("Sandbox code exceeds 32000 characters".into());
         }
-        let source = format!(
-            "def request(operation, arguments=None):\n    return {{'operation': operation, 'arguments': arguments}}\ndef read(path, offset=0, size=None):\n    import base64\n    args = {{'path': path, 'offset': offset}}\n    if size is not None:\n        args['size'] = size\n    data = host('read_bytes', args)\n    if not data.startswith('bytes:'):\n        raise ValueError(data)\n    return base64.b64decode(data[6:])\n{code}"
-        );
+        let source = format!("{PRELUDE}{code}");
         let runner = MontyRun::new(source, "walnut.py", vec!["host".into()], Default::default())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| lines(&e.to_string()))?;
         let limits = ResourceLimits {
             max_feed_duration: Some(Duration::from_secs(2)),
             max_recursion_depth: 128,
@@ -73,7 +84,7 @@ pub fn child(resuming: bool) -> Result<()> {
                 ResourceTracker::new(limits),
                 PrintWriter::Disabled,
             )
-            .map_err(|e| e.to_string())?
+            .map_err(|e| lines(&e.to_string()))?
     };
     let mut json = String::new();
     match &progress {

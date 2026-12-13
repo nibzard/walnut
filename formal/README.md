@@ -17,19 +17,29 @@ check_walnut_model() {
 }
 check_walnut_model Outbox Outbox &&
 check_walnut_model Runtime Runtime &&
+check_walnut_model RuntimeStall Runtime &&
 check_walnut_model Scheduler Scheduler
 ```
 
-All three checks should finish without errors. Terminal states are intentional.
+All four checks should finish without errors. Terminal states are intentional.
 The runtime and scheduler check progress with temporal properties.
 
-Run the following commands separately to reproduce the two old failures.
+Run the following commands separately to reproduce the three old failures.
 Each command should exit with an invariant violation.
 
 ```bash
 check_walnut_model Legacy Outbox
 check_walnut_model LegacyRetry Outbox
+check_walnut_model RuntimeWaste Runtime
 ```
+
+`Runtime` assumes the lease heartbeat in `drive`. A live owner keeps its
+lease, so no worker discards a finished model call. `RuntimeStall` lets a
+live owner lose its lease and still checks atomic effects and progress.
+`RuntimeWaste` shows the wasted call without the heartbeat.
+`Outbox` checks that one worker at a time holds a delivery claim.
+`Scheduler` checks that failed jobs stop after three attempts and that a
+broken schedule is disabled without blocking the others.
 
 When a transaction boundary or retry rule changes, compare its source with
 the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions

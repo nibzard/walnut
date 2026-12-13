@@ -1,3 +1,4 @@
+use crate::store::Query;
 use crate::{Result, model, runtime, sandbox};
 use rusqlite::{Connection, OptionalExtension, params, types::Value};
 use std::time::Instant;
@@ -6,12 +7,9 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
     if key.trim().is_empty() {
         return Err("use nonempty question names".into());
     }
-    let (text, options, levels): (Option<String>, Option<String>, Option<String>) = db.query_row(
-        "SELECT CASE WHEN json_type(?1,'$.question') IS NULL THEN NULL
+    let (text, options, levels): (Option<String>, Option<String>, Option<String>) = db.tuple("SELECT CASE WHEN json_type(?1,'$.question') IS NULL THEN NULL
          WHEN json_type(?1,'$.question')='text' THEN ?1->>'question' ELSE '' END,?1->'options',?1->'levels'",
-        [spec],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+        [spec])?;
     let text = text.unwrap_or_else(|| {
         if options.is_some() {
             "Choose the best match.".into()
@@ -23,30 +21,29 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
         return Err("supply a question".into());
     }
     if let Some(levels) = levels {
-        let valid:bool=db.query_row("SELECT json_type(?1)='array' AND count(*) BETWEEN 2 AND 10 AND count(DISTINCT value->>'label')=count(*) AND count(*) FILTER(WHERE json_type(value,'$.label')='text' AND json_type(value,'$.description')='text' AND trim(value->>'label')<>'' AND trim(value->>'description')<>'')=count(*) FROM json_each(?1)",[&levels],|r|r.get(0))?;
+        let valid:bool=db.scalar("SELECT json_type(?1)='array' AND count(*) BETWEEN 2 AND 10 AND count(DISTINCT value->>'label')=count(*) AND count(*) FILTER(WHERE json_type(value,'$.label')='text' AND json_type(value,'$.description')='text' AND trim(value->>'label')<>'' AND trim(value->>'description')<>'')=count(*) FROM json_each(?1)",[&levels])?;
         if !valid || options.is_some() {
             return Err("use 2 to 10 distinct levels with descriptions and no options".into());
         }
-        return Ok(db.query_row("SELECT json_object('name',?1,'type','score','instructions',?2,'levels',json_group_array(json_object('label',value->>'label','description',value->>'description'))) FROM json_each(?3)",params![key,text,levels],|r|r.get(0))?);
+        return Ok(db.scalar("SELECT json_object('name',?1,'type','score','instructions',?2,'levels',json_group_array(json_object('label',value->>'label','description',value->>'description'))) FROM json_each(?3)",params![key,text,levels])?);
     }
     if mode == "choose" || (mode != "decide" && options.is_some()) {
         let options = options.ok_or("supply choices")?;
-        let valid:bool=db.query_row("SELECT json_type(?1)='array' AND count(*)>=2 AND count(DISTINCT value)=count(*) AND count(*) FILTER(WHERE type='text' AND trim(value)<>'')=count(*) FROM json_each(?1)",[&options],|r|r.get(0))?;
+        let valid:bool=db.scalar("SELECT json_type(?1)='array' AND count(*)>=2 AND count(DISTINCT value)=count(*) AND count(*) FILTER(WHERE type='text' AND trim(value)<>'')=count(*) FROM json_each(?1)",[&options])?;
         if !valid {
             return Err("use at least two distinct text options".into());
         }
-        return Ok(db.query_row("SELECT json_object('name',?1,'type','choice','instructions',?2,'choices',json_group_array(json_object('value',value,'description',value))) FROM json_each(?3)",params![key,text,options],|r|r.get(0))?);
+        return Ok(db.scalar("SELECT json_object('name',?1,'type','choice','instructions',?2,'choices',json_group_array(json_object('value',value,'description',value))) FROM json_each(?3)",params![key,text,options])?);
     }
-    Ok(db.query_row(
+    Ok(db.scalar(
         "SELECT json_object('name',?,'type','predicate','instructions',?)",
         params![key, text],
-        |r| r.get(0),
     )?)
 }
 
 fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
     if matches!(mode, "route" | "review") || mode.starts_with("progress-") {
-        return Ok(db.query_row("SELECT ?->'questions'", [args], |r| r.get(0))?);
+        return Ok(db.scalar("SELECT ?->'questions'", [args])?);
     }
     if mode != "luna" {
         return question(db, "q", args, mode);
@@ -100,8 +97,8 @@ fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<St
         } else {
             &kind
         };
-        let clean:String=db.query_row("SELECT CASE WHEN ?1->>'type'='refusal' THEN json_object('type','refusal') WHEN json_type(?1,'$.'||?2) IS NOT NULL THEN
-        json_patch(json_object(?2,json(?1->?2)),CASE WHEN ?2='probability' THEN '{}' ELSE json_patch('{}',json_object('confidence',json(?1->'confidence'),'probabilities',json(?1->'probabilities'))) END) END",params![answer,field],|r|r.get(0))?;
+        let clean:String=db.scalar("SELECT CASE WHEN ?1->>'type'='refusal' THEN json_object('type','refusal') WHEN json_type(?1,'$.'||?2) IS NOT NULL THEN
+        json_patch(json_object(?2,json(?1->?2)),CASE WHEN ?2='probability' THEN '{}' ELSE json_patch('{}',json_object('confidence',json(?1->'confidence'),'probabilities',json(?1->'probabilities'))) END) END",params![answer,field])?;
         if !multi {
             return Ok(clean);
         }
@@ -120,20 +117,19 @@ pub struct Call<'a> {
 
 impl Call<'_> {
     fn prepare(&self, db: &mut Connection, args: &str) -> Result<()> {
-        let exists: bool = db.query_row(
+        let exists: bool = db.scalar(
             "SELECT EXISTS(SELECT 1 FROM _decisions WHERE turn=? AND call_id=?)",
             params![self.turn, self.id],
-            |r| r.get(0),
         )?;
         if exists {
             return Ok(());
         }
         let spec = questions(db, self.mode, args)?;
         let inputs = if self.mode == "decide_batch" {
-            let sql: String = db.query_row("SELECT ?->>'query'", [args], |r| r.get(0))?;
+            let sql: String = db.scalar("SELECT ?->>'query'", [args])?;
             sandbox::decision_inputs(db, &sql)?
         } else {
-            let text: String = db.query_row("SELECT ?->>'text'", [args], |r| r.get(0))?;
+            let text: String = db.scalar("SELECT ?->>'text'", [args])?;
             if text.chars().count() > 50000 {
                 return Err("text exceeds 50000 characters".into());
             }
@@ -176,9 +172,9 @@ impl Call<'_> {
                 elapsed,
             )?;
         }
-        let items=tx.prepare("UPDATE _decisions SET answer=? WHERE turn=? AND call_id=? AND model=? AND question=? AND input=? AND answer IS NULL RETURNING item")?.query_map(params![answer,self.turn,self.id,g.model,g.question,g.input],|r|r.get::<_,Value>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let items=tx.column::<Value>("UPDATE _decisions SET answer=? WHERE turn=? AND call_id=? AND model=? AND question=? AND input=? AND answer IS NULL RETURNING item", params![answer,self.turn,self.id,g.model,g.question,g.input])?;
         for (i, item) in items.iter().enumerate() {
-            let event:String=tx.query_row("SELECT json_patch(json_object('call_id',?1,'item',?2,'cached',json(CASE WHEN ?3 THEN 'true' ELSE 'false' END)),CASE WHEN ?3 THEN '{}' ELSE json_object('cache_write_tokens',coalesce(?4->>'$.usage.input_tokens_details.cache_write_tokens',0)) END)",params![self.id,item,cached.is_some()||i>0,response],|r|r.get(0))?;
+            let event:String=tx.scalar("SELECT json_patch(json_object('call_id',?1,'item',?2,'cached',json(CASE WHEN ?3 THEN 'true' ELSE 'false' END)),CASE WHEN ?3 THEN '{}' ELSE json_object('cache_write_tokens',coalesce(?4->>'$.usage.input_tokens_details.cache_write_tokens',0)) END)",params![self.id,item,cached.is_some()||i>0,response])?;
             runtime::log(&tx, self.session, self.turn, "decision", &event)?;
         }
         tx.commit()?;
@@ -189,13 +185,13 @@ impl Call<'_> {
         self.prepare(db, args)?;
         let groups=db.prepare("SELECT model,question,input,json_object('model',model,'input',input,'questions',json(CASE WHEN json_type(question)='array' THEN question ELSE json_array(json(question)) END))
         FROM _decisions WHERE turn=? AND call_id=? AND answer IS NULL GROUP BY model,question,input ORDER BY min(rowid)")?.query_map(params![self.turn,self.id],|r|Ok(Group{model:r.get(0)?,question:r.get(1)?,input:r.get(2)?,body:r.get(3)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let fresh: bool = db.query_row("SELECT coalesce(?->>'fresh',0)", [args], |r| r.get(0))?;
+        let fresh: bool = db.scalar("SELECT coalesce(?->>'fresh',0)", [args])?;
         let mut misses = Vec::new();
         for group in groups {
             let cached = if fresh {
                 None
             } else {
-                db.query_row("SELECT answer FROM _decisions WHERE model=? AND question=? AND input=? AND answer IS NOT NULL ORDER BY rowid DESC LIMIT 1",params![group.model,group.question,group.input],|r|r.get(0)).optional()?
+                db.scalar("SELECT answer FROM _decisions WHERE model=? AND question=? AND input=? AND answer IS NOT NULL ORDER BY rowid DESC LIMIT 1",params![group.model,group.question,group.input]).optional()?
             };
             if cached.is_some() {
                 self.save(db, &group, cached, "{}", 0.)?
@@ -230,24 +226,19 @@ impl Call<'_> {
                 failure.map_or(Ok(()), Err)
             })?;
         }
-        let (count,answer,limit):(i64,Option<String>,i64)=db.query_row("SELECT count(*),answer,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000) FROM _decisions WHERE turn=? AND call_id=?",params![self.turn,self.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let (count,answer,limit):(i64,Option<String>,i64)=db.tuple("SELECT count(*),answer,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000) FROM _decisions WHERE turn=? AND call_id=?",params![self.turn,self.id])?;
         let answer = answer.unwrap_or_default();
         if self.mode == "decide_batch"
             || (matches!(self.mode, "luna" | "choose" | "decide")
                 && answer.chars().count() as i64 > limit)
         {
-            return Ok(db.query_row(
+            return Ok(db.scalar(
                 "SELECT json_object('table','_decisions','turn',?,'call_id',?,'rows',?)",
                 params![self.turn, self.id, count],
-                |r| r.get(0),
             )?);
         }
         if self.mode == "decide" {
-            return Ok(
-                db.query_row("SELECT coalesce(?1->'probability',?1)", [answer], |r| {
-                    r.get(0)
-                })?,
-            );
+            return Ok(db.scalar("SELECT coalesce(?1->'probability',?1)", [answer])?);
         }
         Ok(answer)
     }
@@ -263,10 +254,9 @@ pub fn judge(
     questions: &str,
 ) -> Result<String> {
     let text = text.chars().take(50000).collect::<String>();
-    let args: String = db.query_row(
+    let args: String = db.scalar(
         "SELECT json_object('text',?,'questions',json(?))",
         [text.as_str(), questions],
-        |r| r.get(0),
     )?;
     let call = Call {
         session,
@@ -295,31 +285,25 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
         context = if context == "{}" {
             row
         } else {
-            db.query_row("SELECT json_patch(?,?)", [context, row], |r| r.get(0))?
+            db.scalar("SELECT json_patch(?,?)", [context, row])?
         };
     }
-    let questions: String = db.query_row(
+    let questions: String = db.scalar(
         include_str!("../sql/routing.sql"),
         params![include_str!("../sql/route.json"), context, session],
-        |r| r.get(0),
     )?;
     let enabled = crate::team::cfg(db, "route", 1)? != 0;
     let choices = if enabled && questions != "[]" {
-        let text:String=db.query_row("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context],|r|r.get(0))?;
+        let text:String=db.scalar("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context])?;
         judge(db, session, turn, owner, "route", &text, &questions)?
     } else {
         "{}".into()
     };
     let tx = runtime::owned(db, session, owner)?;
-    let route: String = tx.query_row(
-        include_str!("../sql/route.sql"),
-        params![context, choices],
-        |r| r.get(0),
-    )?;
+    let route: String = tx.scalar(include_str!("../sql/route.sql"), params![context, choices])?;
     runtime::log(&tx, session, turn, "route", &route)?;
     tx.commit()?;
-    let effort: String =
-        db.query_row("SELECT coalesce(?->>'effort','')", [&route], |r| r.get(0))?;
+    let effort: String = db.scalar("SELECT coalesce(?->>'effort','')", [&route])?;
     runtime::say(session, &format!("  effort: {effort}"));
     Ok(())
 }
@@ -331,29 +315,24 @@ pub fn review(
     owner: &str,
     answer: &str,
 ) -> Result<bool> {
-    let draft:String=db.query_row("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
+    let draft:String=db.scalar("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
     SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
     json((SELECT json_group_array(excerpt) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id))),
-    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer],|r|r.get(0))?;
-    let joined: bool = db.query_row(
+    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer])?;
+    let joined: bool = db.scalar(
         "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
         [turn],
-        |r| r.get(0),
     )?;
     let questions: String = if joined {
-        db.query_row(
-            "SELECT json_insert(?1,'$[#]',json_object('name','conflict','type','predicate','instructions','Do the workers disagree about a material fact that the draft leaves unresolved?'))",
-            [include_str!("../sql/review.json")],
-            |r| r.get(0),
-        )?
+        db.scalar("SELECT json_insert(?1,'$[#]',json_object('name','conflict','type','predicate','instructions','Do the workers disagree about a material fact that the draft leaves unresolved?'))",
+            [include_str!("../sql/review.json")])?
     } else {
         include_str!("../sql/review.json").into()
     };
     let choices = judge(db, session, turn, owner, "review", &draft, &questions)?;
-    let flags: String = db.query_row(
+    let flags: String = db.scalar(
         "SELECT json_group_array(key) FROM json_each(?) WHERE value->>'probability'>=0.85",
         [choices],
-        |r| r.get(0),
     )?;
     if flags == "[]" {
         return Ok(false);

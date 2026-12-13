@@ -1,3 +1,4 @@
+use crate::store::Query;
 use crate::{Result, local};
 use rusqlite::Connection;
 use std::{
@@ -232,6 +233,37 @@ fn tag_end(html: &str, from: usize) -> Option<usize> {
     None
 }
 
+fn block(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "div"
+            | "section"
+            | "article"
+            | "header"
+            | "footer"
+            | "nav"
+            | "aside"
+            | "main"
+            | "li"
+            | "ul"
+            | "ol"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "tr"
+            | "table"
+            | "blockquote"
+            | "pre"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "br"
+    )
+}
+
 pub fn page_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut parts = String::new();
@@ -244,8 +276,10 @@ pub fn page_text(html: &str) -> String {
     };
     let close = |parts: &mut String, hidden: &mut Vec<String>, name: &str| {
         hidden.retain(|h| h != name);
-        if matches!(name, "p" | "h1" | "h2" | "li" | "section" | "div" | "br") {
+        if block(name) {
             parts.push('\n');
+        } else if matches!(name, "td" | "th") {
+            parts.push(' ');
         }
     };
     while pos < html.len() {
@@ -264,41 +298,38 @@ pub fn page_text(html: &str) -> String {
             pos = html[start..]
                 .find('>')
                 .map_or(html.len(), |e| start + e + 1);
-        } else if let Some(rest) = after.strip_prefix('/')
-            && rest.starts_with(|c: char| c.is_ascii_alphabetic())
-        {
+        } else {
+            let tag = after.strip_prefix('/').unwrap_or(after);
+            if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                text(&mut parts, &hidden, "<");
+                pos = start + 1;
+                continue;
+            }
             let Some(end) = tag_end(html, start) else {
                 break;
             };
-            let name: String = rest
-                .chars()
-                .take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/')
-                .collect::<String>()
+            let name = tag
+                .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .next()
+                .unwrap_or_default()
                 .to_ascii_lowercase();
-            close(&mut parts, &mut hidden, &name);
             pos = end + 1;
-        } else if after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            let Some(end) = tag_end(html, start) else {
-                break;
-            };
-            let name = after
-                .chars()
-                .take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/')
-                .collect::<String>()
-                .to_ascii_lowercase();
+            if after.starts_with('/') {
+                close(&mut parts, &mut hidden, &name);
+                continue;
+            }
             if matches!(name.as_str(), "script" | "style" | "noscript") {
                 hidden.push(name.clone());
             }
-            pos = end + 1;
+            if hidden.is_empty() && (block(&name) || name == "br") {
+                parts.push('\n');
+            }
             if html[..end].ends_with('/') {
                 close(&mut parts, &mut hidden, &name);
             } else if matches!(name.as_str(), "script" | "style") {
                 let marker = format!("</{name}");
                 pos = lower[pos..].find(&marker).map_or(html.len(), |e| pos + e);
             }
-        } else {
-            text(&mut parts, &hidden, "<");
-            pos = start + 1;
         }
     }
     local::lines(&parts)
@@ -307,6 +338,33 @@ pub fn page_text(html: &str) -> String {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
+    let host = uri
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
+    let address = (host, port)
+        .to_socket_addrs()?
+        .find(|a| public(a.ip()))
+        .ok_or("webhook host has no public address; set webhook_private 1 to allow private hosts")?;
+    let config = Config::builder()
+        .tls_config(crate::tls::config()?)
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .build();
+    Ok(ureq::Agent::with_parts(
+        config,
+        DefaultConnector::default(),
+        Pinned(address),
+    ))
 }
 
 pub fn fetch(start: &str) -> Result<(String, String)> {
@@ -394,36 +452,23 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
 }
 
 pub fn search(db: &Connection, query: &str) -> Result<(String, String, String, f64)> {
-    let model: String = db.query_row(
-        "SELECT coalesce((SELECT v FROM _config WHERE k='model'),'gpt-6.2-sol')",
-        [],
-        |r| r.get(0),
-    )?;
-    let body: String = db.query_row(
-        "SELECT json_object('model',?1,'input',?2,'store',json('false'),
+    let model = crate::model::configured(db)?;
+    let body: String = db.scalar("SELECT json_object('model',?1,'input',?2,'store',json('false'),
         'instructions','Search the web for relevant primary sources. Prefer official and original sources.',
         'tools',json_array(json_object('type','web_search')),'tool_choice',json_object('type','web_search'),
         'include',json_array('web_search_call.action.sources'),'reasoning',json_object('effort','low'),'max_tool_calls',3)",
-        rusqlite::params![model, local::clip(query, 4000)],
-        |r| r.get(0),
-    )?;
+        rusqlite::params![model, local::clip(query, 4000)])?;
     let started = Instant::now();
     let response = crate::model::post("/responses", &body)?;
     let elapsed = started.elapsed().as_secs_f64();
     let rows = db
-        .prepare(
-            "SELECT url,title,ann FROM (
+        .tuples::<(String, String, bool)>("SELECT url,title,ann FROM (
             SELECT o.key k1,0 part,s.key k2,0 k3,s.value->>'url' url,coalesce(s.value->>'title','') title,0 ann
             FROM json_each(?1,'$.output') o,json_each(o.value,'$.action.sources') s
             UNION ALL
             SELECT o.key,1,c.key,a.key,a.value->>'url',coalesce(a.value->>'title',''),1
             FROM json_each(?1,'$.output') o,json_each(o.value,'$.content') c,json_each(c.value,'$.annotations') a)
-            WHERE coalesce(url,'')!='' ORDER BY k1,part,k2,k3",
-        )?
-        .query_map([&response], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+            WHERE coalesce(url,'')!='' ORDER BY k1,part,k2,k3",[&response])?;
     let mut sources: Vec<(String, String)> = Vec::new();
     for (url, title, annotation) in rows {
         match sources.iter_mut().find(|(u, _)| *u == url) {

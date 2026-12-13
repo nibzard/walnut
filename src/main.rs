@@ -1,3 +1,4 @@
+use crate::store::Query;
 mod approval;
 mod artifact;
 #[cfg(feature = "benchmark")]
@@ -28,7 +29,7 @@ mod tls;
 mod tools;
 mod undo;
 use deser::{Deserialize, Serialize};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{env, error::Error, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -56,25 +57,11 @@ struct Receipt {
     inserted: bool,
 }
 
-enum Decision {
-    Apply,
-    Replay(Receipt),
-    Conflict,
-}
-
-fn decide(fact: &str, prior: Option<(String, Receipt)>) -> Decision {
-    match prior {
-        None => Decision::Apply,
-        Some((saved, receipt)) if saved == fact => Decision::Replay(receipt),
-        Some(_) => Decision::Conflict,
-    }
-}
-
 fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
     if req.key.trim().is_empty() || req.fact.trim().is_empty() {
         return Err("key and fact must be nonempty".into());
     }
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = db.immediate()?;
     tx.prepare("SELECT id, fact FROM walnut_memory")?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS _rs_memory (
@@ -82,42 +69,34 @@ fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
     ) STRICT;",
     )?;
     let prior = tx
-        .query_row(
+        .tuple::<(String, String)>(
             "SELECT fact, result FROM _rs_memory WHERE key = ?",
             [&req.key],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
-    let saved = match prior {
-        Some((fact, json)) => Some((fact, deser_json::from_str(&json)?)),
-        None => None,
-    };
-    match decide(&req.fact, saved) {
-        Decision::Conflict => Err("key already used for a different fact".into()),
-        Decision::Replay(receipt) => Ok(receipt),
-        Decision::Apply => {
-            let inserted = tx.execute(
-                "INSERT INTO walnut_memory(fact) VALUES (?)
-                ON CONFLICT(fact) DO NOTHING",
-                [&req.fact],
-            )? == 1;
-            let id = tx.query_row(
-                "SELECT id FROM walnut_memory WHERE fact = ?",
-                [&req.fact],
-                |r| r.get(0),
-            )?;
-            let receipt = Receipt { id, inserted };
-            if tx.execute(
-                "INSERT INTO _rs_memory(key, fact, result) VALUES (?, ?, ?)",
-                params![req.key, req.fact, deser_json::to_string(&receipt)?],
-            )? != 1
-            {
-                return Err("missing journal result".into());
-            }
-            tx.commit()?;
-            Ok(receipt)
+    if let Some((fact, json)) = prior {
+        let receipt = deser_json::from_str(&json)?;
+        if fact != req.fact {
+            return Err("key already used for a different fact".into());
         }
+        return Ok(receipt);
     }
+    let inserted = tx.execute(
+        "INSERT INTO walnut_memory(fact) VALUES (?)
+                ON CONFLICT(fact) DO NOTHING",
+        [&req.fact],
+    )? == 1;
+    let id = tx.scalar("SELECT id FROM walnut_memory WHERE fact = ?", [&req.fact])?;
+    let receipt = Receipt { id, inserted };
+    if tx.execute(
+        "INSERT INTO _rs_memory(key, fact, result) VALUES (?, ?, ?)",
+        params![req.key, req.fact, deser_json::to_string(&receipt)?],
+    )? != 1
+    {
+        return Err("missing journal result".into());
+    }
+    tx.commit()?;
+    Ok(receipt)
 }
 
 fn main() {
@@ -130,8 +109,19 @@ fn main() {
     }
 }
 
+fn permission(flag: &str, grants: &mut Vec<String>) -> bool {
+    match flag {
+        "--allow-destructive" | "--allow-delivery" | "--allow-local" => {
+            grants.push(flag[8..].into())
+        }
+        "--yolo" => grants.extend(["local".into(), "yolo".into()]),
+        _ => return false,
+    }
+    true
+}
+
 fn dispatch() -> Result<()> {
-    let mut args: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = env::args().skip(1).collect();
     #[cfg(feature = "benchmark")]
     if let [cmd, mode, prompt] = args.as_slice()
         && cmd == "--benchmark"
@@ -142,17 +132,14 @@ fn dispatch() -> Result<()> {
         return script::child(args[0] == "--monty-resume");
     }
     let mut grants = Vec::new();
-    while args.first().is_some_and(|s| {
-        matches!(
-            s.as_str(),
-            "--allow-local" | "--allow-delivery" | "--allow-destructive" | "--review" | "--yolo"
-        )
-    }) {
-        match args.remove(0).as_str() {
-            "--review" => grants.extend(["local".to_string(), "review".to_string()]),
-            "--yolo" => grants.extend(["local".to_string(), "yolo".to_string()]),
-            flag => grants.push(flag[8..].to_string()),
+    let mut args = args.as_slice();
+    while let Some((flag, rest)) = args.split_first() {
+        if flag == "--review" {
+            grants.extend(["local".to_owned(), "review".to_owned()]);
+        } else if !permission(flag, &mut grants) {
+            break;
         }
+        args = rest;
     }
     grants.sort();
     grants.dedup();
@@ -165,7 +152,7 @@ fn dispatch() -> Result<()> {
         return Err("--yolo applies only to new requests".into());
     }
     if has("review")
-        && (!matches!(args.as_slice(), [] | [_])
+        && (!matches!(args, [] | [_])
             || !matches!(cmd, None | Some("--new" | "-c"))
             || !std::io::IsTerminal::is_terminal(&std::io::stdin())
             || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
@@ -176,18 +163,12 @@ fn dispatch() -> Result<()> {
         terminal::help_page();
         return Ok(());
     }
+    if matches!(cmd, Some("run" | "--json" | "--non-interactive")) {
+        return run::command(&args[1..], grants);
+    }
     local::configure(&grants, None);
     if args.is_empty() {
-        return chat::chat(&args, &grants);
-    }
-    if matches!(args[0].as_str(), "run" | "--json" | "--non-interactive") {
-        let mut opts = Vec::new();
-        opts.extend(grants.iter().map(|g| match g.as_str() {
-            "yolo" => "--yolo".to_string(),
-            _ => format!("--allow-{g}"),
-        }));
-        opts.extend_from_slice(&args[1..]);
-        return run::command(&opts);
+        return chat::chat(args, &grants);
     }
     if args == ["deliver"] {
         let (db, _) = store::open()?;
@@ -197,7 +178,7 @@ fn dispatch() -> Result<()> {
     if args == ["resume"] {
         return runtime::resume();
     }
-    if let [cmd, path, json] = args.as_slice()
+    if let [cmd, path, json] = args
         && cmd == "remember"
         && json.trim_start().starts_with('{')
     {
@@ -215,7 +196,7 @@ fn dispatch() -> Result<()> {
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
             Err("unknown option".into())
         }
-        _ => chat::chat(&args, &grants),
+        _ => chat::chat(args, &grants),
     }
 }
 

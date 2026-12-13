@@ -1,6 +1,7 @@
 use crate::Result;
+use crate::store::Query;
 use regex::Regex;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 use ureq::http::{Request, Uri};
 
@@ -16,7 +17,7 @@ fn destination(url: &str) -> Result<Uri> {
 }
 
 fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
-    let url: String = db.query_row("SELECT ?->>'url'", [payload], |r| r.get(0))?;
+    let url: String = db.scalar("SELECT ?->>'url'", [payload])?;
     let uri = destination(&url)?;
     let re = Regex::new(r"\{\{secret:(\w+)\}\}")?;
     let mut filled = String::new();
@@ -45,11 +46,10 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         pos = span.end();
     }
     filled.push_str(&payload[pos..]);
-    let (url, method, headers, body): (String, String, String, String) = db.query_row(
+    let (url, method, headers, body): (String, String, String, String) = db.tuple(
         "SELECT ?1->>'url',coalesce(?1->>'method','POST'),coalesce(?1->'headers','{}'),
     CASE WHEN json_type(?1,'$.body')='text' THEN ?1->>'body' ELSE coalesce(?1->'body','null') END",
         [filled],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     let target = destination(&url)?;
     if target.scheme() != uri.scheme() || target.authority() != uri.authority() {
@@ -76,7 +76,11 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         }
     }
     let req = req.body(body).map_err(|_| "invalid webhook request")?;
-    let agent = crate::tls::agent(30)?;
+    let agent = if crate::team::cfg(db, "webhook_private", 0)? != 0 {
+        crate::tls::agent(30)?
+    } else {
+        crate::sources::pinned(&uri, 30)?
+    };
     let status = agent
         .run(req)
         .map_err(|error| match error {
@@ -98,9 +102,21 @@ pub fn deliver(db: &Connection) -> Result<usize> {
     if !db.is_autocommit() {
         return Err("delivery requires a committed workspace".into());
     }
-    let pending=db.prepare("SELECT id,kind,CAST(payload AS TEXT),key FROM outbox WHERE status='pending' ORDER BY id")?.query_map([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let claim: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+    let mut last = 0;
     let mut sent = 0;
-    for (id, kind, payload, key) in pending {
+    loop {
+        let row = db
+            .tuple::<(i64, String, String, Option<String>)>(
+                "UPDATE outbox SET claim=?1,claimed_until=unixepoch('subsec')+60 WHERE id=(SELECT id FROM outbox WHERE status='pending' AND id>?2 AND (claimed_until IS NULL OR claimed_until<=unixepoch('subsec')) ORDER BY id LIMIT 1)
+                 RETURNING id,kind,CAST(payload AS TEXT),key",
+                params![claim, last],
+            )
+            .optional()?;
+        let Some((id, kind, payload, key)) = row else {
+            break;
+        };
+        last = id;
         let key = key
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("walnut-outbox-{id}"));
@@ -117,7 +133,7 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         }
         db.execute("UPDATE outbox SET attempts=attempts+1,
         status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts+1>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
-        error=CASE WHEN status='sent' THEN NULL ELSE ?1 END WHERE id=?2",params![error,id])?;
+        error=CASE WHEN status='sent' THEN NULL ELSE ?1 END,claim=NULL,claimed_until=NULL WHERE id=?2 AND claim=?3",params![error,id,claim])?;
     }
     Ok(sent)
 }

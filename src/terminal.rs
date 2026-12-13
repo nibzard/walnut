@@ -1,9 +1,10 @@
 use crate::Result;
+use crate::store::Query;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, types::Value};
 use std::{
     io::{self, IsTerminal, Write},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{LazyLock, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
@@ -71,6 +72,25 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
     ),
 ];
 
+pub fn clean(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        text.chars()
+            .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+            .collect::<String>()
+            .into()
+    } else {
+        text.into()
+    }
+}
+
+pub fn show(text: &str) -> std::borrow::Cow<'_, str> {
+    if io::stdout().is_terminal() {
+        clean(text)
+    } else {
+        text.into()
+    }
+}
+
 pub fn color() -> bool {
     io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
 }
@@ -114,44 +134,6 @@ fn plain(spans: &[(String, String)]) -> String {
     spans.iter().map(|(t, _)| t.as_str()).collect()
 }
 
-enum Token {
-    Word(Spans),
-    Space,
-    Break,
-}
-
-fn tokens(spans: &[(String, String)]) -> Vec<Token> {
-    let mut out = Vec::new();
-    let mut word = Vec::new();
-    for (text, style) in spans {
-        let mut buf = String::new();
-        for c in text.chars() {
-            if c.is_whitespace() {
-                if !buf.is_empty() {
-                    word.push((std::mem::take(&mut buf), style.clone()));
-                }
-                if !word.is_empty() {
-                    out.push(Token::Word(std::mem::take(&mut word)));
-                }
-                out.push(if c == '\n' {
-                    Token::Break
-                } else {
-                    Token::Space
-                });
-            } else {
-                buf.push(c);
-            }
-        }
-        if !buf.is_empty() {
-            word.push((buf, style.clone()));
-        }
-    }
-    if !word.is_empty() {
-        out.push(Token::Word(word));
-    }
-    out
-}
-
 fn push(line: &mut Spans, text: &str, style: &str) {
     match line.last_mut() {
         Some((t, s)) if s == style => t.push_str(text),
@@ -165,34 +147,37 @@ fn wrap(spans: &[(String, String)], width: usize, ellipsis: bool) -> Vec<Spans> 
     let mut line: Spans = Vec::new();
     let mut used = 0;
     let mut space = false;
-    for token in tokens(spans) {
-        match token {
-            Token::Break => {
+    let mut word = Vec::new();
+    let pieces = spans.iter().flat_map(|(text, style)| {
+        text.split_inclusive(char::is_whitespace)
+            .map(|part| (part, style.as_str()))
+    });
+    for (part, style) in pieces.chain([("", "")]) {
+        let text = part.trim_end();
+        if !text.is_empty() {
+            word.push((text, style));
+            if text.len() == part.len() {
+                continue;
+            }
+        }
+        if !word.is_empty() {
+            let size: usize = word.iter().map(|(t, _)| cols(t)).sum();
+            if used > 0 && used + size + space as usize > width {
                 lines.push(std::mem::take(&mut line));
                 used = 0;
                 space = false;
             }
-            Token::Space => space = used > 0,
-            Token::Word(parts) => {
-                let size: usize = parts.iter().map(|(t, _)| cols(t)).sum();
-                if used > 0 && used + size + space as usize > width {
-                    lines.push(std::mem::take(&mut line));
-                    used = 0;
-                    space = false;
+            if space {
+                push(&mut line, " ", "");
+                used += 1;
+            }
+            if used + size <= width {
+                for (text, style) in word.drain(..) {
+                    push(&mut line, text, style);
                 }
-                if space {
-                    push(&mut line, " ", "");
-                    used += 1;
-                    space = false;
-                }
-                if used + size <= width {
-                    for (text, style) in parts {
-                        push(&mut line, &text, &style);
-                    }
-                    used += size;
-                    continue;
-                }
-                'parts: for (text, style) in parts {
+                used += size;
+            } else {
+                'parts: for (text, style) in word.drain(..) {
                     for c in text.chars() {
                         let w = c.width().unwrap_or(0);
                         if used + w > width {
@@ -200,19 +185,24 @@ fn wrap(spans: &[(String, String)], width: usize, ellipsis: bool) -> Vec<Spans> 
                                 if let Some((t, _)) = line.last_mut() {
                                     t.pop();
                                 }
-                                push(&mut line, "…", &style);
+                                push(&mut line, "…", style);
                                 used = width;
                                 break 'parts;
                             }
                             lines.push(std::mem::take(&mut line));
                             used = 0;
                         }
-                        push(&mut line, &c.to_string(), &style);
+                        push(&mut line, c.encode_utf8(&mut [0; 4]), style);
                         used += w;
                     }
                 }
             }
         }
+        if part.ends_with('\n') {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        space = used > 0;
     }
     lines.push(line);
     lines
@@ -253,11 +243,16 @@ pub fn heading(detail: &str) {
     );
 }
 
-pub fn listing(entries: &[(String, String)]) {
-    let key = entries.iter().map(|(k, _)| cols(k) + 2).max().unwrap_or(0);
+pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
+    let key = entries
+        .iter()
+        .map(|(k, _)| cols(k.as_ref()) + 2)
+        .max()
+        .unwrap_or(0);
     let room = width().saturating_sub(key + 3).max(10);
     for (k, v) in entries {
-        let lines = wrap(&[(v.clone(), String::new())], room, false);
+        let k = k.as_ref();
+        let lines = wrap(&[(v.as_ref().to_owned(), String::new())], room, false);
         for (i, line) in lines.iter().enumerate() {
             let label = if i == 0 {
                 format!("  {k}")
@@ -277,12 +272,7 @@ pub fn help_page() {
     heading("A SQLite workspace that remembers your work");
     for (title, entries) in HELP {
         println!("\n{}", paint("1", &format!("  {title}")));
-        listing(
-            &entries
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect::<Vec<_>>(),
-        );
+        listing(entries);
     }
     println!("\n  Permissions   --allow-destructive   --allow-delivery   --allow-local");
     println!("  Review        --review   Read locally and approve edits and commands");
@@ -338,20 +328,44 @@ fn general(value: &Value) -> String {
     }
 }
 
-pub fn query(
-    db: &Connection,
-    sql: &str,
+const USAGE: &[&str] = &[
+    "kind",
+    "model",
+    "calls",
+    "input",
+    "cached",
+    "uncached",
+    "cache_pct",
+    "output",
+    "seconds",
+];
+
+pub fn data(
+    stmt: &mut rusqlite::Statement,
     values: impl rusqlite::Params,
-) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
-    let mut stmt = db.prepare(sql)?;
-    let headers: Vec<String> = stmt.column_names().map(String::from).collect();
-    let count = headers.len();
-    let data = stmt
-        .query_map(values, |r| {
-            (0..count).map(|i| r.get::<_, Value>(i)).collect()
-        })?
-        .collect::<rusqlite::Result<Vec<Vec<Value>>>>()?;
-    Ok((headers, data))
+) -> rusqlite::Result<Vec<Vec<Value>>> {
+    let count = stmt.column_count();
+    stmt.query_map(values, |row| (0..count).map(|i| row.get(i)).collect())?
+        .collect()
+}
+
+pub enum Output {
+    Table,
+    Raw,
+    Report,
+}
+
+impl Output {
+    pub fn show(self, db: &Connection, sql: &str, values: impl rusqlite::Params) -> Result<()> {
+        let mut stmt = db.prepare(sql)?;
+        let data = data(&mut stmt, values)?;
+        match self {
+            Self::Report if data.is_empty() => println!("[]"),
+            Self::Raw if !io::stdout().is_terminal() => rows(&data, &[]),
+            _ => rows(&data, &stmt.column_names().collect::<Vec<_>>()),
+        }
+        Ok(())
+    }
 }
 
 pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
@@ -371,77 +385,58 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
         }
         return;
     }
-    let usage = [
-        "kind",
-        "model",
-        "calls",
-        "input",
-        "cached",
-        "uncached",
-        "cache_pct",
-        "output",
-        "seconds",
-    ];
-    let (headers, data): (Vec<String>, Vec<Vec<Value>>) = if headers == usage {
-        (
-            ["Model / work", "Calls", "Input", "Cached", "Output", "Time"]
-                .map(String::from)
-                .to_vec(),
-            data.iter()
-                .map(|r| {
-                    vec![
-                        Value::Text(format!("{} · {}", text(&r[1]), text(&r[0]))),
-                        Value::Text(grouped(&r[2])),
-                        Value::Text(grouped(&r[3])),
-                        Value::Text(format!("{} ({}%)", grouped(&r[4]), general(&r[6]))),
-                        Value::Text(grouped(&r[7])),
-                        Value::Text(format!("{}s", general(&r[8]))),
-                    ]
-                })
-                .collect(),
-        )
-    } else {
-        (
-            headers.iter().map(|s| s.to_string()).collect(),
-            data.to_vec(),
-        )
-    };
-    if !headers.is_empty()
-        && (headers.len() * 10 > width() || headers.iter().any(|h| h == "sha256"))
-    {
-        if data.is_empty() {
-            say(MUTED, "  No results yet.");
-        }
-        for row in &data {
-            println!();
-            listing(
-                &headers
-                    .iter()
-                    .zip(row)
-                    .map(|(k, v)| {
-                        (
-                            k.clone(),
-                            if matches!(v, Value::Null) {
-                                "—".into()
-                            } else {
-                                text(v)
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            );
-        }
-        return;
-    }
     if data.is_empty() {
         say(MUTED, "  No results yet.");
+        return;
+    }
+    let summary: Vec<_>;
+    let (headers, data) = if headers == USAGE {
+        summary = data
+            .iter()
+            .map(|r| {
+                vec![
+                    Value::Text(format!("{} · {}", text(&r[1]), text(&r[0]))),
+                    Value::Text(grouped(&r[2])),
+                    Value::Text(grouped(&r[3])),
+                    Value::Text(format!("{} ({}%)", grouped(&r[4]), general(&r[6]))),
+                    Value::Text(grouped(&r[7])),
+                    Value::Text(format!("{}s", general(&r[8]))),
+                ]
+            })
+            .collect();
+        (
+            &["Model / work", "Calls", "Input", "Cached", "Output", "Time"][..],
+            summary.as_slice(),
+        )
+    } else {
+        (headers, data)
+    };
+    if headers.len() * 10 > width() || headers.contains(&"sha256") {
+        for row in data {
+            println!();
+            let entries: Vec<_> = headers
+                .iter()
+                .zip(row)
+                .map(|(&key, v)| {
+                    (
+                        key,
+                        if matches!(v, Value::Null) {
+                            "—".into()
+                        } else {
+                            clean(&text(v)).into_owned()
+                        },
+                    )
+                })
+                .collect();
+            listing(&entries);
+        }
         return;
     }
     let right: Vec<bool> = headers
         .iter()
         .map(|h| {
             matches!(
-                h.as_str(),
+                *h,
                 "Calls" | "Input" | "Cached" | "Output" | "Time" | "Seconds" | "Turns"
             )
         })
@@ -454,19 +449,19 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
                     if matches!(v, Value::Null) {
                         vec![("—".into(), MUTED.into())]
                     } else {
-                        vec![(text(v), String::new())]
+                        vec![(clean(&text(v)).into_owned(), String::new())]
                     }
                 })
                 .collect()
         })
         .collect();
-    for line in table(&headers, &cells, &right, GOLD, "", width(), false) {
+    for line in table(headers, &cells, &right, GOLD, "", width(), false) {
         println!("{line}");
     }
 }
 
 fn table(
-    headers: &[String],
+    headers: &[impl AsRef<str>],
     cells: &[Vec<Spans>],
     right: &[bool],
     head: &str,
@@ -474,11 +469,10 @@ fn table(
     max: usize,
     compact: bool,
 ) -> Vec<String> {
-    let edges = true;
     let n = headers.len().max(cells.first().map_or(0, Vec::len));
     let mut widths = vec![0; n];
     for (i, h) in headers.iter().enumerate() {
-        widths[i] = cols(h);
+        widths[i] = cols(h.as_ref());
     }
     for row in cells {
         for (i, cell) in row.iter().enumerate().take(n) {
@@ -486,71 +480,63 @@ fn table(
             widths[i] = widths[i].max(size);
         }
     }
-    let total = |w: &[usize]| {
-        if compact {
-            w.iter().sum::<usize>() + 2 * n.saturating_sub(1) + 2
-        } else {
-            w.iter().map(|x| x + 2).sum::<usize>() + n.saturating_sub(1) + 2
-        }
+    let edge = paint(border, " ");
+    let gap = if compact { "  " } else { &edge };
+    let padding = if compact { "" } else { " " };
+    let frame = if compact {
+        2 * n.max(1)
+    } else {
+        2 + 2 * n + n.saturating_sub(1)
     };
-    while total(&widths) > max {
-        let (i, w) = widths
-            .iter()
-            .copied()
-            .enumerate()
-            .max_by_key(|(i, w)| (*w, std::cmp::Reverse(*i)))
-            .unwrap_or((0, 0));
-        if w <= 4 {
+    let room = max.saturating_sub(frame);
+    for width in &mut widths {
+        *width = (*width).min(room.max(4));
+    }
+    let mut total = frame + widths.iter().sum::<usize>();
+    while total > max {
+        let Some(w) = widths.iter_mut().rev().max() else {
+            break;
+        };
+        if *w <= 4 {
             break;
         }
-        widths[i] -= 1;
+        *w -= 1;
+        total -= 1;
     }
-    let edge = paint(border, " ");
     let render = |row: Vec<Vec<Spans>>| -> Vec<String> {
         let height = row.iter().map(Vec::len).max().unwrap_or(1);
         (0..height)
             .map(|k| {
-                let parts: Vec<String> = row
-                    .iter()
-                    .enumerate()
-                    .map(|(i, lines)| {
-                        let line = lines.get(k).cloned().unwrap_or_default();
-                        let size = cols(&plain(&line));
-                        let gap = " ".repeat(widths[i].saturating_sub(size));
-                        let body = if right.get(i).copied().unwrap_or(false) {
-                            format!("{gap}{}", join(&line))
-                        } else {
-                            format!("{}{gap}", join(&line))
-                        };
-                        if compact { body } else { format!(" {body} ") }
-                    })
-                    .collect();
-                let gap = if compact {
-                    "  ".to_string()
-                } else {
-                    edge.clone()
-                };
-                format!("{edge}{}{edge}", parts.join(&gap))
+                let mut out = edge.clone();
+                for (i, lines) in row.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(gap);
+                    }
+                    let line = lines.get(k).map(Vec::as_slice).unwrap_or_default();
+                    let spaces = " ".repeat(widths[i].saturating_sub(cols(&plain(line))));
+                    let (before, after) = if right.get(i).copied().unwrap_or(false) {
+                        (spaces.as_str(), "")
+                    } else {
+                        ("", spaces.as_str())
+                    };
+                    out.extend([padding, before, &join(line), after, padding]);
+                }
+                out.push_str(&edge);
+                out
             })
             .collect()
     };
-    let mut out = Vec::new();
-    let blank = paint(border, &" ".repeat(total(&widths)));
-    if edges {
-        out.push(blank.clone());
-    }
+    let blank = paint(border, &" ".repeat(total));
+    let mut out = vec![blank.clone()];
     if !headers.is_empty() {
         out.extend(render(
             headers
                 .iter()
                 .enumerate()
-                .map(|(i, h)| wrap(&[(h.clone(), head.into())], widths[i], true))
+                .map(|(i, h)| wrap(&[(h.as_ref().to_owned(), head.into())], widths[i], true))
                 .collect(),
         ));
-        out.push(paint(
-            border,
-            &format!(" {} ", "─".repeat(total(&widths) - 2)),
-        ));
+        out.push(paint(border, &format!(" {} ", "─".repeat(total - 2))));
     }
     for row in cells {
         out.extend(render(
@@ -563,7 +549,7 @@ fn table(
                 .collect(),
         ));
     }
-    out.push(if edges { blank } else { String::new() });
+    out.push(blank);
     out
 }
 
@@ -610,11 +596,12 @@ fn code_lines(language: &str, code: &str, indent: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Default)]
 struct Markdown {
     width: usize,
     out: Vec<String>,
     spans: Spans,
-    styles: Vec<String>,
+    styles: Vec<&'static str>,
     lists: Vec<Option<u64>>,
     marker: Option<String>,
     quote: usize,
@@ -626,12 +613,7 @@ struct Markdown {
 
 impl Markdown {
     fn style(&self) -> String {
-        self.styles
-            .iter()
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(";")
+        self.styles.join(";")
     }
 
     fn gap(&mut self) {
@@ -661,7 +643,7 @@ impl Markdown {
         let lines = wrap(&spans, room, false);
         for (i, line) in lines.iter().enumerate() {
             let lead = if i == 0 { self.marker.take() } else { None };
-            let nest = self.indent() - self.quote * 2;
+            let nest = indent - self.quote * 2;
             let prefix = match lead {
                 Some(m) => paint(
                     "1",
@@ -705,6 +687,10 @@ impl Markdown {
     }
 
     fn event(&mut self, event: Event) {
+        if let (Event::Text(text), Some((_, code))) = (&event, &mut self.code) {
+            code.push_str(&clean(text));
+            return;
+        }
         if let Some(grid) = self.grid.as_mut() {
             match event {
                 Event::End(TagEnd::TableCell) => {
@@ -738,17 +724,14 @@ impl Markdown {
             Event::Start(Tag::Heading { level, .. }) => {
                 self.gap();
                 self.heading = Some(level);
-                self.styles.push(
-                    match level {
-                        HeadingLevel::H1 => "1;4",
-                        HeadingLevel::H2 => "4;35",
-                        HeadingLevel::H3 => "1;35",
-                        HeadingLevel::H4 => "3;35",
-                        HeadingLevel::H5 => "3",
-                        HeadingLevel::H6 => "2",
-                    }
-                    .into(),
-                );
+                self.styles.push(match level {
+                    HeadingLevel::H1 => "1;4",
+                    HeadingLevel::H2 => "4;35",
+                    HeadingLevel::H3 => "1;35",
+                    HeadingLevel::H4 => "3;35",
+                    HeadingLevel::H5 => "3",
+                    HeadingLevel::H6 => "2",
+                });
             }
             Event::End(TagEnd::Heading(_)) => {
                 self.flush();
@@ -758,7 +741,7 @@ impl Markdown {
             Event::Start(Tag::BlockQuote(_)) => {
                 self.gap();
                 self.quote += 1;
-                self.styles.push("35".into());
+                self.styles.push("35");
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 self.flush();
@@ -815,12 +798,12 @@ impl Markdown {
                     ..Default::default()
                 });
             }
-            Event::Start(Tag::Emphasis) => self.styles.push("3".into()),
-            Event::Start(Tag::Strong) => self.styles.push("1".into()),
-            Event::Start(Tag::Strikethrough) => self.styles.push("9".into()),
+            Event::Start(Tag::Emphasis) => self.styles.push("3"),
+            Event::Start(Tag::Strong) => self.styles.push("1"),
+            Event::Start(Tag::Strikethrough) => self.styles.push("9"),
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                self.links.push(dest_url.to_string());
-                self.styles.push("94".into());
+                self.links.push(dest_url.into_string());
+                self.styles.push("94");
             }
             Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {
                 self.styles.pop();
@@ -834,18 +817,10 @@ impl Markdown {
                     self.spans.push((")".into(), style));
                 }
             }
-            Event::Text(text) => match self.code.as_mut() {
-                Some((_, code)) => code.push_str(&text),
-                None => {
-                    let style = self.style();
-                    self.spans.push((text.to_string(), style))
-                }
-            },
-            Event::Code(text) => self.spans.push((text.to_string(), CODE.into())),
-            Event::Html(text) | Event::InlineHtml(text) => {
-                let style = self.style();
-                self.spans.push((text.to_string(), style))
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                self.spans.push((clean(&text).into_owned(), self.style()))
             }
+            Event::Code(text) => self.spans.push((clean(&text).into_owned(), CODE.into())),
             Event::SoftBreak => self.spans.push((" ".into(), String::new())),
             Event::HardBreak => self.spans.push(("\n".into(), String::new())),
             Event::Rule => {
@@ -862,16 +837,7 @@ pub fn answer(text: &str) {
     let width = width().min(94).saturating_sub(4).max(20);
     let mut md = Markdown {
         width,
-        out: Vec::new(),
-        spans: Vec::new(),
-        styles: Vec::new(),
-        lists: Vec::new(),
-        marker: None,
-        quote: 0,
-        links: Vec::new(),
-        code: None,
-        grid: None,
-        heading: None,
+        ..Default::default()
     };
     for event in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
         md.event(event);
@@ -890,41 +856,20 @@ pub fn answer(text: &str) {
 }
 
 pub struct Stats {
-    pub calls: i64,
-    pub tokens: i64,
-    pub parent_tokens: i64,
-    pub cached: i64,
-    pub artifacts: i64,
-    pub tasks: Vec<(i64, String, String, String)>,
+    pub usage: String,
+    calls: i64,
+    tasks: Vec<(i64, String, String, String)>,
 }
 
 pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
     let tasks = db
-        .prepare("SELECT t.id,t.agent,t.state,t.task FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id")?
-        .query_map([format!("turn:{turn}")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let turns = "WITH turns(t) AS (SELECT ?1 UNION SELECT t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1 AND t.turn)";
-    let (calls, tokens, cached,parent_tokens) = db.query_row(
-        &format!("{turns} SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0),coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0) FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN (SELECT t FROM turns)"),
-        [turn],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,r.get(3)?)),
-    )?;
-    let artifacts = db.query_row(
-        &format!("{turns} SELECT count(*) FROM _artifacts WHERE turn_id IN (SELECT t FROM turns)"),
-        [turn],
-        |r| r.get(0),
-    )?;
-    Ok(Stats {
-        calls,
-        tokens,
-        parent_tokens,
-        cached,
-        artifacts,
-        tasks,
-    })
-}
-
-pub fn usage_line(s: &Stats) -> String {
+        .tuples("SELECT t.id,t.agent,t.state,t.task FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id",[format!("turn:{turn}")])?;
+    let (calls, tokens, cached, parent_tokens, artifacts): (i64,i64,i64,i64,i64) = db.tuple("WITH turns AS (SELECT ?1 UNION SELECT t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1 AND t.turn)
+        SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0),
+        coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),
+        (SELECT count(*) FROM _artifacts WHERE turn_id IN turns)
+        FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",
+        [turn])?;
     let count = |n: i64, unit: &str| {
         format!(
             "{} {unit}{}",
@@ -932,38 +877,42 @@ pub fn usage_line(s: &Stats) -> String {
             if n == 1 { "" } else { "s" }
         )
     };
-    let mut tokens = count(s.tokens, "token");
-    if !s.tasks.is_empty() {
+    let mut tokens = count(tokens, "token");
+    if !tasks.is_empty() {
         tokens.push_str(&format!(
             " ({} orchestrator)",
-            grouped(&Value::Integer(s.parent_tokens))
+            grouped(&Value::Integer(parent_tokens))
         ));
     }
     let mut parts = vec![
-        count(s.tasks.len() as i64, "agent"),
-        count(s.calls, "call"),
+        count(tasks.len() as i64, "agent"),
+        count(calls, "call"),
         tokens,
-        format!("{} cached", grouped(&Value::Integer(s.cached))),
+        format!("{} cached", grouped(&Value::Integer(cached))),
     ];
-    if s.artifacts != 0 {
-        parts.push(count(s.artifacts, "artifact"))
+    if artifacts != 0 {
+        parts.push(count(artifacts, "artifact"))
     }
-    parts.join(" · ")
+    Ok(Stats {
+        usage: parts.join(" · "),
+        calls,
+        tasks,
+    })
 }
 
 struct State {
     label: String,
     paused: bool,
     drawn: usize,
-    stop: bool,
 }
 
-pub struct Progress {
-    state: Arc<Mutex<State>>,
-    handle: Option<thread::JoinHandle<()>>,
-}
+pub struct Progress(Option<thread::JoinHandle<()>>);
 
-static ACTIVE: Mutex<Option<Arc<Mutex<State>>>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<State>> = Mutex::new(None);
+
+fn active() -> MutexGuard<'static, Option<State>> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn clear(out: &mut impl Write, drawn: usize) {
     if drawn == 0 {
@@ -976,46 +925,43 @@ fn clear(out: &mut impl Write, drawn: usize) {
     let _ = out.flush();
 }
 
-fn label(event: &str) {
-    let line = event.trim();
-    let line = if line.starts_with("sql:") {
-        "Working in SQLite".to_string()
+pub fn status(event: &str) {
+    let mut guard = active();
+    let Some(state) = guard.as_mut() else {
+        eprintln!("{}", clean(event));
+        return;
+    };
+    let line = clean(event);
+    let line = line.trim();
+    state.label = if line.starts_with("sql:") {
+        "Working in SQLite".into()
     } else if line.starts_with("effort:") {
-        "Thinking".to_string()
+        "Thinking".into()
     } else {
         line.chars().take(80).collect()
     };
-    if let Some(state) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        state.lock().unwrap_or_else(|e| e.into_inner()).label = line;
-    }
 }
 
 pub fn pause<T>(f: impl FnOnce() -> T) -> T {
-    let state = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(state) = &state {
-        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = active().as_mut() {
         clear(&mut io::stdout(), s.drawn);
         s.drawn = 0;
         s.paused = true;
     }
     let value = f();
-    if let Some(state) = &state {
-        state.lock().unwrap_or_else(|e| e.into_inner()).paused = false;
+    if let Some(s) = active().as_mut() {
+        s.paused = false;
     }
     value
 }
 
 impl Progress {
     pub fn start(path: &std::path::Path, turn: i64) -> Progress {
-        let state = Arc::new(Mutex::new(State {
+        *active() = Some(State {
             label: "Thinking".into(),
             paused: false,
             drawn: 0,
-            stop: false,
-        }));
-        *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(state.clone());
-        crate::runtime::hook(Some(label));
-        let shared = state.clone();
+        });
         let path = path.to_path_buf();
         let handle = thread::spawn(move || {
             let monitor =
@@ -1035,13 +981,8 @@ impl Progress {
                         data = stats(db, turn).ok().or(data);
                     }
                 }
-                let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-                if s.stop {
-                    let mut out = io::stdout().lock();
-                    clear(&mut out, s.drawn);
-                    s.drawn = 0;
-                    break;
-                }
+                let mut guard = active();
+                let Some(s) = guard.as_mut() else { break };
                 if !s.paused {
                     let room = width().saturating_sub(3).max(10);
                     let mut lines = vec![format!(
@@ -1064,10 +1005,7 @@ impl Progress {
                             ));
                         }
                         if stats.calls > 0 {
-                            lines.push(format!(
-                                "  {}",
-                                paint(MUTED, &fit(&usage_line(stats), room))
-                            ));
+                            lines.push(format!("  {}", paint(MUTED, &fit(&stats.usage, room))));
                         }
                     }
                     let mut out = io::stdout().lock();
@@ -1076,25 +1014,23 @@ impl Progress {
                     let _ = out.flush();
                     s.drawn = lines.len();
                 }
-                drop(s);
+                drop(guard);
                 frame += 1;
-                thread::sleep(Duration::from_millis(80));
+                thread::park_timeout(Duration::from_millis(80));
             }
         });
-        Progress {
-            state,
-            handle: Some(handle),
-        }
+        Progress(Some(handle))
     }
 }
 
 impl Drop for Progress {
     fn drop(&mut self) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
-        if let Some(handle) = self.handle.take() {
+        if let Some(state) = active().take() {
+            clear(&mut io::stdout(), state.drawn);
+        }
+        if let Some(handle) = self.0.take() {
+            handle.thread().unpark();
             let _ = handle.join();
         }
-        *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        crate::runtime::hook(None);
     }
 }

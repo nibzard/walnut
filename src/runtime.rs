@@ -1,3 +1,4 @@
+use crate::store::Query;
 use crate::{
     Result,
     sandbox::{self, Policy},
@@ -5,7 +6,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub const OPEN: &str = "SELECT session,max(turn) FROM _log WHERE turn>0 GROUP BY session HAVING max(CASE WHEN kind='end' THEN turn END) IS NOT max(turn)";
+pub const OPEN: &str = "SELECT session AS [Open session],max(turn) AS Turn FROM _log WHERE turn>0 GROUP BY session HAVING max(CASE WHEN kind='end' THEN turn END) IS NOT max(turn)";
 
 enum Next {
     Continue,
@@ -53,19 +54,9 @@ pub fn wait_child(
     }
 }
 
-static SAY: std::sync::Mutex<Option<fn(&str)>> = std::sync::Mutex::new(None);
-
-pub fn hook(sink: Option<fn(&str)>) {
-    *SAY.lock().unwrap_or_else(|e| e.into_inner()) = sink;
-}
-
 pub fn say(session: &str, text: &str) {
-    if session.starts_with("agent-") {
-        return;
-    }
-    match *SAY.lock().unwrap_or_else(|e| e.into_inner()) {
-        Some(sink) => sink(text),
-        None => eprintln!("{text}"),
+    if !session.starts_with("agent-") {
+        crate::terminal::status(text);
     }
 }
 
@@ -85,7 +76,7 @@ pub fn owned<'a>(
     session: &str,
     owner: &str,
 ) -> Result<rusqlite::Transaction<'a>> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.immediate()?;
     renew(&tx, session, owner)?;
     Ok(tx)
 }
@@ -101,7 +92,7 @@ pub fn start(
     text: &str,
     permissions: &[String],
 ) -> Result<i64> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.immediate()?;
     let turn = start_in(&tx, session, text, permissions)?;
     tx.commit()?;
     Ok(turn)
@@ -114,10 +105,9 @@ pub fn start_in(
     permissions: &[String],
 ) -> Result<i64> {
     let last: Option<String> = tx
-        .query_row(
+        .scalar(
             "SELECT kind FROM _log WHERE session=? ORDER BY id DESC LIMIT 1",
             [session],
-            |r| r.get(0),
         )
         .optional()?;
     match last.as_deref() {
@@ -150,18 +140,11 @@ pub fn start_in(
     }
     for (key, value) in extra {
         let merged: Option<i64> = tx
-            .query_row(
-                "UPDATE _log SET body=json_set(body,'$.\"'||?1||'\"',json(?2)) WHERE id=(SELECT id FROM _log WHERE session=?3 AND turn=?4 AND kind='context' ORDER BY id DESC LIMIT 1) RETURNING id",
-                params![key, value, session, turn],
-                |r| r.get(0),
-            )
+            .scalar("UPDATE _log SET body=json_set(body,'$.\"'||?1||'\"',json(?2)) WHERE id=(SELECT id FROM _log WHERE session=?3 AND turn=?4 AND kind='context' ORDER BY id DESC LIMIT 1) RETURNING id",
+                params![key, value, session, turn])
             .optional()?;
         if merged.is_none() {
-            let body: String = tx.query_row(
-                "SELECT json_object(?1,json(?2))",
-                params![key, value],
-                |r| r.get(0),
-            )?;
+            let body: String = tx.scalar("SELECT json_object(?1,json(?2))", params![key, value])?;
             log(tx, session, turn, "context", &body)?;
         }
     }
@@ -201,44 +184,38 @@ fn parse_call(name: &str, args: &str) -> Result<ExecArgs> {
 }
 
 fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Next> {
-    let sleeping: bool = db.query_row(
+    let sleeping: bool = db.scalar(
         "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
         [turn],
-        |r| r.get(0),
     )?;
     if sleeping {
         return Ok(Next::Paused);
     }
-    let (last,body):(String,String)=db.query_row("SELECT kind,body FROM _log WHERE session=? AND turn=? AND kind!='decision' ORDER BY id DESC LIMIT 1",params![session,turn],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (last,body):(String,String)=db.tuple("SELECT kind,body FROM _log WHERE session=? AND turn=? AND kind!='decision' ORDER BY id DESC LIMIT 1",params![session,turn])?;
     if last == "end" {
-        return Ok(Next::Done(db.query_row(
-            "SELECT ?->>'answer'",
-            [body],
-            |r| r.get(0),
-        )?));
+        return Ok(Next::Done(db.scalar("SELECT ?->>'answer'", [body])?));
     }
-    let pending=db.query_row("WITH last AS (SELECT id,body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1)
+    let pending=db.tuple::<(String, String, String)>("WITH last AS (SELECT id,body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1)
     SELECT item.value->>'call_id',coalesce(item.value->>'name','sql'),coalesce(CAST(item.value->>'arguments' AS TEXT),'null')
     FROM last,json_each(last.body) item WHERE item.value->>'type'='function_call'
     AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?2 AND session=?1 AND id>last.id AND kind='result' AND body->>'call_id'=item.value->>'call_id')
     AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind IN ('end','reflect'))
-    ORDER BY item.key LIMIT 1",params![session,turn],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
+    ORDER BY item.key LIMIT 1",params![session,turn]).optional()?;
     let Some((id, name, args)) = pending else {
         if last == "model" {
-            let answer:String=db.query_row("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body],|r|r.get(0))?;
-            let review:bool=db.query_row("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
+            let answer:String=db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body])?;
+            let review:bool=db.scalar("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
             AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='revision')
-            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn],|r|r.get(0))?;
+            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?;
             if review {
                 return Ok(Next::Review(answer));
             }
             finish(db, session, turn, &answer)?;
             return Ok(Next::Done(answer));
         }
-        let routed: bool = db.query_row(
+        let routed: bool = db.scalar(
             "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='route')",
             [turn],
-            |r| r.get(0),
         )?;
         if !routed {
             return Ok(Next::Route);
@@ -246,68 +223,47 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         return Ok(Next::Respond);
     };
     let started = std::time::Instant::now();
+    let fail = |error| {
+        crate::tools::record(db, session, turn, &id, Err(error), started)?;
+        Ok(Next::Continue)
+    };
     let ExecArgs { language, code } = match parse_call(&name, &args) {
         Ok(parsed) => parsed,
-        Err(e) => {
-            crate::tools::record(db, session, turn, &id, Err(e), started)?;
-            return Ok(Next::Continue);
-        }
+        Err(e) => return fail(e),
     };
     let skill = language == "skill";
     let (language, code) = if skill {
         match crate::tools::program(db, session, turn, &id, &code) {
             Ok(None) => return Ok(Next::Continue),
             Ok(Some(program)) => program,
-            Err(e) => {
-                crate::tools::record(db, session, turn, &id, Err(e), started)?;
-                return Ok(Next::Continue);
-            }
+            Err(e) => return fail(e),
         }
     } else {
         (language, code)
     };
     if skill
-        && db.query_row(
+        && db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM _bindings WHERE turn=? AND call_id=?)",
             params![turn, id],
-            |r| r.get::<_, bool>(0),
         )?
     {
         return Ok(Next::Verified(id));
     }
-    if language == "python" {
-        return Ok(Next::Script(id, code));
-    }
-    if language == "lua" {
-        if let Some(translated) = crate::migration::translate(&code) {
-            return Ok(Next::Script(id, translated));
+    match language.as_str() {
+        "python" => return Ok(Next::Script(id, code)),
+        "lua" => {
+            return match crate::migration::translate(&code) {
+                Some(script) => Ok(Next::Script(id, script)),
+                None => fail("legacy Lua needs review and conversion to Python".into()),
+            };
         }
-        crate::tools::record(
-            db,
-            session,
-            turn,
-            &id,
-            Err("legacy Lua needs review and conversion to Python".into()),
-            started,
-        )?;
-        return Ok(Next::Continue);
-    }
-    if !matches!(language.as_str(), "sql" | "reads") {
-        crate::tools::record(
-            db,
-            session,
-            turn,
-            &id,
-            Err("unknown language".into()),
-            started,
-        )?;
-        return Ok(Next::Continue);
+        "sql" | "reads" => (),
+        _ => return fail("unknown language".into()),
     }
     let input = if skill {
-        db.query_row(
+        db.scalar(
             "SELECT value FROM _skill_inputs WHERE turn=? AND call_id=?",
             params![turn, id],
-            |r| r.get(0),
         )
         .optional()?
     } else {
@@ -394,7 +350,7 @@ fn sql(
 pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
     Ok(db
         .query_row(
-            &format!("SELECT * FROM ({OPEN}) WHERE session=?"),
+            &format!("SELECT * FROM ({OPEN}) WHERE [Open session]=?"),
             [session],
             |r| r.get(1),
         )
@@ -406,7 +362,7 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
     if !session.starts_with("agent-") && !session.starts_with("scheduled-") {
         db.execute("INSERT INTO _recall(rowid,question,answer) SELECT id,json_extract(body,'$'),? FROM _log WHERE id=? AND kind='user'",params![answer,turn])?;
     }
-    let end: String = db.query_row("SELECT json_object('answer',?)", [answer], |r| r.get(0))?;
+    let end: String = db.scalar("SELECT json_object('answer',?)", [answer])?;
     log(db, session, turn, "end", &end)?;
     if crate::team::delegated(session)
         && let Some(task) = crate::team::parent_task(db, session)?
@@ -421,9 +377,10 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
 
 pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
     db.execute_batch(include_str!("../sql/workspace.sql"))?;
-    let owner: String = db.query_row("SELECT hex(randomblob(16))", [], |r| r.get(0))?;
+    let owner: String = db.scalar("SELECT hex(randomblob(16))", [])?;
     if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
     ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",[session,&owner])?!=1{return Err("session busy".into())}
+    let heartbeat = Heartbeat::start(db, session, &owner)?;
     let assignment =
         crate::team::delegated(session) && crate::team::parent_task(db, session)?.is_some();
     let result = (|| loop {
@@ -478,11 +435,63 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;
     }
+    drop(heartbeat);
     db.execute(
         "UPDATE _runs SET until=0 WHERE session=? AND owner=?",
         [session, &owner],
     )?;
     result
+}
+
+struct Heartbeat {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Heartbeat {
+    fn start(db: &Connection, session: &str, owner: &str) -> Result<Self> {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let Some(path) = db.path().filter(|p| !p.is_empty()).map(String::from) else {
+            return Ok(Self { stop, thread: None });
+        };
+        let lease = crate::team::cfg(db, "lease", 120)?.max(1);
+        let every = std::time::Duration::from_secs((lease as u64 / 3).max(1));
+        let (session, owner, flag) = (session.to_string(), owner.to_string(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            let Ok(db) = Connection::open(&path) else {
+                return;
+            };
+            let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+            let mut last = std::time::Instant::now();
+            while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::park_timeout(std::time::Duration::from_millis(200));
+                if last.elapsed() < every {
+                    continue;
+                }
+                last = std::time::Instant::now();
+                if let Ok(0) = db.execute(
+                    "UPDATE _runs SET until=unixepoch('subsec')+?3 WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')",
+                    params![session, owner, lease],
+                ) {
+                    return;
+                }
+            }
+        });
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Heartbeat {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
 }
 
 pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
@@ -492,9 +501,7 @@ pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Strin
             return Ok(result);
         }
         let budgets = db
-            .prepare("SELECT DISTINCT budget FROM _team_waits w JOIN _team_tasks t ON w.task=t.id WHERE w.turn=?")?
-            .query_map([turn], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .column::<i64>("SELECT DISTINCT budget FROM _team_waits w JOIN _team_tasks t ON w.task=t.id WHERE w.turn=?", [turn])?;
         if budgets.is_empty() {
             return Ok(None);
         }
@@ -515,25 +522,34 @@ pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Strin
 pub fn resume() -> Result<()> {
     let (mut db, _) = store::open()?;
     crate::team::run_due(&mut db)?;
-    let turns = db
-        .prepare(OPEN)?
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let turns = db.tuples::<(String, i64)>(OPEN, [])?;
+    let result = resume_turns(
+        &mut db,
+        turns
+            .into_iter()
+            .filter(|(session, _)| !crate::team::delegated(session)),
+        true,
+    );
+    crate::outbox::deliver(&db)?;
+    result
+}
+
+pub fn resume_turns(
+    db: &mut Connection,
+    turns: impl IntoIterator<Item = (String, i64)>,
+    announce_pauses: bool,
+) -> Result<()> {
     let mut failure = None;
     for (session, turn) in turns {
-        if crate::team::delegated(&session) {
-            continue;
-        }
-        match run(&mut db, &session, turn) {
+        match run(db, &session, turn) {
             Ok(Some(answer)) => println!("{answer}"),
-            Ok(None) => eprintln!("{session} paused"),
-            Err(e) if e.to_string() == "session busy" => continue,
-            Err(e) => {
+            Ok(None) if announce_pauses => eprintln!("{session} paused"),
+            Err(e) if e.to_string() != "session busy" => {
                 eprintln!("{session}: {e}");
                 failure = Some(e)
             }
+            _ => (),
         }
     }
-    crate::outbox::deliver(&db)?;
     failure.map_or(Ok(()), Err)
 }

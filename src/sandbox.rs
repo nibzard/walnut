@@ -1,3 +1,4 @@
+use crate::store::Query;
 use crate::{Result, undo};
 use rusqlite::{
     Connection,
@@ -22,10 +23,9 @@ pub struct Policy {
 }
 
 pub fn sql_timeout(db: &Connection) -> Result<Duration> {
-    let seconds: f64 = db.query_row(
+    let seconds: f64 = db.scalar(
         "SELECT coalesce((SELECT CAST(v AS REAL) FROM _config WHERE k='sql_timeout'),10)",
         [],
-        |r| r.get(0),
     )?;
     Duration::try_from_secs_f64(seconds)
         .map_err(|_| "sql_timeout must be a nonnegative number of seconds".into())
@@ -229,6 +229,7 @@ fn query(
         None => stmt.query([])?,
     };
     let mut count = 0;
+    let mut chars = out.chars().count();
     while let Some(row) = rows.next()? {
         if count == p.max_rows {
             out.push_str(&format!(
@@ -236,6 +237,7 @@ fn query(
             ));
             break;
         }
+        let before = out.len();
         out.push('\n');
         for i in 0..n {
             if i != 0 {
@@ -243,8 +245,9 @@ fn query(
             }
             out.push_str(&cell(row.get_ref(i)?));
         }
+        chars += out[before..].chars().count();
         count += 1;
-        if out.len() > p.max_chars && out.chars().count() > p.max_chars {
+        if chars > p.max_chars {
             out = out.chars().take(p.max_chars).collect();
             out.push_str(&format!(
                 "\n… cut at {} characters: fewer columns, or substr()",
@@ -262,6 +265,33 @@ fn query(
     })
 }
 
+fn written(db: &mut Connection, sql: &str) -> Result<Vec<String>> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let tables = Arc::new(Mutex::new(Vec::new()));
+    let seen = tables.clone();
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if ctx.database_name.is_none_or(|d| d == "main") {
+            match ctx.action {
+                Insert { table_name } | Update { table_name, .. } | Delete { table_name } => {
+                    seen.lock().unwrap().push(table_name.to_string())
+                }
+                _ => (),
+            }
+        }
+        Authorization::Allow
+    }))?;
+    let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+    db.set_db_config(triggers, true)?;
+    let prepared = rusqlite::Batch::new(db, sql).next().map(|_| ());
+    db.set_db_config(triggers, false)?;
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    drop(prepared);
+    let mut names = std::mem::take(&mut *tables.lock().unwrap());
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 pub fn run(
     db: &mut Connection,
     turn: i64,
@@ -272,10 +302,10 @@ pub fn run(
     let deadline = Instant::now()
         .checked_add(p.timeout)
         .ok_or("invalid timeout")?;
-    let mut prefix = if p.reads {
-        "\0".to_string()
+    let mut undo = if p.reads {
+        None
     } else {
-        undo::install(db, turn, p.destructive)?
+        Some(undo::Undo::new(db, turn, p.destructive)?)
     };
     let mut bound = false;
     let mut size = 0;
@@ -302,13 +332,18 @@ pub fn run(
         if Instant::now() >= deadline {
             return Err("SQL timeout".into());
         }
-        let version =
-            |db: &Connection| db.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0));
+        let version = |db: &Connection| db.scalar::<i64>("PRAGMA schema_version", []);
         let before = if p.reads { 0 } else { version(db)? };
+        if let Some(undo) = undo.as_mut() {
+            let tables = written(db, part)?;
+            undo.cover(db, &tables)?;
+        }
         let changes = db.total_changes();
         let actions = Arc::new(Mutex::new(Actions::default()));
         let seen = actions.clone();
-        let trusted = prefix.clone();
+        let trusted = undo
+            .as_ref()
+            .map_or_else(|| "\0".to_string(), |u| u.prefix().to_string());
         db.authorizer(Some(move |ctx: AuthContext<'_>| {
             if allowed(ctx, p, &trusted, &mut seen.lock().unwrap()) {
                 Authorization::Allow
@@ -339,7 +374,9 @@ pub fn run(
                 )?;
             }
             warnings.extend(a.lost.iter().cloned());
-            prefix = undo::install(db, turn, p.destructive)?;
+            if let Some(undo) = undo.as_mut() {
+                undo.reset(db)?;
+            }
         }
         let changed = if a.write && changes != db.total_changes() {
             db.changes()

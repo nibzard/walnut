@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS _log (id INTEGER PRIMARY KEY, session TEXT NOT NULL, 
 CREATE INDEX IF NOT EXISTS _log_session ON _log (session, id);
 CREATE INDEX IF NOT EXISTS _log_session_turn ON _log (session, turn);
 CREATE INDEX IF NOT EXISTS _log_summary ON _log (session) WHERE kind = 'summary';
+CREATE INDEX IF NOT EXISTS _log_turn_kind ON _log (turn, kind);
 CREATE TABLE IF NOT EXISTS _wakeups (
     turn_id INTEGER PRIMARY KEY REFERENCES _log(id),
     due_at INTEGER NOT NULL

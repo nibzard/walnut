@@ -1,3 +1,4 @@
+use crate::store::Query;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -101,8 +102,7 @@ pub fn translate(code: &str) -> Option<String> {
 }
 
 pub fn saved(db: &rusqlite::Connection) -> crate::Result<()> {
-    let rows=db.prepare("SELECT skill,body FROM skills WHERE section='lua' AND skill NOT IN (SELECT skill FROM skills WHERE section='python')")?
-        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows=db.tuples::<(String, String)>("SELECT skill,body FROM skills WHERE section='lua' AND skill NOT IN (SELECT skill FROM skills WHERE section='python')",[])?;
     for (skill, body) in rows {
         if let Some(code) = translate(&body) {
             db.execute(
