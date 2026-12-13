@@ -384,6 +384,15 @@
   Both times the main model wrote new code. Measure candidate retrieval,
   selection, execution and answer quality separately.
 - 2026-12-13. `main` now holds both runtimes. The merge changed no file in
-  `walnut/`, `tests/`, `pyproject.toml` or `uv.lock`. The Python test
-  suite did not finish within 500 seconds. Its first test still expects a
-  `route` record where the runtime writes `decision`.
+  `walnut/`, `tests/`, `pyproject.toml` or `uv.lock`.
+- 2026-12-13. The [Python tests](tests/test_walnut.py) had 9 failures.
+  One never ended: `tests/fake.py` picked the next script step by counting
+  tool outputs in the model input, and compaction removes them. The fake
+  now also remembers the steps it issued. Seven tests expected removed
+  behavior: no `decision` row, single-statement SQL, the Luna delete guard,
+  the `memory` table, and delivery without `--allow-delivery`. The Luna
+  reflection test was deleted with its feature. All 29 tests pass in 5
+  seconds.
+- 2026-12-13. Both runtimes read `sql_timeout` as whole seconds. Python
+  casts each setting to the type of its default, so `0.2` becomes `0` and
+  every SQL call fails with `SQL timeout`. Rust casts it to an integer.

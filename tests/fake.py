@@ -6,13 +6,15 @@ class Fake:
         self.script = script
         self.guard, self.worth, self.effort = guard, worth, effort
         self.calls = []
+        self.seen = 0
 
     def respond(self, model, instructions, input, tools, effort, cache_key, tool_choice="auto"):
         self.calls.append(("respond", effort))
         if tool_choice == "none":
             return {"output": [msg("summary of everything")], "usage": {"input_tokens": 10, "output_tokens": 5}}
-        done = sum(1 for i in input if i.get("type") == "function_call_output")
+        done = max(self.seen, sum(1 for i in input if i.get("type") == "function_call_output"))
         if done < len(self.script):
+            self.seen = done + 1
             q = self.script[done]
             return {
                 "output": [
