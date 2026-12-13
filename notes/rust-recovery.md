@@ -2,11 +2,11 @@
 
 2026-12-12
 
-Use a disposable workspace initialized by [Walnut](../walnut/db.py).
+Use a disposable workspace initialized by [Walnut](../src/store.rs).
 
 ```sh
 work=$(mktemp -d)
-uv run python3 -c 'from walnut.db import Store; import sys; Store(sys.argv[1]).db.close()' "$work/demo.db"
+WALNUT_DB="$work/demo.db" cargo run --locked -- sql "SELECT 1"
 cargo run --locked -- remember "$work/demo.db" '{"key":"step-1","fact":"hello"}'
 lean formal/lean/Recovery.lean
 ```

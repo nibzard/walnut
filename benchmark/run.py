@@ -16,40 +16,20 @@ from hashlib import sha256
 from pathlib import Path
 from statistics import median
 
-from walnut.openai import API, APIError
+from provider import API, APIError
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent
-SOURCES = [
-    "__init__",
-    "agent",
-    "cli",
-    "clock",
-    "db",
-    "decisions",
-    "exec_runtime",
-    "insights",
-    "local",
-    "openai",
-    "outbox",
-    "peers",
-    "recall",
-    "run",
-    "schedule",
-    "schedule_sqlite",
-    "scheduler",
-    "skills",
-    "sources",
-    "team",
-    "terminal",
-    "work_tools",
-    "workspace",
-]
 FILES = [
-    "pyproject.toml",
-    "walnut/PROMPT.md",
+    "Cargo.toml",
+    "src/PROMPT.md",
     "knowledge/architecture.md",
-    *[f"walnut/{name}.py" for name in SOURCES],
+    *sorted(
+        str(path.relative_to(ROOT))
+        for folder in ("src", "sql")
+        for path in (ROOT / folder).glob("*")
+        if path.name != "benchmark.rs" and path.is_file() and path.suffix in (".rs", ".sql", ".json")
+    ),
 ]
 EXAMPLES = [
     f"examples/{name}"
@@ -118,7 +98,7 @@ def snapshot(names):
     return data
 
 
-def synthetic(path, body, mode, native, finance):
+def synthetic(path, body, mode, finance):
     if path == "/decisions":
         return {
             "answers": [
@@ -135,26 +115,18 @@ def synthetic(path, body, mode, native, finance):
     history = body["input"]
     count = sum(i.get("type") == "function_call_output" for i in history)
     if not count:
-        source = "examples/meeting-notes.txt" if finance else "walnut/agent.py"
-        code = (
-            f'request("read_local", {{"path": "{source}"}})'
-            if native
-            else f'return request("read_local",{{path="{source}"}})'
-        )
+        source = "examples/meeting-notes.txt" if finance else "src/runtime.rs"
+        code = f'request("read_local", {{"path": "{source}"}})'
         if mode in ("team", "shared", "independent", "pooled") and body["prompt_cache_key"] == "trial":
-            code = (
-                'request("delegate", {"tasks": ["Inspect first", "Inspect second"], "verify": True})'
-                if native
-                else 'return request("delegate",{tasks={"Inspect first","Inspect second"},verify=true})'
-            )
+            code = 'request("delegate", {"tasks": ["Inspect first", "Inspect second"], "verify": True})'
         item = dict(
             type="function_call",
             name="exec",
             call_id="read",
-            arguments=json.dumps(dict(language="python" if native else "lua", code=code)),
+            arguments=json.dumps(dict(language="python", code=code)),
         )
     else:
-        marker = "STUDIO ORAH" if finance else "import"
+        marker = "STUDIO ORAH" if finance else "use crate"
         if not any(marker in str(i.get("output")) or '"done"' in str(i.get("output")) for i in history):
             raise ValueError("offline source probe failed")
         item = dict(
@@ -165,7 +137,7 @@ def synthetic(path, body, mode, native, finance):
     return {"output": [item], "usage": {"input_tokens": 100, "output_tokens": 10}}
 
 
-def serve(channel, live, mode, nonce, limit, native, finance, probe=None):
+def serve(channel, live, mode, nonce, limit, finance, probe=None):
     api = API()
     lock = threading.Lock()
 
@@ -173,14 +145,13 @@ def serve(channel, live, mode, nonce, limit, native, finance, probe=None):
         number, path, body = request
         response = error = None
         try:
-            if native:
-                body = json.loads(body)
+            body = json.loads(body)
             if path not in ("/responses", "/decisions"):
                 raise ValueError("unexpected path")
             if probe is not None:
                 response = probe(path, body)
             elif not live:
-                response = synthetic(path, body, mode, native, finance)
+                response = synthetic(path, body, mode, finance)
             elif path == "/responses":
                 if body["model"] != "gpt-6.2-sol" or any(t.get("type") != "function" for t in body["tools"]):
                     raise ValueError("unsupported model or tool")
@@ -217,7 +188,7 @@ def serve(channel, live, mode, nonce, limit, native, finance, probe=None):
             )
         except Exception as exc:
             error = type(exc).__name__ + " in broker"
-        if native and response is not None:
+        if response is not None:
             response = json.dumps(response, ensure_ascii=False)
         with lock:
             channel.sendall(json.dumps([number, response, error]).encode() + b"\n")
@@ -314,7 +285,7 @@ def run(files, mode, prompt, args, probe=None):
                     str(child.fileno()),
                     mode,
                     prompt,
-                    *([args.native] if args.native else []),
+                    args.native,
                 ],
                 cwd=source,
                 start_new_session=True,
@@ -337,7 +308,6 @@ def run(files, mode, prompt, args, probe=None):
                 mode,
                 uuid.uuid4().hex,
                 args.calls,
-                bool(args.native),
                 args.case == "finance",
                 probe,
             ),
@@ -383,7 +353,12 @@ def main():
         action="store_true",
         help="send snapshot excerpts to the configured model provider",
     )
-    parser.add_argument("--native", metavar="PATH", help="use a Walnut RS binary built with --features benchmark")
+    parser.add_argument(
+        "--native",
+        default="target/walnut-bench",
+        metavar="PATH",
+        help="use a Walnut binary built with --features benchmark",
+    )
     parser.add_argument("--budget-sheet", action="store_true", help="include category limits from the finance workbook")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=600)
@@ -399,8 +374,16 @@ def main():
         parser.error("limits must be positive")
     if args.live and not API().key:
         parser.error("live runs require OPENAI_API_KEY")
-    if args.native:
-        args.native = str(Path(args.native).resolve(strict=True))
+    if not Path(args.native).is_file():
+        parser.error("build a benchmark binary and pass its path with --native (see benchmark/README.md)")
+    args.native = str(Path(args.native).resolve(strict=True))
+    built = Path(args.native).stat().st_mtime_ns
+    inputs = [ROOT / "Cargo.toml", ROOT / "Cargo.lock", *(ROOT / "src").rglob("*"), *(ROOT / "sql").rglob("*")]
+    if any(path.is_file() and path.stat().st_mtime_ns > built for path in inputs):
+        print(
+            "Walnut sources are newer than the benchmark binary. Check the build before comparing results.",
+            file=sys.stderr,
+        )
     os.umask(0o077)
     files = snapshot(FILES + (EXAMPLES if args.case == "finance" else []))
     prompt = (BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")).read_text()
@@ -414,7 +397,7 @@ def main():
         arms=ARMS,
         settings=vars(args),
         python=sys.version,
-        native_sha256=sha256(Path(args.native).read_bytes()).hexdigest() if args.native else None,
+        native_sha256=sha256(Path(args.native).read_bytes()).hexdigest(),
         models=["gpt-6.2-sol", "gpt-6-luna"],
     )
     out = BASE / ".runs" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])

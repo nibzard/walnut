@@ -2669,7 +2669,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "walnut-rs"
+name = "walnut"
 version = "0.1.0"
 dependencies = [
  "base64",

@@ -2,13 +2,13 @@
 oak:
   kind: reference
   status: current
-  as_of: 2026-12-12
+  as_of: 2026-12-13
   sources:
     - ../../notes/sqlite-runtime.md
-    - ../../walnut/agent.py
-    - ../../walnut/db.py
-    - ../../walnut/outbox.py
-    - ../../walnut/schedule_sqlite.py
+    - ../../src/runtime.rs
+    - ../../src/store.rs
+    - ../../src/outbox.rs
+    - ../../src/schedule.rs
 ---
 # SQLite runtime decisions
 
@@ -39,6 +39,9 @@ that the code does not state by name.
   Setting the authorizer expires cached statements, so no statement that
   the harness prepared runs unchecked. A progress handler interrupts slow
   queries.
+- Walnut disables persistent triggers during internal writes. Owner SQL
+  and sandboxed statements can run existing triggers. Only the owner
+  can create a persistent trigger.
 - Temporary triggers write the inverse of each change to `_undo`, under
   the turn in `temp._turn`. Undo reverses the last turn with changes.
 - One worker drives a session at a time through a lease in `_runs`. The

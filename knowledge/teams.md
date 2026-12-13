@@ -11,25 +11,25 @@ From the repository root, use a fresh database and import a sample.
 
 ```sh
 export WALNUT_DB="$(mktemp -d)/demo.db"
-uv run walnut import examples/expenses.csv
-uv run walnut "Delegate two tasks. Count rows in input_1_1 and sum c7. Use verify=true and compare the results."
-uv run walnut team tree
-uv run walnut team results
-uv run walnut team budget
-uv run walnut usage
+walnut import examples/expenses.csv
+walnut "Delegate two tasks. Count rows in input_1_1 and sum c7. Use verify=true and compare the results."
+walnut team tree
+walnut team results
+walnut team budget
+walnut usage
 ```
 
 Expect 47 rows and €10,195.15. The first import in a new database creates
 `input_1_1`. Inspect `_inputs` to find table names in an existing database.
 
 The parent drives the queue when it waits. For background assignments,
-run `uv run walnut worker` in another terminal with the same `WALNUT_DB`.
-Use `uv run walnut team run` to process ready assignments once. Use
-`uv run walnut tick` to also check schedules, peers, wakeups and webhooks.
+run `walnut worker` in another terminal with the same `WALNUT_DB`.
+Use `walnut team run` to process ready assignments once. Use
+`walnut tick` to also check schedules, peers, wakeups and webhooks.
 
 ## Assign work and read results
 
-Each command below starts with `uv run walnut team` in the shell.
+Each command below starts with `walnut team` in the shell.
 
 | Shell arguments | In chat | Action |
 | --- | --- | --- |
@@ -54,13 +54,15 @@ watching. The existing `/watch SECONDS PROMPT` and `/cancel ID` commands
 use schedule IDs. A schedule, a job and a team task have separate IDs.
 
 Each assignment has its own conversation. Use the session from `team tree`
-with `uv run walnut log SESSION`. A named agent receives its role, the last
+with `walnut log SESSION`. A named agent receives its role, the last
 completed answer for that name, unread messages and dependency results.
 A turn-based team also receives up to 600 characters of the original
 objective. Each worker starts with up to eight sibling names and task
 previews of 180 characters each. Use `_team_tasks` for later changes.
 Temporary agents retire when the task ends. Named agents stay available
-until retired. Retirement leaves queued assignments intact.
+until retired. Retirement leaves queued assignments intact. Use
+`team add` with the same name to reactivate a named agent and set its role.
+Its old schedules stay paused. Create new schedules as needed.
 
 Agents in one database share tables, skills, artifacts and readable journals.
 A name identifies a role. It offers no data isolation. Children start with
@@ -101,9 +103,11 @@ queries longer than 4,000 characters. Review a query with `/drafts ID`.
 Use `/learn ID NAME` to save it early. After two completed turns use
 the same query successfully, Walnut saves it as a read-only skill with a
 name derived from the table and query digest. It does not run the skill
-automatically. Check the query before reuse. Set `auto_skills` to 0 to
+automatically. For matching queries with different integer values, Walnut
+can [learn a parameterized skill](../README.md#learn-from-repeated-reads).
+Check the query before reuse. Set `auto_skills` to 0 to
 disable capture and automatic promotion. Existing skills remain available.
-The shell equivalents use `uv run walnut team` and omit the slash.
+The shell equivalents use `walnut team` and omit the slash.
 
 ## Reuse evidence or get a second opinion
 
@@ -114,8 +118,8 @@ Inspect an excerpt by ID with SQL.
 For a focused check, use a single consultation instead of starting
 another session. Replace the example ID with an existing evidence ID.
 
-```lua
-return request("consult",{question="Which assumption needs checking?",evidence={1}})
+```python
+request("consult",{"question": "Which assumption needs checking?","evidence": [1]})
 ```
 
 The main model receives only the consultation instructions, the question
@@ -127,8 +131,8 @@ disables consultations.
 
 For direct inspection, search a file with surrounding lines.
 
-```lua
-return request("search_local",{path="walnut/team.py",query="def inbox",context=2})
+```python
+request("search_local",{"path": "src/team.rs","query": "fn inbox","context": 2})
 ```
 
 ## Messages, events and schedules
@@ -143,13 +147,13 @@ To start work when a message arrives, subscribe
 a named agent to `message`. For a custom event, subscribe to its topic.
 
 ```sh
-uv run walnut team add reviewer "Check reports and cite the source rows."
-uv run walnut team subscribe reviewer message
-uv run walnut team send reviewer "Check the total in input_1_1."
-uv run walnut team subscribe reviewer report.ready
-uv run walnut team publish report.ready "The expense report is available."
-uv run walnut team subscriptions
-uv run walnut team unsubscribe reviewer report.ready
+walnut team add reviewer "Check reports and cite the source rows."
+walnut team subscribe reviewer message
+walnut team send reviewer "Check the total in input_1_1."
+walnut team subscribe reviewer report.ready
+walnut team publish report.ready "The expense report is available."
+walnut team subscriptions
+walnut team unsubscribe reviewer report.ready
 ```
 
 Subscriptions queue assignments. Workers also emit `task.done`,
@@ -157,7 +161,7 @@ Subscriptions queue assignments. Workers also emit `task.done`,
 Check `team events` for `wake.skipped` when a limit prevents a wakeup.
 Use `team schedule reviewer 3600 "Check for new reports"` for hourly work
 starting on the next scheduler pass. Stop it with
-`uv run walnut cancel-schedule ID`.
+`walnut cancel-schedule ID`.
 
 ## How the main model delegates
 
@@ -168,16 +172,16 @@ whether to delegate. When automatic review is enabled, Luna checks joined
 results for unresolved disagreements. A flagged conflict requests a single
 high-effort reconsideration. Check sources before trusting agreement.
 
-Inspect `/skill team` for the editable procedure. Example Lua requests for
+Inspect `/skill team` for the editable procedure. Example Python requests for
 the model's `exec` tool follow.
 
-```lua
-return request("delegate", {
-  tasks = {
-    {agent="reviewer", task="Count rows in input_1_1"},
+```python
+request("delegate", {
+  "tasks": [
+    {"agent": "reviewer", "task": "Count rows in input_1_1"},
     "Total the expense amounts in c7 of input_1_1"
-  },
-  verify = true
+  ],
+  "verify": True
 })
 ```
 
@@ -187,10 +191,10 @@ give two independent agents the same source and ask the parent to compare.
 
 For background work, use one call per line. Substitute the returned IDs.
 
-```lua
-return request("spawn",{task="Count expenses",key="counts"})
-return request("spawn",{task="Check the count",depends_on={1}})
-return request("wait",{tasks={1,2}})
+```python
+request("spawn",{"task": "Count expenses","key": "counts"})
+request("spawn",{"task": "Check the count","depends_on": [1]})
+request("wait",{"tasks": [1,2]})
 ```
 
 A repeated spawn key in the same budget and owner scope reuses the task.
@@ -205,11 +209,11 @@ The runtime records work in protected SQLite tables. The model can query
 `_team_reviews`. It must use host requests for changes. The runtime supplies
 the sender. Use the `team_report` skill for calls and tokens by task.
 
-```lua
-return request("send",{recipient="reviewer",body="Check artifact 7"})
-return request("publish",{topic="report.ready",body="Artifact 7"})
-return request("remember_fact",{topic="expenses",fact="47 rows",source="input_1_1",confidence=0.95})
-return request("verify_fact",{fact=1,verdict="supported",source="Independent count of input_1_1"})
+```python
+request("send",{"recipient": "reviewer","body": "Check artifact 7"})
+request("publish",{"topic": "report.ready","body": "Artifact 7"})
+request("remember_fact",{"topic": "expenses","fact": "47 rows","source": "input_1_1","confidence": 0.95})
+request("verify_fact",{"fact": 1,"verdict": "supported","source": "Independent count of input_1_1"})
 ```
 
 A fact can specify `expires` in Unix seconds and `disputes` with a prior
@@ -218,7 +222,7 @@ the author, reviewer, turn, time and evidence.
 
 ## Limits and recovery
 
-Set owner limits with `uv run walnut config KEY VALUE`. New root assignments
+Set owner limits with `walnut config KEY VALUE`. New root assignments
 use the configured limits. A parent can request lower limits for a new
 budget. Child assignments and verifiers share it.
 
@@ -235,14 +239,14 @@ budget. Child assignments and verifiers share it.
 New teams have no default deadline or cumulative token or cost limit.
 Existing budgets keep their original values. Zero disables these settings.
 The same limits apply in `--yolo` mode. Check `/budget` or run
-`uv run walnut team budget` from another terminal while the team works.
+`walnut team budget` from another terminal while the team works.
 
 For example, these settings use a hypothetical rate of 200 cents per
 million tokens and limit new teams to an estimated 50 cents each.
 
 ```sh
-uv run walnut config team_cents_per_million 200
-uv run walnut config team_max_cents 50
+walnut config team_cents_per_million 200
+walnut config team_max_cents 50
 ```
 
 This converts the estimate to 250,000 tokens. The lower of that value and
@@ -284,15 +288,15 @@ and send up to 10,000 answer characters back. Only enable this for trusted
 requesters. Omit `--reply` to keep results in the receiving workspace.
 
 ```sh
-WALNUT_DB=desk.db uv run walnut team agents
-WALNUT_DB=office.db uv run walnut team add reviewer "Answer questions about saved reports."
-WALNUT_DB=desk.db uv run walnut team link office office.db message owner
-WALNUT_DB=office.db uv run walnut team link desk desk.db task reviewer --reply
-WALNUT_DB=desk.db uv run walnut team request office:reviewer "How many reports are saved?"
-WALNUT_DB=office.db uv run walnut team sync
-WALNUT_DB=office.db uv run walnut team run
-WALNUT_DB=desk.db uv run walnut team sync
-WALNUT_DB=desk.db uv run walnut team messages
+WALNUT_DB=desk.db walnut team agents
+WALNUT_DB=office.db walnut team add reviewer "Answer questions about saved reports."
+WALNUT_DB=desk.db walnut team link office office.db message owner
+WALNUT_DB=office.db walnut team link desk desk.db task reviewer --reply
+WALNUT_DB=desk.db walnut team request office:reviewer "How many reports are saved?"
+WALNUT_DB=office.db walnut team sync
+WALNUT_DB=office.db walnut team run
+WALNUT_DB=desk.db walnut team sync
+WALNUT_DB=desk.db walnut team messages
 ```
 
 Both sides must link each other. Each link pins a workspace identity and

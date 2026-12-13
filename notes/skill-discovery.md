@@ -44,3 +44,29 @@ added an explicit hint. With two samples per condition the results do
 not establish savings. Does a task that specifies only the desired
 outcome encourage reuse? Does the model need clearer information about
 which files a skill reads and which effects it can have?
+
+## Offline ranking replay
+
+The [ranking replay](../benchmark/ranking.py) compared three candidate
+rankings on 2026-12-13 without model calls. See the
+[procedure](../benchmark/README.md#replay-skill-discovery-offline).
+
+- The current order offered 2 of 44 designed targets at 130 catalog rows.
+  Term counts over all terms offered 42. bm25 over all terms offered 44.
+- The 12-term cap removed each of the ten late requests. The cap binds on
+  7 of 40 prompts in one live workspace.
+- An exact name never matches a hyphenated skill. The runtime splits a
+  request on characters that are not letters or digits.
+- The same workspace held 28 starter skills and no saved skill run. Its
+  prompts have a median of five words. Term counts changed no skill set
+  there. bm25 changed four or eight lists. It added candidates to short
+  prompts through stemming.
+
+Open questions:
+
+- Does a ranked list change what Luna selects and what the model
+  executes? The live comparison above selected the target twice without
+  an explicit name and never executed it.
+- Does bm25 noise on short prompts cause wrong selections? Score it with
+  the byte count control.
+- Should the term cap stay at 12 once the ranking counts matches?

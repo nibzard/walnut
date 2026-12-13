@@ -4,6 +4,11 @@
 
 # Walnut
 
+**Every recurring task is an opportunity to turn inference into computation.**
+
+Walnut learns procedures from your work. The Rust runtime stays general.
+Your SQLite workspace stores the skills that make Walnut specific to you.
+
 Walnut is a command-line assistant for working with files, spreadsheets,
 and recurring tasks. It saves conversations, imported data, reusable skills,
 and a journal of each step in one SQLite database.
@@ -11,6 +16,12 @@ and a journal of each step in one SQLite database.
 The main model plans the work and runs tools. Luna helps it choose relevant
 context, decide how much reasoning to use, and check answers. Walnut
 enforces permissions and uses the journal to resume interrupted work.
+
+The name starts with WAL, the SQLite write-ahead log. Walnut follows the
+same rule: it commits each step together with its journal entry, and it
+resumes from the journal after a crash. The "nut" is the hard shell. One
+SQLite file holds the memory, skills, and journal, and the runtime guards
+access to it.
 
 [Quick start](#quick-start) · [Everyday use](#everyday-use) ·
 [Skills](#teach-walnut) · [Automation](#automate) ·
@@ -25,27 +36,27 @@ The native command runs Python snippets without a system Python installation.
 It converts simple Lua returns and literal requests to Python. It keeps
 the original saved bodies in `_legacy_skills`. Review unsupported Lua
 programs manually. The native build has no Lua interpreter. The examples for
-`exec` below use the native command. The original `uv run walnut` still uses Lua.
+`exec` below use the native command.
 
 ```sh
 cargo build --release --locked
-target/release/walnut-rs --help
+target/release/walnut --help
 ```
 
 Set `OPENAI_API_KEY` for model calls. To try a separate workspace, run
-`target/release/walnut-rs run --db ./trial.db --session demo "Hello"`.
-The native executable uses the same default workspace as Python.
+`target/release/walnut run --db ./trial.db --session demo "Hello"`.
+Rust opens the same default workspace as the retired Python runtime.
 Back up your database before switching. See the [parity notes](notes/rust-parity.md)
 and [formal checks](formal/README.md).
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/) and use Python 3.11 or later
-with SQLite full-text search (FTS5). Set `OPENAI_API_KEY` in your shell
-to use the main model and Luna. From the repository root, start chat.
+Build Walnut as shown above. Set `OPENAI_API_KEY` for model calls.
+From the repository root, run the following commands.
 
 ```sh
-uv run walnut
+export PATH="$PWD/target/release:$PATH"
+walnut
 ```
 
 Try these messages one at a time. When Walnut asks to read local files,
@@ -62,7 +73,7 @@ Type `/` to browse commands. To ask once and return to the shell, pass a
 quoted prompt.
 
 ```sh
-uv run walnut "What is 16 + 17?"
+walnut "What is 16 + 17?"
 ```
 
 ### Try a spreadsheet
@@ -70,8 +81,8 @@ uv run walnut "What is 16 + 17?"
 Import the [sample expenses](examples/expenses.csv) and check the result.
 
 ```sh
-uv run walnut import examples/expenses.csv
-uv run walnut "Count all rows in the imported expenses.csv and total the Amount (EUR) column."
+walnut import examples/expenses.csv
+walnut "Count all rows in the imported expenses.csv and total the Amount (EUR) column."
 ```
 
 The sample contains **47 expenses totaling €10,195.15**. The import runs
@@ -84,22 +95,22 @@ set `WALNUT_DB` before you import files or start chat.
 export WALNUT_DB=./project.db
 ```
 
-Run `uv run walnut --help` to see all commands.
+Run `walnut --help` to see all commands.
 
 ## Everyday use
 
 ### Chat
 
-Run `uv run walnut` to continue the latest conversation. Use `--new` to
+Run `walnut` to continue the latest conversation. Use `--new` to
 start a separate conversation in the same workspace.
 
 | You want to | Run |
 | --- | --- |
-| Open a chat | `uv run walnut` |
-| Ask once and return to the shell | `uv run walnut "your message"` |
-| Start a separate conversation | `uv run walnut --new "your message"` |
-| Browse conversations | `uv run walnut sessions` |
-| Read a transcript | `uv run walnut log [session]` |
+| Open a chat | `walnut` |
+| Ask once and return to the shell | `walnut "your message"` |
+| Start a separate conversation | `walnut --new "your message"` |
+| Browse conversations | `walnut sessions` |
+| Read a transcript | `walnut log [session]` |
 
 Inside the chat, these commands are available:
 
@@ -170,21 +181,21 @@ words in questions and answers. For “where did we leave off?”, Walnut select
 Walnut indexes existing conversations when you first open the database.
 Scheduled jobs and agent sessions do not participate in automatic chat recall.
 
-Use `uv run walnut config recall 0` to disable automatic recall on the next
+Use `walnut config recall 0` to disable automatic recall on the next
 launch. Use `1` to enable it. This setting does not restrict SQL access.
 `/forget` removes a preference. Earlier messages and journal records remain
 searchable. Use a separate `WALNUT_DB` for work that needs isolation.
 
 ### Work with files
 
-Run `uv run walnut` in a folder that contains only files you want to share.
+Run `walnut` in a folder that contains only files you want to share.
 Ask “What is in the examples folder?” or “Summarize the meeting notes.”
 Walnut asks before the first local read. Check the folder and type `yes`
 to allow reads for this chat. Each edit and command needs separate approval.
 Use `/permissions` to check access. Starting a new chat, switching chats,
 or exiting clears the interactive grant.
 
-Use `uv run walnut --allow-local` for read-only access from the start.
+Use `walnut --allow-local` for read-only access from the start.
 This mode disables edits and commands.
 Walnut can list folders and read UTF-8 text below the launch folder.
 It skips hidden names and cannot follow symbolic links or write local files
@@ -194,7 +205,7 @@ in the journal.
 
 A resumed chat loses local access. Start a new turn to grant access again.
 Existing direct assignments retain their scoped read grant.
-For a single request, use `uv run walnut --allow-local "List this folder"`.
+For a single request, use `walnut --allow-local "List this folder"`.
 
 Ask Walnut to find a phrase in local files. Search checks names and text,
 skips files over 512,000 bytes for content, and stops after 30 matches,
@@ -203,7 +214,7 @@ or a single file. In one file, request up to five lines of context on
 each side of a match. File pages report the next byte offset after the
 displayed text, including when multiple files share a response.
 
-Use `uv run walnut --review` to enable local reads and review each proposed
+Use `walnut --review` to enable local reads and review each proposed
 edit or command in interactive chat. Try “Show the current Git branch.”
 Read the proposed arguments or replacement text. Type `yes` to proceed.
 Walnut can create a text file or replace one unique passage in an existing
@@ -218,23 +229,23 @@ If Walnut stops after approval, verify the outcome before you retry.
 Import a file, ask a question, and export the result:
 
 ```sh
-uv run walnut import examples/expenses.xlsx
-uv run walnut "Find the three largest expenses in expenses.xlsx and save an SVG chart."
-uv run walnut artifacts
-uv run walnut export ID chart.svg
+walnut import examples/expenses.xlsx
+walnut "Find the three largest expenses in expenses.xlsx and save an SVG chart."
+walnut artifacts
+walnut export ID chart.svg
 ```
 
 - `import` loads XLSX and CSV files into SQLite tables. It also accepts
   Markdown, plain text, and JSON.
 - `artifacts` lists saved outputs. Add an ID to see where an output came
-  from, for example `uv run walnut artifacts 3`.
+  from, for example `walnut artifacts 3`.
 - Replace `ID` with the chart ID from `artifacts`. Choose a new file name
   for the export.
 
 Walnut can also research the web:
 
 ```sh
-uv run walnut "Research this question and save a cited Markdown brief."
+walnut "Research this question and save a cited Markdown brief."
 ```
 
 Charts are self-contained SVG or HTML. Walnut stores and exports these
@@ -244,8 +255,8 @@ before you open them.
 ### Undo and back up
 
 ```sh
-uv run walnut undo
-uv run walnut backup snapshot.db
+walnut undo
+walnut backup snapshot.db
 ```
 
 - `undo [turn]` reverses the tracked changes of the latest turn, or of the
@@ -258,8 +269,8 @@ By default, Walnut blocks destructive SQL and webhook requests. To grant
 access for a single request, put the flag before the prompt.
 
 ```sh
-uv run walnut --allow-destructive "Remove duplicate rows from expenses."
-uv run walnut --allow-delivery "Post the weekly summary to our webhook."
+walnut --allow-destructive "Remove duplicate rows from expenses."
+walnut --allow-delivery "Post the weekly summary to our webhook."
 ```
 
 In interactive chat, these flags apply to each new turn. Both grants
@@ -269,9 +280,9 @@ configured peers. Children do not inherit either grant.
 ### Skip approvals for trusted work
 
 ```sh
-uv run walnut --yolo
-uv run walnut --yolo "Show the current Git branch"
-uv run walnut run --yolo "List the files in examples"
+walnut --yolo
+walnut --yolo "Show the current Git branch"
+walnut run --yolo "List the files in examples"
 ```
 
 **Use `--yolo` only with trusted content.** It enables local reads, edits,
@@ -284,6 +295,150 @@ without the flag to restore prompts. Resumed turns and background workers
 do not inherit automatic approval. Schedules you create remain queued.
 
 ## Teach Walnut
+
+### Learn from repeated reads
+
+Suppose you ask Walnut to count invoices over 30 days old. Later, you
+ask for the same count with a 60-day threshold. If Walnut runs both
+queries as separate `reads` calls in completed turns, it can learn a skill.
+
+```sql
+SELECT count(*) FROM invoices WHERE days > :value
+```
+
+Walnut compares the skill with the original queries on current data.
+It also compares both forms with a third integer. It skips promotion
+if a check fails, times out, or returns a partial result. These checks
+verify the query transformation. You still need to check whether the
+query answers your question.
+
+Luna can suggest the skill on a later request. The model supplies the
+integer from that request. SQLite binds the value and reads the current
+rows. Walnut saves the value in `_skill_inputs` with the same turn and
+call identifiers as the source in `_skill_runs`.
+
+The built-in filter learner covers one table, one column or simple aggregate,
+and one integer comparison. It considers one new template per turn.
+Keep the same query structure across examples. The existing learner
+can still save repeated identical reads. Set `auto_skills` to `0` to stop
+learning. This leaves saved skills in place.
+
+Walnut excludes a learned filter from discovery if its source table
+changes or its saved code differs from the verified version. After a
+table change, two new examples can teach Walnut a replacement. The
+original stays available for inspection. Save a custom version under
+a new name.
+
+To try a parameterized skill yourself, use a workspace with an
+`invoices` table and a `days` column.
+
+```sql
+INSERT INTO skills VALUES
+  ('overdue', 'reads', 'SELECT count(*) FROM invoices WHERE days > :value'),
+  ('overdue', 'description', 'Count invoices older than :value days. Append the integer to overdue.');
+```
+
+Ask Walnut to count invoices over 45 days old with `overdue`. The tool
+call uses `{"language":"skill","code":"overdue 45"}`. Read skills accept
+one signed 64-bit integer. The runtime keeps the usual read permissions
+and resource limits.
+
+### Learn a general calculation
+
+Use the editable `specialize` skill to learn a read-only calculation from
+past work. The model can propose a query across several tables or a
+Python calculation. Walnut checks the proposal on a disposable SQLite
+copy. The original code and the proposal must give the same output on
+current data. This checks equivalence on those examples. Check the
+original answers against independent evidence before you rely on them.
+
+1. Ask Walnut to run `replay_examples`. Choose successful computations
+   from at least two completed turns. Identify the changing inputs.
+2. Ask Walnut to propose a skill with `specialize`. Review the saved
+   procedure and its examples in `_proposals`.
+3. On a later turn, solve another example independently with a new input.
+   After that turn ends, ask Walnut to verify the proposal against it.
+4. Run the verified skill on current data. Use `replay_report` to
+   inspect proposals, checks, training turns and reuse.
+
+For example, suppose results 35 and 52 sum claims by region above a
+threshold. Supply the actual result IDs from your workspace. In Monty,
+the final expression can be this request.
+
+```python
+request("replay", {
+    "skill": "regional-total",
+    "language": "reads",
+    "description": "Sum claims. Append [region, minimum cents] as JSON.",
+    "code": "SELECT sum(cents) AS total FROM claims WHERE region=json_extract(:input,'$[0]') AND cents>=json_extract(:input,'$[1]')",
+    "cases": [[35, ["west", 10]], [52, ["east", 55]]]
+})
+```
+
+If Walnut returns proposal 1, use a result from a turn that began after
+the proposal. For example, result 88 used the input `["west", 40]`.
+
+```python
+request("replay", {"proposal": 1, "cases": [[88, ["west", 40]]]})
+```
+
+Call the verified procedure with language `skill` and code
+`regional-total ["east", 25]`. SQL receives one JSON text parameter
+named `:input`. Python receives the decoded argument as `value`.
+Only `host("reads", {"code": sql})` is available inside replayed Python.
+To rerun one old computation without proposing a skill, use
+`request("replay", {"result": 35})`.
+
+Walnut rejects partial query results, writes, access to the private
+journal and calls to external services during replay. It checks up to
+eight examples per batch on copies up to 128 MiB. Regular verified calls
+read a consistent view of the current workspace. Changes to a public
+table or view definition, or to the saved code, can make a skill stale.
+Run a fresh computation and use a new name for a replacement.
+
+Set `auto_skills` to `2` to use only model proposals for new learning.
+The default `1` also keeps the built-in learner for simple reads.
+Setting it to `0` stops new proposals and verification. Existing skills
+and individual replays remain available.
+
+### Adjust learning in one workspace
+
+Walnut stores the defaults in the `policy` section of `learning_policy`.
+The owner can change them without rebuilding Walnut. For example, require
+three completed turns for an identical read and two later examples for
+a model proposal.
+
+```sh
+walnut sql "UPDATE skills SET body=json_set(body,'$.reuses',3,'$.holdout',2) WHERE skill='learning_policy' AND section='policy'"
+```
+
+| Field | Default | Effect |
+| --- | ---: | --- |
+| `reuses` | 2 | Minimum completed turns for an identical query |
+| `training` | 2 | Minimum training examples per proposal |
+| `holdout` | 1 | Minimum examples from turns that started after the proposal |
+| `outputs` | 2 | Minimum distinct outputs across both batches |
+| `filter` | Integer comparison | Regular expression for automatic filter proposals |
+
+The defaults are also the minimum counts. Each batch accepts at most
+eight examples. The filter pattern uses two capture groups for the source
+table and a trailing integer. A missing or invalid pattern skips new
+filter proposals. The pattern cannot publish a skill directly. Walnut
+still compares the two original queries and a third input. Keep the
+pattern narrow enough to distinguish a changing input from a fixed rule.
+
+### Review learning
+
+- Query `_executions` for the request, program, input, output and cost of
+  each completed tool call. Use `turn_tokens` once per turn, since multiple
+  calls can share a turn. A successful call can still give a wrong answer.
+- Ask Walnut to run `learning_report` to see replay checks, reuse, execution
+  time, and mean tokens and elapsed time per completed turn. A turn can
+  include other work. Count shared turns once when combining reports.
+- Use `evaluation` to check results against independent evidence.
+- Use `specialize` to guide the model through saving a reusable read.
+  Use `improve_learning` to review mistakes and propose edits to that
+  procedure. Both are editable skills. Walnut does not change model weights.
 
 ### Skills
 
@@ -301,10 +456,10 @@ Keep secrets out of skill metadata.
 
 Native skill discovery defaults to on, including for agent and scheduled
 sessions. It works independently of chat recall. To disable automatic
-skill suggestions, run `walnut-rs config skill_discovery 0`. Set it to
+skill suggestions, run `walnut config skill_discovery 0`. Set it to
 `1` to enable it again. The `recall` setting controls past chats, saved
 preferences and imported table metadata. The `auto_skills` setting
-controls learning from repeated read queries. These settings do not
+controls learning from repeated computations. These settings do not
 restrict explicit SQL access.
 
 | Try in chat | What you can inspect |
@@ -326,7 +481,7 @@ SELECT skill, section FROM skills WHERE body LIKE '%chart%';
 You can add a skill yourself, or ask Walnut to save one:
 
 ```sh
-uv run walnut sql "INSERT INTO skills(skill, section, body) VALUES ('planning', 'Review saved procedures', 'Run SELECT skill, section FROM skills ORDER BY skill;')"
+walnut sql "INSERT INTO skills(skill, section, body) VALUES ('planning', 'Review saved procedures', 'Run SELECT skill, section FROM skills ORDER BY skill;')"
 ```
 
 Facts about skills:
@@ -371,9 +526,9 @@ Ask Walnut to run `inventory`. The model calls
 ### Schedules
 
 ```sh
-uv run walnut schedule 2027-01-15T09:00:00+01:00 "Summarize my open tasks"
-uv run walnut schedule 2027-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb "Summarize open tasks"
-uv run walnut schedule 2027-01-15T09:00:00+01:00 --every 86400 "Check the inbox"
+walnut schedule 2027-01-15T09:00:00+01:00 "Summarize my open tasks"
+walnut schedule 2027-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb "Summarize open tasks"
+walnut schedule 2027-01-15T09:00:00+01:00 --every 86400 "Check the inbox"
 ```
 
 | Kind | How to write it | Behavior |
@@ -387,8 +542,8 @@ repeated hour. It moves a missing hour forward by the offset change.
 
 Manage schedules:
 
-- `uv run walnut schedules` lists upcoming work.
-- `uv run walnut cancel-schedule ID` stops a schedule and its unstarted jobs.
+- `walnut schedules` lists upcoming work.
+- `walnut cancel-schedule ID` stops a schedule and its unstarted jobs.
 
 ### Run due work
 
@@ -401,7 +556,7 @@ queue work directly with these commands.
 /tasks
 ```
 
-Start `uv run walnut worker` in another terminal with the same database.
+Start `walnut worker` in another terminal with the same database.
 It checks due work and paused turns every ten seconds between batches.
 The worker prints results. Chat shows a notice at the next prompt.
 Use `/result JOB` to read an answer. Use `/cancel ID` with the schedule ID
@@ -409,7 +564,7 @@ to stop future runs. Each run uses model tokens. Repeated jobs get up to
 2,000 characters from the previous completed result for comparison.
 
 The worker has no local access by default. Running
-`uv run walnut --allow-local worker` grants **all newly started scheduled
+`walnut --allow-local worker` grants **all newly started scheduled
 jobs** read access to that folder. Each job runs independently of the chat.
 Use a self-contained prompt and name any required skill or saved artifact.
 Stop the worker with Ctrl+C. Schedules remain in SQLite.
@@ -417,12 +572,12 @@ Stop the worker with Ctrl+C. Schedules remain in SQLite.
 For a single pass, run the following command.
 
 ```sh
-uv run walnut tick
+walnut tick
 ```
 
 `tick` runs due jobs, wakes paused turns, and sends queued webhooks. To run
 it every minute on Linux, install the [systemd timer](adapters/systemd/README.md).
-Run `uv run walnut resume` to recover unfinished turns by hand.
+Run `walnut resume` to recover unfinished turns by hand.
 
 ### Webhooks and secrets
 
@@ -434,7 +589,7 @@ failed row up to five times.
 To give a webhook a credential, store a secret and bind it to hosts:
 
 ```sh
-printf '%s\n' "$TOKEN" | uv run walnut secret SLACK_TOKEN hooks.slack.com
+printf '%s\n' "$TOKEN" | walnut secret SLACK_TOKEN hooks.slack.com
 ```
 
 A payload refers to the secret as `{{secret:SLACK_TOKEN}}`. Walnut fills it
@@ -457,8 +612,8 @@ The parent runs independent tasks concurrently and waits for their results.
 The verifier starts when both tasks finish. Luna can suggest a division of
 work, identify duplicate assignments, and flag conflicting results.
 
-Use `uv run walnut team --help` for the shell commands. For background work,
-run `uv run walnut worker` with the same database. Children share workspace
+Use `walnut team --help` for the shell commands. For background work,
+run `walnut worker` with the same database. Children share workspace
 data. Direct delegates and verifiers inherit approved local reads for the
 same directory. Background and nested assignments do not. Children receive
 no command, edit, destructive SQL or delivery grant.
@@ -488,9 +643,9 @@ two local databases. Each database owner must configure the link.
 JavaScript Object Notation (JSON) to standard output.
 
 ```sh
-uv run walnut run --session review "Find the three largest expenses."
-printf '%s\n' "Which are recurring?" | uv run walnut run --session review -
-uv run walnut run --db ./scratch.db --text "What is 16 + 17?"
+walnut run --session review "Find the three largest expenses."
+printf '%s\n' "Which are recurring?" | walnut run --session review -
+walnut run --db ./scratch.db --text "What is 16 + 17?"
 ```
 
 A typical response:
@@ -670,7 +825,7 @@ SELECT item, answer FROM _decisions WHERE turn = 2 AND call_id = 'example';
 - A batch accepts up to 100 unique integer or text IDs. Each row has one
   text value of up to 50,000 characters. Give `options` for choices.
 - Walnut runs up to 12 Luna calls at the same time. Change this with
-  `uv run walnut config luna_workers 4` (1 to 32).
+  `walnut config luna_workers 4` (1 to 32).
 - Identical inputs share one request. A matching model, question, options,
   and text reuse the latest saved answer across sessions. Use `fresh=true`
   for a new judgment. The order of named questions does not affect reuse.
@@ -696,10 +851,10 @@ It flags contradictions and missing deliverables. A probability of at least
 advice cannot grant permissions or prove an answer correct. An unavailable
 review leaves the draft unchanged.
 
-Use `uv run walnut config luna_review 0` to disable automatic draft review.
+Use `walnut config luna_review 0` to disable automatic draft review.
 Use `1` to enable it. Direct Luna requests remain available independently.
 Run the `luna_report` skill to count saved routing and review decisions.
-Use `uv run walnut usage` to inspect calls by type. Look for `luna:route`,
+Use `walnut usage` to inspect calls by type. Look for `luna:route`,
 `luna:review`, and `luna:questions` for direct multi-question requests.
 
 ### Benchmark results
@@ -730,7 +885,7 @@ Walnut reads new journal rows as a turn progresses. It rebuilds the
 conversation from SQLite after a restart. Stable instructions come first,
 with the live clock and current permissions at the end of each request.
 The provider can reuse the prompt prefix.
-`uv run walnut usage` shows cached and uncached input tokens and the cache
+`walnut usage` shows cached and uncached input tokens and the cache
 percentage. Times add up across calls, including concurrent calls.
 
 By default Walnut uses the available context for each model request.
@@ -779,8 +934,8 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 
 ### Settings
 
-Run `uv run walnut config` to see the current values. Run
-`uv run walnut config KEY VALUE` to change one.
+Run `walnut config` to see the current values. Run
+`walnut config KEY VALUE` to change one.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -800,7 +955,7 @@ Run `uv run walnut config` to see the current values. Run
 | `lease` | `120` | Seconds that a worker holds a session |
 | `team_workers` | `4` | Concurrent tasks per process |
 | `team_max_agents` | `5` | Assignments per budget, including verifiers |
-| `auto_skills` | `1` | Capture eligible read queries and save repeated ones as skills |
+| `auto_skills` | `1` | Use `0` to stop learning, `1` for both learners, or `2` for model proposals only |
 | `team_max_depth` | `2` | Maximum delegation depth |
 | `team_max_tokens` | `0` | Shared child token limit. Zero disables it |
 | `team_cents_per_million` | `0` | Estimated price per million child tokens. Zero disables estimates |
@@ -835,17 +990,6 @@ Run `uv run walnut config` to see the current values. Run
 - [Knowledge index](knowledge/index.md): decisions, intent, and records
 - [Implementation learnings](learnings.md)
 - [Systemd adapter](adapters/systemd/README.md)
-
-## Check Python code
-
-Run Ruff from the repository root. Both commands leave source files unchanged.
-
-```sh
-uv run ruff check
-uv run ruff format --check
-```
-
-Pass a file or directory to either command to check a smaller change.
 
 ## License
 

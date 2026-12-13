@@ -1,6 +1,10 @@
 # Walnut RS implementation checklist
 
-Baseline on 2026-12-12 at c677280. The [Python command dispatcher](../walnut/cli.py)
+As of 2026-12-13, Rust is the only product runtime. The checklist below
+records the migration. The retired Python runtime has no support for
+bound read inputs or [verified filter learning](futamura.md).
+
+Baseline on 2026-12-12 at c677280. The [Python command dispatcher](https://github.com/nibzard/walnut/blob/c677280/walnut/cli.py)
 and its help output define the command list. The [runtime rules](../knowledge/topics/sqlite-runtime.md)
 define the transaction and permission requirements.
 
@@ -402,9 +406,12 @@ The check found one defect. Output to a closed pipe, such as
 `walnut-rs --help | head -3`, made Rust panic. The executable now
 restores the default `SIGPIPE` action and exits with status 141.
 
-Open questions: Should the installed command be named `walnut`? Prompts
-and hints currently say `walnut-rs`. Which other targets need release
-builds, for example ARM64 Linux and macOS?
+Open questions: Which other targets need release builds, for example
+ARM64 Linux and macOS?
+
+On 2026-12-13 the Cargo package and executable became `walnut`. Rust is
+the only runtime, so the suffix no longer told two programs apart.
+Prompts, hints, docs and the systemd unit now say `walnut`.
 
 ## Lean, Anneal and trusted dependencies on 2026-12-12
 

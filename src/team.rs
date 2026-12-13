@@ -53,15 +53,11 @@ pub struct Parent {
 }
 
 pub fn cfg(db: &Connection, key: &str, default: i64) -> Result<i64> {
-    Ok(db
-        .query_row(
-            "SELECT CAST(v AS INTEGER) FROM _config WHERE k=?",
-            [key],
-            |r| r.get::<_, Option<i64>>(0),
-        )
-        .optional()?
-        .flatten()
-        .unwrap_or(default))
+    Ok(db.query_row(
+        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k=?),?)",
+        params![key, default],
+        |r| r.get(0),
+    )?)
 }
 
 fn kind(db: &Connection, args: &str, key: &str) -> Result<Option<String>> {
@@ -136,10 +132,15 @@ fn register(db: &Connection, name: &str, role: &str) -> Result<()> {
     if !valid {
         return Err("use a short unique agent name".into());
     }
-    db.execute(
-        "INSERT INTO _team_agents(name,role,kind) VALUES (?,?,'persistent')",
+    if db.execute(
+        "INSERT INTO _team_agents(name,role,kind) VALUES (?,?,'persistent')
+         ON CONFLICT(name) DO UPDATE SET role=excluded.role, active=1
+         WHERE active=0 AND kind='persistent'",
         params![name, text(Some(role.into()), 500)?],
-    )?;
+    )? == 0
+    {
+        return Err("agent name already in use".into());
+    }
     Ok(())
 }
 
@@ -1170,78 +1171,12 @@ pub fn capture(
     result: i64,
     excerpts: &[(String, String)],
 ) -> Result<()> {
-    use sha2::{Digest, Sha256};
     for (source, excerpt) in excerpts {
-        let digest: String = Sha256::digest(excerpt.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let digest = crate::sha256(excerpt);
         db.execute(
             "INSERT OR IGNORE INTO _team_evidence(turn,result,source,sha256,excerpt) VALUES (?,?,?,?,?)",
             params![turn, result, source, digest, excerpt],
         )?;
-    }
-    Ok(())
-}
-
-pub fn draft(db: &Connection, turn: i64, result: i64, query: &str) -> Result<()> {
-    let sql = query.trim();
-    let sql = sql.strip_suffix(';').unwrap_or(sql);
-    if sql.chars().count() <= 4000
-        && !([";", "'", "\"", "--", "/*"].iter().any(|m| sql.contains(m)))
-        && regex::Regex::new(r"(?is)^select\b.*\bfrom\s+[a-zA-Z]")?.is_match(sql)
-    {
-        db.execute(
-            "INSERT INTO _team_drafts(turn,result,query) VALUES (?,?,?) ON CONFLICT(query) DO UPDATE SET result=excluded.result,turn=excluded.turn",
-            params![turn, result, sql],
-        )?;
-        db.execute(
-            "INSERT OR IGNORE INTO _team_reuse SELECT id,? FROM _team_drafts WHERE query=?",
-            params![turn, sql],
-        )?;
-    }
-    Ok(())
-}
-
-pub fn learn(db: &Connection, turn: i64) -> Result<()> {
-    let drafts = db
-        .prepare(
-            "SELECT d.id,d.query FROM _team_drafts d JOIN _team_reuse u ON d.id=u.draft
-            JOIN _log l ON l.turn=u.turn AND l.kind='end' LEFT JOIN _team_tasks t ON t.turn=u.turn
-            WHERE d.promoted IS NULL AND (t.id IS NULL OR t.state='done')
-            AND d.id IN (SELECT draft FROM _team_reuse WHERE turn=?)
-            GROUP BY d.id HAVING count(DISTINCT u.turn)>=2",
-        )?
-        .query_map([turn], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let from = regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)")?;
-    for (id, query) in drafts {
-        let Some(table) = from.captures(&query).map(|c| c[1].to_lowercase()) else {
-            continue;
-        };
-        use sha2::{Digest, Sha256};
-        let digest: String = Sha256::digest(query.as_bytes())
-            .iter()
-            .take(6)
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let name = format!("{}-query-{digest}", local::clip(&table, 30));
-        if !db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?)",
-            [&name],
-            |r| r.get::<_, bool>(0),
-        )? {
-            db.execute(
-                "INSERT INTO skills VALUES (?,'reads',?)",
-                params![name, query],
-            )?;
-            db.execute(
-                "UPDATE _team_drafts SET promoted=? WHERE id=?",
-                params![name, id],
-            )?;
-        }
     }
     Ok(())
 }
@@ -1409,7 +1344,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             let every: i64 = rest[1].parse().map_err(|_| "use whole seconds")?;
             tx.execute(
                 "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (unixepoch(),?,?)",
-                params![joined(2), every],
+                params![text(Some(joined(2)), 12000)?, every],
             )?;
             let number = tx.last_insert_rowid();
             tx.execute(

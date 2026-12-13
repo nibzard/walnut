@@ -12,6 +12,7 @@ mod owner;
 mod peers;
 mod permission;
 mod recovery;
+mod replay;
 mod retry;
 mod run;
 mod runtime;
@@ -31,6 +32,16 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use std::{env, error::Error, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn sha256(data: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(data) {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    hex
+}
 
 #[derive(Deserialize)]
 #[deser(deny_unknown_fields)]
@@ -198,7 +209,7 @@ fn dispatch() -> Result<()> {
         "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
             schedule::command(&args[0], &args[1..], &grants)
         }
-        "deliver" => Err("usage: walnut-rs deliver".into()),
+        "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
         "team" => team::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {

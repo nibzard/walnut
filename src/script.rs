@@ -142,7 +142,11 @@ pub fn evaluate(code: &str, resume: Option<(&[u8], &str)>) -> Result<Step> {
     input.rewind()?;
     let mut output = tempfile::tempfile()?;
     let mut errors = tempfile::tempfile()?;
-    let mut child = Command::new(std::env::current_exe()?)
+    #[cfg(target_os = "linux")]
+    let executable = "/proc/self/exe";
+    #[cfg(not(target_os = "linux"))]
+    let executable = std::env::current_exe()?;
+    let mut child = Command::new(executable)
         .arg(if resume.is_some() {
             "--monty-resume"
         } else {

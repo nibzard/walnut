@@ -12,6 +12,7 @@ use std::{
 
 #[derive(Clone, Copy)]
 pub struct Policy {
+    pub replay: bool,
     pub destructive: bool,
     pub delivery: bool,
     pub reads: bool,
@@ -56,6 +57,11 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
     };
     match ctx.action {
         Select | Recursive => true,
+        Read { table_name, .. } if p.replay => {
+            public(table_name)
+                && !table_name.eq_ignore_ascii_case("skills")
+                && !table_name.to_ascii_lowercase().starts_with("sqlite_")
+        }
         Read { table_name, .. } => {
             !table_name.starts_with('_')
                 || matches!(
@@ -67,6 +73,13 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_decisions"
                         | "_helpers"
                         | "_skill_runs"
+                        | "_skill_inputs"
+                        | "_usage_turns"
+                        | "_specializations"
+                        | "_proposals"
+                        | "_replay_examples"
+                        | "_executions"
+                        | "_bindings"
                         | "_team_evidence"
                         | "_team_ratings"
                         | "_team_agents"
@@ -81,7 +94,7 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                 )
         }
         Function { function_name } => !function_name.eq_ignore_ascii_case("load_extension"),
-        Pragma { pragma_name, .. } => matches!(
+        Pragma { pragma_name, .. } if !p.replay => matches!(
             pragma_name,
             "table_info"
                 | "table_xinfo"
@@ -125,10 +138,6 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         }
         CreateTable { table_name } => create("TABLE", table_name),
         CreateView { view_name } => create("VIEW", view_name),
-        CreateTrigger {
-            trigger_name,
-            table_name,
-        } => public(table_name) && create("TRIGGER", trigger_name),
         CreateIndex {
             index_name,
             table_name,
@@ -175,14 +184,50 @@ enum StatementOutput {
     Rows(String),
 }
 
-fn query(db: &Connection, sql: &str, p: Policy) -> Result<StatementOutput> {
+#[derive(Clone, Copy)]
+pub enum Binding<'a> {
+    Integer(i64),
+    Json(&'a str),
+}
+
+fn query(
+    db: &Connection,
+    sql: &str,
+    p: Policy,
+    input: Option<Binding<'_>>,
+    bound: &mut bool,
+) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
     let Some(mut stmt) = rusqlite::Batch::new(db, sql).next()? else {
         return Ok(StatementOutput::Empty);
     };
     let n = stmt.column_count();
     let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
-    let mut rows = stmt.query([])?;
+    let mut rows = match input {
+        Some(Binding::Json(json))
+            if p.reads
+                && stmt.parameter_count() == 1
+                && stmt.parameter_name(1) == Some(":input") =>
+        {
+            *bound = true;
+            stmt.query([json])?
+        }
+        Some(Binding::Integer(value))
+            if p.reads
+                && stmt.parameter_count() == 1
+                && stmt.parameter_name(1) == Some(":value") =>
+        {
+            *bound = true;
+            stmt.query([value])?
+        }
+        Some(_) if p.reads && stmt.parameter_count() == 0 => stmt.query([])?,
+        None if p.reads && stmt.parameter_name(1) == Some(":value") => {
+            return Err("append one integer to the skill name".into());
+        }
+        Some(Binding::Json(_)) => return Err("bind JSON with :input".into()),
+        Some(_) => return Err("expected one :value parameter in a read skill".into()),
+        None => stmt.query([])?,
+    };
     let mut count = 0;
     while let Some(row) = rows.next()? {
         if count == p.max_rows {
@@ -217,7 +262,13 @@ fn query(db: &Connection, sql: &str, p: Policy) -> Result<StatementOutput> {
     })
 }
 
-pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<String> {
+pub fn run(
+    db: &mut Connection,
+    turn: i64,
+    sql: &str,
+    p: Policy,
+    input: Option<Binding<'_>>,
+) -> Result<String> {
     let deadline = Instant::now()
         .checked_add(p.timeout)
         .ok_or("invalid timeout")?;
@@ -226,6 +277,7 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
     } else {
         undo::install(db, turn, p.destructive)?
     };
+    let mut bound = false;
     let mut size = 0;
     let mut start = 0;
     let mut outputs = Vec::new();
@@ -268,7 +320,10 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
             10000,
             Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
         )?;
-        let result = query(db, part, p);
+        let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+        db.set_db_config(triggers, true)?;
+        let result = query(db, part, p, input, &mut bound);
+        db.set_db_config(triggers, false)?;
         db.progress_handler(0, None::<fn() -> bool>)?;
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
         let output = result?;
@@ -308,6 +363,12 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
             outputs.push(output)
         }
     }
+    if matches!(input, Some(Binding::Json(_))) && !bound {
+        return Err("use :input for the JSON argument".into());
+    }
+    if input.is_some() && !bound {
+        return Err("only reads skills with :value accept an integer".into());
+    }
     if outputs.is_empty() {
         return Err("empty SQL".into());
     }
@@ -327,6 +388,7 @@ pub fn decision_inputs(
         .checked_add(timeout)
         .ok_or("invalid timeout")?;
     let policy = Policy {
+        replay: false,
         reads: true,
         destructive: false,
         delivery: false,

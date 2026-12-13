@@ -1,7 +1,6 @@
 use crate::Result;
 use deser::Deserialize;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::{env, time::Duration};
 
 #[derive(Deserialize)]
@@ -25,12 +24,7 @@ fn digest(db: &Connection, skill: &str, section: &str) -> Result<Option<String>>
             |r| r.get::<_, String>(0),
         )
         .optional()?
-        .map(|body| {
-            Sha256::digest(body)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        }))
+        .map(crate::sha256))
 }
 
 fn seed(db: &Connection, data: &Seeds) -> Result<()> {
@@ -51,9 +45,17 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     let direct = claim(db, "_python_host_v1")?;
     let migrate = claim(db, "_monty_v1")?;
     let team = claim(db, "_team_defaults_v3")?;
+    let replay = claim(db, "_replay_defaults_v1")?;
+    let workspace = claim(db, "_workspace_defaults_v2")?;
     let luna = claim(db, "_luna_defaults_v2")?;
     for (skill, section, body) in &data.skills {
         let hashes: &[&str] = match skill.as_str() {
+            "specialize" if replay => {
+                &["efe04831452a8f91baabeb9d2903fce5815effb8670e5c759d525145a9f3cef7"]
+            }
+            "workspace" if workspace => {
+                &["d623d98817a0f8a88eb0d501d31c478efdd26dcfb7e11746e93866d4377e6720"]
+            }
             "python" if direct => {
                 &["7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e"]
             }
@@ -114,19 +116,7 @@ pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
         None => path.into(),
     };
     let mut db = Connection::open(path)?;
-    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
-        | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
-    db.create_scalar_function("walnut_retry", 3, flags, |ctx| {
-        Ok(crate::retry::pending(ctx.get(0)?, ctx.get(1)?, ctx.get(2)?))
-    })?;
-    db.create_scalar_function("py_json", 2, flags, |ctx| {
-        crate::local::dumps(&ctx.get::<String>(0)?, ctx.get::<bool>(1)?, false)
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
-    })?;
-    db.create_scalar_function("py_repr", 1, flags, |ctx| {
-        crate::local::dumps(&ctx.get::<String>(0)?, false, true)
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
-    })?;
+    functions(&db)?;
     db.busy_timeout(Duration::from_secs(30))?;
     db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     db.execute_batch(
@@ -145,4 +135,31 @@ pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
     seed(&tx, &data)?;
     tx.commit()?;
     Ok((db, data))
+}
+
+pub fn functions(db: &Connection) -> Result<()> {
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER,
+        false,
+    )?;
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
+        | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("walnut_retry", 3, flags, |ctx| {
+        Ok(crate::retry::pending(ctx.get(0)?, ctx.get(1)?, ctx.get(2)?))
+    })?;
+    db.create_scalar_function("py_json", 2, flags, |ctx| {
+        crate::local::dumps(&ctx.get::<String>(0)?, ctx.get::<bool>(1)?, false)
+            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+    })?;
+    db.create_scalar_function("py_repr", 1, flags, |ctx| {
+        crate::local::dumps(&ctx.get::<String>(0)?, false, true)
+            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+    })?;
+    db.create_scalar_function(
+        "walnut_sha256",
+        1,
+        flags | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| Ok(crate::sha256(ctx.get::<String>(0)?)),
+    )?;
+    Ok(())
 }

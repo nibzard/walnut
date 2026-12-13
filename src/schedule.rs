@@ -126,8 +126,9 @@ fn add(db: &Connection, args: &[String]) -> Result<i64> {
     Ok(db.last_insert_rowid())
 }
 
-fn enqueue(db: &mut Connection, now: i64) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
+    let mut failed = false;
+    let mut tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let due=tx.prepare("SELECT id,due_at,repeat_seconds,cadence,zone,wall FROM _schedules WHERE due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_schedules WHERE schedule=_schedules.id) ORDER BY due_at,id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let assigned=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,s.prompt,t.agent FROM _schedules s JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=? ORDER BY s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, schedule, prompt, agent) in assigned {
@@ -137,13 +138,20 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<()> {
             params![agent, prompt],
             |r| r.get(0),
         )?;
-        crate::team::spawn(
-            &tx,
+        let point = tx.savepoint()?;
+        if let Err(error) = crate::team::spawn(
+            &point,
             "owner",
             &format!("schedule:{id}:{occurrence}"),
             &args,
             None,
-        )?;
+        ) {
+            point.finish()?;
+            failed = true;
+            eprintln!("team schedule {id} failed: {error}");
+            continue;
+        }
+        point.commit()?;
         tx.execute(
             "UPDATE _schedules SET due_at=? WHERE id=?",
             params![next, id],
@@ -158,7 +166,7 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<()> {
         )?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(failed)
 }
 
 fn job(db: &mut Connection, id: i64, permissions: &[String]) -> Result<()> {
@@ -192,9 +200,8 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
         eprintln!("{error}");
     }
     let now = Timestamp::now().as_second();
-    enqueue(db, now)?;
+    let mut failed = enqueue(db, now)? || !errors.is_empty();
     let pending=db.prepare("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id")?.query_map([now],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut failed = !errors.is_empty();
     for id in pending {
         if let Err(e) = job(db, id, permissions)
             && e.to_string() != "session busy"
@@ -245,7 +252,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
             .any(|a| matches!(a.as_str(), "-h" | "--help"))
     {
         println!(
-            "walnut-rs schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT"
+            "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT"
         );
         return Ok(());
     }

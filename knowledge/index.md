@@ -5,6 +5,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [Walnut in two pictures](architecture.md)
 - [Run a team of Walnuts](teams.md) and [compare solo and team runs](../notes/team-benchmark.md)
 - [Isolated benchmarks](../benchmark/README.md) and [team research](../notes/team-research.md)
+- [How Walnut checks reusable SQL and Python calculations](../notes/futamura.md)
 - [Runtime decisions](topics/sqlite-runtime.md)
 - [Project intent](projects/walnut/intent.md)
 - [Dated records](records/)

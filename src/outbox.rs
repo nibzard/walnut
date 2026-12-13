@@ -1,7 +1,7 @@
 use crate::Result;
 use regex::Regex;
 use rusqlite::{Connection, params};
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 use ureq::http::{Request, Uri};
 
 fn destination(url: &str) -> Result<Uri> {
@@ -76,16 +76,17 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         }
     }
     let req = req.body(body).map_err(|_| "invalid webhook request")?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(crate::tls::config()?)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
+    let agent = crate::tls::agent(30)?;
     let status = agent
         .run(req)
-        .map_err(|_| "webhook request failed")?
+        .map_err(|error| match error {
+            ureq::Error::Timeout(_) => "webhook timed out",
+            ureq::Error::HostNotFound => "webhook host not found",
+            ureq::Error::ConnectionFailed => "webhook connection failed",
+            ureq::Error::Io(_) => "webhook network error",
+            ureq::Error::Tls(_) => "webhook TLS error",
+            _ => "webhook request failed",
+        })?
         .status();
     if !status.is_success() {
         return Err(format!("webhook HTTP {}", status.as_u16()).into());

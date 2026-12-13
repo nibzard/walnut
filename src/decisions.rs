@@ -1,5 +1,5 @@
 use crate::{Result, model, runtime, sandbox};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, types::Value};
+use rusqlite::{Connection, OptionalExtension, params, types::Value};
 use std::time::Instant;
 
 fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String> {
@@ -7,7 +7,8 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
         return Err("use nonempty question names".into());
     }
     let (text, options, levels): (Option<String>, Option<String>, Option<String>) = db.query_row(
-        "SELECT ?1->>'question',?1->'options',?1->'levels'",
+        "SELECT CASE WHEN json_type(?1,'$.question') IS NULL THEN NULL
+         WHEN json_type(?1,'$.question')='text' THEN ?1->>'question' ELSE '' END,?1->'options',?1->'levels'",
         [spec],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
@@ -57,7 +58,8 @@ fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
         specs.push(question(
             db,
             &row.get::<_, String>(0)?,
-            &row.get::<_, String>(1)?,
+            &row.get::<_, Option<String>>(1)?
+                .ok_or("each question must be text or an object")?,
             mode,
         )?);
     }
@@ -137,8 +139,7 @@ impl Call<'_> {
             }
             vec![(Value::Integer(0), text)]
         };
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        runtime::renew(&tx, self.session, self.owner)?;
+        let tx = runtime::owned(db, self.session, self.owner)?;
         for (item, text) in inputs {
             tx.execute("INSERT INTO _decisions(turn,call_id,item,model,question,input) VALUES(?,?,?,coalesce((SELECT v FROM _config WHERE k='luna'),'gpt-6-luna'),?,?)",params![self.turn,self.id,item,spec,text])?;
         }
@@ -158,8 +159,7 @@ impl Call<'_> {
             Some(s) => s.clone(),
             None => extract(db, self.mode, response, &g.question)?,
         };
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        runtime::renew(&tx, self.session, self.owner)?;
+        let tx = runtime::owned(db, self.session, self.owner)?;
         if cached.is_none() {
             let kind = if self.mode == "luna" {
                 "questions"
@@ -195,7 +195,7 @@ impl Call<'_> {
             let cached = if fresh {
                 None
             } else {
-                db.query_row("SELECT answer FROM _decisions WHERE model=? AND json(question)=json(?) AND input=? AND answer IS NOT NULL ORDER BY rowid DESC LIMIT 1",params![group.model,group.question,group.input],|r|r.get(0)).optional()?
+                db.query_row("SELECT answer FROM _decisions WHERE model=? AND question=? AND input=? AND answer IS NOT NULL ORDER BY rowid DESC LIMIT 1",params![group.model,group.question,group.input],|r|r.get(0)).optional()?
             };
             if cached.is_some() {
                 self.save(db, &group, cached, "{}", 0.)?
@@ -203,7 +203,7 @@ impl Call<'_> {
                 misses.push(group)
             }
         }
-        let workers:u32=db.query_row("SELECT min(32,max(1,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_workers'),12)))",[],|r|r.get(0))?;
+        let workers = crate::team::cfg(db, "luna_workers", 12)?.clamp(1, 32);
         for chunk in misses.chunks(workers as usize) {
             std::thread::scope(|scope| -> Result<()> {
                 let (sender, receiver) = std::sync::mpsc::channel();
@@ -303,19 +303,14 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
         params![include_str!("../sql/route.json"), context, session],
         |r| r.get(0),
     )?;
-    let enabled: bool = db.query_row(
-        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='route'),1)",
-        [],
-        |r| r.get(0),
-    )?;
+    let enabled = crate::team::cfg(db, "route", 1)? != 0;
     let choices = if enabled && questions != "[]" {
         let text:String=db.query_row("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context],|r|r.get(0))?;
         judge(db, session, turn, owner, "route", &text, &questions)?
     } else {
         "{}".into()
     };
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    runtime::renew(&tx, session, owner)?;
+    let tx = runtime::owned(db, session, owner)?;
     let route: String = tx.query_row(
         include_str!("../sql/route.sql"),
         params![context, choices],
@@ -363,8 +358,7 @@ pub fn review(
     if flags == "[]" {
         return Ok(false);
     }
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    runtime::renew(&tx, session, owner)?;
+    let tx = runtime::owned(db, session, owner)?;
     runtime::log(&tx, session, turn, "revision", &flags)?;
     tx.commit()?;
     Ok(true)

@@ -1,6 +1,6 @@
 use crate::{Result, runtime};
 use hmac::{Hmac, KeyInit, Mac};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use sha2::Sha256;
 use std::{
     fs::File,
@@ -104,8 +104,7 @@ impl Checkpoint {
             .mac(session, turn, id, code, true)?
             .finalize()
             .into_bytes();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        runtime::renew(&tx, session, owner)?;
+        let tx = runtime::owned(db, session, owner)?;
         tx.execute("INSERT INTO _monty(turn,call_id,step,request_id,request,snapshot,signature) VALUES (?,?,?,?,?,?,?)
           ON CONFLICT(turn,call_id) DO UPDATE SET step=excluded.step, request_id=excluded.request_id,request=excluded.request,snapshot=excluded.snapshot,signature=excluded.signature,result=NULL
           WHERE _monty.step+1=excluded.step AND _monty.result IS NOT NULL",params![turn,id,self.step,self.token,self.request,self.bytes,signature.as_slice()])?;

@@ -111,7 +111,11 @@ fn dots(path: &str) -> String {
 }
 
 fn join(base: &str, location: &str) -> Result<String> {
-    if location.contains("://") {
+    if location
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|part| part.contains(':'))
+    {
         return Ok(location.into());
     }
     let b = split(base)?;
@@ -195,8 +199,9 @@ fn unescape(text: &str) -> String {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
         let decoded = rest[1..]
-            .find(';')
-            .filter(|&n| n <= 32)
+            .bytes()
+            .take(33)
+            .position(|b| b == b';')
             .and_then(|n| entity(&rest[1..=n]).map(|s| (s, n + 2)));
         match decoded {
             Some((s, used)) => {

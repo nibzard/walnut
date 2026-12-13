@@ -149,7 +149,7 @@ pub fn command(args: &[String]) -> Result<()> {
     let flags = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
     if flags.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
         println!(
-            "walnut-rs run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]"
+            "walnut run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]"
         );
         return Ok(());
     }

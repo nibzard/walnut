@@ -1,19 +1,27 @@
 WITH catalog AS (
   SELECT s.skill,s.section,
-    CASE WHEN s.section IN ('python','reads','sql')
-      THEN substr(d.body,1,160) END AS description,
+    CASE WHEN s.section IN ('python','reads','sql') THEN substr(d.body,1,160) END AS description,
     lower(replace(replace(s.skill,'-',' '),'_',' ')) AS name
   FROM skills s LEFT JOIN skills d ON d.skill=s.skill AND d.section='description'
-  WHERE s.section NOT IN ('description','lua')
+  LEFT JOIN _specializations x ON x.skill=s.skill
+  LEFT JOIN _verified_programs p ON p.skill=s.skill
+  WHERE (p.id IS NULL OR (p.current AND s.section=p.language AND p.schema_hash=(SELECT digest FROM _replay_schema)))
+    AND (x.skill IS NULL OR (x.retired IS NULL AND s.section='reads' AND x.template=s.body
+      AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))
+    AND s.section NOT IN ('description','lua') AND s.skill<>'learning_policy'
     AND length(s.skill) BETWEEN 1 AND 160 AND length(s.section)<=240
-), ranked AS (
-  SELECT skill,section,description,
-    max(lower(skill)=term.value) AS exact,
-    sum(CASE WHEN instr(' '||name,' '||term.value)>0 THEN 3 ELSE 1 END) AS relevance
-  FROM catalog JOIN json_each(?1) term ON
-    instr(' '||name,' '||term.value)>0 OR
-    instr(' '||lower(coalesce(description,section)),' '||term.value)>0
-  GROUP BY skill,section
-  ORDER BY exact DESC,relevance DESC,skill,section LIMIT 5
+), terms AS (SELECT value FROM json_each(?1)), recent AS (
+  SELECT body->>'$' AS request FROM _log WHERE kind='user' ORDER BY id DESC LIMIT 40 OFFSET 1
+), candidates AS (
+  SELECT skill,section,description FROM catalog
+  WHERE EXISTS(SELECT 1 FROM terms WHERE instr(' '||name,' '||value)>0
+    OR instr(' '||lower(coalesce(description,section)),' '||value)>0)
+  OR (skill='specialize' AND coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='auto_skills'),1)<>0
+    AND (SELECT count(*) FROM recent WHERE EXISTS(
+      SELECT 1 FROM terms WHERE instr(' '||lower(request),' '||value)>0))>=2)
+  ORDER BY lower(skill) IN (SELECT value FROM terms) DESC,
+    (SELECT count(*) FROM terms WHERE instr(' '||name,' '||value)>0
+      OR instr(' '||lower(coalesce(description,section)),' '||value)>0) DESC,
+    skill,section LIMIT 5
 )
-SELECT json_group_array(json_array(skill,section,description)) FROM ranked
+SELECT json_group_array(json_array(skill,section,description)) FROM candidates

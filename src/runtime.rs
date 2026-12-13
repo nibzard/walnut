@@ -13,6 +13,7 @@ enum Next {
     Route,
     Review(String),
     Script(String, String),
+    Verified(String),
     Done(String),
     Paused,
 }
@@ -77,6 +78,16 @@ pub fn log(db: &Connection, session: &str, turn: i64, kind: &str, json: &str) ->
         return Err("missing journal entry".into());
     }
     Ok(db.last_insert_rowid())
+}
+
+pub fn owned<'a>(
+    db: &'a mut Connection,
+    session: &str,
+    owner: &str,
+) -> Result<rusqlite::Transaction<'a>> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    renew(&tx, session, owner)?;
+    Ok(tx)
 }
 
 pub fn renew(db: &Connection, session: &str, owner: &str) -> Result<()> {
@@ -255,6 +266,15 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
     } else {
         (language, code)
     };
+    if skill
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM _bindings WHERE turn=? AND call_id=?)",
+            params![turn, id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(Next::Verified(id));
+    }
     if language == "python" {
         return Ok(Next::Script(id, code));
     }
@@ -283,11 +303,21 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         )?;
         return Ok(Next::Continue);
     }
-    let output = sql(db, session, turn, owner, &language, &code)?;
+    let input = if skill {
+        db.query_row(
+            "SELECT value FROM _skill_inputs WHERE turn=? AND call_id=?",
+            params![turn, id],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let output = sql(db, session, turn, owner, &language, &code, input)?;
     let ok = output.is_ok();
     let result = crate::tools::record(db, session, turn, &id, output, started)?;
-    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? != 0 {
-        crate::team::draft(db, turn, result, &code)?;
+    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? == 1 {
+        crate::replay::observe(db, turn, result, &code)?;
     }
     Ok(Next::Continue)
 }
@@ -304,7 +334,7 @@ pub fn host_sql(
     let started = std::time::Instant::now();
     db.execute_batch("BEGIN IMMEDIATE")?;
     renew(db, session, owner)?;
-    let output = sql(db, session, turn, owner, language, code)?;
+    let output = sql(db, session, turn, owner, language, code, None)?;
     crate::tools::record(db, session, turn, id, output, started)?;
     db.execute_batch("COMMIT")?;
     Ok(false)
@@ -317,18 +347,14 @@ fn sql(
     owner: &str,
     language: &str,
     code: &str,
+    input: Option<i64>,
 ) -> Result<Result<String>> {
     let granted = crate::local::grants(db, session, turn)?;
-    let setting = |key: &str, default: usize| {
-        db.query_row(
-            "SELECT CAST(v AS INTEGER) FROM _config WHERE k=?",
-            [key],
-            |r| r.get::<_, u32>(0).map(|v| v as usize),
-        )
-        .optional()
-        .map(|n| n.unwrap_or(default))
+    let setting = |key, default| -> Result<usize> {
+        Ok(u32::try_from(crate::team::cfg(db, key, default)?)? as usize)
     };
     let policy = Policy {
+        replay: false,
         destructive: granted.contains("destructive"),
         delivery: granted.contains("delivery"),
         reads: language == "reads",
@@ -342,7 +368,7 @@ fn sql(
         &format!("  sql: {}", line.chars().take(160).collect::<String>()),
     );
     db.execute_batch("SAVEPOINT agent")?;
-    let result = sandbox::run(db, turn, code, policy);
+    let result = sandbox::run(db, turn, code, policy, input.map(sandbox::Binding::Integer));
     if interrupted() {
         return Err("interrupted".into());
     }
@@ -375,7 +401,7 @@ pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
         .optional()?)
 }
 
-fn finish(db: &Connection, session: &str, turn: i64, answer: &str) -> Result<()> {
+fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result<()> {
     db.execute("DELETE FROM _wakeups WHERE turn_id=?", [turn])?;
     if !session.starts_with("agent-") && !session.starts_with("scheduled-") {
         db.execute("INSERT INTO _recall(rowid,question,answer) SELECT id,json_extract(body,'$'),? FROM _log WHERE id=? AND kind='user'",params![answer,turn])?;
@@ -387,8 +413,8 @@ fn finish(db: &Connection, session: &str, turn: i64, answer: &str) -> Result<()>
     {
         crate::team::terminal(db, task.id, "done", answer)?;
     }
-    if crate::team::cfg(db, "auto_skills", 1)? != 0 {
-        crate::team::learn(db, turn)?;
+    if crate::team::cfg(db, "auto_skills", 1)? == 1 {
+        crate::replay::learn(db, turn)?;
     }
     Ok(())
 }
@@ -416,13 +442,19 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             Next::Route => crate::decisions::route(db, session, turn, &owner)?,
             Next::Review(answer) => {
                 if !crate::decisions::review(db, session, turn, &owner, &answer)? {
-                    let tx =
-                        db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                    renew(&tx, session, &owner)?;
-                    finish(&tx, session, turn, &answer)?;
-                    tx.commit()?;
+                    db.execute_batch("BEGIN IMMEDIATE")?;
+                    renew(db, session, &owner)?;
+                    finish(db, session, turn, &answer)?;
+                    db.execute_batch("COMMIT")?;
                     return Ok(Some(answer));
                 }
+            }
+            Next::Verified(id) => {
+                let started = std::time::Instant::now();
+                let result = crate::replay::execute(db, turn, &id);
+                let tx = owned(db, session, &owner)?;
+                crate::tools::record(&tx, session, turn, &id, result, started)?;
+                tx.commit()?;
             }
             Next::Script(id, code) => {
                 if crate::tools::execute(db, session, turn, &owner, &id, &code)? {

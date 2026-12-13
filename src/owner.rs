@@ -35,13 +35,20 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
             .any(|(name, _, numeric)| name == k && *numeric)
         {
             let number = if k == "sql_timeout" {
-                v.parse::<f64>().ok().filter(|n| n.is_finite())
+                v.parse::<f64>().ok().filter(|n| {
+                    std::time::Duration::try_from_secs_f64(*n)
+                        .ok()
+                        .and_then(|d| std::time::Instant::now().checked_add(d))
+                        .is_some()
+                })
+            } else if matches!(k.as_str(), "max_rows" | "max_chars") {
+                v.parse::<u32>().ok().map(f64::from)
             } else {
                 v.parse::<i64>().ok().map(|n| n as f64)
             };
             match number {
                 Some(n) if n >= 0.0 => v.trim().to_string(),
-                _ => return Err(format!("{k} must be a nonnegative number").into()),
+                _ => return Err(format!("{k} must be a nonnegative number within range").into()),
             }
         } else {
             v.clone()
@@ -96,7 +103,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     let (mut db, seeds) = store::open()?;
     match cmd {
         "log" if args.len()<=1=>transcript(&db,args.first())?,
-        "sql" if !args.is_empty()=>rows(&db,&args.join(" "),[],"")?,
+        "sql" if !args.is_empty()=>{
+            db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)?;
+            rows(&db,&args.join(" "),[],"")?
+        },
         "sessions" if args.is_empty()=>rows(&db,"SELECT session,count(*),substr(replace(json_extract(body,'$'),char(10),' '),1,64)
         FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
         GROUP BY session ORDER BY max(id) DESC LIMIT 12",[],"Session\tTurns\tLast message")?,
@@ -107,7 +117,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
             let path=Path::new(&args[0]);
             let snapshot=tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
             db.backup("main",snapshot.path(),None::<fn(rusqlite::backup::Progress)>)?;
-            snapshot.persist_noclobber(path)?;
+            snapshot.persist_noclobber(path).map_err(|e| e.error)?;
         }
         "config" if args.len()<=2=>config(&db,seeds,args)?,
         "undo" if args.len()<=1=>match undo(&mut db,args.first().map(|s|s.parse()).transpose()?)? {

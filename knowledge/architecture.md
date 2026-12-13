@@ -7,7 +7,7 @@ The model chooses how to work. A skill is a short procedure stored in SQLite.
                 │
                exec
              ╱      ╲
-           SQL      Lua
+           SQL      Monty
              ╲      ╱
               SQLite
                 │
@@ -23,10 +23,12 @@ and results. The host calls Luna outside the write transaction.
                │
               exec
           ┌────┴────┐
-         SQL       Lua
+         SQL       Monty
           │         │
           └────┬────┘
              SQLite
                │
        Cheap decision model
 ```
+
+Rust binds changing inputs to saved read queries. See [how Walnut learns](../README.md#learn-from-repeated-reads).

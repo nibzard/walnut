@@ -4,9 +4,6 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import threading
-import time
-from concurrent.futures import Future
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -15,7 +12,7 @@ from isolation import restrict
 channel = socket.socket(fileno=int(sys.argv[1]))
 state = Path.home()
 source = Path.cwd()
-binary = sys.argv[4] if len(sys.argv) > 4 else None
+binary = sys.argv[4]
 restrict(source, state, binary)
 for attempt in (
     lambda: Path("/etc/passwd").read_bytes(),
@@ -30,83 +27,55 @@ for attempt in (
 if "OPENAI_API_KEY" in os.environ:
     raise RuntimeError("credential leakage")
 
-sys.path.insert(0, str(source))
-from walnut import insights
-from walnut.agent import Agent
-from walnut.db import Store
-from walnut.exec_runtime import run_lua
-from walnut.openai import API, APIError
 
-
-class Relay(API):
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.pending = {}
-        self.sequence = 0
-        threading.Thread(target=self.receive, daemon=True).start()
-
-    def receive(self):
-        for line in channel.makefile("rb"):
-            number, response, error = json.loads(line)
-            with self.lock:
-                pending = self.pending.pop(number)
-            if error:
-                pending.set_exception(APIError(error))
-            else:
-                pending.set_result(response)
-
-        os._exit(3)
-
-    def post(self, path, body, **kwargs):
-        result = Future()
-        with self.lock:
-            self.sequence += 1
-            self.pending[self.sequence] = result
-            channel.sendall(json.dumps([self.sequence, path, body]).encode() + b"\n")
-        return result.result(timeout=240)
-
-
-def python_turn(mode, prompt):
-    if run_lua("return 3+4") != 7:
-        raise RuntimeError("Lua probe failed")
-    store = Store(state / "trial.db")
-    db = store.db
-    if (
-        db.execute("SELECT count(*) FROM _log").fetchone()[0]
-        or db.execute("SELECT count(*) FROM walnut_memory").fetchone()[0]
-    ):
-        raise RuntimeError("nonempty workspace")
-    db.executemany(
-        "INSERT INTO _config VALUES (?,?)",
-        [("recall", 0), ("team_max_agents", 0 if mode == "solo" else 5)],
-    )
-    agent = Agent(store, "trial", api=Relay(), permissions=("local",), say=lambda message: None)
-    started = time.monotonic()
-    turn = agent.start(prompt)
-    answer = agent.run(turn)
-    return db, turn, answer, time.monotonic() - started
+def turn_stats(db, turn):
+    tasks = db.execute(
+        """SELECT t.id,t.agent,t.state,t.task,t.turn FROM _team_tasks t
+        JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id""",
+        (f"turn:{turn}",),
+    ).fetchall()
+    turns = [turn, *(t[4] for t in tasks if t[4])]
+    calls, tokens, cached, output, parent, luna = db.execute(
+        """
+        SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0),coalesce(sum(tok_out),0),
+        coalesce(sum(CASE WHEN m.turn=? THEN tok_in+tok_out ELSE 0 END),0),coalesce(sum(kind LIKE 'luna:%'),0)
+        FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN (SELECT value FROM json_each(?))""",
+        (turn, json.dumps(turns)),
+    ).fetchone()
+    artifacts = db.execute(
+        "SELECT count(*) FROM _artifacts WHERE turn_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(turns),),
+    ).fetchone()[0]
+    return dict(
+        calls=calls,
+        tokens=tokens,
+        cached=cached,
+        output=output,
+        parent_tokens=parent,
+        luna_calls=luna,
+        agents=len(tasks),
+        completed=sum(t[2] == "done" for t in tasks),
+        artifacts=artifacts,
+    ), tasks
 
 
 def main():
     mode, prompt = sys.argv[2:4]
-    if binary:
-        proc = subprocess.run(
-            [binary, "--benchmark", mode, prompt],
-            stdin=channel,
-            stdout=subprocess.PIPE,
-            env=dict(os.environ, WALNUT_DB=str(state / "trial.db")),
-        )
-        if proc.returncode:
-            sys.exit(proc.returncode)
-        if mode in ("local-full", "local-preview"):
-            answers, seconds = json.loads(proc.stdout)
-            print(json.dumps(dict(mode=mode, valid=True, answers=answers, seconds=seconds)))
-            return
-        turn, answer, seconds = json.loads(proc.stdout)
-        db = sqlite3.connect((state / "trial.db").as_uri() + "?mode=ro", uri=True)
-    else:
-        db, turn, answer, seconds = python_turn(mode, prompt)
-    stats, tasks = insights.stats(db, turn)
+    proc = subprocess.run(
+        [binary, "--benchmark", mode, prompt],
+        stdin=channel,
+        stdout=subprocess.PIPE,
+        env=dict(os.environ, WALNUT_DB=str(state / "trial.db")),
+    )
+    if proc.returncode:
+        sys.exit(proc.returncode)
+    if mode in ("local-full", "local-preview"):
+        answers, seconds = json.loads(proc.stdout)
+        print(json.dumps(dict(mode=mode, valid=True, answers=answers, seconds=seconds)))
+        return
+    turn, answer, seconds = json.loads(proc.stdout)
+    db = sqlite3.connect((state / "trial.db").as_uri() + "?mode=ro", uri=True)
+    stats, tasks = turn_stats(db, turn)
     agents = []
     for number, name, status, task, child in tasks:
         evidence = db.execute("SELECT DISTINCT source FROM _team_evidence WHERE turn=?", (child,)).fetchall()

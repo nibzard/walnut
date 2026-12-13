@@ -3,9 +3,21 @@ use crate::{
     artifact::{self, Artifact},
     local, runtime, team,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Instant;
+
+fn check_skill(db: &Connection, name: &str, language: &str, code: &str) -> Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _specializations x WHERE skill=? AND
+         (retired IS NOT NULL OR template<>? OR ?<>'reads' OR NOT EXISTS(
+           SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))",
+        params![name, code, language],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err("stale learned skill, inspect the schema and run a fresh read".into());
+    }
+    Ok(())
+}
 
 pub fn program(
     db: &Connection,
@@ -14,35 +26,80 @@ pub fn program(
     id: &str,
     name: &str,
 ) -> Result<Option<(String, String)>> {
-    if let Some(saved) = db
+    let saved: Option<(String, String, String)> = db
         .query_row(
-            "SELECT language,code FROM _skill_runs WHERE turn=? AND call_id=?",
+            "SELECT skill,language,code FROM _skill_runs WHERE turn=? AND call_id=?",
             params![turn, id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.try_into(),
         )
-        .optional()?
-    {
-        return Ok(Some(saved));
+        .optional()?;
+    if let Some((name, language, code)) = saved {
+        check_skill(db, &name, &language, &code)?;
+        return Ok(Some((language, code)));
     }
-    let mut programs = db
-        .prepare(
-            "SELECT section,body FROM skills WHERE skill=? AND section IN ('sql','reads','python','lua')",
-        )?
-        .query_map([name], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if programs.len() != 1 {
+    let call = name.trim();
+    let (first, json) = call.split_once(char::is_whitespace).unwrap_or((call, ""));
+    let (base, arg) = call.rsplit_once(char::is_whitespace).unwrap_or((call, ""));
+    let (name, proposal, current, count, language, code): (
+        String,
+        Option<i64>,
+        Option<bool>,
+        i64,
+        Option<String>,
+        Option<String>,
+    ) = db.query_row(
+        include_str!("../sql/program.sql"),
+        params![call, first, base.trim_end()],
+        |r| r.try_into(),
+    )?;
+    if proposal.is_some() && current != Some(true) {
+        return Err("stale verified skill, run a fresh computation".into());
+    }
+    let (1, Some(language), Some(code)) = (count, language, code) else {
         return Err(
             "the skill needs exactly one executable section named sql, reads or python".into(),
         );
+    };
+    let input = if proposal.is_some() {
+        if json.len() > 32000
+            || !db.query_row("SELECT json_valid(?)", [json], |r| r.get::<_, bool>(0))?
+        {
+            return Err("append one JSON input".into());
+        }
+        None
+    } else if name != call {
+        if language != "reads" {
+            return Err("only reads skills with :value accept an integer".into());
+        }
+        Some(
+            arg.parse::<i64>()
+                .map_err(|_| "expected skill name and one integer")?,
+        )
+    } else {
+        None
+    };
+    check_skill(db, &name, &language, &code)?;
+    let version = crate::sha256(format!("{language}\0{code}"));
+    if db.execute(
+        "INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id)
+         VALUES(?,?,?,?,?,?,(SELECT max(id) FROM _usage WHERE session=? AND kind='model'))",
+        params![turn, id, name, language, code, version, session],
+    )? != 1
+    {
+        return Err("missing skill snapshot".into());
     }
-    let (language, code) = programs.remove(0);
-    let version: String = Sha256::digest(format!("{language}\0{code}"))
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if db.execute("INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id) VALUES(?,?,?,?,?,?,(SELECT max(id) FROM _usage WHERE session=? AND kind='model'))",params![turn,id,name,language,code,version,session])? != 1 {return Err("missing skill snapshot".into())}
+    if let Some(proposal) = proposal {
+        db.execute(
+            "INSERT INTO _bindings VALUES(?,?,?,json(?))",
+            params![turn, id, proposal, json],
+        )?;
+    }
+    if let Some(value) = input {
+        db.execute(
+            "INSERT INTO _skill_inputs VALUES(?,?,?)",
+            params![turn, id, value],
+        )?;
+    }
     Ok(None)
 }
 
@@ -132,7 +189,7 @@ fn schedule(
     let auto = local::grants(db, session, turn)?.contains("yolo");
     let approve = local::with(|a| a.approve);
     if !auto && approve.is_none() {
-        return Err("schedule work in interactive chat or use walnut-rs schedule".into());
+        return Err("schedule work in interactive chat or use walnut schedule".into());
     }
     let when = when(db, turn, args)?.unwrap_or_else(|| "now".into());
     let due = if when == "now" {
@@ -183,8 +240,7 @@ fn finish(
     started: Instant,
     usage: Option<(&str, &str, &str, f64)>,
 ) -> Result<bool> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    runtime::renew(&tx, call.session, call.owner)?;
+    let tx = runtime::owned(db, call.session, call.owner)?;
     if let Some((kind, model, response, seconds)) = usage {
         crate::model::usage(&tx, call.session, call.turn, kind, model, response, seconds)?;
     }
@@ -276,11 +332,8 @@ pub fn execute(
     let resume = if let Some(ref state) = checkpoint {
         let Some(result) = state.result.as_deref() else {
             let call = Local {
-                session,
-                turn,
-                owner,
                 id: &state.token,
-                excerpts: Default::default(),
+                ..outer
             };
             return dispatch(db, call, &state.request, started);
         };
@@ -321,6 +374,27 @@ pub fn execute(
         }
         Err(e) => finish(db, &outer, Err(e), started, None),
     }
+}
+
+fn work(
+    mut tx: rusqlite::Transaction,
+    call: &Local,
+    started: Instant,
+    run: impl FnOnce(&Connection) -> Result<Option<String>>,
+) -> Result<bool> {
+    let point = tx.savepoint()?;
+    let result = run(&point);
+    if result.is_ok() {
+        point.commit()?;
+    } else {
+        point.finish()?;
+    }
+    let pending = matches!(result, Ok(None));
+    if let Some(output) = result.transpose() {
+        record(&tx, call.session, call.turn, call.id, output, started)?;
+    }
+    tx.commit()?;
+    Ok(pending)
 }
 
 fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) -> Result<bool> {
@@ -424,6 +498,12 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
                 Err(e) => finish(db, &call, Err(e), started, None),
             }
         }
+        "replay" => {
+            let checked = crate::replay::evaluate(db, &args);
+            work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                checked?.save(tx, turn, started).map(Some)
+            })
+        }
         "fetch_source" => {
             let url: Option<String> = db.query_row(
                 "SELECT CASE WHEN json_type(?1,'$.url')='text' THEN ?1->>'$.url' END",
@@ -433,10 +513,8 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
             let fetched: Result<_> = url
                 .ok_or_else(|| "give a text URL".into())
                 .and_then(|u| crate::sources::fetch(&u));
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            runtime::renew(&tx, session, owner)?;
-            tx.execute_batch("SAVEPOINT work_tool")?;
-            let result = fetched.and_then(|(url, content)| {
+            work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                let (url, content) = fetched?;
                 let id = Artifact {
                     name: local::clip(&url, 200),
                     format: "txt",
@@ -444,80 +522,38 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
                     source: Some(&url),
                     inputs: &[],
                 }
-                .save(&tx, Some(session), Some(turn))?;
-                Ok(format!(
+                .save(tx, Some(session), Some(turn))?;
+                Ok(Some(format!(
                     "Source artifact {id}\nURL: {url}\n{}",
                     local::clip(&content, 6000)
-                ))
-            });
-            if result.is_err() {
-                tx.execute_batch("ROLLBACK TO work_tool")?;
-            }
-            tx.execute_batch("RELEASE work_tool")?;
-            record(&tx, session, turn, id, result, started)?;
-            tx.commit()?;
-            Ok(false)
+                )))
+            })
         }
         name if team::OPERATIONS.contains(&name) => {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            runtime::renew(&tx, session, owner)?;
-            tx.execute_batch("SAVEPOINT work_tool")?;
+            let tx = runtime::owned(db, session, owner)?;
             let grants = local::grants(&tx, session, turn)?;
-            let result = team::operation(&tx, session, turn, id, name, &args, &grants);
-            let result = match result {
-                Ok(None) => {
-                    tx.execute_batch("RELEASE work_tool")?;
-                    tx.commit()?;
-                    return Ok(true);
-                }
-                Ok(Some(value)) => Ok(value),
-                Err(e) => {
-                    tx.execute_batch("ROLLBACK TO work_tool")?;
-                    Err(e)
-                }
-            };
-            tx.execute_batch("RELEASE work_tool")?;
-            record(&tx, session, turn, id, result, started)?;
-            tx.commit()?;
-            Ok(false)
+            work(tx, &call, started, |tx| {
+                team::operation(tx, session, turn, id, name, &args, &grants)
+            })
         }
         "schedule" => {
             let prepared = schedule(db, session, turn, &args);
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            runtime::renew(&tx, session, owner)?;
-            tx.execute_batch("SAVEPOINT work_tool")?;
-            let result = prepared.and_then(|(due, prompt, every)| {
-                crate::schedule::install_in(&tx)?;
+            work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                let (due, prompt, every) = prepared?;
+                crate::schedule::install_in(tx)?;
                 tx.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (?,?,?)",
                     rusqlite::params![due, prompt, every],
                 )?;
                 let n = tx.last_insert_rowid();
-                Ok(format!(
-                    "Queued schedule {n}. Run walnut-rs worker or tick. Check /tasks and stop with /cancel {n}."
-                ))
-            });
-            if result.is_err() {
-                tx.execute_batch("ROLLBACK TO work_tool")?;
-            }
-            tx.execute_batch("RELEASE work_tool")?;
-            record(&tx, session, turn, id, result, started)?;
-            tx.commit()?;
-            Ok(false)
+                Ok(Some(format!(
+                    "Queued schedule {n}. Run walnut worker or tick. Check /tasks and stop with /cancel {n}."
+                )))
+            })
         }
-        _ => {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            runtime::renew(&tx, session, owner)?;
-            tx.execute_batch("SAVEPOINT work_tool")?;
-            let result = apply(&tx, session, turn, json);
-            if result.is_err() {
-                tx.execute_batch("ROLLBACK TO work_tool")?;
-            }
-            tx.execute_batch("RELEASE work_tool")?;
-            record(&tx, session, turn, id, result, started)?;
-            tx.commit()?;
-            Ok(false)
-        }
+        _ => work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+            apply(tx, session, turn, json).map(Some)
+        }),
     }
 }
 
@@ -601,8 +637,7 @@ fn field<T: rusqlite::types::FromSql>(
 
 impl Local<'_> {
     fn owned(&self, db: &mut Connection, kind: &str, body: &str) -> Result<()> {
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        runtime::renew(&tx, self.session, self.owner)?;
+        let tx = runtime::owned(db, self.session, self.owner)?;
         runtime::log(&tx, self.session, self.turn, kind, body)?;
         tx.commit()?;
         Ok(())
@@ -625,7 +660,7 @@ impl Local<'_> {
             return local::denied(if declined {
                 "local access declined for this turn"
             } else {
-                "start chat with walnut-rs --allow-local"
+                "start chat with walnut --allow-local"
             });
         }
         if name != "command" && !local::with(|a| a.permissions.contains("local")) {
@@ -635,9 +670,7 @@ impl Local<'_> {
             let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
             self.owned(db, "permissions", &deser_json::to_string(&granted)?)?;
         }
-        let max_chars = || -> Result<usize> {
-            Ok(db.query_row("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000)", [], |r| r.get::<_, i64>(0))? as usize)
-        };
+        let max_chars = || -> Result<usize> { Ok(team::cfg(db, "max_chars", 8000)? as usize) };
         match name {
             "read_bytes" => {
                 fields(db, args, &["path"], &["offset", "size"])?;
@@ -689,7 +722,7 @@ impl Local<'_> {
         let auto = grants.contains("yolo");
         let approver = local::with(|a| a.approve);
         if !auto && (approver.is_none() || !(grants.contains("review") || grants.contains("ask"))) {
-            return local::denied("use interactive walnut-rs --review and approve each action");
+            return local::denied("use interactive walnut --review and approve each action");
         }
         let body = deser_json::to_string(self.id)?;
         let token: String = db.query_row("SELECT lower(hex(randomblob(12)))", [], |r| r.get(0))?;
@@ -750,11 +783,7 @@ impl Local<'_> {
             .prepare("SELECT value->>'operation',value->'arguments',value FROM json_each(?) ORDER BY key")?
             .query_map([json], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let max_chars: i64 = db.query_row(
-            "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000)",
-            [],
-            |r| r.get(0),
-        )?;
+        let max_chars = team::cfg(db, "max_chars", 8000)?;
         let limit = (max_chars - 2).div_euclid(requests.len() as i64) - 4;
         let mut outputs = Vec::new();
         for (name, args, request) in requests {

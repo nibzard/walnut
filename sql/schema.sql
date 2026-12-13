@@ -112,3 +112,75 @@ CREATE TABLE IF NOT EXISTS _monty (
     PRIMARY KEY (turn,call_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS _legacy_skills(skill TEXT PRIMARY KEY,body TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS _skill_inputs (
+ turn INTEGER, call_id TEXT, value INTEGER NOT NULL,
+ PRIMARY KEY(turn,call_id), FOREIGN KEY(turn,call_id) REFERENCES _skill_runs
+) STRICT;
+CREATE TABLE IF NOT EXISTS _read_examples (
+ draft INTEGER REFERENCES _team_drafts, turn INTEGER REFERENCES _log, template TEXT NOT NULL, value INTEGER NOT NULL,
+ source TEXT NOT NULL, ddl TEXT NOT NULL, PRIMARY KEY(draft,turn)
+) STRICT;
+CREATE INDEX IF NOT EXISTS _read_turn ON _read_examples(turn);
+CREATE INDEX IF NOT EXISTS _read_template ON _read_examples(template,ddl);
+CREATE TABLE IF NOT EXISTS _specializations (
+ skill TEXT PRIMARY KEY, template TEXT NOT NULL, source TEXT NOT NULL, ddl TEXT NOT NULL,
+ first_draft INTEGER, second_draft INTEGER, checked_turn INTEGER, checks INTEGER, seconds REAL,
+ retired TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _proposals (
+ id INTEGER PRIMARY KEY, skill TEXT NOT NULL, spec TEXT NOT NULL, schema_hash TEXT NOT NULL,
+ turn INTEGER NOT NULL, frozen INTEGER NOT NULL, seconds REAL NOT NULL,
+ verified INTEGER, holdout TEXT, verification_seconds REAL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS _verified_skill ON _proposals(skill) WHERE verified IS NOT NULL;
+CREATE TABLE IF NOT EXISTS _bindings (
+ turn INTEGER, call_id TEXT, proposal INTEGER REFERENCES _proposals, input TEXT NOT NULL,
+ PRIMARY KEY(turn,call_id), FOREIGN KEY(turn,call_id) REFERENCES _skill_runs
+) STRICT;
+CREATE VIEW IF NOT EXISTS _replay_schema AS
+SELECT walnut_sha256(json_group_array(json_array(name,sql) ORDER BY name)) digest
+FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*';
+CREATE INDEX IF NOT EXISTS _recent_requests ON _log(id) WHERE kind='user';
+CREATE VIEW IF NOT EXISTS _learning_policy AS
+WITH settings AS (
+  SELECT CASE WHEN json_valid(body) THEN body END AS doc
+  FROM skills WHERE skill='learning_policy' AND section='policy'
+)
+SELECT CASE WHEN json_type(doc,'$.filter')='text' AND length(doc->>'filter')<=1024 THEN doc->>'filter' END AS pattern,
+       max(2,coalesce(CAST(doc->>'reuses' AS INTEGER),2)) AS reuses,
+       max(2,coalesce(CAST(doc->>'training' AS INTEGER),2)) AS training,
+       max(1,coalesce(CAST(doc->>'holdout' AS INTEGER),1)) AS holdout,
+       max(2,coalesce(CAST(doc->>'outputs' AS INTEGER),2)) AS outputs
+FROM (SELECT (SELECT doc FROM settings) AS doc);
+
+CREATE VIEW IF NOT EXISTS _executions AS
+SELECT r.id,r.turn,u.body->>'$' AS request,item.value->>'arguments'->>'language' AS language,
+       item.value->>'arguments'->>'code' AS code,s.skill,s.version,
+       coalesce(b.input,CAST(i.value AS TEXT)) AS input,r.body->>'output' AS output,
+       coalesce(s.ok,r.body->>'output' NOT LIKE 'error:%') AS ok,s.seconds AS skill_seconds,
+       (SELECT sum(v.tok_in+v.tok_out) FROM _usage_turns t JOIN _usage v ON v.id=t.usage
+        WHERE t.turn=r.turn) AS turn_tokens
+FROM _log r JOIN _log u ON u.id=r.turn
+JOIN _log m ON m.id=(SELECT id FROM _log WHERE session=r.session AND turn=r.turn
+    AND kind='model' AND id<r.id ORDER BY id DESC LIMIT 1)
+JOIN json_each(m.body) item ON item.value->>'call_id'=r.body->>'call_id'
+LEFT JOIN _skill_runs s ON s.result_id=r.id AND s.turn=r.turn
+LEFT JOIN _bindings b ON b.turn=s.turn AND b.call_id=s.call_id
+LEFT JOIN _skill_inputs i ON i.turn=s.turn AND i.call_id=s.call_id
+WHERE r.kind='result' AND item.value->>'type'='function_call' AND item.value->>'name'='exec'
+  AND json_valid(item.value->>'arguments')
+  AND EXISTS(SELECT 1 FROM _log WHERE session=r.session AND turn=r.turn AND kind='end')
+  AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE turn=r.turn AND state!='done');
+
+CREATE VIEW IF NOT EXISTS _replay_examples AS
+SELECT id,turn,request,language,code FROM _executions
+WHERE ok AND language IN ('reads','python');
+
+CREATE VIEW IF NOT EXISTS _verified_programs AS
+SELECT p.id,p.skill,p.spec->>'language' AS language,p.spec->>'code' AS code,
+       p.schema_hash,
+       (SELECT count(*)=1 AND max(section=p.spec->>'language' AND body=p.spec->>'code')
+        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','lua')) AS current
+FROM _proposals p WHERE p.verified IS NOT NULL;

@@ -1,0 +1,472 @@
+use crate::{
+    Result, local,
+    sandbox::{self, Binding, Policy},
+    script::{self, Step},
+    team,
+};
+use rusqlite::{
+    Connection, OptionalExtension,
+    backup::{Backup, StepResult},
+    params,
+};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+
+fn snapshot(db: &Connection) -> Result<Connection> {
+    let source = db.unchecked_transaction()?;
+    let size: i64 = source.query_row(
+        "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
+        [],
+        |r| r.get(0),
+    )?;
+    if size > 128 << 20 {
+        return Err("replay workspace exceeds 128 MiB".into());
+    }
+    let mut copy = Connection::open_in_memory()?;
+    crate::store::functions(&copy)?;
+    if !matches!(Backup::new(&source, &mut copy)?.step(-1)?, StepResult::Done) {
+        return Err("workspace busy, retry replay".into());
+    }
+    copy.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")?;
+    Ok(copy)
+}
+
+fn schema(db: &Connection) -> Result<String> {
+    Ok(db.query_row("SELECT digest FROM _replay_schema", [], |r| r.get(0))?)
+}
+
+fn policy(db: &Connection) -> Result<Policy> {
+    Ok(Policy {
+        replay: true,
+        reads: true,
+        destructive: false,
+        delivery: false,
+        max_rows: team::cfg(db, "max_rows", 50)?.clamp(0, 1000) as usize,
+        max_chars: team::cfg(db, "max_chars", 8000)?.clamp(0, 64000) as usize,
+        timeout: sandbox::sql_timeout(db)?.min(Duration::from_secs(2)),
+    })
+}
+
+fn read(
+    db: &mut Connection,
+    sql: &str,
+    input: Option<Binding>,
+    p: Policy,
+    deadline: Instant,
+) -> Result<String> {
+    let timeout = p
+        .timeout
+        .min(deadline.saturating_duration_since(Instant::now()));
+    let output = sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)?;
+    if output.contains("… more than") || output.contains("… cut at") {
+        return Err("replay rejected truncated data".into());
+    }
+    Ok(output)
+}
+
+fn compute(
+    db: &mut Connection,
+    lang: &str,
+    code: &str,
+    input: Option<&str>,
+    deadline: Instant,
+) -> Result<String> {
+    let p = policy(db)?;
+    if lang == "reads" {
+        return read(db, code, input.map(Binding::Json), p, deadline);
+    }
+    if lang != "python" {
+        return Err("replay accepts only reads and python".into());
+    }
+    let program = match input {
+        Some(json) => format!("value = {}\n{code}", local::dumps(json, false, true)?),
+        None => code.to_owned(),
+    };
+    let mut resume: Option<(Vec<u8>, String)> = None;
+    for _ in 0..=16 {
+        if Instant::now() >= deadline {
+            return Err("replay timeout".into());
+        }
+        match script::evaluate(
+            &program,
+            resume
+                .as_ref()
+                .map(|(bytes, text)| (bytes.as_slice(), text.as_str())),
+        )? {
+            Step::Finished(json) => {
+                if resume.is_none() && db.query_row(
+                    "SELECT json_type(?1,'$.operation') IS NOT NULL OR
+                     (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
+                        WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
+                    [&json], |r|r.get::<_,bool>(0),
+                )? {
+                    return Err("replay cannot dispatch requests".into());
+                }
+                let output = local::dumps(&json, false, false)?;
+                if output.chars().count() > p.max_chars {
+                    return Err("replay output too large".into());
+                }
+                return Ok(output);
+            }
+            Step::Call(request, bytes) => {
+                let sql: String = db
+                    .query_row(
+                        "SELECT ?1->>'$.arguments.code' WHERE ?1->>'operation'='reads'",
+                        [request],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or("only host('reads', ...) is allowed in replay")?;
+                resume = Some((bytes, read(db, &sql, None, p, deadline)?));
+            }
+        }
+    }
+    Err("too many replay reads".into())
+}
+
+fn original(db: &mut Connection, result: i64, deadline: Instant) -> Result<(i64, String, String)> {
+    let (turn, lang, code): (i64, String, String) = db
+        .query_row(
+            "SELECT turn,language,code FROM _replay_examples WHERE id=?",
+            [result],
+            |r| r.try_into(),
+        )
+        .optional()?
+        .ok_or("choose a successful result from a completed turn")?;
+    Ok((
+        turn,
+        compute(db, &lang, &code, None, deadline)?,
+        crate::sha256(code.trim()),
+    ))
+}
+
+#[derive(deser::Deserialize)]
+struct Candidate {
+    skill: String,
+    language: String,
+    code: String,
+    description: String,
+}
+
+pub enum Evaluation {
+    Output(String),
+    Checked {
+        spec: String,
+        schema: String,
+        verification: Option<(i64, String)>,
+    },
+}
+
+pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut db = snapshot(source)?;
+    let (result, proposal): (Option<i64>, Option<i64>) =
+        db.query_row("SELECT ?1->>'result',?1->>'proposal'", [args], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if let Some(result) = result {
+        if proposal.is_some() {
+            return Err("use cases to verify a proposal".into());
+        }
+        return Ok(Evaluation::Output(original(&mut db, result, deadline)?.1));
+    }
+    if team::cfg(&db, "auto_skills", 1)? == 0 {
+        return Err("automatic learning is disabled".into());
+    }
+    let hash = schema(&db)?;
+    let (spec, frozen): (String, i64) = if let Some(id) = proposal {
+        db.query_row(
+            "SELECT spec,frozen FROM _proposals WHERE id=? AND verified IS NULL AND schema_hash=?",
+            params![id, hash],
+            |r| r.try_into(),
+        )
+        .optional()?
+        .ok_or("unknown, verified or stale proposal")?
+    } else {
+        (args.to_owned(), 0)
+    };
+    let candidate: Candidate = deser_json::from_str(&spec)?;
+    if candidate.skill.is_empty()
+        || candidate.skill.len() > 100
+        || !candidate
+            .skill
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+        || candidate.description.trim().is_empty()
+        || candidate.description.chars().count() > 500
+    {
+        return Err("use a short skill name and a description of up to 500 characters".into());
+    }
+    let (training, holdout, minimum): (i64, i64, i64) = db.query_row(
+        "SELECT training,holdout,outputs FROM _learning_policy",
+        [],
+        |r| r.try_into(),
+    )?;
+    let later = proposal.map(|_| args);
+    let cases = db
+        .prepare(include_str!("../sql/cases.sql"))?
+        .query_map(params![spec, later], |r| r.try_into())?
+        .collect::<rusqlite::Result<Vec<(i64, String, bool)>>>()?;
+    let (n,m):(i64,i64)=db.query_row(
+        "SELECT coalesce(json_array_length(?,'$.cases'),0),coalesce(json_array_length(?,'$.cases'),0)",
+        params![spec,later],|r|r.try_into())?;
+    if cases.len() as i64 != n + m
+        || !(training..=8).contains(&n)
+        || (later.is_some() && !(holdout..=8).contains(&m))
+    {
+        return Err(format!(
+            "give {training}–8 training cases or {holdout}–8 later cases as [result_id, input]"
+        )
+        .into());
+    }
+    let mut turns = HashSet::new();
+    let mut inputs = HashSet::new();
+    let mut sources = HashSet::new();
+    let mut outputs = HashSet::new();
+    for (result, input, held) in &cases {
+        let (turn, expected, source) = original(&mut db, *result, deadline)?;
+        if *held && turn <= frozen {
+            return Err("use a turn started after the proposal".into());
+        }
+        if input.len() > 32000 {
+            return Err("JSON input exceeds 32000 bytes".into());
+        }
+        if !turns.insert(turn) || !inputs.insert(input) || !sources.insert(source) {
+            return Err("use different turns, computations and inputs".into());
+        }
+        let actual = compute(
+            &mut db,
+            &candidate.language,
+            &candidate.code,
+            Some(input),
+            deadline,
+        )?;
+        if actual != expected {
+            return Err(format!("replay mismatch for result {result}").into());
+        }
+        outputs.insert(actual);
+    }
+    if proposal.is_some() && (outputs.len() as i64) < minimum {
+        return Err(format!("use examples with at least {minimum} different outputs").into());
+    }
+    Ok(Evaluation::Checked {
+        spec,
+        schema: hash,
+        verification: proposal.map(|id| (id, args.to_owned())),
+    })
+}
+
+impl Evaluation {
+    pub fn save(self, db: &Connection, turn: i64, started: Instant) -> Result<String> {
+        let (spec, hash, verification) = match self {
+            Self::Output(output) => return Ok(output),
+            Self::Checked {
+                spec,
+                schema,
+                verification,
+            } => (spec, schema, verification),
+        };
+        if schema(db)? != hash || team::cfg(db, "auto_skills", 1)? == 0 {
+            return Err("workspace changed, repeat evaluation".into());
+        }
+        let c: Candidate = deser_json::from_str(&spec)?;
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1
+             UNION ALL SELECT 1 FROM _specializations WHERE skill=?1
+             UNION ALL SELECT 1 FROM _proposals WHERE skill=?1 AND verified IS NOT NULL)",
+            [&c.skill],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err("choose an unused skill name".into());
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        if let Some((id, holdout)) = verification {
+            db.execute(
+                "INSERT INTO skills VALUES (?1,?2,?3),(?1,'description',?4)",
+                params![c.skill, c.language, c.code, c.description],
+            )?;
+            if db.execute(
+                "UPDATE _proposals SET verified=?,holdout=?,verification_seconds=?
+                 WHERE id=? AND verified IS NULL AND spec=? AND schema_hash=?",
+                params![turn, holdout, seconds, id, spec, hash],
+            )? != 1
+            {
+                return Err("proposal changed, repeat evaluation".into());
+            }
+            Ok(format!("Verified skill {}", c.skill))
+        } else {
+            db.execute(
+                "INSERT INTO _proposals(skill,spec,schema_hash,turn,frozen,seconds)
+                 VALUES (?,?,?,?,(SELECT max(id) FROM _log),?)",
+                params![c.skill, spec, hash, turn, seconds],
+            )?;
+            Ok(format!(
+                "Proposal {} saved. Verify on a later completed turn.",
+                db.last_insert_rowid()
+            ))
+        }
+    }
+}
+
+pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
+    db.execute_batch("BEGIN DEFERRED")?;
+    let result = (|| {
+        let (lang, code, input, hash): (String, String, String, String) = db.query_row(
+            "SELECT r.language,r.code,b.input,p.schema_hash FROM _bindings b
+             JOIN _skill_runs r USING(turn,call_id) JOIN _proposals p ON p.id=b.proposal
+             WHERE b.turn=? AND b.call_id=?",
+            params![turn, id],
+            |r| r.try_into(),
+        )?;
+        if hash != schema(db)? {
+            return Err("stale verified skill".into());
+        }
+        compute(
+            db,
+            &lang,
+            &code,
+            Some(&input),
+            Instant::now() + Duration::from_secs(10),
+        )
+    })();
+    if !db.is_autocommit() {
+        db.execute_batch("ROLLBACK")?;
+    }
+    result
+}
+
+pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<()> {
+    let sql = query.trim();
+    let sql = sql.strip_suffix(';').unwrap_or(sql);
+    static DRAFT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?is)^select\b.*\bfrom\s+[a-zA-Z]").unwrap()
+    });
+    if sql.chars().count() > 4000
+        || [";", "'", "\"", "--", "/*"].iter().any(|m| sql.contains(m))
+        || !DRAFT.is_match(sql)
+    {
+        return Ok(());
+    }
+    let draft: i64 = db.query_row(
+        "INSERT INTO _team_drafts(turn,result,query) VALUES (?,?,?)
+         ON CONFLICT(query) DO UPDATE SET result=excluded.result,turn=excluded.turn RETURNING id",
+        params![turn, result, sql],
+        |r| r.get(0),
+    )?;
+    db.execute(
+        "INSERT OR IGNORE INTO _team_reuse VALUES (?,?)",
+        [draft, turn],
+    )?;
+    let pattern: Option<String> =
+        db.query_row("SELECT pattern FROM _learning_policy", [], |r| r.get(0))?;
+    if let Some(pattern) = pattern
+        && let Ok(rule) = regex::RegexBuilder::new(&pattern)
+            .size_limit(1 << 20)
+            .build()
+        && let Some(c) = rule.captures(sql)
+        && let (Some(table), Some(number)) = (c.get(1), c.get(2))
+        && sql[number.end()..].trim().is_empty()
+        && let Ok(value) = number.as_str().parse::<i64>()
+    {
+        let prefix = sql[..number.start()]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        db.execute(
+            "INSERT OR REPLACE INTO _read_examples SELECT ?,?,?,?,name,sql FROM sqlite_schema
+             WHERE name=? COLLATE NOCASE AND type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'",
+            params![
+                draft,
+                turn,
+                format!("{prefix} :value"),
+                value,
+                table.as_str()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
+    db.execute(include_str!("../sql/retire.sql"), [])?;
+    let pair: Option<(String, String, String, i64, i64, String, i64, String, i64)> = db
+        .query_row(include_str!("../sql/examples.sql"), [turn], |r| {
+            r.try_into()
+        })
+        .optional()?;
+    if let Some((template, source, ddl, first, second, original, a, other, b)) = pair {
+        let digest = crate::sha256(format!("{template}\0{ddl}"));
+        let base = format!("{}-filter-{digest:.12}", local::clip(&source, 30));
+        let name: String =
+            db.query_row(include_str!("../sql/available.sql"), [base], |r| r.get(0))?;
+        let fresh = [0, 1, -1].into_iter().find(|v| *v != a && *v != b).unwrap();
+        let prefix = original
+            .trim_end()
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches('-');
+        let alternate = format!("{prefix}{fresh}");
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(200);
+        let p = policy(db)?;
+        let matches = [(original, a), (other, b), (alternate, fresh)]
+            .into_iter()
+            .all(|(query, value)| {
+                let expected = read(db, &query, None, p, deadline);
+                let actual = read(db, &template, Some(Binding::Integer(value)), p, deadline);
+                matches!((expected,actual),(Ok(x),Ok(y)) if x==y)
+            });
+        if matches {
+            db.execute(
+                "INSERT INTO skills VALUES (?1,'reads',?2),(?1,'description',?3)",
+                params![
+                    name,
+                    template,
+                    format!("Append one integer to the skill name for :value. {template}")
+                ],
+            )?;
+            db.execute(
+                "INSERT INTO _specializations VALUES(?,?,?,?,?,?,?,3,?,NULL)",
+                params![
+                    name,
+                    template,
+                    source,
+                    ddl,
+                    first,
+                    second,
+                    turn,
+                    start.elapsed().as_secs_f64()
+                ],
+            )?;
+            db.execute(
+                "UPDATE _team_drafts SET promoted=? WHERE id IN
+                 (SELECT draft FROM _read_examples WHERE template=? AND ddl=?) AND promoted IS NULL",
+                params![name,template,ddl],
+            )?;
+        }
+    }
+    static FROM: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)").unwrap());
+    let drafts = db
+        .prepare(include_str!("../sql/repeated.sql"))?
+        .query_map([turn], |r| r.try_into())?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    for (id, query) in drafts {
+        let Some(table) = FROM.captures(&query).map(|c| c[1].to_lowercase()) else {
+            continue;
+        };
+        let name = format!(
+            "{}-query-{:.12}",
+            local::clip(&table, 30),
+            crate::sha256(&query)
+        );
+        if db.execute(
+            "INSERT INTO skills SELECT ?1,'reads',?2 WHERE NOT EXISTS(SELECT 1 FROM skills WHERE skill=?1)",
+            params![name,query],
+        )?==1 {
+            db.execute("UPDATE _team_drafts SET promoted=? WHERE id=?",params![name,id])?;
+        }
+    }
+    Ok(())
+}

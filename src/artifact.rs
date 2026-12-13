@@ -2,7 +2,6 @@ use crate::{Result, owner, store};
 use calamine::{DataRef, Reader, Xlsx};
 use chrono::Datelike;
 use rusqlite::{Connection, TransactionBehavior, params, params_from_iter, types::Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Cursor, IsTerminal, Read, Write},
@@ -28,10 +27,7 @@ impl Artifact<'_> {
         {
             return Err("use a name of 1–200 characters and content of at most 8 MB".into());
         }
-        let digest: String = Sha256::digest(self.content)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let digest = crate::sha256(self.content);
         db.execute("INSERT INTO _artifacts(session,turn_id,name,format,content,digest,source_url) VALUES(?,?,?,?,?,?,?)",params![session,turn,self.name,self.format,self.content,digest,self.source])?;
         let id = db.last_insert_rowid();
         for input in self.inputs {

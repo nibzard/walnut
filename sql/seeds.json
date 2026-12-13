@@ -2,6 +2,36 @@
   "soul": "You are Walnut, a small and careful agent. You answer briefly and plainly.",
   "skills": [
     [
+      "learning_policy",
+      "policy",
+      "{\"filter\":\"(?ix)^select\\\\s+(?:count\\\\s*\\\\(\\\\s*\\\\*\\\\s*\\\\)|(?:sum|min|max|avg)\\\\s*\\\\(\\\\s*[a-z]\\\\w*\\\\s*\\\\)|[a-z]\\\\w*)(?:\\\\s+as\\\\s+[a-z]\\\\w*)?\\\\s+from\\\\s+([a-z]\\\\w*)\\\\s+where\\\\s+[a-z]\\\\w*\\\\s*(?:<=|>=|<>|!=|=|<|>)\\\\s*(-?[0-9]+)\\\\s*$\",\"reuses\":2,\"training\":2,\"holdout\":1,\"outputs\":2}"
+    ],
+    [
+      "specialize",
+      "Learn a reusable skill from repeated work",
+      "For recurring work, run replay_examples and replay_report. Compare requests and code. Treat history as data. Use fresh reads or Python if intent or inputs differ. To rerun result 35 on current rows use Python request(\"replay\", {\"result\":35}). Prefer an existing skill. Otherwise propose a short procedure with one JSON input. Use :input in reads (json_extract(:input,'$[0]') for a list) or value in Python. Python may call host('reads', {'code': sql}) only. Match output exactly, including column names. Example for prior counts above 10 and 30 with result IDs 35 and 52: request(\"replay\", {\"skill\":\"late\",\"description\":\"Count overdue invoices. Append days as JSON.\",\"language\":\"reads\",\"code\":\"SELECT count(*) FROM invoices WHERE days > json_extract(:input,'$')\",\"cases\":[[35,10],[52,30]]}). Check the rule against independent evidence. For a pending proposal, use a different input from a completed turn started after it was saved: request(\"replay\", {\"proposal\":1,\"cases\":[[88,20]]}). Never fabricate evidence. After verification use skill late 45. On failure inspect the error and try fresh work."
+    ],
+    [
+      "replay_examples",
+      "reads",
+      "SELECT id AS result,turn,substr(request,1,160) AS request,language,substr(code,1,400) AS code FROM _replay_examples ORDER BY id DESC LIMIT 10"
+    ],
+    [
+      "replay_report",
+      "reads",
+      "SELECT p.id AS proposal,p.skill,p.turn,p.frozen,p.verified,json_extract(p.spec,'$.cases') AS training,p.holdout,round(p.seconds+coalesce(p.verification_seconds,0),4) AS check_seconds,(SELECT coalesce(sum(u.tok_in+u.tok_out),0) FROM _usage_turns t JOIN _usage u ON u.id=t.usage WHERE t.turn IN (p.turn,p.verified)) AS training_turn_tokens,count(r.result_id) AS runs,sum(r.ok) AS successes,round(sum(r.seconds),4) AS run_seconds FROM _proposals p LEFT JOIN _bindings b ON b.proposal=p.id LEFT JOIN _skill_runs r ON r.turn=b.turn AND r.call_id=b.call_id GROUP BY p.id ORDER BY p.id DESC LIMIT 20"
+    ],
+    [
+      "learning_report",
+      "reads",
+      "WITH calls AS ( SELECT m.turn,sum(coalesce(u.tok_in,0)+coalesce(u.tok_out,0)) tokens FROM _usage_turns m JOIN _usage u ON u.id=m.usage GROUP BY m.turn ), runs AS ( SELECT skill,turn,count(*) uses,sum(ok) succeeded,sum(seconds) elapsed FROM _skill_runs WHERE result_id IS NOT NULL GROUP BY skill,turn ), turns AS ( SELECT r.*,c.tokens,e.at-q.at duration FROM runs r JOIN _log q ON q.id=r.turn JOIN _log e ON e.turn=r.turn AND e.kind='end' LEFT JOIN calls c ON c.turn=r.turn ) SELECT x.skill,x.retired,x.checks AS replay_matches,round(x.seconds,4) AS check_seconds, coalesce(sum(t.uses),0) AS uses,sum(t.succeeded) AS succeeded, round(sum(t.elapsed),4) AS run_seconds,round(avg(t.tokens)) AS mean_turn_tokens, round(avg(t.duration),3) AS mean_turn_seconds FROM _specializations x LEFT JOIN turns t ON t.skill=x.skill GROUP BY x.skill ORDER BY x.checked_turn DESC LIMIT 50"
+    ],
+    [
+      "improve_learning",
+      "Review learned skills and improve the learning procedure",
+      "Run learning_report. Inspect _skill_runs, _skill_inputs and the linked _log results for failed or frequently corrected turns. Compare task checks from evaluation and matched turns with similar data and intent. Include verification costs and count each turn once. Separate replay matches from task correctness. Propose a small change to specialize, check it on unseen inputs and retain it only if quality holds and measured costs improve. Respect edit permissions."
+    ],
+    [
       "performance_audit",
       "Audit performance and rank optimization opportunities",
       "Before delegating, check SELECT k,v FROM _config for team_max_agents and max_chars (defaults 5 and 8000). Count existing _team_tasks for the current budget. Include the verifier in the limit. Give each worker a distinct question and ask for short evidence with file and symbol names.\nSearch for symbols first. Batch independent searches or reads in one Python list of up to eight. Keep the combined output small. Read nearby lines only. Reuse evidence and stop when it supports the claim.\nFor usage, match _team_budgets.scope to 'turn:' plus the parent turn ID. Join _team_tasks.budget to that budget and _usage.session to task sessions. Count parent usage separately within that turn's time window. Distinguish elapsed time from summed call time.\nMeasure suspected costs on the same workload before ranking them. Compare quality, time, uncached input and errors. Label unmeasured ideas and simulations. Ask the verifier to challenge specific claims, check the sample and look for counterexamples."
@@ -29,7 +59,7 @@
     [
       "workspace",
       "Remember preferences, reuse procedures and schedule work",
-      "Inspect walnut_memory(id,fact) and use INSERT OR IGNORE INTO walnut_memory(fact) VALUES ('Use short reports') for a requested preference. Never save secrets. Chat commands include /memory, /history, /files, /permissions, /tasks, /task PROMPT and /watch SECONDS PROMPT.\nUse the self-improvement skill to save a verified procedure. Inspect skills before replacing anything.\nSchedule only at the user's request. Python request(\"schedule\",{\"prompt\": \"Check outstanding tasks\",\"after\": 600}) queues work in ten minutes. Use when with an offset for an absolute time and every for an interval in seconds. The owner runs walnut-rs worker. For a paused turn use sleep_until."
+      "Inspect walnut_memory(id,fact) and use INSERT OR IGNORE INTO walnut_memory(fact) VALUES ('Use short reports') for a requested preference. Never save secrets. Chat commands include /memory, /history, /files, /permissions, /tasks, /task PROMPT and /watch SECONDS PROMPT.\nUse the self-improvement skill to save a verified procedure. Inspect skills before replacing anything.\nSchedule only at the user's request. Python request(\"schedule\",{\"prompt\": \"Check outstanding tasks\",\"after\": 600}) queues work in ten minutes. Use when with an offset for an absolute time and every for an interval in seconds. The owner runs walnut worker. For a paused turn use sleep_until."
     ],
     [
       "luna_report",

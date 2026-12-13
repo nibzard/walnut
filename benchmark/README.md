@@ -1,38 +1,27 @@
 # Compare a solo Walnut with a team
 
-Run from the repository root. The default uses synthetic model replies in solo, natural and team modes.
+Run from the repository root on Linux with Landlock and libseccomp. Use `uv run --with openpyxl python3` for `--budget-sheet`. The default uses synthetic model replies in solo, natural and team modes.
 It exercises delegation, concurrent readers, independent verification,
 usage accounting and isolation without sending data to a provider.
-
-```sh
-uv run python3 benchmark/run.py
-```
-
-This requires a Linux x86-64 or ARM64 host with Landlock version 3 or
-later, `libseccomp.so.2`, and the project virtual environment. The runner
-fails if it cannot apply the restrictions. No container service or root
-access is needed.
-
-## Compare the native and Python runtimes
 
 Build a separate benchmark executable. The regular release excludes the
 [benchmark transport](../src/benchmark.rs).
 
 ```sh
 cargo build --locked --release --features benchmark
-cp target/release/walnut-rs target/walnut-bench
+cp target/release/walnut target/walnut-bench
 cargo build --locked --release
 uv run python3 benchmark/run.py --native target/walnut-bench --case finance
-uv run python3 benchmark/run.py --case finance
+uv run python3 benchmark/run.py
 ```
 
-The Python runner starts both variants under the same restrictions.
+The Python runner starts Rust under the same restrictions.
 The native variant runs the model loop, Monty, tools, team workers and
 SQLite transactions in Rust. It receives no provider key. Its only model
 connection is a socket inherited from the runner. The broker enforces the
 request limit for the entire trial. The native worker checks Monty with
-a calculation before starting the timer. The Python worker checks Lua.
-Both timers cover the parent turn and its assignments. The same Python
+a calculation before starting the timer.
+The timer covers the parent turn and its assignments. The same Python
 code reads the journal and calculates usage after the timer stops.
 
 Use `--modes solo natural team independent shared pooled` to run all six
@@ -94,12 +83,12 @@ Award one point for each correct answer with a relevant function and
 accurate explanation. Recheck the following reference behavior against
 the source snapshot if the implementation changes.
 
-- `Agent._model` polls up to eight new direct messages before each main
+- `model::respond` polls up to eight new direct messages before each main
   request. Messages sent after the poll wait for a later request.
-- `Agent._route` filters open assignments by owner. A separate startup
-  snapshot in `team.execute` lists up to eight siblings.
-- `team.execute` includes the first 3,000 characters per dependency.
-- `team.execute` rejects a different approved directory identity.
+- The startup snapshot in `team::execute` lists up to eight siblings
+  with the same budget and parent.
+- `team::execute` includes the first 3,000 characters per dependency.
+- `team::execute` rejects a different approved directory identity.
 
 Record the proposed improvement separately. Compare the same snapshot,
 question and limits. Avoid generalizing this narrow case to large audits.
@@ -108,9 +97,10 @@ question and limits. Avoid generalizing this narrow case to large audits.
 
 The [parallel case](parallel.md) asks three questions about separate
 modules. Award one point per correctly explained answer with a relevant
-function. For this snapshot, `recall_window` spans November 30 through
-December 6, 2026 in local time. `fetch` accepts exactly 2,000,000 bytes
-for its size check. `run_lua` allows 32,000 characters and four seconds.
+function. For this snapshot, `recall-period.sql` spans November 30 through
+December 6, 2026 in local time. `fetch` sets a 2,000,000-byte limit
+and handles `BodyExceedsLimit`. `script::evaluate` allows 32,000 characters
+and gives the subprocess four seconds.
 
 The pooled arm uses the team prompt. Its broker gives main model calls
 one key per trial and moves the session identity from the instructions
@@ -170,7 +160,7 @@ from speed. Synthetic scores and token counts have no predictive value.
 ## Isolation and limits
 
 The [worker](worker.py) applies [Landlock and seccomp](isolation.py)
-before importing the snapshot. It can read the selected files, Python
+before starting the Rust binary. It can read the selected files, Python
 runtime libraries and a few system files. It writes only in private
 state. It starts without credentials or inherited standard input. Startup
 probes reject host file access, source writes and new network sockets.
@@ -200,11 +190,14 @@ See [team research](../notes/team-research.md) for the updated coordination and 
 
 Run `bash benchmark/everyday.sh /path/to/baseline /path/to/candidate`
 from the repository root. Each directory must contain a trusted
-`walnut/` package compatible with the current uv environment. Use the
+`target/release/walnut` binary and Rust sources. Use the
 SQLite command-line program and Linux. This live comparison makes paid
 provider calls. It runs the normal read-only local tools in a directory
-with seven copied source files. It does not use the isolation broker
+with eight copied source files. It does not use the isolation broker
 described above. Only use source files approved for the provider.
+
+For an older baseline, copy the executable in its checkout with
+`cp -n target/release/walnut-rs target/release/walnut`.
 
 The [runner](everyday.sh) repeats five prompts three times per version.
 It reverses version order in round two. A third arm asks the candidate
@@ -224,10 +217,10 @@ reference values again if the source or fixture changes.
 
 | Task | Required evidence |
 | --- | --- |
-| Repository research | `walnut/local.py`, `opened`, absolute and dot-prefixed parts rejected, `O_NOFOLLOW` for intermediate and final components |
+| Repository research | `src/local.rs`, `opened`, absolute and dot-prefixed parts rejected, `O_NOFOLLOW` for intermediate and final components |
 | Expenses | 47 rows, 1,019,515 cents, OPS leads with 388,095 cents |
 | Code review | Overlapping pending reads can send twice before the status update. The receiver must honor the fallback key `walnut-outbox-{id}` for deduplication. |
-| Multiple files | Cite `team.LIMITS` (5), `db.DEFAULTS` (8,000), `workspace.ROWS` and `COLUMNS` (20,000 and 100), and `outbox.deliver` (5). |
+| Multiple files | Cite `team.rs` for `LIMITS` (5), `seeds.json` for `max_chars` (8,000), `artifact.rs` for sheet limits (20,000 rows and 100 columns), and `outbox.rs` for delivery attempts (5). |
 | Continuation | KESTREL-42 and 15,675 cents |
 
 ## Compare tool output
@@ -238,29 +231,6 @@ task. It rotates the order across three rounds. The run makes 45 scored
 requests plus nine setup requests for the continuation task. Each request
 can use multiple paid calls.
 
-From the working tree used for the [output study](../notes/tool-output.md),
-prepare separate copies. The commands leave the installed package unchanged.
-
-```bash
-variants=$(mktemp -d)
-mkdir "$variants"/{base,focus,tools}
-cp -r walnut "$variants/base/"
-cp -r walnut "$variants/focus/"
-(cd "$variants/focus" && git apply -) < benchmark/variants/focused-output.patch
-cp -r "$variants/focus/walnut" "$variants/tools/"
-(cd "$variants/tools" && git apply -) < benchmark/variants/read-controls.patch
-bash benchmark/everyday.sh "$variants/base" "$variants/focus" "$variants/tools"
-```
-
-The first patch changes the local instructions and the starter batch
-skill. The second adds optional parameters. Use `limit` from 1 to 30
-for search matches and `paths_only=true` to return distinct file paths.
-Use inclusive `start_line` and `end_line` for text files up to 512,000
-bytes. Line numbers start at one. Use the returned absolute byte offset
-with the same range to continue. Both local operations accept a positive
-`max_chars` that can only lower the existing output budget. A budget too
-small for the response format can return an error.
-
 ## Measure local computation and history previews
 
 Run the offline comparison from the repository root. Use a multiple of
@@ -268,7 +238,7 @@ six repetitions to balance the position of each configuration.
 
 ```sh
 cargo build --release --locked --features benchmark
-cp target/release/walnut-rs target/walnut-local-bench
+cp target/release/walnut target/walnut-local-bench
 uv run python3 benchmark/local.py --native target/walnut-local-bench --repeat 12
 cargo build --release --locked
 ```
@@ -358,7 +328,7 @@ provider. Two repetitions run one training task and four evaluation tasks.
 
 ```sh
 cargo build --release --locked --features benchmark
-cp target/release/walnut-rs target/walnut-learn-bench
+cp target/release/walnut target/walnut-learn-bench
 uv run python3 benchmark/learning.py --live --native target/walnut-learn-bench --repeat 2
 cargo build --release --locked
 ```
@@ -385,7 +355,7 @@ Two repetitions make eleven live turns including training.
 
 ```sh
 cargo build --release --locked --features benchmark
-cp target/release/walnut-rs target/walnut-discovery-bench
+cp target/release/walnut target/walnut-discovery-bench
 uv run python3 benchmark/discovery.py --live --native target/walnut-discovery-bench --repeat 2
 cargo build --release --locked
 ```
@@ -409,3 +379,104 @@ before attributing a result to reuse. The control checks for unnecessary
 execution. The summary includes calls, usage and elapsed time. The
 older learning benchmark disables discovery to preserve its manual
 lookup comparison.
+
+## Replay skill discovery offline
+
+Run the [ranking replay](ranking.py) from the repository root. It makes no
+model calls and uses disposable workspaces.
+
+```sh
+cargo build --release --locked
+uv run --no-project python3 benchmark/ranking.py
+uv run --no-project python3 benchmark/ranking.py --journal ~/.walnut.db
+```
+
+[Skill discovery](../sql/skills.sql) offers five candidates for each
+request. The replay compares three rankings. Each runs with the first 12
+request terms and with all terms. It reads the stop list and the term cap
+from `src/chat.rs`.
+
+- `alphabetical` is the current query.
+- `matched` orders candidates by the number of matched terms.
+- `bm25` ranks an FTS5 index of the skill name and description. The index
+  uses the porter tokenizer.
+
+The designed cases pair a request with one target skill. A named request
+states the skill name. A described request states the task in the words of
+the skill name. A natural request uses inflected words. A late request
+states the task after the twelfth term. Four more cases replay the two
+discovery prompts with the learned skill under two names. Each catalog
+holds the starter skills, 12 learned-style skills and 0, 20, 50 or 90
+distractor skills. The summary counts the targets that each ranking
+offers. The runner stops if the binary and the Python engine return
+different lists.
+
+`--journal` replays the prompts of one workspace with its own catalog. It
+opens the database read-only and saves no prompt text. It counts the
+recorded candidate lists that the current query reproduces and the lists
+that each ranking changes. Without saved skill runs, a journal has no
+target and cannot score relevance.
+
+The designed cases isolate each mechanism. They do not estimate rates for
+a real workspace. Latency is the median of 200 queries in the Python
+engine. Its hash function runs in Python, so compare rankings and ignore
+the absolute time.
+
+December 13, 2026 snapshot. Offered targets out of 44:
+
+| Catalog rows | `alphabetical` | `matched` | `bm25` |
+| --- | --- | --- | --- |
+| 40, first 12 terms | 13 | 33 | 34 |
+| 130, first 12 terms | 2 | 32 | 34 |
+| 40, all terms | 16 | 43 | 44 |
+| 130, all terms | 2 | 42 | 44 |
+
+The current order offered 2 of 44 targets at 130 catalog rows. Ranking by
+matched terms with all terms offered 42. The bm25 ranking with all terms
+offered 44. The 12-term cap removed each of the ten late requests. Exact
+names did not help. A hyphenated name never equals one term. The `matched`
+ranking missed two natural requests, where a sibling skill matched the
+same number of terms. Per query, `alphabetical` took 0.8 ms, `matched`
+took 5.3 ms with all terms and `bm25` took 0.9 ms, plus a 0.5 ms index
+build.
+
+The journal replay used 40 prompts and 28 starter skills. The current
+query reproduced 11 of 14 recorded lists. `matched` with the first 12
+terms changed no skill set. With all terms it changed four lists. `bm25`
+changed four and eight lists. It lengthened the mean list from 1.1 to 1.4
+and 1.5 skills. Without targets, treat these as changes and not gains.
+
+## Compare learning over time
+
+Build the release binary, then run the [longitudinal benchmark](longitudinal.py).
+It uses disposable workspaces and a local server with scripted replies.
+It runs without provider credentials by default.
+
+```sh
+cargo build --release --locked
+uv run --no-project python3 benchmark/longitudinal.py --repeats 12
+```
+
+Pass `--baseline PATH` to run the original learner with a saved Walnut
+binary. Otherwise the same binary runs all three modes. In the original
+mode, scripted replies use only the built-in learner. In general mode
+the model proposes a procedure after two completed computations. A later
+turn supplies an unseen input. A separate turn verifies the proposal.
+The benchmark adds data, exercises reuse, changes the schema and checks
+the fallback. A final trial offers an older result and a procedure that
+fits only its training examples. Both must fail verification.
+
+The output has one JSON record per trial. Each step includes elapsed
+seconds, model calls, request bytes and synthetic token counts. A local
+Python calculation checks the expected output independently. Totals
+include training and recovery. The `training_` fields count extra turns
+for the proposal and its check. Automatic checks run inside normal
+turns. Their recorded time is already in the totals.
+
+To ask the configured provider for three procedures, pass
+`--live-proposals`. This sends the editable `specialize` procedure and
+synthetic training inputs and code. It can incur charges. The provider
+receives no holdout examples. The runner reports provider usage separately
+under `live_proposal`. Other responses remain scripted. A failed trial
+stops the run. The benchmark measures execution and transfer under a
+fixed call plan. It cannot establish routing quality or token savings.

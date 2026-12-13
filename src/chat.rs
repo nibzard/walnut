@@ -9,7 +9,7 @@ use rustyline::{
     history::DefaultHistory,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io::{self, IsTerminal, Read},
     path::PathBuf,
     sync::atomic::Ordering,
@@ -92,17 +92,53 @@ struct Slash {
     db: Option<Connection>,
 }
 
-impl rustyline::hint::Hinter for Slash {
-    type Hint = String;
+struct SlashHint {
+    text: String,
+    suffix: Option<String>,
+}
 
-    fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<String> {
-        let (start, choices) = self.complete(line, pos, ctx).ok()?;
-        let prefix = &line[start..];
-        let first = &choices.first()?.replacement;
-        if choices.iter().any(|c| c.replacement == prefix) || first.chars().any(char::is_control) {
+impl rustyline::hint::Hint for SlashHint {
+    fn display(&self) -> &str {
+        &self.text
+    }
+
+    fn completion(&self) -> Option<&str> {
+        self.suffix.as_deref()
+    }
+}
+
+impl SlashHint {
+    fn from_choices(prefix: &str, choices: &[Pair]) -> Option<Self> {
+        let mut labels = choices
+            .iter()
+            .map(|choice| choice.replacement.as_str())
+            .filter(|label| !label.chars().any(char::is_control));
+        let first = labels.next()?;
+        if choices.len() == 1 {
+            let suffix = first.strip_prefix(prefix)?;
+            return (!suffix.is_empty()).then(|| Self {
+                text: suffix.into(),
+                suffix: Some(suffix.into()),
+            });
+        }
+        let visible: Vec<_> = std::iter::once(first).chain(labels).take(5).collect();
+        if visible.len() < 2 {
             return None;
         }
-        Some(first.strip_prefix(prefix)?.to_owned())
+        let more = if visible.len() > 4 { " …" } else { "" };
+        Some(Self {
+            text: format!("  [Tab: {}{more}]", visible[..visible.len().min(4)].join(" · ")),
+            suffix: None,
+        })
+    }
+}
+
+impl rustyline::hint::Hinter for Slash {
+    type Hint = SlashHint;
+
+    fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<SlashHint> {
+        let (start, choices) = self.complete(line, pos, ctx).ok()?;
+        SlashHint::from_choices(&line[start..], &choices)
     }
 }
 
@@ -193,7 +229,7 @@ fn ask(prompt: &str) -> Result<Option<String>> {
     match editor.readline(prompt) {
         Ok(line) => Ok(Some(line)),
         Err(ReadlineError::Interrupted) => {
-            runtime::INTERRUPT.store(true, Ordering::SeqCst);
+            runtime::INTERRUPT.store(false, Ordering::SeqCst);
             Ok(None)
         }
         Err(ReadlineError::Eof) => Ok(None),
@@ -616,7 +652,7 @@ impl Chat {
                 let task: i64 = self
                     .db
                     .query_row("SELECT ?->>'task'", [&out], |r| r.get(0))?;
-                println!("  Task {task} queued · /wait {task} or run walnut-rs worker");
+                println!("  Task {task} queued · /wait {task} or run walnut worker");
             }
             _ => println!("{out}"),
         }
@@ -802,7 +838,7 @@ impl Chat {
                     params![prompt, interval],
                 )?;
                 println!(
-                    "  Schedule {} queued. Run walnut-rs worker in another terminal.",
+                    "  Schedule {} queued. Run walnut worker in another terminal.",
                     self.db.last_insert_rowid()
                 );
             }
@@ -1077,16 +1113,14 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     }
     let words = text.to_lowercase();
     let mut terms = Vec::new();
+    let mut seen = HashSet::new();
     let stop = "the and that with for this from what how can you are was were did about have had our last previous tell please would could should remember";
     for term in words.split(|c: char| !c.is_alphanumeric()) {
         if (3..=48).contains(&term.chars().count())
             && !stop.split_whitespace().any(|w| w == term)
-            && !terms.contains(&term)
+            && seen.insert(term)
         {
             terms.push(term)
-        }
-        if terms.len() == 12 {
-            break;
         }
     }
     let skills: String = if discover && !terms.is_empty() {
@@ -1116,6 +1150,7 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         .map(|m| m.as_str());
     let search = terms
         .iter()
+        .take(12)
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>()
         .join(" OR ");

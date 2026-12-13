@@ -10,7 +10,7 @@ including model decisions and network time.
 
 ```bash
 cargo build --release --locked --features benchmark
-cp target/release/walnut-rs target/walnut-bench
+cp target/release/walnut target/walnut-bench
 uv run python3 benchmark/run.py --live --case finance --modes solo team --calls 50 --timeout 300
 uv run python3 benchmark/run.py --live --case finance --modes solo team --calls 50 --timeout 300 --native target/walnut-bench
 cargo build --release --locked

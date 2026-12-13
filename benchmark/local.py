@@ -41,7 +41,7 @@ class Scenario:
 
     def __call__(self, path, body):
         if path == "/decisions":
-            reply = run.synthetic(path, body, "solo", True, False)
+            reply = run.synthetic(path, body, "solo", False)
             reply["usage"] = {"input_tokens": 0}
             return reply
         items = body["input"]

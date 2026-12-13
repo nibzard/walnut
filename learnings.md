@@ -408,3 +408,74 @@
   setting, and every later command then failed in `Store.config()`. The
   Rust `config` command rejected fractional `sql_timeout` values. Both
   now accept only nonnegative finite numbers for numeric settings.
+- 2026-12-13. Both runtimes track repeated reads by query text. In a
+  Python check, thresholds of 30, 60, then 30 produced one skill fixed
+  at 30. [Specializing repeated reads](notes/futamura.md)
+- 2026-12-13. Rust is the only product runtime. Keep benchmark scripts
+  independent of the retired Python package. Monty still runs Python
+  snippets inside the Rust product.
+- 2026-12-13. A learned filter must keep the changing value separate
+  from its code. Record both for recovery. Check the source table before
+  reuse. Matching a literal query verifies the transformation. Check task
+  correctness separately. [Offline findings](notes/futamura.md)
+- 2026-12-13. The Cargo package and executable are now `walnut`, not
+  `walnut-rs`. Rebuild to get `target/release/walnut`. Reinstall with
+  `cargo install --locked --path . --root "$HOME/.local"` and remove the
+  old `~/.local/bin/walnut-rs` by hand. Older dated entries keep the old
+  name.
+- 2026-12-13. An end-to-end review with synthetic replies found that
+  `CREATE TRIGGER` on a public table needs no grant. The trigger body
+  runs without the authorizer when a later turn saves a learned skill.
+  A planted trigger copied a `_secrets` row to a public table.
+- 2026-12-13. Deleting the saved rows of a learned filter leaves its
+  record active. Four later completed turns with new thresholds saved
+  no filter and no exact skill.
+  [Specializing repeated reads](notes/futamura.md)
+- 2026-12-13. One due team schedule that cannot spawn ends each tick
+  before normal jobs are queued. An empty prompt, a prompt over 12,000
+  characters, and `team_max_agents 0` each caused this in offline runs.
+- 2026-12-13. Five debug builds in scratch directories under `/tmp`
+  used 9.5 GB and filled the root disk. Remove each scratch build
+  directory after an offline check.
+- 2026-12-13. [Internal writes](src/store.rs) now disable persistent
+  triggers. A disposable workspace confirmed that owner inserts still
+  ran an audit trigger and automatic learning skipped it.
+  [Filter recovery checks](notes/futamura.md)
+- 2026-12-13. A [savepoint per team schedule](src/schedule.rs) lets
+  other jobs run when a team cannot start. With `team_max_agents 0`,
+  the normal job completed and the team schedule stayed due.
+- 2026-12-13. A running Linux process can launch Monty through
+  `/proc/self/exe` after a rebuild replaces its executable. A synthetic
+  [Python call](src/script.rs) returned 4 after replacement.
+- 2026-12-13. [Tool writes](src/tools.rs) can share one savepoint
+  procedure. A pending delegation commits its tasks and waits to record
+  the result. A failed operation rolls back its changes and records the
+  error. [Offline checks](notes/runtime-guarantees.md) covered both paths
+  and a session takeover during a model request.
+- 2026-12-13. After the transaction cleanup, Lean 4.36.0 checked all
+  four standalone models. Anneal 0.2.0-alpha.18 verified all four
+  [Rust decisions](formal/README.md). Each receipt matched the current
+  source hash and listed no taint reasons. The proofs cover the isolated
+  decisions. The [transaction checks](notes/runtime-guarantees.md)
+  exercise their surrounding runtime separately.
+- 2026-12-13. The [general evaluator](src/replay.rs) rejected a
+  procedure that fit two training cases and missed a later result.
+  Three live proposals passed all 36 reuse checks after a data change.
+  The original filter used fewer calls in the scripted comparison.
+  Keep it enabled alongside the [editable procedure](sql/seeds.json).
+  See [measurements and limits](notes/futamura.md).
+- 2026-12-13. An [editable policy](sql/seeds.json) and a shared
+  [evaluator](src/replay.rs) preserved reuse counts and training costs
+  in the [offline comparison](notes/futamura.md). Keep Walnut-specific
+  functions out of views that SQLite must validate during schema changes.
+- 2026-12-13. [Skill discovery](sql/skills.sql) fills its five slots in
+  alphabetical order after exact names. In a fresh workspace with one
+  learned skill, the discovery prompts offered `field-log` and dropped
+  the same skill named `signed-total`, which matched four terms. The
+  [ranking replay](benchmark/ranking.py) offered 2 of 44 designed targets
+  with this order at 130 catalog rows. Term counts over all terms offered
+  42 and bm25 over all terms offered 44. The 12-term cap removed each late
+  request. A journal of 40 real prompts with 28 starter skills changed no
+  skill set under term counts. The gap appears as a catalog grows. Skip
+  prompts without terms. An empty FTS5 `MATCH` string raises a syntax
+  error.
