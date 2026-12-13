@@ -337,3 +337,6 @@
 - 2026-12-13. A [private workspace trial](notes/rust-parity.md#private-workspace-trial-on-2026-12-13)
   retained all 780 existing journal entries. Compare each changed skill
   against its shipped hash when checking migration.
+- 2026-12-13. All four [live finance runs](notes/finance-live.md)
+  reported training totals but missed both budget differences.
+  Delegation changed the number of calls and did not recover those facts.

@@ -120,7 +120,7 @@ headings and six rows per file, including positive and negative durations,
 fractional seconds, a Boolean heading and an invalid date serial. This
 comparison covers parsed headings and SQLite values.
 
-The [Lua child](../src/lua.rs) follows the [Python execution limits](../walnut/exec_runtime.py).
+The former Lua child in commit `27eab16` followed the [Python execution limits](../walnut/exec_runtime.py).
 It runs outside the SQLite write transaction. The [tool dispatcher](../src/tools.rs)
 renews the lease before applying effects. A saved Lua skill wrote an artifact
 with one source. A missing input rolled back a second artifact. Saved reads

@@ -59,8 +59,7 @@ The [Monty security guide](https://github.com/pydantic/monty/blob/c0204f9134d40d
 makes the caller responsible for snapshot provenance.
 
 How should a user
-recover an old suspension after an interpreter upgrade? How does the
-finance task score when the model chooses the code without advance import?
+recover an old suspension after an interpreter upgrade? See the [live finance comparison](finance-live.md) for scores without advance import.
 
 ## Native verification on 2026-12-12
 
