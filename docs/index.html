@@ -12,7 +12,6 @@
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<div class="progress" aria-hidden="true"></div>
 
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
 <symbol id="walnut-icon" viewBox="0 0 32 32">
@@ -23,10 +22,19 @@
 </symbol>
 </svg>
 
+<header class="topbar">
+<button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open the contents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+<a class="brand" href="#top"><svg aria-hidden="true"><use href="#walnut-icon"/></svg>Walnut</a>
+<span class="version">v0.1.0</span>
+<nav class="topnav" aria-label="Site">
+<a href="#get-started">Guide</a>
+<a href="#reference">Reference</a>
+<a href="https://github.com/nibzard/walnut">GitHub</a>
+</nav>
+</header>
+
 <aside class="sidebar" id="sidebar" aria-label="Table of contents">
-<p class="brand"><svg aria-hidden="true"><use href="#walnut-icon"/></svg><a href="#top">Walnut <span>documentation</span></a></p>
-<button class="menu-close" type="button" aria-label="Close the contents">×</button>
-<label class="toc-search"><span class="visually-hidden">Filter the contents</span><input class="toc-filter" type="search" placeholder="Filter contents" autocomplete="off" spellcheck="false"></label>
+<label class="toc-search"><span class="visually-hidden">Filter the contents</span><input class="toc-filter" type="search" placeholder="Filter contents" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></label>
 <nav class="toc" aria-label="Contents">
 <div class="toc-fallback">
 <ol>
@@ -44,22 +52,22 @@
 </nav>
 </aside>
 <div class="scrim" hidden></div>
-<button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false">Contents</button>
 
 <main id="content">
 <header class="hero" id="top">
-<p class="eyebrow">Documentation for version 0.1.0</p>
 <h1>Walnut</h1>
-<p class="lead">Walnut is a command-line assistant that keeps your work in one file. It remembers conversations, stores your data, learns reusable procedures, and records each step so that it can continue after an interruption.</p>
-<ul class="start">
-<li><strong>New to Walnut?</strong> Read <a href="#what-is-walnut">What Walnut is</a>. It takes five minutes.</li>
-<li><strong>Ready to try it?</strong> Start with <a href="#get-started">Get started</a>.</li>
-<li><strong>Looking for something specific?</strong> Open the <a href="#reference">Reference</a> or filter the contents in the sidebar.</li>
-</ul>
+<p class="lead">A command-line assistant that keeps your conversations, data, skills, and a journal of each step in one SQLite file.</p>
+<div class="actions">
+<a class="button primary" href="#get-started">Get started</a>
+<a class="button" href="#what-is-walnut">How it works</a>
+</div>
+<pre data-lang="sh"><code>cargo build --release --locked
+export OPENAI_API_KEY="your-key"
+./target/release/walnut --allow-local "What files are in examples/?"</code></pre>
 </header>
 
 <nav class="jump" aria-labelledby="jump-tasks">
-<h2 id="jump-tasks">Start with a task</h2>
+<h2 id="jump-tasks">Common tasks</h2>
 <ol>
 <li><a href="#first-five-minutes">Try Walnut in five minutes</a></li>
 <li><a href="#spreadsheets">Ask about a spreadsheet</a></li>
@@ -76,13 +84,12 @@
 
 <section class="part" aria-labelledby="what-is-walnut">
 <header class="part-head">
-<p class="eyebrow">Part 1 of 9</p>
 <h2 id="what-is-walnut">What Walnut is</h2>
-<p class="lead">Walnut is a small program that turns a request into recorded work. This part explains the idea and names the parts. The later parts show how to use them.</p>
+<p class="lead">Walnut is a small program that turns a request into recorded work. Each step goes into a journal, so that you can check it later.</p>
 </header>
 
 <section class="chapter" aria-labelledby="walnut-in-one-minute">
-<h3 id="walnut-in-one-minute">Walnut in one minute</h3>
+<h3 id="walnut-in-one-minute">Overview</h3>
 <p>You type a request in a terminal. Walnut answers with a reply, a number, or a file. To find the answer, it reads files, queries data, and runs calculations.</p>
 <p>Walnut keeps everything in one <dfn>workspace</dfn>. The workspace is one SQLite database file. SQLite is a small database engine that stores a full database in a single file. The workspace holds four kinds of things:</p>
 <ul>
@@ -113,20 +120,20 @@
 </figure>
 <details>
 <summary>Why the name is Walnut</summary>
-<p>The name starts with WAL, the write-ahead log of SQLite. Walnut follows the same rule. It commits each step together with its journal entry, and it continues from the journal after a crash. The nut is the hard shell. One SQLite file holds the memory, the skills, and the journal, and the runtime guards access to it.</p>
+<p>The name starts with WAL, the write-ahead log of SQLite. Walnut follows the same rule. It commits each step together with its journal entry, and it continues from the journal after a crash. One SQLite file holds the memory, the skills, and the journal. The runtime guards access to that file, as a shell guards a nut.</p>
 </details>
 </section>
 
 <section class="chapter" aria-labelledby="key-ideas">
-<h3 id="key-ideas">Six ideas to know</h3>
-<p>These six ideas explain most of what Walnut does. Each card links to the section with the details.</p>
+<h3 id="key-ideas">Core ideas</h3>
+<p>Each card links to the section with the details.</p>
 <ul class="cards">
 <li><h4>One workspace file</h4><p>Conversations, data, skills, and settings live in one SQLite file. Copy the file to back up your work. Point <code>WALNUT_DB</code> at another file to keep projects apart.</p><p><a href="#where-data-lives">Where your data lives</a></p></li>
 <li><h4>One tool</h4><p>The main model changes things only through <code>exec</code>. It writes SQL for data and Python for calculations. The runtime checks each call.</p><p><a href="#exec-tool">The exec tool</a></p></li>
 <li><h4>Two models</h4><p>The main model does the work. Luna, a cheap decision model, answers small questions. Examples are how much effort to use and whether a draft fits the evidence.</p><p><a href="#luna">Luna's three jobs</a></p></li>
 <li><h4>Skills</h4><p>A skill is a short procedure that is saved in the workspace. Walnut ships with starter skills. You can write your own. Walnut can also learn skills from work that you repeat.</p><p><a href="#teach-walnut">Teach Walnut</a></p></li>
 <li><h4>A journal with recovery</h4><p>Walnut commits each step with its result. After a crash or an interrupt, it continues from the last committed step.</p><p><a href="#recovery">Recovery after an interruption</a></p></li>
-<li><h4>Permissions in the runtime</h4><p>The model asks. The runtime decides. Local reads, edits, commands, destructive SQL, and webhooks each need a grant from you. A skill grants nothing.</p><p><a href="#permissions">Permissions</a></p></li>
+<li><h4>Permissions in the runtime</h4><p>The model requests an action, and the runtime decides if it runs. Local reads, edits, commands, destructive SQL, and webhooks each need a grant from you. A skill grants nothing.</p><p><a href="#permissions">Permissions</a></p></li>
 </ul>
 </section>
 
@@ -165,7 +172,7 @@
 
 <section class="chapter" aria-labelledby="who-does-what">
 <h3 id="who-does-what">Who does what</h3>
-<p>Walnut separates planning from action. A strong model plans. A cheap model helps it decide. The runtime acts.</p>
+<p>Walnut keeps planning apart from action. The main model plans, Luna helps it decide, and the runtime does the action.</p>
 <div class="table-wrap wide">
 <table>
 <thead><tr><th scope="col">Role</th><th scope="col">It does</th><th scope="col">It does not</th></tr></thead>
@@ -183,7 +190,7 @@
 
 <section class="chapter" aria-labelledby="good-jobs">
 <h3 id="good-jobs">Good jobs for Walnut</h3>
-<p>Walnut is strongest when a job needs data, several steps, and a record that you can check later.</p>
+<p>Walnut fits jobs that need data, several steps, and a record that you can check later.</p>
 <div class="table-wrap wide">
 <table>
 <thead><tr><th scope="col">Kind of job</th><th scope="col">Example</th><th scope="col">Read</th></tr></thead>
@@ -213,9 +220,8 @@
 
 <section class="part" aria-labelledby="get-started">
 <header class="part-head">
-<p class="eyebrow">Part 2 of 9</p>
 <h2 id="get-started">Get started</h2>
-<p class="lead">This part builds Walnut, opens the first conversation, and shows where Walnut stores your data. You need about ten minutes.</p>
+<p class="lead">Build Walnut, open your first conversation, and find where Walnut stores your data. You need about ten minutes.</p>
 </header>
 
 <section class="chapter" aria-labelledby="requirements">
@@ -325,9 +331,8 @@ walnut import data/expenses.csv</code></pre>
 
 <section class="part" aria-labelledby="everyday-use">
 <header class="part-head">
-<p class="eyebrow">Part 3 of 9</p>
 <h2 id="everyday-use">Everyday use</h2>
-<p class="lead">This part shows the daily work: conversations, local files, spreadsheets, memory, undo, and cost. Read the sections that match your tasks.</p>
+<p class="lead">Daily work in Walnut uses conversations, local files, spreadsheets, memory, undo, and usage reports. Read only the sections that you need.</p>
 </header>
 
 <section class="chapter" aria-labelledby="chat">
@@ -712,7 +717,6 @@ walnut config effort low</code></pre>
 
 <section class="part" aria-labelledby="agent-mode">
 <header class="part-head">
-<p class="eyebrow">Part 4 of 9</p>
 <h2 id="agent-mode">Call Walnut from another program</h2>
 <p class="lead">A script can send one request to Walnut and read the result. Walnut answers with one line of JSON. JSON means JavaScript Object Notation.</p>
 </header>
@@ -792,9 +796,8 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 
 <section class="part" aria-labelledby="teach-walnut">
 <header class="part-head">
-<p class="eyebrow">Part 5 of 9</p>
 <h2 id="teach-walnut">Teach Walnut</h2>
-<p class="lead">A skill saves a procedure for later. You can write a skill, or let Walnut learn one from work that you repeat. This part shows both ways.</p>
+<p class="lead">A skill saves a procedure for later. You can write a skill, or Walnut can learn one from work that you repeat.</p>
 </header>
 
 <section class="chapter" aria-labelledby="skills">
@@ -975,7 +978,6 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 
 <section class="part" aria-labelledby="automate">
 <header class="part-head">
-<p class="eyebrow">Part 6 of 9</p>
 <h2 id="automate">Automate</h2>
 <p class="lead">A schedule runs a prompt at a set time. A worker starts the work when it is due. A webhook sends a result to another service.</p>
 </header>
@@ -1134,7 +1136,6 @@ walnut deliver</code></pre>
 
 <section class="part" aria-labelledby="teams">
 <header class="part-head">
-<p class="eyebrow">Part 7 of 9</p>
 <h2 id="teams">Work with a team</h2>
 <p class="lead">Walnut can divide work into assignments and give each assignment to its own agent. All agents of a team work in the same workspace.</p>
 </header>
@@ -1328,9 +1329,8 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 
 <section class="part" aria-labelledby="how-it-works">
 <header class="part-head">
-<p class="eyebrow">Part 8 of 9</p>
 <h2 id="how-it-works">How it works</h2>
-<p class="lead">This part follows one request through Walnut. It shows what the model can do, where Luna helps, how permissions work, and how Walnut continues after an interruption.</p>
+<p class="lead">One request goes through the runtime, the main model, and Luna. The runtime checks each permission, and it continues the turn after an interruption.</p>
 </header>
 
 <section class="chapter" aria-labelledby="a-turn">
@@ -1676,9 +1676,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 
 <section class="part" aria-labelledby="reference">
 <header class="part-head">
-<p class="eyebrow">Part 9 of 9</p>
 <h2 id="reference">Reference</h2>
-<p class="lead">This part lists the commands, the flags, the settings, the limits, and the meaning of error messages. Use it to look something up.</p>
+<p class="lead">Look up commands, flags, settings, limits, and error messages.</p>
 </header>
 
 <section class="chapter" aria-labelledby="ref-commands">
@@ -1916,7 +1915,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 
 <section class="chapter" aria-labelledby="troubleshooting">
 <h3 id="troubleshooting">Troubleshooting</h3>
-<p>Walnut shows a message for each problem. This table shows the cause and what to do.</p>
+<p>The table lists each error message, its cause, and the fix.</p>
 <div class="table-wrap wide">
 <table class="compact">
 <thead><tr><th scope="col">Message</th><th scope="col">Cause</th><th scope="col">Do this</th></tr></thead>

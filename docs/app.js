@@ -6,8 +6,6 @@
   const filter = document.querySelector(".toc-filter");
   const scrim = document.querySelector(".scrim");
   const menuButton = document.querySelector(".menu-button");
-  const closeButton = document.querySelector(".menu-close");
-  const progress = document.querySelector(".progress");
   const narrow = window.matchMedia("(max-width: 64rem)");
   const headings = [...document.querySelectorAll("main .part h2[id], main .part h3[id]")];
   const opened = new Set();
@@ -99,8 +97,6 @@
   };
 
   const onScroll = () => {
-    const range = document.documentElement.scrollHeight - window.innerHeight;
-    progress.style.transform = `scaleX(${range > 0 ? Math.min(1, window.scrollY / range) : 0})`;
     let current = null;
     for (const heading of headings) {
       if (heading.getBoundingClientRect().top > 96) break;
@@ -158,13 +154,23 @@
     if (open) filter.focus();
   };
 
-  menuButton.addEventListener("click", () => setMenu(true));
-  closeButton.addEventListener("click", () => setMenu(false));
+  menuButton.addEventListener("click", () => setMenu(!sidebar.classList.contains("open")));
   scrim.addEventListener("click", () => setMenu(false));
   toc.addEventListener("click", (event) => {
     if (narrow.matches && event.target.closest("a")) setMenu(false);
   });
   window.addEventListener("keydown", (event) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      if (narrow.matches) setMenu(true);
+      else filter.focus();
+      return;
+    }
+    if (event.key === "Escape" && document.activeElement === filter && !narrow.matches) {
+      filter.blur();
+      return;
+    }
     if (event.key === "Escape" && sidebar.classList.contains("open")) {
       setMenu(false);
       menuButton.focus();
@@ -173,7 +179,7 @@
   narrow.addEventListener("change", () => setMenu(false));
 
   const addCopyButtons = () => {
-    document.querySelectorAll("pre:not(.ascii):not(.plain)").forEach((pre) => {
+    document.querySelectorAll("pre:not(.ascii)").forEach((pre) => {
       const wrap = document.createElement("div");
       wrap.className = "code";
       const bar = document.createElement("div");
@@ -199,7 +205,9 @@
           button.classList.remove("done");
         }, 1600);
       });
-      bar.append(label, button);
+      bar.append(label);
+      if (pre.classList.contains("plain")) wrap.classList.add("terminal");
+      else bar.append(button);
       pre.replaceWith(wrap);
       wrap.append(bar, pre);
     });
@@ -245,28 +253,14 @@
   const addPartNavigation = () => {
     const parts = [...document.querySelectorAll("main .part")];
     parts.forEach((part, index) => {
-      const title = part.querySelector("h2").textContent;
-      const nav = document.createElement("nav");
-      nav.className = "part-nav";
-      nav.setAttribute("aria-label", `Sections in ${title}`);
-      const label = document.createElement("p");
-      label.textContent = "In this part";
-      const list = document.createElement("ol");
-      part.querySelectorAll("h3[id]").forEach((heading) => {
-        const item = document.createElement("li");
-        item.append(link(heading.id, heading.textContent));
-        list.append(item);
-      });
-      nav.append(label, list);
-      part.querySelector(".part-head").after(nav);
       const next = parts[index + 1];
       if (!next) return;
       const a = document.createElement("a");
       a.className = "part-next";
       a.href = `#${next.querySelector("h2").id}`;
       const small = document.createElement("span");
-      small.textContent = `Part ${index + 2} of ${parts.length}`;
-      a.append(small, `Next: ${next.querySelector("h2").textContent}`);
+      small.textContent = "Next";
+      a.append(small, `${next.querySelector("h2").textContent} →`);
       part.append(a);
     });
   };
