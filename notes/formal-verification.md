@@ -35,3 +35,33 @@ writes are assumptions. The checks exclude manual owner edits.
 Open question: Does overlap cause enough duplicate traffic to justify a
 delivery claim and recovery policy? Receivers still need to deduplicate
 requests when a response is lost.
+
+## Native interruption model
+
+On 2026-12-12, Lean 4.36.0 checked the
+[interruption model](../formal/lean/Interruption.lean). It covers one
+journal key across any finite sequence of retries. A successful SQL
+write and its result form one transition. A durable command approval
+consumes the one opportunity to start the command. An interruption
+between approval and execution can leave the actual start count at zero.
+
+The proof bounds the sum of committed SQL effects and command start
+opportunities by one. It proves that subsequent events cannot add starts
+after approval. Any number of rolled-back attempts followed by a SQL
+commit yields one recorded effect.
+
+The model assumes serialized transitions and a stable key. The
+[runtime](../src/runtime.rs) enforces lease ownership and transactions.
+The [tool dispatcher](../src/tools.rs) looks for prior approvals. Lean
+does not verify those implementations, command side effects or signal
+timing.
+
+## Rust decisions checked on 2026-12-13
+
+[Anneal](https://github.com/google/anneal) verified the four Rust modules
+listed in the [reproduction instructions](../formal/README.md). Each
+receipt matched the source digest and reported no taint reasons. The
+[shared proof](../formal/anneal/Proof.lean) uses 48 execution steps as
+a bound for each input. A smaller bound of 12 did not cover all paths.
+The checks cover the compiled Boolean decisions in isolation. How can
+we connect the SQLite query results to the inputs of these proofs?

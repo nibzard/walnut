@@ -1,0 +1,40 @@
+[package]
+name = "walnut-rs"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+benchmark = []
+
+[dependencies]
+base64 = "0.23.1"
+calamine = { version = "0.40.0", features = ["chrono"] }
+chrono = { version = "0.4.46", default-features = false }
+csv-core = "0.1.13"
+deser = { version = "0.10.2", features = ["derive"] }
+deser-json = "0.10.2"
+encoding_rs = "0.8.44"
+jiff = "1.1.1"
+libc = "0.2"
+hmac = "0.13"
+monty = "=1.7.0"
+monty-types = "=1.7.0"
+pulldown-cmark = { version = "0.13", default-features = false }
+regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions"] }
+rustix = { version = "1.1.6", features = ["fs", "termios"] }
+rustyline = { version = "19", features = ["derive"] }
+sha2 = "0.11.3"
+signal-hook = "0.3"
+syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+tempfile = "3.27.0"
+unicode-width = "0.2"
+ureq = "3.6.0"
+uuid = { version = "1.29.3", features = ["v4"] }
+wait-timeout = "0.2.1"
+zip = { version = "9.9.0", default-features = false }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

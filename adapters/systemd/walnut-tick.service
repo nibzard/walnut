@@ -4,4 +4,4 @@ Description=Run due Walnut jobs
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/walnut/tick.env
-ExecStart=%h/.local/bin/uv run --project ${WALNUT_PROJECT} walnut tick
+ExecStart=%h/.local/bin/walnut-rs tick

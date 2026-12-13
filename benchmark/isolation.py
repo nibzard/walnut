@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-def restrict(source, state):
+def restrict(source, state, binary=None):
     if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
         raise RuntimeError("requires Linux x86_64 or aarch64")
     libc = c.CDLL(None, use_errno=True)
@@ -31,6 +31,8 @@ def restrict(source, state):
         finally:
             os.close(fd)
 
+    if binary:
+        allow(binary, 5)
     allow(source, 12)
     allow(state, rights & ~1)
     allow(Path(sys.executable).resolve(), 5)

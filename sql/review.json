@@ -1,0 +1,12 @@
+[
+  {
+    "name": "unsupported",
+    "type": "predicate",
+    "instructions": "Does the draft contradict the supplied evidence or claim an action succeeded despite failure? Missing excerpts alone are not a contradiction."
+  },
+  {
+    "name": "continue",
+    "type": "predicate",
+    "instructions": "Check every requested deliverable for presence, independently of correctness. Is any requested part absent that the agent can supply without more permission or input?"
+  }
+]

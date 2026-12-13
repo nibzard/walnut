@@ -250,3 +250,140 @@
   `expenses.xlsx`, because `read_local` accepts UTF-8 text only.
 - 2026-12-12. The README uses `logo.svg` at 180 pixels. Use `icon.svg` at 16 or 32
   pixels to keep the face and shell line clear. The terminal uses `◐`.
+- 2026-12-12. The [Rust prototype](notes/rust-recovery.md) uses an immediate
+  transaction to check the request key before writing a fact. Concurrent
+  retries return the original receipt. Lean checks the decision model only.
+- 2026-12-12. The [Rust parity checklist](notes/rust-parity.md) tracks the full
+  command surface separately from the first recovery prototype.
+- 2026-12-12. [Workspace checks](notes/rust-parity.md#workspace-checks-on-2026-12-12)
+  confirmed that both runtimes can open the same SQLite database. Preserve
+  skill seed markers so deleted skills stay deleted.
+- 2026-12-12. [SQL recovery](notes/rust-parity.md#sql-recovery-on-2026-12-12)
+  must check the journal insert count. SQLite can ignore a write without
+  returning an error. Print results only after commit.
+- 2026-12-12. The [model loop checks](notes/rust-parity.md#model-loop-on-2026-12-12)
+  used a second SQLite connection during each model request. This checks
+  writer availability and lets the fixture simulate a change of lease owner.
+- 2026-12-12. [Concurrent delivery](notes/rust-parity.md#automation-on-2026-12-12)
+  can send two requests for one row. Both carried the same key. Use the
+  current row status when recording each response so a late failure cannot
+  erase success.
+- 2026-12-12. [File comparisons](notes/rust-parity.md#files-and-lua-on-2026-12-12)
+  showed that csv-core skips blank records. Preserve blank rows at record
+  boundaries so row positions match Python imports.
+- 2026-12-12. [Decision recovery](notes/rust-parity.md#luna-and-conversation-summaries-on-2026-12-12)
+  can save completed answers while slower requests are pending. A channel
+  lets the SQLite owner record each response as it arrives.
+- 2026-12-12. [Local tools](notes/rust-parity.md#local-tools-on-2026-12-12)
+  keep approval state in the process, not in SQLite. Grant local access
+  only for turns that the process started, so `resume` cannot reuse an
+  earlier `--yolo`. Python trims search results with a second encoding
+  that does not escape non-ASCII text. Match it when comparing outputs.
+- 2026-12-12. [Public sources](notes/rust-parity.md#public-sources-on-2026-12-12)
+  pin each connection to the checked address with a ureq `Resolver`. Set
+  `proxy(None)`, because ureq otherwise reads proxy settings from the
+  environment and resolves the proxy host. Live pages showed that named
+  entities need the full HTML5 table to match Python text.
+- 2026-12-12. [Team parity checks](notes/rust-parity.md#teams-on-2026-12-12)
+  need one worker for exact comparisons. Parallel children change turn
+  IDs, message order and which sibling evidence a child sees. SQLite
+  subquery results lose their JSON type, so wrap them in `json()` inside
+  `json_object`. Context values can be plain strings, so build context
+  objects by JSON type.
+- 2026-12-12. [Peer sync](notes/rust-parity.md#peers-on-2026-12-12)
+  needs mixed-runtime runs, not only Rust against Rust. Shared bodies use
+  Python JSON formatting, so a Rust peer must write `", "` separators and
+  ASCII escapes for a Python peer to accept the same items.
+- 2026-12-12. [Terminal checks](notes/rust-parity.md#terminal-on-2026-12-12)
+  need a screen emulator. Raw PTY bytes hide what the user sees, because
+  spinners redraw lines. Run the driver with `uv run --with pyte`. Count
+  marker occurrences across the whole screen, not only the last lines.
+  `pkill -f PATTERN` can match the shell that runs it, so stop helper
+  servers by process ID.
+- 2026-12-12. [Request comparisons](notes/rust-parity.md#behavior-latency-and-usage-on-2026-12-12)
+  find defects that table comparisons miss. Log every model request,
+  parse the JSON, normalize session IDs and times, and diff field by
+  field. A quiet child session can hide a failing Luna call, because
+  progress lines for `agent-` sessions go nowhere. In SQLite, an outer
+  `ORDER BY` after an aggregate does not order the aggregate input.
+- 2026-12-12. [Packaging checks](notes/rust-parity.md#packaging-on-2026-12-12)
+  can prove that no Python is needed with `bwrap`. Bind only `/lib`,
+  `/lib64`, the system library folder, time zone data and the
+  executable. Rust panics on a closed stdout pipe unless the program
+  restores the default `SIGPIPE` action.
+- 2026-12-12. [Grants.lean](formal/lean/Grants.lean) checks the permission
+  rules of `local::grants`. Anneal Profile v1 refuses string and set code
+  in a complete application. See the [dependency list](notes/rust-parity.md#lean-anneal-and-trusted-dependencies-on-2026-12-12).
+- 2026-12-12. A full SQLite rollback removes the savepoint and the outer
+  transaction. [Recheck ownership](notes/rust-parity.md#recovery-and-compatibility-review-on-2026-12-12)
+  before journaling the error. Save executable skill versions first.
+- 2026-12-12. The published Anneal toolchain verified the
+  [automatic approval function](formal/README.md#verify-the-automatic-approval-decision)
+  without Nix. Removing the process check failed the proof.
+- 2026-12-12. A [Monty suspension](notes/monty.md) resumed in another
+  process using the committed host result. Verify snapshot origin and
+  compatibility before restoring interpreter state.
+- 2026-12-12. Compare parsed error responses and exit codes for
+  [noninteractive runs](notes/rust-parity.md#release-follow-up-on-2026-12-12).
+  Keep permission flags before the option delimiter. A prompt after
+  `--` can contain an option name.
+- 2026-12-12. [Monty](notes/monty.md) runs the native Python tool in
+  the same executable. Check both the base prompt and the tool schema
+  when changing the language. Run the model probe without Python on
+  the worker filesystem. Use the saved source for interrupted skills.
+- 2026-12-12. Preserve embedded zero bytes in [undo statements](src/undo.rs).
+  SQLite's quote function truncates such text. Both runtimes can execute
+  the blob literal cast to text.
+- 2026-12-12. [Interruption](notes/formal-verification.md#native-interruption-model)
+  has two recovery paths. Roll back interrupted SQLite work. Keep the
+  approval and result for an interrupted local command to prevent replay.
+- 2026-12-12. [Workbook comparisons](notes/rust-parity.md#files-and-lua-on-2026-12-12)
+  showed that elapsed time needs separate handling from date serials.
+  A negative duration requires floor division for its day count.
+- 2026-12-12. The [HTTPS probe](notes/rust-parity.md#authenticated-https-on-2026-12-12)
+  checked the host permission and the certificate name separately.
+  The delivery path kept the original idempotency key.
+- 2026-12-13. Compare assignment results, usage and source hashes when
+  checking [native benchmark parity](benchmark/README.md#compare-the-native-and-python-runtimes).
+  Concurrent workers can record the same calls in different orders.
+  SQLite turn identifiers can also differ between runs.
+- 2026-12-13. Save the [Monty suspension](notes/monty.md#native-suspension-checks-on-2026-12-13)
+  before dispatch. Commit each SQLite effect with its host result.
+  A restart can then continue the script without repeating the effect.
+  An authenticated snapshot still contains readable program data.
+- 2026-12-13. [Anneal](formal/README.md#verify-four-runtime-decisions)
+  checked all eight inputs to each of four compiled decisions. Keep
+  checking the SQLite inputs separately. A failed offline outbox item
+  stayed pending through four attempts and stopped at five.
+- 2026-12-13. A [private workspace trial](notes/rust-parity.md#private-workspace-trial-on-2026-12-13)
+  retained all 780 existing journal entries. Compare each changed skill
+  against its shipped hash when checking migration.
+- 2026-12-13. All four [live finance runs](notes/finance-live.md)
+  reported training totals but missed both budget differences.
+  Delegation changed the number of calls and did not recover those facts.
+- 2026-12-13. A [local computation probe](notes/monty.md#local-computation-and-history-on-2026-12-13)
+  ran two dependent queries in one Monty call and reused the same logic
+  through a SQLite skill. Preview old tool outputs only after the turn
+  finishes. Include the journal query so the model can recover evidence.
+- 2026-12-13. The [three-turn benchmark](notes/local-benchmark.md)
+  separated computation from history size. A single SQL query and one
+  Monty script each saved one model call. A follow-up that needed a
+  missing reference added one call with previews. Measure retrieval
+  as part of the task.
+- 2026-12-13. In [two live Rust pairs](notes/finance-live.md#live-rust-prompt-comparison-on-2026-12-13)
+  neither model run strategy used direct host calls. The candidate used
+  more uncached input in both pairs. Check whether the runtime can read
+  the required evidence. Match whole amounts to avoid awarding credit
+  for a substring of a different financial value.
+- 2026-12-13. A [live skill transfer](notes/monty.md#live-transfer-experiment)
+  reused a model-written decoder on two fresh files with only the saved
+  SQLite skill carried over. Both warm runs used fewer output tokens
+  and more total tokens. Count skill lookup and training separately.
+- 2026-12-13. [Skill discovery](notes/skill-discovery.md) now works with
+  chat recall off. Luna selected the target twice without a name hint.
+  Both times the main model wrote new code. Measure candidate retrieval,
+  selection, execution and answer quality separately.
+- 2026-12-13. `main` now holds both runtimes. The merge changed no file in
+  `walnut/`, `tests/`, `pyproject.toml` or `uv.lock`. The Python test
+  suite did not finish within 500 seconds. Its first test still expects a
+  `route` record where the runtime writes `decision`.

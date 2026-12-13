@@ -17,6 +17,27 @@ enforces permissions and uses the journal to resume interrupted work.
 [Teams](#work-with-other-walnuts) · [Agent mode](#call-walnut-from-another-agent) · [Luna](#luna-decisions) ·
 [Benchmarks](#benchmark-results) · [Reference](#reference)
 
+## Native Rust build
+
+On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the native
+executable from the repository root. It bundles SQLite and [Monty](https://github.com/pydantic/monty).
+The native command runs Python snippets without a system Python installation.
+It converts simple Lua returns and literal requests to Python. It keeps
+the original saved bodies in `_legacy_skills`. Review unsupported Lua
+programs manually. The native build has no Lua interpreter. The examples for
+`exec` below use the native command. The original `uv run walnut` still uses Lua.
+
+```sh
+cargo build --release --locked
+target/release/walnut-rs --help
+```
+
+Set `OPENAI_API_KEY` for model calls. To try a separate workspace, run
+`target/release/walnut-rs run --db ./trial.db --session demo "Hello"`.
+The native executable uses the same default workspace as Python.
+Back up your database before switching. See the [parity notes](notes/rust-parity.md)
+and [formal checks](formal/README.md).
+
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/) and use Python 3.11 or later
@@ -266,9 +287,25 @@ do not inherit automatic approval. Schedules you create remain queued.
 
 ### Skills
 
-A skill is a short procedure stored in the `skills` table. Walnut matches
-skills by name and section. When Luna selects one, Walnut supplies up to
-1,200 characters of its contents. The main model can query the full text.
+A skill is a short procedure stored in the `skills` table. The native
+runtime matches request terms against skill names, section titles and
+short descriptions. Luna can select one of up to five candidates during
+routing. For a prose procedure, the main model receives up to 1,200
+characters. For a Python or SQL procedure, it receives the skill name,
+execution arguments and up to 160 characters of description. It can
+inspect the source with SQL. Selection alone never executes a skill.
+
+To describe an executable skill, save a second row with the same skill
+name and section `description`. Include the purpose, inputs and output.
+Keep secrets out of skill metadata.
+
+Native skill discovery defaults to on, including for agent and scheduled
+sessions. It works independently of chat recall. To disable automatic
+skill suggestions, run `walnut-rs config skill_discovery 0`. Set it to
+`1` to enable it again. The `recall` setting controls past chats, saved
+preferences and imported table metadata. The `auto_skills` setting
+controls learning from repeated read queries. These settings do not
+restrict explicit SQL access.
 
 | Try in chat | What you can inspect |
 | --- | --- |
@@ -308,11 +345,12 @@ queries in `_helpers`.
 
 ### Executable skills
 
-A skill with one section named `sql` or `lua` is a program:
+A skill with one section named `sql`, `reads`, or `python` is a program:
 
 ```sql
 INSERT INTO skills VALUES
-  ('inventory', 'sql', 'SELECT skill, count(*) FROM skills GROUP BY skill');
+  ('inventory', 'sql', 'SELECT skill, count(*) FROM skills GROUP BY skill'),
+  ('square', 'python', '12 ** 2');
 ```
 
 Ask Walnut to run `inventory`. The model calls
@@ -490,23 +528,70 @@ for `walnut deliver` or `walnut tick`.
 
 ### The `exec` tool
 
-The model has one tool, `exec`. It writes SQL for database work and Lua for
-other calculations. Lua runs in a bounded subprocess. Lua can return a
-workspace request for sources, artifacts, and other host work.
+The native model uses one tool, `exec`. It writes SQL for database work
+and Python for calculations. Set `language` to `python` for Monty.
+End the script with a JSON-compatible expression such as `sum(range(10))`.
+Walnut ignores printed output.
+
+For a recurring task, save the procedure as a SQLite skill. For a one-time
+calculation, group and filter rows in SQL. Use a single Python script when
+later operations depend on earlier results. Return the facts and source
+identifiers that the model needs to check the answer.
+
+The native client previews successful tool outputs longer than 1,024
+characters in completed turns. The preview includes a query for the
+original journal entry. This changes the model input only. Output limits
+still apply when Walnut first records a tool result.
+
+Monty runs a subset of Python in a separate process. It has no direct
+filesystem or network access. For dependent operations, call `host`.
+It returns the tool output as text. Check for an `error:` prefix.
+Each call uses the current permissions. For example, run this script
+with the Python language.
+
+```python
+rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
+rows if rows.startswith("error:") else int(rows.splitlines()[1])
+```
+
+With local access, `read(path, offset=0, size=None)` returns bytes.
+Use a visible relative path to a regular file. Omit the size to read
+the remaining file. Walnut raises an error if it exceeds the limit.
+The default output budget permits 5,994 bytes per call. Specify the
+size to read a range. A read at the end returns empty bytes.
+
+```python
+header = read("sample.bin", offset=0, size=8)
+list(header)
+```
+
+Each read counts as a host call. The journal stores the bytes encoded
+as Base64. Treat the workspace and backups as sensitive.
+
+Use up to 16 host calls per script. Each successful write commits
+independently. A later error does not undo a previous call. After a
+host call, the final expression is data. Walnut saves suspended scripts
+in SQLite. Back up `~/.walnut-snapshot.key` separately and keep it private.
+To resume a pending script, use the same key and Monty version.
+
+For scripts without host calls, use `request(operation, arguments)` as the
+final expression. This builds a request. Walnut checks permissions and
+runs the operation after the script exits. Read the result in the next
+model step.
 
 Use `reads` for several read-only SQL statements. Each result gets a
 number. The batch shares the output and time limits. It rejects writes
 even with destructive access. For example, use
 `SELECT count(*) FROM skills; SELECT count(*) FROM walnut_memory;`.
 
-Lua can return a list of up to eight independent file or artifact reads.
+Python can return a list of up to eight independent file or artifact reads.
 Each uses the same permissions as a single read. See `/skill batch`.
 
-```lua
-return {
-  request("read_local", {path="examples/meeting-notes.txt"}),
-  request("read_local", {path="examples/travel-policy.md"})
-}
+```python
+[
+  request("read_local", {"path": "examples/meeting-notes.txt"}),
+  request("read_local", {"path": "examples/travel-policy.md"})
+]
 ```
 
 In `sql` mode, the model can send several statements in one call.
@@ -545,19 +630,19 @@ last committed step.
 
 Ask Walnut to “Use Luna to check whether the evidence supports this
 answer and decide what to do next.” The main model can send up to 400
-named questions about one input in one Lua request. Each question
+named questions about one input in one Python request. Each question
 returns a probability, a choice, a score, or a refusal. See `/skill luna`.
 
-```lua
-return request("luna", {
-  text="The invoice lists 4 EUR and 6 EUR. The draft says 10 EUR.",
-  questions={
-    supported="Does the evidence support the draft?",
-    action={question="What remains?", options={"finish","correct","gather evidence"}},
-    quality={question="How accurate is the draft?", levels={
-      {label="incorrect", description="The total is wrong."},
-      {label="correct", description="The total matches the invoice."}
-    }}
+```python
+request("luna", {
+  "text": "The invoice lists 4 EUR and 6 EUR. The draft says 10 EUR.",
+  "questions": {
+    "supported": "Does the evidence support the draft?",
+    "action": {"question": "What remains?", "options": ["finish","correct","gather evidence"]},
+    "quality": {"question": "How accurate is the draft?", "levels": [
+      {"label": "incorrect", "description": "The total is wrong."},
+      {"label": "correct", "description": "The total matches the invoice."}
+    ]}
   }
 })
 ```
@@ -570,10 +655,10 @@ exceeds `max_chars`, use the returned turn and call ID to read `_decisions`.
 
 These single-question and batch forms also work.
 
-```lua
-return request("decide", {text="Due today", question="Is this urgent?"})
-return request("choose", {text="Train", options={"air","land"}})
-return request("decide_batch", {query="SELECT id, body FROM mail LIMIT 50", question="Is this urgent?"})
+```python
+request("decide", {"text": "Due today", "question": "Is this urgent?"})
+request("choose", {"text": "Train", "options": ["air","land"]})
+request("decide_batch", {"query": "SELECT id, body FROM mail LIMIT 50", "question": "Is this urgent?"})
 ```
 
 Read the answers with SQL:
@@ -729,6 +814,7 @@ Run `uv run walnut config` to see the current values. Run
 | `OPENAI_API_KEY` | Required. Key for planning, search, and Luna |
 | `WALNUT_DB` | Database path. Default is `~/.walnut.db` |
 | `NO_COLOR` | Set to `1` to disable color |
+| `SSL_CERT_FILE` | Optional path to trusted certificates in PEM format. In Walnut RS this replaces the built-in roots for model calls, webhooks, and source downloads. |
 
 ### Exit codes for `walnut run`
 

@@ -1,0 +1,364 @@
+use crate::{Result, undo};
+use rusqlite::{
+    Connection,
+    hooks::{AuthAction::*, AuthContext, Authorization},
+    types::ValueRef,
+};
+use std::{
+    ffi::CString,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy)]
+pub struct Policy {
+    pub destructive: bool,
+    pub delivery: bool,
+    pub reads: bool,
+    pub max_rows: usize,
+    pub max_chars: usize,
+    pub timeout: u64,
+}
+
+#[derive(Default)]
+struct Actions {
+    created: Vec<String>,
+    virtual_ddl: bool,
+    lost: Vec<String>,
+    destructive: bool,
+    write: bool,
+}
+
+fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
+    if ctx.accessor.is_some_and(|s| s.starts_with(prefix)) {
+        return true;
+    }
+    if ctx.database_name == Some("temp") {
+        return false;
+    }
+    let public = |s: &str| !s.starts_with('_') && !s.eq_ignore_ascii_case("outbox");
+    let mut create = |kind: &str, name: &str| {
+        if !a.virtual_ddl {
+            a.created
+                .push(format!("DROP {kind} IF EXISTS {}", undo::ident(name)));
+        }
+        public(name)
+    };
+    match ctx.action {
+        Select | Recursive => true,
+        Read { table_name, .. } => {
+            !table_name.starts_with('_')
+                || matches!(
+                    table_name,
+                    "_log"
+                        | "_usage"
+                        | "_config"
+                        | "_inputs"
+                        | "_decisions"
+                        | "_helpers"
+                        | "_skill_runs"
+                        | "_team_evidence"
+                        | "_team_ratings"
+                        | "_team_agents"
+                        | "_team_tasks"
+                        | "_team_budgets"
+                        | "_team_dependencies"
+                        | "_team_messages"
+                        | "_team_events"
+                        | "_team_subscriptions"
+                        | "_team_facts"
+                        | "_team_reviews"
+                )
+        }
+        Function { function_name } => !function_name.eq_ignore_ascii_case("load_extension"),
+        Pragma { pragma_name, .. } => matches!(
+            pragma_name,
+            "table_info"
+                | "table_xinfo"
+                | "table_list"
+                | "index_list"
+                | "index_info"
+                | "index_xinfo"
+                | "foreign_key_list"
+                | "data_version"
+        ),
+        _ if p.reads => false,
+        Insert { table_name } => {
+            a.write = true;
+            public(table_name) || p.delivery && table_name.eq_ignore_ascii_case("outbox")
+        }
+        Update { table_name, .. } | Delete { table_name } => {
+            if table_name != "sqlite_master" && table_name != "sqlite_schema" {
+                a.destructive = true;
+                a.write = true;
+            }
+            public(table_name)
+        }
+        CreateVtable {
+            table_name,
+            module_name,
+        }
+        | DropVtable {
+            table_name,
+            module_name,
+        } => {
+            if !p.destructive || !public(table_name) || !module_name.eq_ignore_ascii_case("fts5") {
+                return false;
+            }
+            if matches!(ctx.action, CreateVtable { .. }) {
+                create("TABLE", table_name);
+            } else {
+                a.lost.push(table_name.into());
+            }
+            a.virtual_ddl = true;
+            true
+        }
+        CreateTable { table_name } => create("TABLE", table_name),
+        CreateView { view_name } => create("VIEW", view_name),
+        CreateTrigger {
+            trigger_name,
+            table_name,
+        } => public(table_name) && create("TRIGGER", trigger_name),
+        CreateIndex {
+            index_name,
+            table_name,
+        } => {
+            public(table_name)
+                && (index_name.starts_with("sqlite_autoindex_") || create("INDEX", index_name))
+        }
+        DropTable { table_name } | AlterTable { table_name, .. } => {
+            if !a.virtual_ddl {
+                a.lost.push(table_name.into());
+            }
+            p.destructive && public(table_name)
+        }
+        DropView { view_name } => p.destructive && public(view_name),
+        DropIndex {
+            index_name,
+            table_name,
+        } => p.destructive && public(index_name) && public(table_name),
+        DropTrigger {
+            trigger_name,
+            table_name,
+        } => p.destructive && public(trigger_name) && public(table_name),
+        Reindex { index_name } => public(index_name),
+        _ => false,
+    }
+}
+
+fn cell(v: ValueRef) -> String {
+    match v {
+        ValueRef::Null => "NULL".into(),
+        ValueRef::Integer(n) => n.to_string(),
+        ValueRef::Real(n) => format!("{n:?}"),
+        ValueRef::Blob(b) => format!("<{} bytes>", b.len()),
+        ValueRef::Text(s) => String::from_utf8_lossy(s)
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n"),
+    }
+}
+
+enum StatementOutput {
+    Empty,
+    Mutation,
+    Rows(String),
+}
+
+fn query(db: &Connection, sql: &str, p: Policy) -> Result<StatementOutput> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let Some(mut stmt) = rusqlite::Batch::new(db, sql).next()? else {
+        return Ok(StatementOutput::Empty);
+    };
+    let n = stmt.column_count();
+    let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
+    let mut rows = stmt.query([])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        if count == p.max_rows {
+            out.push_str(&format!(
+                "\n… more than {count} rows: LIMIT/OFFSET or a narrower WHERE"
+            ));
+            break;
+        }
+        out.push('\n');
+        for i in 0..n {
+            if i != 0 {
+                out.push('\t')
+            }
+            out.push_str(&cell(row.get_ref(i)?));
+        }
+        count += 1;
+        if out.len() > p.max_chars && out.chars().count() > p.max_chars {
+            out = out.chars().take(p.max_chars).collect();
+            out.push_str(&format!(
+                "\n… cut at {} characters: fewer columns, or substr()",
+                p.max_chars
+            ));
+            break;
+        }
+    }
+    Ok(if n == 0 {
+        StatementOutput::Mutation
+    } else if count == 0 {
+        StatementOutput::Rows("(no rows)".into())
+    } else {
+        StatementOutput::Rows(out)
+    })
+}
+
+pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<String> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(p.timeout))
+        .ok_or("invalid timeout")?;
+    let mut prefix = if p.reads {
+        "\0".to_string()
+    } else {
+        undo::install(db, turn, p.destructive)?
+    };
+    let mut size = 0;
+    let mut start = 0;
+    let mut outputs = Vec::new();
+    let mut warnings = Vec::new();
+    for end in sql
+        .match_indices(';')
+        .map(|(i, _)| i + 1)
+        .chain([sql.len()])
+    {
+        let part = &sql[start..end];
+        let c = CString::new(part)?;
+        if end != sql.len() && unsafe { rusqlite::ffi::sqlite3_complete(c.as_ptr()) } == 0 {
+            continue;
+        }
+        start = end;
+        if part.trim().is_empty() {
+            continue;
+        }
+        if crate::runtime::interrupted() {
+            return Err("interrupted".into());
+        }
+        if Instant::now() >= deadline {
+            return Err("SQL timeout".into());
+        }
+        let version =
+            |db: &Connection| db.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0));
+        let before = if p.reads { 0 } else { version(db)? };
+        let changes = db.total_changes();
+        let actions = Arc::new(Mutex::new(Actions::default()));
+        let seen = actions.clone();
+        let trusted = prefix.clone();
+        db.authorizer(Some(move |ctx: AuthContext<'_>| {
+            if allowed(ctx, p, &trusted, &mut seen.lock().unwrap()) {
+                Authorization::Allow
+            } else {
+                Authorization::Deny
+            }
+        }))?;
+        db.progress_handler(
+            10000,
+            Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
+        )?;
+        let result = query(db, part, p);
+        db.progress_handler(0, None::<fn() -> bool>)?;
+        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        let output = result?;
+        let a = actions.lock().unwrap();
+        if a.destructive && !p.destructive && changes != db.total_changes() {
+            return Err("this turn needs --allow-destructive permission".into());
+        }
+        if !p.reads && before != version(db)? {
+            for inverse in &a.created {
+                db.execute(
+                    "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+                    rusqlite::params![turn, inverse],
+                )?;
+            }
+            warnings.extend(a.lost.iter().cloned());
+            prefix = undo::install(db, turn, p.destructive)?;
+        }
+        let changed = if a.write && changes != db.total_changes() {
+            db.changes()
+        } else {
+            0
+        };
+        let output = match output {
+            StatementOutput::Empty => continue,
+            StatementOutput::Rows(text) => text,
+            StatementOutput::Mutation => format!("ok, {changed} rows changed"),
+        };
+        if p.reads {
+            let item = format!("[{}] {output}", outputs.len() + 1);
+            size += item.chars().count();
+            outputs.push(item);
+            if size >= p.max_chars {
+                return Err("combined output too large, narrow the queries or use LIMIT".into());
+            }
+        } else {
+            outputs.clear();
+            outputs.push(output)
+        }
+    }
+    if outputs.is_empty() {
+        return Err("empty SQL".into());
+    }
+    if !warnings.is_empty() {
+        outputs.push(format!("(not undoable: {})", warnings.join(", ")))
+    }
+    Ok(outputs.join("\n"))
+}
+
+pub fn decision_inputs(
+    db: &mut Connection,
+    sql: &str,
+) -> Result<Vec<(rusqlite::types::Value, String)>> {
+    use rusqlite::{fallible_iterator::FallibleIterator, types::Value};
+    let timeout: u32 = db.query_row(
+        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='sql_timeout'),10)",
+        [],
+        |r| r.get(0),
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(timeout.into());
+    let policy = Policy {
+        reads: true,
+        destructive: false,
+        delivery: false,
+        max_rows: 100,
+        max_chars: 50000,
+        timeout: timeout.into(),
+    };
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if allowed(ctx, policy, "\0", &mut Actions::default()) {
+            Authorization::Allow
+        } else {
+            Authorization::Deny
+        }
+    }))?;
+    db.progress_handler(
+        10000,
+        Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
+    )?;
+    let result = (|| {
+        let mut batch = rusqlite::Batch::new(db, sql);
+        let mut stmt = batch.next()?.ok_or("select an ID and text")?;
+        if batch.next()?.is_some() || stmt.column_count() != 2 || !stmt.readonly() {
+            return Err("select an ID and text in one query".into());
+        }
+        let mut rows = stmt.query([])?;
+        let mut inputs = Vec::new();
+        while let Some(row) = rows.next()? {
+            if inputs.len() == 100 {
+                return Err("limit each batch to 100 rows".into());
+            }
+            let item: Value = row.get(0)?;
+            let text: String = row.get(1)?;
+            if !matches!(item, Value::Text(_) | Value::Integer(_)) || text.chars().count() > 50000 {
+                return Err("use integer or text IDs and text up to 50000 characters".into());
+            }
+            inputs.push((item, text))
+        }
+        Ok(inputs)
+    })();
+    db.progress_handler(0, None::<fn() -> bool>)?;
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    result
+}

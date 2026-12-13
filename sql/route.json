@@ -1,0 +1,74 @@
+[
+  {
+    "type": "choice",
+    "name": "effort",
+    "instructions": "How much careful reasoning does the assistant need for its next reply to this message?",
+    "choices": [
+      {
+        "value": "low",
+        "description": "Small talk, a lookup, or a simple single-step request."
+      },
+      {
+        "value": "medium",
+        "description": "A few steps, some judgment, or modest analysis."
+      },
+      {
+        "value": "high",
+        "description": "Hard reasoning, careful planning, many steps, or high stakes."
+      }
+    ]
+  },
+  {
+    "name": "delegation",
+    "type": "choice",
+    "instructions": "Who should handle this request? Honor explicit requests for solo or delegated work. Otherwise prefer solo for lookups that fit one batch.",
+    "choices": [
+      {
+        "value": "solo",
+        "description": "Handle directly, including simple requests and small lookups."
+      },
+      {
+        "value": "parallel",
+        "description": "The user requests multiple agents or substantial independent tasks warrant them."
+      },
+      {
+        "value": "verify",
+        "description": "Independent evidence checks would materially improve the result."
+      }
+    ]
+  },
+  {
+    "name": "memory",
+    "type": "predicate",
+    "instructions": "Would the retrieved past chats help answer the current request?"
+  },
+  {
+    "name": "schema",
+    "type": "predicate",
+    "instructions": "Does this request need the imported spreadsheet tables?"
+  },
+  {
+    "name": "compact",
+    "type": "predicate",
+    "instructions": "Can earlier chat details safely be summarized? Answer no if the request continues prior work or relies on previous details, constraints or references. Answer yes for a self-contained new topic."
+  },
+  {
+    "name": "retain",
+    "type": "choice",
+    "instructions": "Which details matter most for continuity?",
+    "choices": [
+      {
+        "value": "evidence",
+        "description": "evidence"
+      },
+      {
+        "value": "preferences",
+        "description": "preferences"
+      },
+      {
+        "value": "unfinished work",
+        "description": "unfinished work"
+      }
+    ]
+  }
+]
