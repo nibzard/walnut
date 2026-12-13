@@ -542,7 +542,13 @@ fn source(db: &Connection, name: &str, args: &str) -> Result<String> {
     Ok(format!("[{}, {{{}}}]", local::py(name), items.join(", ")))
 }
 
-const LOCAL: [&str; 4] = ["read_local", "search_local", "edit_local", "command"];
+const LOCAL: [&str; 5] = [
+    "read_bytes",
+    "read_local",
+    "search_local",
+    "edit_local",
+    "command",
+];
 
 struct Local<'a> {
     session: &'a str,
@@ -633,6 +639,17 @@ impl Local<'_> {
             Ok(db.query_row("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000)", [], |r| r.get::<_, i64>(0))? as usize)
         };
         match name {
+            "read_bytes" => {
+                fields(db, args, &["path"], &["offset", "size"])?;
+                let path: String = field(db, args, "path", "text")?.ok_or("missing path")?;
+                let offset = field(db, args, "offset", "integer")?.unwrap_or(0);
+                let size = field(db, args, "size", "integer")?;
+                let result = local::read_bytes(&path, offset, size, max_chars()?)?;
+                self.excerpts
+                    .borrow_mut()
+                    .push((source(db, name, args)?, result.clone()));
+                return Ok(result);
+            }
             "read_local" => {
                 fields(db, args, &["path"], &["offset"])?;
                 let path: String =

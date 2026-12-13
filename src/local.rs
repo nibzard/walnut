@@ -345,6 +345,29 @@ fn fit_page(text: &str, offset: u64, limit: usize, more: bool) -> Result<String>
     Ok(page(low))
 }
 
+pub fn read_bytes(path: &str, offset: i64, size: Option<i64>, limit: usize) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let cap = (limit.saturating_sub(6) / 4 * 3).min(6000);
+    if offset < 0 || cap == 0 || size.is_some_and(|n| n < 1 || n > cap as i64) {
+        return Err(format!("use a nonnegative byte offset and a size from 1 to {cap}").into());
+    }
+    let fd = opened(path)?;
+    if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
+        return Err("expected a regular file".into());
+    }
+    let data = read_upto(
+        &File::from(fd),
+        offset as u64,
+        size.map_or(cap + 1, |n| n as usize),
+    )?;
+    if data.len() > cap {
+        return Err(
+            format!("use read(path, offset, size) with at most {cap} bytes per call").into(),
+        );
+    }
+    Ok(format!("bytes:{}", STANDARD.encode(data)))
+}
+
 pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
     if offset < 0 {
         return Err("use a non-negative offset within the file".into());

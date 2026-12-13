@@ -1068,14 +1068,11 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
 }
 
 pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<()> {
-    if session.starts_with("agent-")
-        || session.starts_with("scheduled-")
-        || !db.query_row(
-            "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='recall'),1)",
-            [],
-            |r| r.get::<_, bool>(0),
-        )?
-    {
+    let recall = !session.starts_with("agent-")
+        && !session.starts_with("scheduled-")
+        && crate::team::cfg(db, "recall", 1)? != 0;
+    let discover = crate::team::cfg(db, "skill_discovery", 1)? != 0;
+    if !recall && !discover {
         return Ok(());
     }
     let words = text.to_lowercase();
@@ -1091,6 +1088,27 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         if terms.len() == 12 {
             break;
         }
+    }
+    let skills: String = if discover && !terms.is_empty() {
+        db.query_row(
+            include_str!("../sql/skills.sql"),
+            [deser_json::to_string(&terms)?],
+            |r| r.get(0),
+        )?
+    } else {
+        "[]".into()
+    };
+    if !recall {
+        if skills != "[]" {
+            runtime::log(
+                db,
+                session,
+                turn,
+                "context",
+                &format!(r#"{{"matching skills":{skills}}}"#),
+            )?;
+        }
+        return Ok(());
     }
     let recent=regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b")?.is_match(&words);
     let period = regex::Regex::new(r"\b(today|yesterday|last week)\b")?
@@ -1123,9 +1141,8 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     let context:String=db.query_row("SELECT json_patch('{}',json_object(
     'saved',nullif((SELECT json_group_array(fact) FROM (SELECT substr(fact,1,300) fact FROM walnut_memory ORDER BY id DESC LIMIT 10)),'[]')->'$',
     'past chats (session, turn, local time, question, answer; up to 3)',json(CASE WHEN ?3 THEN ?1 ELSE nullif(?1,'[]') END),
-    'matching skills',json(nullif((SELECT json_group_array(json_array(skill,section)) FROM
-    (SELECT skill,section FROM skills JOIN json_each(?2) term ON instr(' '||replace(replace(lower(skill),'-',' '),'_',' '),' '||term.value)>0 OR instr(' '||lower(section),' '||term.value)>0 GROUP BY skill,section ORDER BY max(lower(skill)=term.value) DESC,count(*) DESC,skill LIMIT 5)),'[]')),
-    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,deser_json::to_string(&terms)?,period.is_some()],|r|r.get(0))?;
+    'matching skills',json(nullif(?2,'[]')),
+    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,skills,period.is_some()],|r|r.get(0))?;
     if context != "{}" {
         runtime::log(db, session, turn, "context", &context)?;
     }

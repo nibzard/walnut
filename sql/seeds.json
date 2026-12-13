@@ -141,6 +141,11 @@
   ],
   "defaults": [
     [
+      "skill_discovery",
+      "1",
+      true
+    ],
+    [
       "auto_skills",
       "1",
       true

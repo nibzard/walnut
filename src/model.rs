@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Use reads for read-only SQL queries, sql for atomic writes, python for sandboxed Python (Monty), or skill for a saved program name. For dependent operations use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}). host returns text immediately, including error messages. Use up to 16 host calls and end with data. Without host calls, end python with a JSON-compatible expression. No top-level return, print, direct filesystem or network access. End with request('operation', {'key': value}) to ask the host to act after execution. For example request('luna', {'text':'evidence','questions':{'valid':'Is it supported?'}}). Send independent exec calls together.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
+const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For dependent steps use one Monty python script. Example: rows = host('sql', {'code':'SELECT count(*) AS n FROM skills'})\nrows if rows.startswith('error:') else int(rows.splitlines()[1]). host returns bounded text. Check errors and truncation. Each of up to 16 calls commits separately. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No top-level return, print, direct files or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
 pub fn models() -> Result<Vec<String>> {
     let key = env::var("OPENAI_API_KEY")
@@ -119,7 +119,7 @@ pub fn prompt(db: &Connection, session: &str) -> Result<String> {
         && body.contains("single exec tool")
         && !body.contains("# Exec")
     {
-        return Ok(body.clone());
+        return Ok(body.replace("SQL or Lua", "SQL or Python with Monty"));
     }
     let started = match &stored {
         Some((_, at)) => jiff::Timestamp::from_second(*at as i64)?,
@@ -153,8 +153,14 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         }
         tx.commit()?;
     }
-    let history: String =
-        db.query_row(include_str!("../sql/history.sql"), [session], |r| r.get(0))?;
+    let active_turn = Some(turn);
+    #[cfg(feature = "benchmark")]
+    let active_turn = active_turn.filter(|_| crate::benchmark::FULL_HISTORY.get() != Some(&true));
+    let history: String = db.query_row(
+        include_str!("../sql/history.sql"),
+        params![session, active_turn],
+        |r| r.get(0),
+    )?;
     let model: String = db.query_row(
         "SELECT coalesce((SELECT v FROM _config WHERE k='model'),'gpt-6.2-sol')",
         [],
@@ -162,7 +168,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     )?;
     let base = prompt(db, session)?;
     let instructions = format!(
-        "{base}\nUse supplied workspace metadata directly. Batch independent reads. For procedures see skills. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut-rs import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."
+        "{base}\nUse supplied workspace metadata directly. Run relevant executable skills with the supplied language and code. Check permissions. When saving a reusable executable skill, add a short purpose in a separate description section. Skip one-off calculations. Retrieve omitted evidence from _log by ID before relying on it. Never repeat a write to recover its output. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut-rs import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."
     );
     let input: String = db.query_row(
         "SELECT json_insert(?1,'$[#]',json_object('role','developer','content',?2))",
@@ -406,7 +412,7 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
     } else if declined {
         info.push("Local access declined. Do not retry.".into());
     } else {
-        info.push(r#"Use relative paths. For independent lookups start with one Python list of up to eight literal searches: [request("search_local",{"path": "file","query": "symbol","context": 2}),request("search_local",{"path": ".","query": "text"})]. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request("read_local",{"path": "file","offset": 0}) using returned byte offsets."#.into());
+        info.push(r#"Use relative paths. In Python read(path, offset=0, size=None) returns bytes through a host call. For large files specify size up to 5994 bytes and advance offset. Decode or parse locally. For independent lookups start with one Python list of up to eight literal searches: [request("search_local",{"path": "file","query": "symbol","context": 2}),request("search_local",{"path": ".","query": "text"})]. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request("read_local",{"path": "file","offset": 0}) using returned byte offsets."#.into());
         if auto || (approve && (granted.contains("review") || granted.contains("ask"))) {
             info.push(r#"Python request("edit_local",{"path": "file","old": "unique","new": "text"}) or request("command",{"argv": ["git","status"]})."#.into());
             if !auto {

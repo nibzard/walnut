@@ -58,7 +58,7 @@ pub fn child(resuming: bool) -> Result<()> {
             return Err("Sandbox code exceeds 32000 characters".into());
         }
         let source = format!(
-            "def request(operation, arguments=None):\n    return {{'operation': operation, 'arguments': arguments}}\n{code}"
+            "def request(operation, arguments=None):\n    return {{'operation': operation, 'arguments': arguments}}\ndef read(path, offset=0, size=None):\n    import base64\n    args = {{'path': path, 'offset': offset}}\n    if size is not None:\n        args['size'] = size\n    data = host('read_bytes', args)\n    if not data.startswith('bytes:'):\n        raise ValueError(data)\n    return base64.b64decode(data[6:])\n{code}"
         );
         let runner = MontyRun::new(source, "walnut.py", vec!["host".into()], Default::default())
             .map_err(|e| e.to_string())?;

@@ -9,6 +9,8 @@ use std::{
 
 type Response = std::result::Result<String, String>;
 
+pub static FULL_HISTORY: OnceLock<bool> = OnceLock::new();
+
 pub static BROKER: OnceLock<Broker> = OnceLock::new();
 
 pub struct Broker {
@@ -72,11 +74,64 @@ pub fn run(mode: &str, prompt: &str) -> Result<()> {
     let (mut db, _) = store::open()?;
     db.execute(
         "INSERT INTO _config VALUES ('recall',0),('team_max_agents',?)",
-        [if mode == "solo" { 0 } else { 5 }],
+        [
+            if mode == "solo"
+                || matches!(mode, "learning" | "discovery")
+                || mode.starts_with("local-")
+            {
+                0
+            } else {
+                5
+            },
+        ],
     )?;
+    let scenario = matches!(mode, "local-full" | "local-preview");
+    FULL_HISTORY.get_or_init(|| mode == "local-full");
     let permissions = ["local".to_owned()];
     local::configure(&permissions, None);
     let started = Instant::now();
+    if scenario {
+        let (rows, prompts): (String, Vec<String>) = deser_json::from_str(prompt)?;
+        db.execute_batch("CREATE TABLE claims(id INTEGER PRIMARY KEY, category INTEGER, cents INTEGER, reference TEXT)")?;
+        db.execute(
+            "INSERT INTO claims SELECT value->>0,value->>1,value->>2,value->>3 FROM json_each(?)",
+            [rows],
+        )?;
+        let mut answers = Vec::new();
+        for question in prompts {
+            let turn = runtime::start(&mut db, "trial", &question, &permissions)?;
+            answers.push(runtime::run(&mut db, "trial", turn)?);
+        }
+        println!(
+            "{}",
+            deser_json::to_string(&(answers, started.elapsed().as_secs_f64()))?
+        );
+        return Ok(());
+    }
+    let question;
+    let prompt = if mode == "discovery" {
+        let (text, skills, enabled): (String, Vec<(String, String, String)>, bool) =
+            deser_json::from_str(prompt)?;
+        db.execute(
+            "INSERT INTO _config VALUES ('skill_discovery',?)",
+            [enabled],
+        )?;
+        for (name, section, body) in skills {
+            db.execute("INSERT INTO skills VALUES (?,?,?)", [name, section, body])?;
+        }
+        question = text;
+        &question
+    } else if mode == "learning" {
+        db.execute("INSERT INTO _config VALUES ('skill_discovery',0)", [])?;
+        let (text, skills): (String, Vec<(String, String)>) = deser_json::from_str(prompt)?;
+        for (name, body) in skills {
+            db.execute("INSERT INTO skills VALUES (?,'python',?)", [name, body])?;
+        }
+        question = text;
+        &question
+    } else {
+        prompt
+    };
     let turn = runtime::start(&mut db, "trial", prompt, &permissions)?;
     let answer = runtime::run(&mut db, "trial", turn)?;
     println!(

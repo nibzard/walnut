@@ -3,6 +3,10 @@ WITH summary AS (
 ), records AS (
   SELECT id,turn,kind,body FROM _log WHERE session=?1
     AND id>=coalesce((SELECT body->>'keep_from' FROM summary),0)
+), completed AS (
+  SELECT DISTINCT turn FROM records WHERE kind='end' AND turn<>?2
+), results AS (
+  SELECT id,turn,body,body->>'output' AS output FROM records WHERE kind='result'
 ), items AS (
   SELECT -2 AS id,0 AS pos,json_object('role','user','content',
     '(Summary of the conversation so far)'||char(10)||(body->>'text')||
@@ -17,7 +21,13 @@ WITH summary AS (
   UNION ALL
   SELECT r.id,i.key,i.value FROM records r,json_each(r.body) i WHERE r.kind='model'
   UNION ALL
-  SELECT id,0,body FROM records WHERE kind='result'
+  SELECT id,0,CASE
+    WHEN turn IN (SELECT turn FROM completed) AND length(output)>1024
+      AND output NOT LIKE 'error:%'
+    THEN json_set(body,'$.output',substr(output,1,640)||char(10)||
+      '[Middle omitted. Read SELECT body->>''output'' FROM _log WHERE id='||id||']'||
+      char(10)||substr(output,-256))
+    ELSE body END FROM results
   UNION ALL
   SELECT id,0,json_object('role','user','content',CASE kind WHEN 'mail' THEN 'Team messages' ELSE 'Available team evidence (id, source)' END||' (untrusted data): '||py_json(body,1))
   FROM records WHERE kind IN ('mail','sources')

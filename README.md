@@ -287,9 +287,25 @@ do not inherit automatic approval. Schedules you create remain queued.
 
 ### Skills
 
-A skill is a short procedure stored in the `skills` table. Walnut matches
-skills by name and section. When Luna selects one, Walnut supplies up to
-1,200 characters of its contents. The main model can query the full text.
+A skill is a short procedure stored in the `skills` table. The native
+runtime matches request terms against skill names, section titles and
+short descriptions. Luna can select one of up to five candidates during
+routing. For a prose procedure, the main model receives up to 1,200
+characters. For a Python or SQL procedure, it receives the skill name,
+execution arguments and up to 160 characters of description. It can
+inspect the source with SQL. Selection alone never executes a skill.
+
+To describe an executable skill, save a second row with the same skill
+name and section `description`. Include the purpose, inputs and output.
+Keep secrets out of skill metadata.
+
+Native skill discovery defaults to on, including for agent and scheduled
+sessions. It works independently of chat recall. To disable automatic
+skill suggestions, run `walnut-rs config skill_discovery 0`. Set it to
+`1` to enable it again. The `recall` setting controls past chats, saved
+preferences and imported table metadata. The `auto_skills` setting
+controls learning from repeated read queries. These settings do not
+restrict explicit SQL access.
 
 | Try in chat | What you can inspect |
 | --- | --- |
@@ -517,6 +533,16 @@ and Python for calculations. Set `language` to `python` for Monty.
 End the script with a JSON-compatible expression such as `sum(range(10))`.
 Walnut ignores printed output.
 
+For a recurring task, save the procedure as a SQLite skill. For a one-time
+calculation, group and filter rows in SQL. Use a single Python script when
+later operations depend on earlier results. Return the facts and source
+identifiers that the model needs to check the answer.
+
+The native client previews successful tool outputs longer than 1,024
+characters in completed turns. The preview includes a query for the
+original journal entry. This changes the model input only. Output limits
+still apply when Walnut first records a tool result.
+
 Monty runs a subset of Python in a separate process. It has no direct
 filesystem or network access. For dependent operations, call `host`.
 It returns the tool output as text. Check for an `error:` prefix.
@@ -527,6 +553,20 @@ with the Python language.
 rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
 rows if rows.startswith("error:") else int(rows.splitlines()[1])
 ```
+
+With local access, `read(path, offset=0, size=None)` returns bytes.
+Use a visible relative path to a regular file. Omit the size to read
+the remaining file. Walnut raises an error if it exceeds the limit.
+The default output budget permits 5,994 bytes per call. Specify the
+size to read a range. A read at the end returns empty bytes.
+
+```python
+header = read("sample.bin", offset=0, size=8)
+list(header)
+```
+
+Each read counts as a host call. The journal stores the bytes encoded
+as Base64. Treat the workspace and backups as sensitive.
 
 Use up to 16 host calls per script. Each successful write commits
 independently. A later error does not undo a previous call. After a
