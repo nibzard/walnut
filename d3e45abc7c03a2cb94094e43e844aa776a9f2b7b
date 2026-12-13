@@ -1,0 +1,4 @@
+# Todo
+
+- walnut-spec.html names src/specialize.rs in its footer, and this
+  commit deletes that file. Point the footer at src/replay.rs.
