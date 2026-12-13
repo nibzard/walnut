@@ -17,6 +17,7 @@ struct Reply {
     answer: Option<String>,
     artifacts: Vec<Artifact>,
     error: Option<String>,
+    #[deser(skip_serializing_if = Option::is_none)]
     usage: Option<std::collections::BTreeMap<String, i64>>,
 }
 
@@ -27,40 +28,67 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--db" => path = Some(iter.next().ok_or("missing database path")?),
-            "--session" => name = Some(iter.next().ok_or("missing session ID")?.clone()),
+            "--db" | "--session" => {
+                let value = iter
+                    .next()
+                    .filter(|v| !v.starts_with('-') || v.as_str() == "-")
+                    .ok_or_else(|| format!("argument {arg}: expected one argument"))?;
+                if arg == "--db" {
+                    path = Some(value.as_str())
+                } else {
+                    name = Some(value.clone())
+                }
+            }
+            _ if arg.starts_with("--db=") => path = Some(&arg[5..]),
+            _ if arg.starts_with("--session=") => name = Some(arg[10..].to_owned()),
             "--resume" => resume = true,
             "--text" | "--json" => (),
             "--allow-destructive" | "--allow-delivery" | "--allow-local" => {
                 grants.push(arg[8..].to_string())
             }
             "--yolo" => grants.extend(["local".to_string(), "yolo".to_string()]),
-            "--" if prompt.is_none() => {
-                prompt = Some(iter.next().ok_or("missing prompt")?.clone());
+            "--" => {
+                if let Some(value) = iter.next() {
+                    if prompt.is_some() || iter.next().is_some() {
+                        return Err("provide a single quoted prompt".into());
+                    }
+                    prompt = Some(value.clone());
+                }
+                break;
             }
-            _ if arg.starts_with("--") => return Err(format!("unknown option {arg}").into()),
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(format!("unrecognized arguments: {arg}").into());
+            }
             _ if prompt.is_none() => prompt = Some(arg.clone()),
             _ => return Err("provide a single quoted prompt".into()),
         }
     }
     grants.sort();
     grants.dedup();
-    if resume && grants.iter().any(|g| g == "yolo") {
-        return Err("--yolo applies only to new requests".into());
-    }
-    crate::local::configure(&grants, None);
-    if resume && (name.is_none() || prompt.is_some()) {
-        return Err("--resume requires --session ID and no prompt".into());
+    if name.as_deref().is_some_and(crate::team::reserved) {
+        return Err("this session ID is reserved for delegated tasks".into());
     }
     if let Some(id) = &name
         && (id.is_empty()
             || id.len() > 56
             || !id
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-            || id.starts_with("team-"))
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)))
     {
-        return Err("invalid or reserved session ID".into());
+        return Err(
+            "use 1–56 letters, digits, dots, underscores or hyphens for the session ID".into(),
+        );
+    }
+    let id = name
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    reply.session = Some(id.clone());
+    if resume && grants.iter().any(|g| g == "yolo") {
+        return Err("--yolo applies only to new requests".into());
+    }
+    crate::local::configure(&grants, None);
+    if resume && (name.is_none() || prompt.is_some()) {
+        return Err("--resume requires --session ID and no prompt".into());
     }
     if !resume {
         if prompt.as_deref().is_none_or(|s| s == "-") {
@@ -80,12 +108,7 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
         Some(p) => store::open_path(p)?,
         None => store::open()?,
     };
-    let id = match name {
-        Some(id) => id,
-        None => db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
-    };
     let session = format!("agent-{id}");
-    reply.session = Some(id);
     let turn = match prompt {
         Some(text) => runtime::start(&mut db, &session, &text, &grants)?,
         None => runtime::open_turn(&db, &session)?.ok_or_else(|| {
@@ -123,20 +146,28 @@ fn execute(args: &[String], reply: &mut Reply, code: &mut i32) -> Result<()> {
 }
 
 pub fn command(args: &[String]) -> Result<()> {
-    if args == ["--help"] || args == ["-h"] {
+    let flags = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
+    if flags.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
         println!(
-            "walnut-rs run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--resume | PROMPT]"
+            "walnut-rs run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]"
         );
         return Ok(());
     }
-    let text = args.iter().any(|a| a == "--text");
+    let text_pos = flags.iter().position(|a| a == "--text");
+    let json_pos = flags.iter().position(|a| a == "--json");
+    let text = text_pos.is_some() && json_pos.is_none();
     let mut code = 2;
     let mut reply = Reply {
         status: "error",
         ..Default::default()
     };
-    let result = if text && args.iter().any(|a| a == "--json") {
-        Err("choose --text or --json".into())
+    let result = if let (Some(t), Some(j)) = (text_pos, json_pos) {
+        Err(format!(
+            "argument {}: not allowed with argument {}",
+            flags[t.max(j)],
+            flags[t.min(j)]
+        )
+        .into())
     } else {
         execute(args, &mut reply, &mut code)
     };
@@ -150,7 +181,11 @@ pub fn command(args: &[String]) -> Result<()> {
         if code == 0 {
             println!("{}", reply.answer.unwrap_or_default())
         } else {
-            eprintln!("{}", reply.error.as_deref().unwrap_or("session paused"))
+            if let Some(error) = reply.error {
+                eprintln!("{error}")
+            } else {
+                eprintln!("Paused session {}", reply.session.unwrap_or_default())
+            }
         }
     } else {
         println!("{}", deser_json::to_string(&reply)?)

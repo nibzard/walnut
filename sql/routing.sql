@@ -7,7 +7,7 @@ WITH cfg AS (
   SELECT value AS spec FROM json_each(?1),cfg
   WHERE CASE value->>'name'
     WHEN 'effort' THEN mode!='fixed'
-    WHEN 'delegation' THEN agents>0 AND ?3 NOT GLOB 'agent-team-*'
+    WHEN 'delegation' THEN agents>0 AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=?3)
     WHEN 'memory' THEN EXISTS(SELECT 1 FROM json_each(?2) WHERE key LIKE 'past chats%')
     WHEN 'schema' THEN json_type(?2,'$.imports') IS NOT NULL
     ELSE threshold>0 AND (SELECT kind='model' AND tok_in+tok_out>=threshold*0.8

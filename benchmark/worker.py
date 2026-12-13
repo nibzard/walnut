@@ -1,6 +1,8 @@
 import json
 import os
 import socket
+import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -13,7 +15,8 @@ from isolation import restrict
 channel = socket.socket(fileno=int(sys.argv[1]))
 state = Path.home()
 source = Path.cwd()
-restrict(source, state)
+binary = sys.argv[4] if len(sys.argv) > 4 else None
+restrict(source, state, binary)
 for attempt in (
     lambda: Path("/etc/passwd").read_bytes(),
     lambda: (source / "blocked").write_text("x"),
@@ -63,8 +66,7 @@ class Relay(API):
         return result.result(timeout=240)
 
 
-def main():
-    mode, prompt = sys.argv[2:]
+def python_turn(mode, prompt):
     if run_lua("return 3+4") != 7:
         raise RuntimeError("Lua probe failed")
     store = Store(state / "trial.db")
@@ -82,6 +84,24 @@ def main():
     started = time.monotonic()
     turn = agent.start(prompt)
     answer = agent.run(turn)
+    return db, turn, answer, time.monotonic() - started
+
+
+def main():
+    mode, prompt = sys.argv[2:4]
+    if binary:
+        proc = subprocess.run(
+            [binary, "--benchmark", mode, prompt],
+            stdin=channel,
+            stdout=subprocess.PIPE,
+            env=dict(os.environ, WALNUT_DB=str(state / "trial.db")),
+        )
+        if proc.returncode:
+            sys.exit(proc.returncode)
+        turn, answer, seconds = json.loads(proc.stdout)
+        db = sqlite3.connect((state / "trial.db").as_uri() + "?mode=ro", uri=True)
+    else:
+        db, turn, answer, seconds = python_turn(mode, prompt)
     stats, tasks = insights.stats(db, turn)
     agents = []
     for number, name, status, task, child in tasks:
@@ -126,7 +146,7 @@ def main():
             dict(
                 mode=mode,
                 valid=valid,
-                seconds=round(time.monotonic() - started, 3),
+                seconds=round(seconds, 3),
                 usage=stats,
                 uncached_input=stats["tokens"] - stats["cached"] - stats["output"],
                 parent_sources=parent_sources,

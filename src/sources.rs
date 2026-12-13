@@ -330,6 +330,7 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
             .find(|a| public(a.ip()))
             .ok_or("source host has no public address")?;
         let config = Config::builder()
+            .tls_config(crate::tls::config()?)
             .proxy(None)
             .max_redirects(0)
             .max_redirects_will_error(false)

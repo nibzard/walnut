@@ -2,8 +2,11 @@ use crate::terminal::{self, GOLD, GREEN, MUTED, RED, paint, rows, say};
 use crate::{Result, local, runtime, store};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
-    Context, Editor, Helper, Highlighter, Hinter, Validator, completion::Pair,
-    error::ReadlineError, history::DefaultHistory,
+    Cmd, ConditionalEventHandler, Context, Editor, Event, EventContext, EventHandler, Helper,
+    KeyCode, KeyEvent, Modifiers, Movement, RepeatCount, Validator,
+    completion::{Completer, Pair},
+    error::ReadlineError,
+    history::DefaultHistory,
 };
 use std::{
     collections::BTreeMap,
@@ -84,12 +87,32 @@ const TEAM: [&str; 17] = [
     "/wait",
 ];
 
-#[derive(Helper, Hinter, Highlighter, Validator)]
+#[derive(Helper, Validator)]
 struct Slash {
     db: Option<Connection>,
 }
 
-impl rustyline::completion::Completer for Slash {
+impl rustyline::hint::Hinter for Slash {
+    type Hint = String;
+
+    fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<String> {
+        let (start, choices) = self.complete(line, pos, ctx).ok()?;
+        let prefix = &line[start..];
+        let first = &choices.first()?.replacement;
+        if choices.iter().any(|c| c.replacement == prefix) || first.chars().any(char::is_control) {
+            return None;
+        }
+        Some(first.strip_prefix(prefix)?.to_owned())
+    }
+}
+
+impl rustyline::highlight::Highlighter for Slash {
+    fn highlight_hint<'h>(&self, hint: &'h str) -> std::borrow::Cow<'h, str> {
+        paint(MUTED, hint).into()
+    }
+}
+
+impl Completer for Slash {
     type Candidate = Pair;
 
     fn complete(
@@ -244,28 +267,75 @@ fn recent_models(names: &[String]) -> Result<Vec<String>> {
     Ok(latest.into_iter().flatten().map(|(_, name)| name).collect())
 }
 
+struct Choices {
+    labels: Vec<String>,
+    default: usize,
+}
+
+impl ConditionalEventHandler for Choices {
+    fn handle(&self, event: &Event, _: RepeatCount, _: bool, ctx: &EventContext) -> Option<Cmd> {
+        let current = choice_index(ctx.line(), &self.labels).unwrap_or(self.default);
+        let count = self.labels.len();
+        let next = match event.get(0)?.0 {
+            KeyCode::Up => (current + count - 1) % count,
+            KeyCode::Down => (current + 1) % count,
+            _ => return None,
+        };
+        Some(Cmd::Replace(
+            Movement::WholeLine,
+            Some(self.labels[next].clone()),
+        ))
+    }
+}
+
+fn choice_index(line: &str, labels: &[String]) -> Option<usize> {
+    labels.iter().position(|label| label == line).or_else(|| {
+        line.parse::<usize>()
+            .ok()?
+            .checked_sub(1)
+            .filter(|i| *i < labels.len())
+    })
+}
+
 fn choose(title: &str, options: &[(String, String)], default: &str) -> Result<Option<String>> {
-    say("1", &format!("  {title}"));
-    for (i, (value, label)) in options.iter().enumerate() {
-        let mark = if value == default { "›" } else { " " };
+    say(
+        "1",
+        &format!("  {title} · ↑↓ or number · Enter to confirm · Ctrl+C to cancel"),
+    );
+    let labels: Vec<_> = options.iter().map(|(_, label)| label.clone()).collect();
+    let marked = options
+        .iter()
+        .position(|(value, _)| value == default)
+        .unwrap_or(0);
+    for (i, label) in labels.iter().enumerate() {
+        let mark = if i == marked { "›" } else { " " };
         println!("  {} {:>2}. {label}", paint(GOLD, mark), i + 1);
     }
-    let Some(line) = ask("  Number, or Enter for the marked choice > ")? else {
-        runtime::INTERRUPT.store(false, Ordering::SeqCst);
-        return Ok(None);
+    let mut editor = Editor::<(), DefaultHistory>::new()?;
+    for key in [KeyCode::Up, KeyCode::Down] {
+        editor.bind_sequence(
+            KeyEvent(key, Modifiers::NONE),
+            EventHandler::Conditional(Box::new(Choices {
+                labels: labels.clone(),
+                default: marked,
+            })),
+        );
+    }
+    let line = match editor.readline("  Choice › ") {
+        Ok(line) => line,
+        Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+            runtime::INTERRUPT.store(false, Ordering::SeqCst);
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
     };
     let line = line.trim();
-    if line.is_empty() {
-        return Ok(Some(default.into()));
-    }
-    let index: usize = line.parse().map_err(|_| "choose a listed number")?;
-    Ok(Some(
-        options
-            .get(index.wrapping_sub(1))
-            .ok_or("choose a listed number")?
-            .0
-            .clone(),
-    ))
+    let index = if line.is_empty() {
+        marked
+    } else {
+        choice_index(line, &labels).ok_or("choose a listed number")?
+    };
+    Ok(Some(options[index].0.clone()))
 }
 
 struct Chat {
@@ -473,12 +543,7 @@ impl Chat {
         } else {
             models[0].clone()
         };
-        let Some(model) = choose(
-            "Model · type a number · Enter keeps the marked model · Ctrl+C to cancel",
-            &options,
-            &default,
-        )?
-        else {
+        let Some(model) = choose("Model", &options, &default)? else {
             return Ok(());
         };
         let fixed = self.cfg("effort_mode")? == "fixed";
@@ -494,8 +559,7 @@ impl Chat {
         } else {
             "auto".into()
         };
-        let Some(effort) = choose("Reasoning effort · Ctrl+C to cancel", &efforts, &marked)?
-        else {
+        let Some(effort) = choose("Reasoning effort", &efforts, &marked)? else {
             return Ok(());
         };
         let tx = self
@@ -1028,23 +1092,22 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
             break;
         }
     }
-    let recent = [
-        "last time",
-        "where did we leave",
-        "where were we",
-        "catch me up",
-        "previous chat",
-        "previous session",
-        "recent work",
-    ]
-    .iter()
-    .any(|s| words.contains(s));
+    let recent=regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b")?.is_match(&words);
+    let period = regex::Regex::new(r"\b(today|yesterday|last week)\b")?
+        .find(&words)
+        .map(|m| m.as_str());
     let search = terms
         .iter()
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let past = if recent || !terms.is_empty() {
+    let past = if let Some(period) = period {
+        db.query_row(
+            include_str!("../sql/recall-period.sql"),
+            params![turn, period],
+            |r| r.get::<_, String>(0),
+        )?
+    } else if recent || !terms.is_empty() {
         let condition = if recent {
             "ORDER BY u.id DESC"
         } else {
@@ -1059,10 +1122,10 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     };
     let context:String=db.query_row("SELECT json_patch('{}',json_object(
     'saved',nullif((SELECT json_group_array(fact) FROM (SELECT substr(fact,1,300) fact FROM walnut_memory ORDER BY id DESC LIMIT 10)),'[]')->'$',
-    'past chats (session, turn, local time, question, answer; up to 3)',json(nullif(?1,'[]')),
+    'past chats (session, turn, local time, question, answer; up to 3)',json(CASE WHEN ?3 THEN ?1 ELSE nullif(?1,'[]') END),
     'matching skills',json(nullif((SELECT json_group_array(json_array(skill,section)) FROM
     (SELECT skill,section FROM skills JOIN json_each(?2) term ON instr(' '||replace(replace(lower(skill),'-',' '),'_',' '),' '||term.value)>0 OR instr(' '||lower(section),' '||term.value)>0 GROUP BY skill,section ORDER BY max(lower(skill)=term.value) DESC,count(*) DESC,skill LIMIT 5)),'[]')),
-    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,deser_json::to_string(&terms)?],|r|r.get(0))?;
+    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,deser_json::to_string(&terms)?,period.is_some()],|r|r.get(0))?;
     if context != "{}" {
         runtime::log(db, session, turn, "context", &context)?;
     }

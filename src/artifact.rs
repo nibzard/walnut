@@ -1,5 +1,6 @@
 use crate::{Result, owner, store};
 use calamine::{DataRef, Reader, Xlsx};
+use chrono::Datelike;
 use rusqlite::{Connection, TransactionBehavior, params, params_from_iter, types::Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -130,29 +131,78 @@ fn csv(data: &[u8]) -> impl Iterator<Item = Result<Vec<Value>>> + '_ {
     })
 }
 
-fn cell(value: &DataRef<'_>) -> Result<Value> {
-    Ok(match value {
+fn timestamp(value: &str) -> String {
+    let mut text = value.trim_end_matches('Z').replace('T', " ");
+    if let Some((whole, fraction)) = text.split_once('.') {
+        let digits = fraction.trim_end_matches('0');
+        text = if digits.is_empty() {
+            whole.to_owned()
+        } else {
+            format!("{whole}.{digits:0<6}")
+        };
+    }
+    text
+}
+
+fn elapsed(days: f64) -> String {
+    if !(-999_999_999.0..1_000_000_000.0).contains(&days) {
+        return "#VALUE!".into();
+    }
+    let ms = (days * 86_400_000.0).round_ties_even() as i64;
+    let days = ms.div_euclid(86_400_000);
+    let time = ms.rem_euclid(86_400_000);
+    let mut text = match days {
+        0 => String::new(),
+        1 | -1 => format!("{days} day, "),
+        _ => format!("{days} days, "),
+    };
+    text.push_str(&format!(
+        "{}:{:02}:{:02}",
+        time / 3_600_000,
+        time / 60_000 % 60,
+        time / 1000 % 60
+    ));
+    if time % 1000 != 0 {
+        text.push_str(&format!(".{:03}000", time % 1000));
+    }
+    text
+}
+
+fn cell(value: &DataRef<'_>, heading: bool) -> Value {
+    match value {
         DataRef::Empty => Value::Null,
         DataRef::Int(n) => Value::Integer(*n),
         DataRef::Float(n) if n.fract() == 0. && n.abs() < 9_007_199_254_740_992. => {
             Value::Integer(*n as i64)
         }
         DataRef::Float(n) => Value::Real(*n),
+        DataRef::Bool(b) if heading => Value::Text(if *b { "True" } else { "False" }.into()),
         DataRef::Bool(b) => Value::Integer(i64::from(*b)),
-        DataRef::String(s) | DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => {
-            Value::Text(s.clone())
-        }
+        DataRef::DateTimeIso(s) => Value::Text(timestamp(s)),
+        DataRef::String(s) | DataRef::DurationIso(s) => Value::Text(s.clone()),
         DataRef::SharedString(s) => Value::Text(s.to_string()),
         DataRef::Error(e) => Value::Text(e.to_string()),
+        DataRef::DateTime(d) if d.is_duration() => Value::Text(elapsed(d.as_f64())),
         DataRef::DateTime(d) => {
-            let date = d.as_datetime().ok_or("invalid spreadsheet date")?;
-            Value::Text(if (0.0..1.0).contains(&d.as_f64()) {
-                date.time().to_string()
-            } else {
-                date.to_string()
-            })
+            let Some(date) = (-700_000.0..3_000_000.0)
+                .contains(&d.as_f64())
+                .then(|| d.as_datetime())
+                .flatten()
+                .filter(|date| (1..=9999).contains(&date.year()))
+            else {
+                return Value::Text("#VALUE!".into());
+            };
+            Value::Text(
+                if (0.0..1.0).contains(&d.as_f64())
+                    && (d.as_f64() * 86_400_000.0).round() < 86_400_000.0
+                {
+                    timestamp(&date.time().to_string())
+                } else {
+                    timestamp(&date.to_string())
+                },
+            )
         }
-    })
+    }
 }
 
 fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
@@ -184,7 +234,7 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
             if row.len() <= col as usize {
                 row.resize(col as usize + 1, Value::Null)
             }
-            row[col as usize] = cell(c.get_value())?;
+            row[col as usize] = cell(c.get_value(), r == 0);
         }
         tables.push(table(db, id, i + 1, rows.into_iter().map(Ok))?);
     }

@@ -1,4 +1,7 @@
+mod approval;
 mod artifact;
+#[cfg(feature = "benchmark")]
+mod benchmark;
 mod chat;
 mod decisions;
 mod local;
@@ -11,10 +14,12 @@ mod run;
 mod runtime;
 mod sandbox;
 mod schedule;
+mod script;
 mod sources;
 mod store;
 mod team;
 mod terminal;
+mod tls;
 mod tools;
 mod undo;
 use deser::{Deserialize, Serialize};
@@ -112,10 +117,15 @@ fn main() {
 
 fn dispatch() -> Result<()> {
     let mut args: Vec<_> = env::args().skip(1).collect();
-    if args == ["--lua-child"] {
-        return lua::child();
+    #[cfg(feature = "benchmark")]
+    if let [cmd, mode, prompt] = args.as_slice()
+        && cmd == "--benchmark"
+    {
+        return benchmark::run(mode, prompt);
     }
-    let usage = r#"Usage: walnut-rs remember WORKSPACE '{"key":"step-1","fact":"hello"}'"#;
+    if args == ["--lua-child"] || args == ["--monty-child"] {
+        return script::child(args[0] == "--lua-child");
+    }
     let mut grants = Vec::new();
     while args.first().is_some_and(|s| {
         matches!(
@@ -156,11 +166,12 @@ fn dispatch() -> Result<()> {
         return chat::chat(&args, &grants);
     }
     if matches!(args[0].as_str(), "run" | "--json" | "--non-interactive") {
-        let mut opts = args[1..].to_vec();
+        let mut opts = Vec::new();
         opts.extend(grants.iter().map(|g| match g.as_str() {
             "yolo" => "--yolo".to_string(),
             _ => format!("--allow-{g}"),
         }));
+        opts.extend_from_slice(&args[1..]);
         return run::command(&opts);
     }
     if args == ["deliver"] {
@@ -171,28 +182,29 @@ fn dispatch() -> Result<()> {
     if args == ["resume"] {
         return runtime::resume();
     }
-    if args[0] != "remember" {
-        return match args[0].as_str() {
-            "sql" | "config" | "sessions" | "log" | "usage" | "backup" | "undo" | "secret"
-            | "resume" => owner::run(&args[0], &args[1..]),
-            "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
-                schedule::command(&args[0], &args[1..], &grants)
-            }
-            "deliver" => Err("usage: walnut-rs deliver".into()),
-            "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
-            "team" => team::command(&args[1..]),
-            flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
-                Err("unknown option".into())
-            }
-            _ => chat::chat(&args, &grants),
-        };
+    if let [cmd, path, json] = args.as_slice()
+        && cmd == "remember"
+        && json.trim_start().starts_with('{')
+    {
+        return remember_in(path, json);
     }
-    let [cmd, path, json] = args.as_slice() else {
-        return Err(usage.into());
-    };
-    if cmd != "remember" {
-        return Err(usage.into());
+    match args[0].as_str() {
+        "sql" | "config" | "sessions" | "log" | "usage" | "backup" | "undo" | "secret"
+        | "resume" => owner::run(&args[0], &args[1..]),
+        "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
+            schedule::command(&args[0], &args[1..], &grants)
+        }
+        "deliver" => Err("usage: walnut-rs deliver".into()),
+        "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
+        "team" => team::command(&args[1..]),
+        flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
+            Err("unknown option".into())
+        }
+        _ => chat::chat(&args, &grants),
     }
+}
+
+fn remember_in(path: &str, json: &str) -> Result<()> {
     let req = deser_json::from_str(json)?;
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(Duration::from_secs(30))?;

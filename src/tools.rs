@@ -13,7 +13,7 @@ pub fn program(
     turn: i64,
     id: &str,
     name: &str,
-) -> Result<(String, String)> {
+) -> Result<Option<(String, String)>> {
     if let Some(saved) = db
         .query_row(
             "SELECT language,code FROM _skill_runs WHERE turn=? AND call_id=?",
@@ -22,11 +22,11 @@ pub fn program(
         )
         .optional()?
     {
-        return Ok(saved);
+        return Ok(Some(saved));
     }
     let mut programs = db
         .prepare(
-            "SELECT section,body FROM skills WHERE skill=? AND section IN ('sql','reads','lua')",
+            "SELECT section,body FROM skills WHERE skill=? AND section IN ('sql','reads','python','lua')",
         )?
         .query_map([name], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -34,7 +34,7 @@ pub fn program(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if programs.len() != 1 {
         return Err(
-            "the skill needs exactly one executable section named sql, reads or lua".into(),
+            "the skill needs exactly one executable section named sql, reads or python".into(),
         );
     }
     let (language, code) = programs.remove(0);
@@ -42,8 +42,8 @@ pub fn program(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    db.execute("INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id) VALUES(?,?,?,?,?,?,(SELECT max(id) FROM _usage WHERE session=? AND kind='model'))",params![turn,id,name,language,code,version,session])?;
-    Ok((language, code))
+    if db.execute("INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id) VALUES(?,?,?,?,?,?,(SELECT max(id) FROM _usage WHERE session=? AND kind='model'))",params![turn,id,name,language,code,version,session])? != 1 {return Err("missing skill snapshot".into())}
+    Ok(None)
 }
 
 pub fn record(
@@ -252,6 +252,7 @@ pub fn execute(
     owner: &str,
     id: &str,
     code: &str,
+    legacy: bool,
 ) -> Result<bool> {
     let started = Instant::now();
     let call = Local {
@@ -261,15 +262,34 @@ pub fn execute(
         id,
         excerpts: Default::default(),
     };
-    let json = match crate::lua::evaluate(code) {
+    let evaluated = crate::script::evaluate(code, legacy);
+    if runtime::interrupted() {
+        return Err("interrupted".into());
+    }
+    let json = match evaluated {
         Ok(json) => json,
         Err(e) => return finish(db, &call, Err(e), started, None),
     };
     let (list, op, args): (bool, Option<String>, Option<String>) = db.query_row(
-        "SELECT json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE json_type(value,'$.operation') IS NOT NULL),?1->>'operation',?1->'arguments'",
+        "SELECT json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END),
+        CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' END,?1->'arguments'",
         [&json],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    if op.is_none() && !list {
+        let value: Option<String> = db.query_row(
+            "SELECT CASE WHEN json_type(?1,'$.operation') IS NULL THEN py_json(?1,0) END",
+            [&json],
+            |r| r.get(0),
+        )?;
+        return finish(
+            db,
+            &call,
+            value.ok_or_else(|| "use request(operation, arguments) as the final expression".into()),
+            started,
+            None,
+        );
+    }
     let op = op.unwrap_or_default();
     let args = args.unwrap_or_else(|| "null".into());
     if list {
@@ -627,7 +647,7 @@ impl Local<'_> {
 
     fn read_many(&self, db: &mut Connection, json: &str) -> Result<String> {
         let valid: bool = db.query_row(
-            "SELECT json_array_length(?1)<=8 AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE json_type(value)!='object'
+            "SELECT json_array_length(?1)<=8 AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE type!='object'
             OR coalesce(value->>'operation','') NOT IN ('read_local','search_local','read_artifact','list_artifacts')
             OR coalesce(json_type(value,'$.arguments'),'')!='object')",
             [json],

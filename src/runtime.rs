@@ -12,13 +12,45 @@ enum Next {
     Respond,
     Route,
     Review(String),
-    Lua(String, String),
+    Script(String, String, bool),
     Done(String),
     Paused,
 }
 
 pub static INTERRUPT: std::sync::LazyLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
     std::sync::LazyLock::new(Default::default);
+
+pub fn interrupted() -> bool {
+    INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn wait_child(
+    child: &mut std::process::Child,
+    seconds: u64,
+    name: &str,
+) -> Result<std::process::ExitStatus> {
+    use std::time::{Duration, Instant};
+    use wait_timeout::ChildExt;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let cancel = interrupted();
+        if cancel || remaining.is_zero() {
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.kill();
+            child.wait()?;
+            if cancel {
+                return Err(format!("{name} interrupted").into());
+            }
+            return Err(format!("{name} timed out after {seconds} seconds").into());
+        }
+        if let Some(status) = child.wait_timeout(remaining.min(Duration::from_millis(50)))? {
+            return Ok(status);
+        }
+    }
+}
 
 static SAY: std::sync::Mutex<Option<fn(&str)>> = std::sync::Mutex::new(None);
 
@@ -95,7 +127,7 @@ pub fn start_in(
     tx.execute_batch(include_str!("../sql/workspace.sql"))?;
     crate::chat::recall(tx, session, turn, text)?;
     let mut extra = Vec::new();
-    if !session.starts_with(crate::team::PREFIX)
+    if !crate::team::delegated(session)
         && crate::team::cfg(tx, "recall", 1)? != 0
         && crate::team::cfg(tx, "team_max_agents", 5)? > 0
         && let Some(prior) = crate::team::experience(tx, text)?
@@ -135,7 +167,29 @@ pub fn start_in(
     Ok(turn)
 }
 
-fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
+#[derive(deser::Deserialize)]
+struct ExecArgs {
+    language: String,
+    code: String,
+}
+
+#[derive(deser::Deserialize)]
+struct SqlArgs {
+    query: String,
+}
+
+fn parse_call(name: &str, args: &str) -> Result<ExecArgs> {
+    match name {
+        "exec" => Ok(deser_json::from_str(args)?),
+        "sql" => Ok(ExecArgs {
+            language: "sql".into(),
+            code: deser_json::from_str::<SqlArgs>(args)?.query,
+        }),
+        _ => Err(format!("unknown tool {name}").into()),
+    }
+}
+
+fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Next> {
     let sleeping: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
         [turn],
@@ -153,7 +207,7 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         )?));
     }
     let pending=db.query_row("WITH last AS (SELECT id,body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1)
-    SELECT item.value->>'call_id',coalesce(item.value->>'name','sql'),item.value->>'arguments'
+    SELECT item.value->>'call_id',coalesce(item.value->>'name','sql'),coalesce(CAST(item.value->>'arguments' AS TEXT),'null')
     FROM last,json_each(last.body) item WHERE item.value->>'type'='function_call'
     AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?2 AND session=?1 AND id>last.id AND kind='result' AND body->>'call_id'=item.value->>'call_id')
     AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind IN ('end','reflect'))
@@ -181,19 +235,18 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         return Ok(Next::Respond);
     };
     let started = std::time::Instant::now();
-    let (language, code): (String, String) = match name.as_str() {
-        "sql" => db.query_row("SELECT 'sql',?1->>'query'", [args], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?,
-        "exec" => db.query_row("SELECT ?1->>'language',?1->>'code'", [args], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?,
-        _ => return Ok(Next::Paused),
+    let ExecArgs { language, code } = match parse_call(&name, &args) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            crate::tools::record(db, session, turn, &id, Err(e), started)?;
+            return Ok(Next::Continue);
+        }
     };
     let skill = language == "skill";
     let (language, code) = if skill {
         match crate::tools::program(db, session, turn, &id, &code) {
-            Ok(program) => program,
+            Ok(None) => return Ok(Next::Continue),
+            Ok(Some(program)) => program,
             Err(e) => {
                 crate::tools::record(db, session, turn, &id, Err(e), started)?;
                 return Ok(Next::Continue);
@@ -202,8 +255,8 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
     } else {
         (language, code)
     };
-    if language == "lua" {
-        return Ok(Next::Lua(id, code));
+    if matches!(language.as_str(), "lua" | "python") {
+        return Ok(Next::Script(id, code, language == "lua"));
     }
     if !matches!(language.as_str(), "sql" | "reads") {
         crate::tools::record(
@@ -240,14 +293,25 @@ fn step(db: &mut Connection, session: &str, turn: i64) -> Result<Next> {
         &format!("  sql: {}", line.chars().take(160).collect::<String>()),
     );
     db.execute_batch("SAVEPOINT agent")?;
-    let output = match sandbox::run(db, turn, &code, policy) {
-        Ok(output) => Ok(output),
+    let result = sandbox::run(db, turn, &code, policy);
+    if interrupted() {
+        return Err("interrupted".into());
+    }
+    let output = match result {
+        Ok(output) => {
+            db.execute_batch("RELEASE agent")?;
+            Ok(output)
+        }
         Err(e) => {
-            db.execute_batch("ROLLBACK TO agent")?;
+            if db.is_autocommit() {
+                db.execute_batch("BEGIN IMMEDIATE")?;
+                renew(db, session, owner)?;
+            } else {
+                db.execute_batch("ROLLBACK TO agent; RELEASE agent")?;
+            }
             Err(format!("batch rolled back: {e}").into())
         }
     };
-    db.execute_batch("RELEASE agent")?;
     crate::undo::clear(db)?;
     let ok = output.is_ok();
     let result = crate::tools::record(db, session, turn, &id, output, started)?;
@@ -274,7 +338,7 @@ fn finish(db: &Connection, session: &str, turn: i64, answer: &str) -> Result<()>
     }
     let end: String = db.query_row("SELECT json_object('answer',?)", [answer], |r| r.get(0))?;
     log(db, session, turn, "end", &end)?;
-    if session.starts_with(crate::team::PREFIX)
+    if crate::team::delegated(session)
         && let Some(task) = crate::team::parent_task(db, session)?
     {
         crate::team::terminal(db, task.id, "done", answer)?;
@@ -290,8 +354,8 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     let owner: String = db.query_row("SELECT hex(randomblob(16))", [], |r| r.get(0))?;
     if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
     ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",[session,&owner])?!=1{return Err("session busy".into())}
-    let assignment = session.starts_with(crate::team::PREFIX)
-        && crate::team::parent_task(db, session)?.is_some();
+    let assignment =
+        crate::team::delegated(session) && crate::team::parent_task(db, session)?.is_some();
     let result = (|| loop {
         if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("interrupted".into());
@@ -301,7 +365,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
         if assignment {
             crate::team::check(db, turn)?;
         }
-        let action = step(db, session, turn)?;
+        let action = step(db, session, turn, &owner)?;
         db.execute_batch("COMMIT")?;
         match action {
             Next::Continue => (),
@@ -316,8 +380,8 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     return Ok(Some(answer));
                 }
             }
-            Next::Lua(id, code) => {
-                if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
+            Next::Script(id, code, legacy) => {
+                if crate::tools::execute(db, session, turn, &owner, &id, &code, legacy)? {
                     return Ok(None);
                 }
             }
@@ -348,7 +412,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
 pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
     loop {
         let result = drive(db, session, turn)?;
-        if result.is_some() || session.starts_with(crate::team::PREFIX) {
+        if result.is_some() || crate::team::delegated(session) {
             return Ok(result);
         }
         let budgets = db
@@ -381,7 +445,7 @@ pub fn resume() -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut failure = None;
     for (session, turn) in turns {
-        if session.starts_with("agent-team-") {
+        if crate::team::delegated(&session) {
             continue;
         }
         match run(&mut db, &session, turn) {

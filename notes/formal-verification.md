@@ -35,3 +35,23 @@ writes are assumptions. The checks exclude manual owner edits.
 Open question: Does overlap cause enough duplicate traffic to justify a
 delivery claim and recovery policy? Receivers still need to deduplicate
 requests when a response is lost.
+
+## Native interruption model
+
+On 2026-12-12, Lean 4.36.0 checked the
+[interruption model](../formal/lean/Interruption.lean). It covers one
+journal key across any finite sequence of retries. A successful SQL
+write and its result form one transition. A durable command approval
+consumes the one opportunity to start the command. An interruption
+between approval and execution can leave the actual start count at zero.
+
+The proof bounds the sum of committed SQL effects and command start
+opportunities by one. It proves that subsequent events cannot add starts
+after approval. Any number of rolled-back attempts followed by a SQL
+commit yields one recorded effect.
+
+The model assumes serialized transitions and a stable key. The
+[runtime](../src/runtime.rs) enforces lease ownership and transactions.
+The [tool dispatcher](../src/tools.rs) looks for prior approvals. Lean
+does not verify those implementations, command side effects or signal
+timing.

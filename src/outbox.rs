@@ -77,6 +77,7 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
     }
     let req = req.body(body).map_err(|_| "invalid webhook request")?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(crate::tls::config()?)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))

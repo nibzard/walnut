@@ -8,6 +8,7 @@ use std::{env, time::Duration};
 pub struct Seeds {
     soul: String,
     skills: Vec<(String, String, String)>,
+    before_monty: std::collections::BTreeMap<String, (String, String)>,
     previous: Vec<(String, String, String)>,
     pub defaults: Vec<(String, String, bool)>,
 }
@@ -44,6 +45,7 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
             }
         }
     }
+    let migrate = claim(db, "_monty_v1")?;
     let team = claim(db, "_team_defaults_v3")?;
     let luna = claim(db, "_luna_defaults_v2")?;
     for (skill, section, body) in &data.skills {
@@ -61,6 +63,16 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
             db.execute(
                 "UPDATE skills SET body=? WHERE skill=? AND section=?",
                 [body, skill, section],
+            )?;
+        }
+        let prior = if skill == "python" { "lua" } else { skill };
+        if migrate
+            && let Some((old_section, hash)) = data.before_monty.get(prior)
+            && digest(db, prior, old_section)?.as_ref() == Some(hash)
+        {
+            db.execute(
+                "UPDATE OR IGNORE skills SET skill=?,section=?,body=? WHERE skill=? AND section=?",
+                params![skill, section, body, prior, old_section],
             )?;
         }
         if claim(db, skill)? {

@@ -9,7 +9,7 @@ define the transaction and permission requirements.
 - [x] Implement owner SQL, backup, undo, usage, config, sessions and log.
 - [x] Enforce agent permissions. Commit results with effects and recover interrupted turns under leases.
 - [x] Support prompts, new and continued conversations, run, model calls, recall and usage accounting.
-- [x] Execute saved SQL, reads and Lua programs with versioned results.
+- [x] Execute saved SQL, reads, Python and legacy Lua programs with versioned results.
 - [x] Port Luna questions, batch decisions, routing and draft review.
 - [x] Port local tools, owner review and permission prompts.
 - [x] Port import, artifact inspection, export and input provenance.
@@ -30,14 +30,14 @@ The [Rust store](../src/store.rs) embeds [schema SQL](../sql/schema.sql)
 and [defaults](../sql/seeds.json) from [Python](../walnut/db.py) at c677280.
 Keep these files in sync when changing either runtime.
 
-Fresh databases agreed on schema object names and types, skill rows, seed
+Before the Monty migration, fresh databases agreed on schema object names and types, skill rows, seed
 markers and soul. A Python open preserved a Rust config change and an edited
 skill. The [owner commands](../src/owner.rs) matched redirected Python output
 for config, sessions, usage and log on sample rows. Undo applied a Python
 journal entry. SQLite reported a clean snapshot after backup.
 
-Interactive output, historical migration fixtures and general agent undo
-tracking still need checks. The owner SQL command assumes trusted input.
+The Monty migration now changes the built-in skills and seed markers.
+See [native verification](monty.md#native-verification-on-2026-12-12). The owner SQL command assumes trusted input.
 
 ## SQL recovery on 2026-12-12
 
@@ -54,10 +54,15 @@ A live lease deferred work. Suppressing the journal insert rolled back the
 fact and its undo row. After removing the fault, two resumes produced one
 fact and one result.
 
-The command currently stops at the next model or non-SQL step. How should
-the model loop handle errors that cause SQLite to abort the outer transaction?
-Virtual table creation is currently denied. The checks cover selected paths,
-not every SQLite operation or concurrency schedule.
+After an outer transaction abort, the runtime acquires an immediate
+transaction and rechecks the lease before it records the error.
+The [authorizer](../src/sandbox.rs) allows FTS5 creation and removal for
+public tables with destructive permission. It denies other modules.
+A disposable turn created a full-text index, added a document and found
+it with `MATCH`. An independent read-only call reopened and queried it.
+Undo recorded one drop for the index and removed all its shadow tables.
+The checks denied a private name and an unapproved creation. Changes to
+records in existing virtual tables have no row-level undo triggers.
 
 ## Model loop on 2026-12-12
 
@@ -75,9 +80,8 @@ transaction during each request. When the service changed the lease owner,
 the old worker discarded the response and preserved the new lease.
 A separate chat sequence checked session reuse, new sessions and recall.
 
-No live model was used. The tool list currently advertises SQL and reads.
-Luna routing and review, compaction, date-specific recall, team turns,
-other tools, delivery and full terminal behavior remain open.
+This early check used SQL and reads with a loopback service. Later
+checks below cover the other tools and the model loop.
 
 ## Automation on 2026-12-12
 
@@ -97,8 +101,10 @@ intact. A receiver must deduplicate requests for exactly-once effects.
 [Lean](../formal/lean/Outbox.lean) checks four properties of the abstract
 status and attempt count. It does not check the SQL or HTTP client.
 
-Team schedules and peer synchronization await team integration. Positive
-HTTPS credential delivery and long-running worker behavior need checks.
+A persistent worker completed two one-time schedules ten seconds apart.
+I queued the second job after the first finished. Both jobs ran Monty
+and recorded 55. The loopback provider acquired an immediate write
+transaction during each of four model requests. See the [HTTPS checks](#authenticated-https-on-2026-12-12) below.
 
 ## Files and Lua on 2026-12-12
 
@@ -108,7 +114,11 @@ The workbook sample had two sheets, dates, numeric values and Unicode.
 Both implementations produced the same headings, sample rows and digests.
 Export preserved bytes and refused to replace an existing file.
 Oversized files, excess rows and excess columns left no artifacts or tables.
-Unusual spreadsheet formats and duration cells still need comparison.
+A later comparison used three generated XLSX files. They used the 1900
+and 1904 epochs and ISO-formatted dates. Python and Rust produced equal
+headings and six rows per file, including positive and negative durations,
+fractional seconds, a Boolean heading and an invalid date serial. This
+comparison covers parsed headings and SQLite values.
 
 The [Lua child](../src/lua.rs) follows the [Python execution limits](../walnut/exec_runtime.py).
 It runs outside the SQLite write transaction. The [tool dispatcher](../src/tools.rs)
@@ -119,7 +129,7 @@ rejected excess memory and timed out an infinite loop. A sleeping turn
 returned the same artifact on resume without repeating the call.
 
 The child limits string sizes in bytes. Python counts characters for some
-limits. Request lists and tools beyond artifacts and sleep remain open.
+limits. See [Monty](monty.md) for the current Python limits and list checks.
 
 ## Luna and conversation summaries on 2026-12-12
 
@@ -137,9 +147,7 @@ the saved text. The same check passed with one worker.
 The [model loop](../src/model.rs) summarized history at a configured threshold
 and after a simulated context overflow. The fixture rejected the first
 summary request as too long. The shortened retry succeeded. Both cases
-retained the active request. These checks used loopback services. Live
-model quality and usage remain unmeasured. Routing for team assignments
-and review of delegated results await team integration.
+retained the active request. These checks used loopback services. The [live comparison](#live-model-checks-on-2026-12-12) below covers two small tasks.
 
 ## Local tools on 2026-12-12
 
@@ -174,8 +182,7 @@ after 20 seconds.
 
 Approval text uses Rust debug quoting in place of Python `ascii()`. Error
 messages for system calls and missing arguments differ in wording. Case
-folding uses `to_lowercase`. Schedule approval and team delegation of
-approved reads await those features.
+folding uses `to_lowercase`. See the later team checks for delegated reads.
 
 ## Public sources on 2026-12-12
 
@@ -285,19 +292,41 @@ path and timing values:
   one-shot mode
 - `--help` and seven CLI tables at widths 50, 90 and 120
 
-Known differences:
+### Terminal follow-up on 2026-12-12
 
-- `/model` shows a numbered menu, not an arrow-key list. Tab shows
-  completions; Python also completes while you type.
-- Markdown rendering follows `rich` for paragraphs, lists, headings,
-  quotes and tables. Code blocks have no syntax colors. Table cells drop
-  inline styles.
-- Worker hints name `walnut-rs worker`, not `uv run walnut worker`.
-- Ctrl+C stops model calls at once and other work between steps. A
-  running SQL batch or local command finishes first. A second Ctrl+C
-  exits at once.
-- The approval answer stays on screen. In Python, the spinner redraw
-  hides it.
+I used pseudo-terminals and a loopback model service with temporary
+databases. The model menu accepts arrow keys and numbers. Enter confirms
+the choice. Cancelling at the effort prompt left both settings unchanged.
+Slash commands offer an inline suggestion and Tab completion. The Rust
+editor shows one suggestion at a time. Python can list several.
+
+At widths of 40 and 100 columns the renderer kept bold and code styles
+inside a table with Unicode text. I checked SQL and Python code blocks
+with and without color. The Rust renderer uses Syntect. It leaves large
+blocks, long lines and unknown languages uncolored. The color palette
+differs from Rich. The approval answer stays visible. Worker hints use
+the native command name.
+
+I interrupted a SQL batch after a write, a Monty calculation and an
+approved sleep command. Each process returned 130 and released the lease.
+A new process resumed each turn. The SQL write appeared once. The Python
+call returned the expected sum. The command retained an error result.
+See the [interruption model](formal-verification.md#native-interruption-model).
+
+### Additional compatibility checks on 2026-12-12
+
+- An update, deletion and insertion in one batch produced three undo
+  statements. SQLite's `quote()` truncated text with embedded zero bytes.
+  The [undo triggers](../src/undo.rs) now use a blob literal cast to text
+  for those values. Rust and Python both restored the original bytes from
+  new journal entries. Existing truncated entries cannot recover lost text.
+- The [scheduler](../src/schedule.rs) accepted attached values for
+  `--calendar`, `--zone` and `--every`. Python and Rust printed identical
+  schedules for a weekly job, an interval job and a literal option after
+  `--`.
+- A prompt starting with `remember` reached the loopback model. The
+  [recovery prototype](rust-recovery.md) still recognizes its original
+  workspace path and JSON argument pair.
 
 ## Behavior, latency and usage on 2026-12-12
 
@@ -319,13 +348,13 @@ time includes six loopback responses and every SQLite commit. With a
 real provider, model latency dominates the turn, so these savings
 matter most for CLI commands, workers and team scheduling.
 
-Behavior and usage were compared through the parsed `/responses` and
+Before the switch to Monty, I compared behavior and usage through the parsed `/responses` and
 `/decisions` bodies, not only the resulting tables. Token usage depends
 on these inputs. The comparison covered one turn with compaction, six
 team scenarios with and without Luna, and three chat scenarios. Every
 scenario sent the same number of requests. The request text matched
 except where it names the program: `walnut-rs` replaces `uv run walnut`.
-That makes Rust requests 0.1% to 0.3% shorter.
+That version sent 0.1% to 0.3% less text. Monty changed the tool schema and instructions.
 
 The comparison found defects that table checks had missed. Commit
 37b43f0 fixed them:
@@ -393,14 +422,24 @@ Run `lean formal/lean/Grants.lean`. The command prints nothing on success.
 A changed theorem with a false claim failed as expected. The model does
 not check the SQL that reads the logged permissions.
 
-[Anneal](https://github.com/google/anneal) 0.2.0-alpha was evaluated from
-its documentation only. Profile v1 accepts scalar functions without
-pointers or calls that return, or whole crates without dependencies.
-Strings, slices and collections need the experimental Profile v2.
-`local::grants` and `decide` in [main.rs](../src/main.rs) use strings and
-sets, so Profile v1 refuses them. A scalar kernel, such as a grants
-bitmask, could fit. Setup builds pinned tools with Nix. This machine has
-no Nix, and installing it needs owner approval. No Anneal run exists yet.
+The first evaluation used only the documentation. A later run used
+[cargo-anneal 0.2.0-alpha.18](https://crates.io/crates/cargo-anneal/0.2.0-alpha.18)
+with the [published Linux archive](https://github.com/google/anneal/releases/tag/anneal-toolchain-f0489d845663-6f5c841a7b2cddad).
+Its SHA-256 digest matched the package manifest. This path needs no Nix.
+
+Anneal verified [automatic](../src/approval.rs) as a standalone crate.
+The program returns true exactly when the turn is owned, the grant was
+logged and the process enables automatic approval. All eight combinations
+are covered. Kernel replay checked 2,025 declarations with zero unfinished
+proofs. The only reported axiom was propositional extensionality.
+The receipt reported no taint and Linux bubblewrap containment.
+A temporary version that ignored the process flag failed at
+`true true false`. See the [reproduction commands](../formal/README.md#verify-the-automatic-approval-decision).
+
+The verifier assumes faithful compiler capture, the experimental
+pointer-free semantics, the Lean kernel and an intact build environment.
+The larger grant calculation remains a model proof. This result excludes
+the rest of Walnut and all dependencies.
 
 Trusted code outside this crate:
 
@@ -412,5 +451,164 @@ Trusted code outside this crate:
   and `sqlite3_complete` in [sandbox.rs](../src/sandbox.rs).
 - System: `libc`, `libm`, `libgcc_s` and time zone files.
 
-Open questions: Should an Anneal trial run after a Nix install? Should
-`grants` move to a scalar bitmask so that Anneal can check the Rust code?
+Open question. Which additional runtime decisions justify separate
+implementation proofs?
+
+## Recovery and compatibility review on 2026-12-12
+
+The [runtime](../src/runtime.rs) now checks whether a failing statement
+ended the outer transaction. If it did, a new immediate transaction must
+renew the lease before writing the error. A duplicate-key rollback left
+no fact behind and recorded a failure for the saved SQL program.
+The runtime commits the skill snapshot before executing it.
+
+Missing code, malformed arguments and mixed Lua request lists returned
+journal errors. The next tool ran in each case. Lua lists of ordinary
+strings returned data. SQL trailing comments and empty statements preserved
+the preceding result. Read limits counted Unicode characters.
+
+[Calendar recall](../sql/recall-period.sql) matched Python on 15 date windows
+around both daylight-saving transitions in Zagreb and a December day.
+A named agent session called `team-blue` resumed normally. Numeric team
+task IDs remain reserved. A loopback model issued the same SQL update under
+four permission settings. The default and a resumed automatic grant denied
+the update. Explicit destructive permission and a new automatic grant allowed it.
+
+The [Monty implementation](monty.md) supersedes the earlier Lua default
+and the earlier distribution measurements. The model now receives
+`python`, `reads`, `sql` and `skill`. Older Lua programs can still run.
+
+## Release follow-up on 2026-12-12
+
+I compared the [native run command](../src/run.rs) with the
+[Python command](../walnut/run.py) on disposable workspaces. All 13
+cases matched on exit code, parsed JSON and standard error. The checks
+covered attached option values, invalid and reserved sessions, missing
+values, conflicting formats, resume restrictions and the option delimiter.
+For generated session IDs I checked the UUID version instead of equality.
+
+I timed ten separate processes per executable with a different missing
+database path for each invocation of `sql 'SELECT 1'`. Median wall time
+was 149.8 ms for `.venv/bin/walnut` and 22.6 ms for the locked Rust
+release. This includes database creation. The earlier 2.5 ms Rust
+measurement is closer to the result for an existing workspace. After one
+initialization run per executable, ten more runs on the same path took
+a median of 125.8 ms in Python and 2.7 ms in Rust.
+
+## Release after terminal changes on 2026-12-12
+
+The locked x86-64 Linux release is 21,761,536 bytes. It links to libc,
+libm and libgcc_s. I repeated the isolated Monty turn, the terminal
+checks, interruption and recovery, undo, scheduling, the two-cycle worker
+and 13 command comparisons with this executable. The interrupted Python
+sum returned 4499998500000 after recovery. The SQL batch produced one
+memory entry. The approved local command retained its interruption result.
+
+## Authenticated HTTPS on 2026-12-12
+
+The [native TLS configuration](../src/tls.rs) uses built-in roots unless
+the process supplies a nonempty `SSL_CERT_FILE`. The override applies
+to the model client, public sources and webhooks. It replaces the roots
+for this process. Do not select a trust file from a model response.
+
+I started a loopback HTTPS receiver with a temporary authority and a
+server certificate for 127.0.0.1. The [webhook client](../src/outbox.rs)
+rejected the untrusted certificate and an empty trust list. With the
+temporary authority configured, the receiver read the dummy secret in
+the header and JSON body, the original Unicode text and the stored
+idempotency key. A conflicting key from the payload had no effect.
+The receiver acquired an immediate write transaction during delivery.
+
+The successful row had three attempts and no error. A second delivery
+pass skipped it. An unapproved host failed before delivery. A separate
+run allowed the second host but supplied a mismatched certificate name.
+That request failed too. The dummy secret stayed out of diagnostics
+and the stored outbox rows. No external webhook received a request.
+
+## Live model checks on 2026-12-12
+
+I used new databases with default routing and no local access. The
+[native client](../src/model.rs) sent a synthetic calculation to the
+configured provider. The model chose one Python call for the sum of
+squares from 1 through 137. The journal and final answer both contained
+866525. The debug build took 5.73 seconds and reported 1,755 tokens,
+two main model calls and one Luna call.
+
+I also generated 47 workbook rows. Row `i` had `37*i + 11` cents.
+Every third row was open and all other rows were paid. After each
+runtime imported the workbook I asked for a single SQL query to total
+paid cents. Both returned 28768 and recorded one tool result.
+
+| Runtime | Wall time | Tokens | Model calls | Luna calls |
+| --- | ---: | ---: | ---: | ---: |
+| Python virtual environment | 3.33 s | 1,730 | 2 | 1 |
+| Native debug build | 2.33 s | 1,787 | 2 | 1 |
+
+These are single observations. They do not establish a speed or cost
+advantage. The workbook contained synthetic data only. This check
+excluded the larger finance benchmark and external delivery.
+
+A separate loopback run used Monty to delegate two tasks and request
+verification. All three child sessions calculated 55 in Monty. The
+parent reported three completed agents and eight total model calls.
+
+## Installation and benchmark follow-up on 2026-12-13
+
+The 2026-12-12 locked release measured 21,777,536 bytes on x86-64 Linux.
+A temporary Cargo installation matched the release byte for byte.
+With that temporary home, `systemd-analyze --user verify` accepted the
+[native service and timer](../adapters/systemd/README.md). The installed
+`tick` ran with an empty executable search path. The timer stayed disabled.
+
+I initialized a Python workspace with a custom skill, a fact and a completed
+conversation. The installed native command imported five example files
+and exported each byte for byte. Python and Rust printed identical config,
+sessions, usage, log, artifact list, provenance, team tree and SQL output.
+Python reopened the original and the native backup. Both passed SQLite
+integrity and foreign key checks and kept the original data.
+
+The [benchmark runner](../benchmark/README.md#compare-the-native-and-python-runtimes)
+now accepts a native binary. The [worker](../benchmark/worker.py) keeps
+the same read-only source tree, private writable state and network
+restrictions for both runtimes. The [broker client](../src/benchmark.rs)
+multiplexes calls over one inherited socket. This feature is opt-in.
+
+I ran the [finance case](../benchmark/finance.md) with synthetic model
+replies. Each runtime completed all 18 trials across three repetitions.
+The same broker supplied token counts and the same files to both
+runtimes. Each trial started with a fresh workspace. Timings exclude
+process startup, workspace initialization and post-run scoring.
+
+| Mode | Python median | Rust release median | Calls per trial | Synthetic tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Solo | 253 ms | 60 ms | 3 | 230 |
+| Natural | 240 ms | 56 ms | 3 | 230 |
+| Team | 989 ms | 292 ms | 13 | 930 |
+| Shared | 1,020 ms | 268 ms | 13 | 930 |
+| Independent | 990 ms | 292 ms | 13 | 930 |
+| Pooled | 1,005 ms | 249 ms | 13 | 930 |
+
+Both manifests recorded the same snapshot digest,
+`683bad2f8c56f65ff73a208de8adf55d1c45129de19a85f6fe066bf1f538befb`.
+All 18 result pairs agreed on answers, assignments, evidence hashes,
+usage, message counts and validity. For the comparison I ignored elapsed
+time, sorted concurrent calls and compared read hashes without the
+database-specific turn numbers.
+
+The native worker also passed solo, natural and team probes for
+coordination, parallel work and the roadmap. A one-call limit stopped
+the finance probe with an invalid result and one journaled call.
+The synthetic probes check execution. They do not measure financial
+reasoning, live latency or provider costs. How does the finance score
+change when a live model chooses the tools and delegation strategy?
+
+On 2026-12-13 I repeated the four Lean checks and the
+[Anneal check](../formal/README.md#verify-the-automatic-approval-decision).
+The verified source digest still matched. The receipt reported no taint
+reasons and no unfinished proofs. It covers the approval function alone.
+
+I rebuilt and installed the standard release after the benchmark runs.
+It rejected the benchmark entry point. The native scheduler and Monty
+calculation ran with no Python on the executable search path. Python
+reopened a native backup of the example workbook and counted 47 claims
+totaling 10,195.15 euros. SQLite reported a clean integrity check.

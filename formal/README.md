@@ -43,3 +43,31 @@ repository root. Each command prints nothing on success.
 ```bash
 for f in formal/lean/*.lean; do lean "$f" || break; done
 ```
+
+## Verify the automatic approval decision
+
+Run these commands from the repository root on x86-64 Linux. The first
+two commands install the [Anneal command](https://crates.io/crates/cargo-anneal/0.2.0-alpha.18)
+and its pinned toolchain. The verifier uses a Linux namespace sandbox.
+
+```bash
+cargo install --locked cargo-anneal --version '=0.2.0-alpha.18'
+cargo anneal setup
+mkdir -p target
+cargo anneal verify rustc src/approval.rs \
+  --crate-name walnut_approval \
+  --spec-file Spec=formal/anneal/Spec.lean \
+  --proof-file Proof=formal/anneal/Proof.lean \
+  --receipt-out target/approval-receipt.json
+```
+
+Check the exit status and the receipt together. Expect `crate_verified`
+and an empty `taint_reasons` list. Compare the source digest with
+`sha256sum src/approval.rs`.
+
+The [specification](anneal/Spec.lean) requires termination and the correct
+Boolean result for every input. The [proof](anneal/Proof.lean) checks the
+compiler representation of [the function](../src/approval.rs) in isolation.
+Walnut includes this same file as a module. The proof assumes the caller
+supplies accurate ownership, journal and process flags. It excludes the
+database queries, flag parsing, full binary and operating system.

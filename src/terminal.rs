@@ -1,9 +1,9 @@
 use crate::Result;
-use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, types::Value};
 use std::{
     io::{self, IsTerminal, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -248,7 +248,7 @@ pub fn heading(detail: &str) {
     println!();
     println!(
         "{}{}",
-        paint(GOLD, "  ◒  Walnut"),
+        paint(GOLD, "  ◐  Walnut"),
         paint(MUTED, &format!("   {detail}"))
     );
 }
@@ -446,11 +446,17 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
             )
         })
         .collect();
-    let cells: Vec<Vec<Option<String>>> = data
+    let cells: Vec<Vec<Spans>> = data
         .iter()
         .map(|r| {
             r.iter()
-                .map(|v| (!matches!(v, Value::Null)).then(|| text(v)))
+                .map(|v| {
+                    if matches!(v, Value::Null) {
+                        vec![("—".into(), MUTED.into())]
+                    } else {
+                        vec![(text(v), String::new())]
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -461,7 +467,7 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
 
 fn table(
     headers: &[String],
-    cells: &[Vec<Option<String>>],
+    cells: &[Vec<Spans>],
     right: &[bool],
     head: &str,
     border: &str,
@@ -476,13 +482,7 @@ fn table(
     }
     for row in cells {
         for (i, cell) in row.iter().enumerate().take(n) {
-            let size = cell
-                .as_deref()
-                .unwrap_or("—")
-                .split('\n')
-                .map(cols)
-                .max()
-                .unwrap_or(0);
+            let size = plain(cell).split('\n').map(cols).max().unwrap_or(0);
             widths[i] = widths[i].max(size);
         }
     }
@@ -555,9 +555,10 @@ fn table(
     for row in cells {
         out.extend(render(
             (0..n)
-                .map(|i| match row.get(i).cloned().flatten() {
-                    Some(cell) => wrap(&[(cell, String::new())], widths[i], true),
-                    None => vec![vec![("—".into(), MUTED.into())]],
+                .map(|i| {
+                    row.get(i)
+                        .map(|cell| wrap(cell, widths[i], true))
+                        .unwrap_or_default()
                 })
                 .collect(),
         ));
@@ -570,8 +571,43 @@ fn table(
 struct Grid {
     align: Vec<Alignment>,
     head: Vec<String>,
-    rows: Vec<Vec<String>>,
-    row: Vec<String>,
+    rows: Vec<Vec<Spans>>,
+    row: Vec<Spans>,
+}
+
+fn code_lines(language: &str, code: &str, indent: &str) -> Vec<String> {
+    use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
+    static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_nonewlines);
+    static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+    let mut highlighter = (color()
+        && !language.is_empty()
+        && code.len() <= 65536
+        && code.lines().all(|l| l.len() <= 2048))
+    .then(|| SYNTAXES.find_syntax_by_token(language))
+    .flatten()
+    .and_then(|syntax| {
+        Some(HighlightLines::new(
+            syntax,
+            THEMES.themes.get("base16-ocean.dark")?,
+        ))
+    });
+    code.trim_end_matches('\n')
+        .split('\n')
+        .map(|line| {
+            let mut output = indent.to_string();
+            if let Some(ref mut highlighter) = highlighter
+                && let Ok(parts) = highlighter.highlight_line(line, &SYNTAXES)
+            {
+                for (style, text) in parts {
+                    let c = style.foreground;
+                    output.push_str(&paint(&format!("38;2;{};{};{}", c.r, c.g, c.b), text));
+                }
+            } else {
+                output.push_str(line);
+            }
+            output
+        })
+        .collect()
 }
 
 struct Markdown {
@@ -583,7 +619,7 @@ struct Markdown {
     marker: Option<String>,
     quote: usize,
     links: Vec<String>,
-    code: Option<String>,
+    code: Option<(String, String)>,
     grid: Option<Grid>,
     heading: Option<HeadingLevel>,
 }
@@ -652,23 +688,16 @@ impl Markdown {
                 .iter()
                 .map(|a| matches!(a, Alignment::Right))
                 .collect();
-            let cells: Vec<Vec<Option<String>>> = grid
-                .rows
-                .iter()
-                .map(|r| r.iter().cloned().map(Some).collect())
-                .collect();
             self.out.extend(table(
-                &grid.head, &cells, &right, "36", "36", self.width, true,
+                &grid.head, &grid.rows, &right, "36", "36", self.width, true,
             ));
             return;
         }
         for row in grid.rows {
             for (title, cell) in grid.head.iter().zip(row) {
-                let lines = wrap(
-                    &[(format!("{title}  "), GOLD.into()), (cell, String::new())],
-                    self.width,
-                    false,
-                );
+                let mut spans = vec![(format!("{title}  "), GOLD.into())];
+                spans.extend(cell);
+                let lines = wrap(&spans, self.width, false);
                 self.out.extend(lines.iter().map(|l| join(l)));
             }
             self.out.push(String::new());
@@ -679,11 +708,11 @@ impl Markdown {
         if let Some(grid) = self.grid.as_mut() {
             match event {
                 Event::End(TagEnd::TableCell) => {
-                    grid.row.push(plain(&std::mem::take(&mut self.spans)));
+                    grid.row.push(std::mem::take(&mut self.spans));
                     return;
                 }
                 Event::End(TagEnd::TableHead) => {
-                    grid.head = std::mem::take(&mut grid.row);
+                    grid.head = grid.row.drain(..).map(|spans| plain(&spans)).collect();
                     return;
                 }
                 Event::End(TagEnd::TableRow) => {
@@ -758,18 +787,24 @@ impl Markdown {
                 });
             }
             Event::End(TagEnd::Item) => self.flush(),
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 self.flush();
                 self.gap();
-                self.code = Some(String::new());
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
             }
             Event::End(TagEnd::CodeBlock) => {
-                let code = self.code.take().unwrap_or_default();
+                let (language, code) = self.code.take().unwrap_or_default();
                 let indent = " ".repeat(self.indent() + 1);
                 self.out.push(String::new());
-                for line in code.trim_end_matches('\n').split('\n') {
-                    self.out.push(format!("{indent}{line}"));
-                }
+                self.out.extend(code_lines(&language, &code, &indent));
                 self.out.push(String::new());
             }
             Event::Start(Tag::Table(align)) => {
@@ -800,7 +835,7 @@ impl Markdown {
                 }
             }
             Event::Text(text) => match self.code.as_mut() {
-                Some(code) => code.push_str(&text),
+                Some((_, code)) => code.push_str(&text),
                 None => {
                     let style = self.style();
                     self.spans.push((text.to_string(), style))
@@ -857,6 +892,7 @@ pub fn answer(text: &str) {
 pub struct Stats {
     pub calls: i64,
     pub tokens: i64,
+    pub parent_tokens: i64,
     pub cached: i64,
     pub artifacts: i64,
     pub tasks: Vec<(i64, String, String, String)>,
@@ -868,10 +904,10 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
         .query_map([format!("turn:{turn}")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let turns = "WITH turns(t) AS (SELECT ?1 UNION SELECT t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1 AND t.turn)";
-    let (calls, tokens, cached) = db.query_row(
-        &format!("{turns} SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0) FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN (SELECT t FROM turns)"),
+    let (calls, tokens, cached,parent_tokens) = db.query_row(
+        &format!("{turns} SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0),coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0) FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN (SELECT t FROM turns)"),
         [turn],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,r.get(3)?)),
     )?;
     let artifacts = db.query_row(
         &format!("{turns} SELECT count(*) FROM _artifacts WHERE turn_id IN (SELECT t FROM turns)"),
@@ -881,6 +917,7 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
     Ok(Stats {
         calls,
         tokens,
+        parent_tokens,
         cached,
         artifacts,
         tasks,
@@ -895,14 +932,23 @@ pub fn usage_line(s: &Stats) -> String {
             if n == 1 { "" } else { "s" }
         )
     };
-    [
+    let mut tokens = count(s.tokens, "token");
+    if !s.tasks.is_empty() {
+        tokens.push_str(&format!(
+            " ({} orchestrator)",
+            grouped(&Value::Integer(s.parent_tokens))
+        ));
+    }
+    let mut parts = vec![
         count(s.tasks.len() as i64, "agent"),
         count(s.calls, "call"),
-        count(s.tokens, "token"),
+        tokens,
         format!("{} cached", grouped(&Value::Integer(s.cached))),
-        count(s.artifacts, "artifact"),
-    ]
-    .join(" · ")
+    ];
+    if s.artifacts != 0 {
+        parts.push(count(s.artifacts, "artifact"))
+    }
+    parts.join(" · ")
 }
 
 struct State {

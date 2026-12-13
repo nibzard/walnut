@@ -292,4 +292,37 @@
   restores the default `SIGPIPE` action.
 - 2026-12-12. [Grants.lean](formal/lean/Grants.lean) checks the permission
   rules of `local::grants`. Anneal Profile v1 refuses string and set code
-  and needs Nix. See the [dependency list](notes/rust-parity.md#lean-anneal-and-trusted-dependencies-on-2026-12-12).
+  in a complete application. See the [dependency list](notes/rust-parity.md#lean-anneal-and-trusted-dependencies-on-2026-12-12).
+- 2026-12-12. A full SQLite rollback removes the savepoint and the outer
+  transaction. [Recheck ownership](notes/rust-parity.md#recovery-and-compatibility-review-on-2026-12-12)
+  before journaling the error. Save executable skill versions first.
+- 2026-12-12. The published Anneal toolchain verified the
+  [automatic approval function](formal/README.md#verify-the-automatic-approval-decision)
+  without Nix. Removing the process check failed the proof.
+- 2026-12-12. A [Monty suspension](notes/monty.md) resumed in another
+  process using the committed host result. Verify snapshot origin and
+  compatibility before restoring interpreter state.
+- 2026-12-12. Compare parsed error responses and exit codes for
+  [noninteractive runs](notes/rust-parity.md#release-follow-up-on-2026-12-12).
+  Keep permission flags before the option delimiter. A prompt after
+  `--` can contain an option name.
+- 2026-12-12. [Monty](notes/monty.md) runs the native Python tool in
+  the same executable. Check both the base prompt and the tool schema
+  when changing the language. Run the model probe without Python on
+  the worker filesystem. Use the saved source for interrupted skills.
+- 2026-12-12. Preserve embedded zero bytes in [undo statements](src/undo.rs).
+  SQLite's quote function truncates such text. Both runtimes can execute
+  the blob literal cast to text.
+- 2026-12-12. [Interruption](notes/formal-verification.md#native-interruption-model)
+  has two recovery paths. Roll back interrupted SQLite work. Keep the
+  approval and result for an interrupted local command to prevent replay.
+- 2026-12-12. [Workbook comparisons](notes/rust-parity.md#files-and-lua-on-2026-12-12)
+  showed that elapsed time needs separate handling from date serials.
+  A negative duration requires floor division for its day count.
+- 2026-12-12. The [HTTPS probe](notes/rust-parity.md#authenticated-https-on-2026-12-12)
+  checked the host permission and the certificate name separately.
+  The delivery path kept the original idempotency key.
+- 2026-12-13. Compare assignment results, usage and source hashes when
+  checking [native benchmark parity](benchmark/README.md#compare-the-native-and-python-runtimes).
+  Concurrent workers can record the same calls in different orders.
+  SQLite turn identifiers can also differ between runs.

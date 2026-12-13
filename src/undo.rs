@@ -8,6 +8,12 @@ fn literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+fn old_value(column: &str) -> String {
+    format!(
+        "CASE WHEN typeof(OLD.{column})='text' AND instr(OLD.{column},char(0))>0 THEN 'CAST(' || quote(CAST(OLD.{column} AS BLOB)) || ' AS TEXT)' ELSE quote(OLD.{column}) END"
+    )
+}
+
 pub fn clear(db: &Connection) -> Result<()> {
     let names = db
         .prepare(
@@ -52,12 +58,12 @@ pub fn install(db: &Connection, turn: i64, destructive: bool) -> Result<String> 
         let names = cols.iter().map(|c| ident(c)).collect::<Vec<_>>();
         let values = names
             .iter()
-            .map(|c| format!("quote(OLD.{c})"))
+            .map(|c| old_value(c))
             .collect::<Vec<_>>()
             .join(" || ',' || ");
         let sets = names
             .iter()
-            .map(|c| format!("{} || quote(OLD.{c})", literal(&format!("{c} = "))))
+            .map(|c| format!("{} || {}", literal(&format!("{c} = ")), old_value(c)))
             .collect::<Vec<_>>()
             .join(" || ', ' || ");
         let delete = literal(&format!("DELETE FROM {t} WHERE {rowid} = "));

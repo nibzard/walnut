@@ -76,10 +76,19 @@ fn add(db: &Connection, args: &[String]) -> Result<i64> {
     let mut words = Vec::new();
     let (mut every, mut cadence, mut zone) = (None, None, None);
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--every" => every = Some(args.next().ok_or("missing interval")?.parse::<i64>()?),
-            "--calendar" => cadence = Some(args.next().ok_or("missing cadence")?.as_str()),
-            "--zone" => zone = Some(args.next().ok_or("missing zone")?.as_str()),
+        let (option, attached) = match arg.split_once('=') {
+            Some((name @ ("--every" | "--calendar" | "--zone"), value)) => (name, Some(value)),
+            _ => (arg.as_str(), None),
+        };
+        let mut value = || {
+            attached
+                .or_else(|| args.next().map(String::as_str))
+                .ok_or_else(|| format!("missing value for {option}"))
+        };
+        match option {
+            "--every" => every = Some(value()?.parse::<i64>()?),
+            "--calendar" => cadence = Some(value()?),
+            "--zone" => zone = Some(value()?),
             "--" => {
                 words.extend(args.cloned());
                 break;
@@ -198,7 +207,7 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
         eprintln!("team: {e}");
         failed = true;
     }
-    let awake=db.prepare("SELECT l.session,w.turn_id FROM _wakeups w JOIN _log l ON l.id=w.turn_id WHERE w.due_at<=? AND l.session NOT GLOB 'agent-team-*' AND l.session NOT GLOB 'scheduled-*' ORDER BY w.due_at,w.turn_id")?.query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let awake=db.prepare("SELECT l.session,w.turn_id FROM _wakeups w JOIN _log l ON l.id=w.turn_id WHERE w.due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) AND l.session NOT GLOB 'scheduled-*' ORDER BY w.due_at,w.turn_id")?.query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (session, turn) in awake {
         match runtime::run(db, &session, turn) {
             Ok(Some(answer)) => println!("{answer}"),
@@ -229,7 +238,12 @@ pub fn cancel(db: &mut Connection, id: i64) -> Result<()> {
 }
 
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
-    if cmd == "schedule" && args == ["--help"] {
+    if cmd == "schedule"
+        && args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| matches!(a.as_str(), "-h" | "--help"))
+    {
         println!(
             "walnut-rs schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT"
         );

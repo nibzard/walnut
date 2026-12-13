@@ -3,6 +3,16 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{fmt, time::Duration};
 
 pub const PREFIX: &str = "agent-team-";
+pub fn reserved(id: &str) -> bool {
+    static TASK: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^team-[0-9]+(?:-[a-f0-9]{32})?$").unwrap());
+    TASK.is_match(id)
+}
+
+pub fn delegated(session: &str) -> bool {
+    session.strip_prefix("agent-").is_some_and(reserved)
+}
+
 const LIMITS: [&str; 5] = [
     "max_agents",
     "max_depth",
@@ -1108,7 +1118,7 @@ pub fn run_due(db: &mut Connection) -> Result<usize> {
     let waiting = db
         .prepare(
             "SELECT DISTINCT l.session,w.turn FROM _team_waits w JOIN _log l ON l.id=w.turn
-            WHERE l.session NOT GLOB 'agent-team-*' AND l.session NOT GLOB 'scheduled-*'
+            WHERE NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) AND l.session NOT GLOB 'scheduled-*'
             AND NOT EXISTS (SELECT 1 FROM _team_waits pending JOIN _team_tasks t ON t.id=pending.task WHERE pending.turn=w.turn AND t.state IN ('queued','running'))",
         )?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
@@ -1274,7 +1284,7 @@ const REPORTS: [(&str, &str); 15] = [
     ),
     (
         "agents",
-        "SELECT name,kind,role,active,(SELECT count(*) FROM _team_tasks WHERE agent=name AND state='running') running FROM _team_agents UNION ALL SELECT session,CASE WHEN session GLOB 'scheduled-*' THEN 'scheduled' ELSE 'session' END,'',1,EXISTS(SELECT 1 FROM _runs r WHERE r.session=l.session AND r.until>unixepoch()) FROM _log l WHERE kind='user' AND session NOT GLOB 'agent-team-*' GROUP BY session ORDER BY running DESC,active DESC",
+        "SELECT name,kind,role,active,(SELECT count(*) FROM _team_tasks WHERE agent=name AND state='running') running FROM _team_agents UNION ALL SELECT session,CASE WHEN session GLOB 'scheduled-*' THEN 'scheduled' ELSE 'session' END,'',1,EXISTS(SELECT 1 FROM _runs r WHERE r.session=l.session AND r.until>unixepoch()) FROM _log l WHERE kind='user' AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) GROUP BY session ORDER BY running DESC,active DESC",
     ),
     (
         "tree",

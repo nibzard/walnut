@@ -23,6 +23,7 @@ pub struct Policy {
 #[derive(Default)]
 struct Actions {
     created: Vec<String>,
+    virtual_ddl: bool,
     lost: Vec<String>,
     destructive: bool,
     write: bool,
@@ -37,8 +38,10 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
     }
     let public = |s: &str| !s.starts_with('_') && !s.eq_ignore_ascii_case("outbox");
     let mut create = |kind: &str, name: &str| {
-        a.created
-            .push(format!("DROP {kind} IF EXISTS {}", undo::ident(name)));
+        if !a.virtual_ddl {
+            a.created
+                .push(format!("DROP {kind} IF EXISTS {}", undo::ident(name)));
+        }
         public(name)
     };
     match ctx.action {
@@ -91,6 +94,25 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
             }
             public(table_name)
         }
+        CreateVtable {
+            table_name,
+            module_name,
+        }
+        | DropVtable {
+            table_name,
+            module_name,
+        } => {
+            if !p.destructive || !public(table_name) || !module_name.eq_ignore_ascii_case("fts5") {
+                return false;
+            }
+            if matches!(ctx.action, CreateVtable { .. }) {
+                create("TABLE", table_name);
+            } else {
+                a.lost.push(table_name.into());
+            }
+            a.virtual_ddl = true;
+            true
+        }
         CreateTable { table_name } => create("TABLE", table_name),
         CreateView { view_name } => create("VIEW", view_name),
         CreateTrigger {
@@ -105,7 +127,9 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                 && (index_name.starts_with("sqlite_autoindex_") || create("INDEX", index_name))
         }
         DropTable { table_name } | AlterTable { table_name, .. } => {
-            a.lost.push(table_name.into());
+            if !a.virtual_ddl {
+                a.lost.push(table_name.into());
+            }
             p.destructive && public(table_name)
         }
         DropView { view_name } => p.destructive && public(view_name),
@@ -135,10 +159,16 @@ fn cell(v: ValueRef) -> String {
     }
 }
 
-fn query(db: &Connection, sql: &str, p: Policy) -> Result<Option<String>> {
+enum StatementOutput {
+    Empty,
+    Mutation,
+    Rows(String),
+}
+
+fn query(db: &Connection, sql: &str, p: Policy) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
     let Some(mut stmt) = rusqlite::Batch::new(db, sql).next()? else {
-        return Ok(None);
+        return Ok(StatementOutput::Empty);
     };
     let n = stmt.column_count();
     let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
@@ -168,14 +198,25 @@ fn query(db: &Connection, sql: &str, p: Policy) -> Result<Option<String>> {
             break;
         }
     }
-    Ok((n != 0).then(|| if count == 0 { "(no rows)".into() } else { out }))
+    Ok(if n == 0 {
+        StatementOutput::Mutation
+    } else if count == 0 {
+        StatementOutput::Rows("(no rows)".into())
+    } else {
+        StatementOutput::Rows(out)
+    })
 }
 
 pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<String> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(p.timeout))
         .ok_or("invalid timeout")?;
-    let mut prefix = undo::install(db, turn, p.destructive)?;
+    let mut prefix = if p.reads {
+        "\0".to_string()
+    } else {
+        undo::install(db, turn, p.destructive)?
+    };
+    let mut size = 0;
     let mut start = 0;
     let mut outputs = Vec::new();
     let mut warnings = Vec::new();
@@ -193,12 +234,15 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
         if part.trim().is_empty() {
             continue;
         }
+        if crate::runtime::interrupted() {
+            return Err("interrupted".into());
+        }
         if Instant::now() >= deadline {
             return Err("SQL timeout".into());
         }
         let version =
             |db: &Connection| db.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0));
-        let before = version(db)?;
+        let before = if p.reads { 0 } else { version(db)? };
         let changes = db.total_changes();
         let actions = Arc::new(Mutex::new(Actions::default()));
         let seen = actions.clone();
@@ -210,7 +254,10 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
                 Authorization::Deny
             }
         }))?;
-        db.progress_handler(10000, Some(move || Instant::now() >= deadline))?;
+        db.progress_handler(
+            10000,
+            Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
+        )?;
         let result = query(db, part, p);
         db.progress_handler(0, None::<fn() -> bool>)?;
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
@@ -219,7 +266,7 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
         if a.destructive && !p.destructive && changes != db.total_changes() {
             return Err("this turn needs --allow-destructive permission".into());
         }
-        if before != version(db)? {
+        if !p.reads && before != version(db)? {
             for inverse in &a.created {
                 db.execute(
                     "INSERT INTO _undo(turn,sql) VALUES(?,?)",
@@ -234,10 +281,16 @@ pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<Strin
         } else {
             0
         };
-        let output = output.unwrap_or_else(|| format!("ok, {changed} rows changed"));
+        let output = match output {
+            StatementOutput::Empty => continue,
+            StatementOutput::Rows(text) => text,
+            StatementOutput::Mutation => format!("ok, {changed} rows changed"),
+        };
         if p.reads {
-            outputs.push(format!("[{}] {output}", outputs.len() + 1));
-            if outputs.iter().map(|s: &String| s.len()).sum::<usize>() >= p.max_chars {
+            let item = format!("[{}] {output}", outputs.len() + 1);
+            size += item.chars().count();
+            outputs.push(item);
+            if size >= p.max_chars {
                 return Err("combined output too large, narrow the queries or use LIMIT".into());
             }
         } else {
@@ -280,7 +333,10 @@ pub fn decision_inputs(
             Authorization::Deny
         }
     }))?;
-    db.progress_handler(10000, Some(move || Instant::now() >= deadline))?;
+    db.progress_handler(
+        10000,
+        Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
+    )?;
     let result = (|| {
         let mut batch = rusqlite::Batch::new(db, sql);
         let mut stmt = batch.next()?.ok_or("select an ID and text")?;

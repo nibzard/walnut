@@ -3,6 +3,7 @@ use rustix::{
     fs::{self, AtFlags, CWD, FileType, Mode, OFlags},
     io::Errno,
 };
+use std::os::unix::process::CommandExt;
 use std::{
     collections::BTreeSet,
     fmt,
@@ -16,7 +17,6 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use wait_timeout::ChildExt;
 
 #[derive(Debug)]
 pub struct Denied(pub String);
@@ -64,7 +64,7 @@ pub fn configure(permissions: &[String], approve: Option<Approve>) {
 }
 
 pub fn begin(session: &str, turn: i64) {
-    if session.starts_with(crate::team::PREFIX) {
+    if crate::team::delegated(session) {
         return;
     }
     with(|a| {
@@ -89,11 +89,17 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
             Some((t, ask)) if t == turn => Some(ask),
             _ => a.children.contains(&turn).then_some(false),
         };
+        let automatic = crate::approval::automatic(
+            owned.is_some(),
+            grants.contains("yolo"),
+            a.permissions.contains("yolo"),
+        );
         if owned.is_none() {
-            for key in ["local", "review", "yolo", "ask"] {
+            for key in ["local", "review", "ask"] {
                 grants.remove(key);
             }
-        } else if grants.contains("yolo") && a.permissions.contains("yolo") {
+        }
+        if automatic {
             grants.insert("destructive".into());
         } else {
             grants.remove("yolo");
@@ -735,15 +741,12 @@ pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -
     let mut output = tempfile::tempfile()?;
     let mut child = Command::new(&argv[0])
         .args(&argv[1..])
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(output.try_clone()?)
         .spawn()?;
-    let Some(status) = child.wait_timeout(Duration::from_secs(20))? else {
-        let _ = child.kill();
-        child.wait()?;
-        return Err("command timed out after 20 seconds".into());
-    };
+    let status = crate::runtime::wait_child(&mut child, 20, "command")?;
     output.rewind()?;
     let mut data = Vec::new();
     output.take(6001).read_to_end(&mut data)?;
