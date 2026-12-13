@@ -468,14 +468,15 @@
   [evaluator](src/replay.rs) preserved reuse counts and training costs
   in the [offline comparison](notes/futamura.md). Keep Walnut-specific
   functions out of views that SQLite must validate during schema changes.
-- 2026-12-13. [Skill discovery](sql/skills.sql) fills its five slots in
-  alphabetical order after exact names. In a fresh workspace with one
-  learned skill, the discovery prompts offered `field-log` and dropped
-  the same skill named `signed-total`, which matched four terms. The
-  [ranking replay](benchmark/ranking.py) offered 2 of 44 designed targets
-  with this order at 130 catalog rows. Term counts over all terms offered
-  42 and bm25 over all terms offered 44. The 12-term cap removed each late
-  request. A journal of 40 real prompts with 28 starter skills changed no
-  skill set under term counts. The gap appears as a catalog grows. Skip
+- 2026-12-13. [Skill discovery](sql/skills.sql) now orders its five slots
+  by matched request terms, after exact names, and compares all terms.
+  The alphabetical order offered 2 of 44 designed targets at 130 catalog
+  rows. Term counts over all terms offered 42 and bm25 over all terms
+  offered 44. The old 12-term cap removed each late request. Two lookups
+  keep the first 12 terms: the past-chat search and the rule that offers
+  `specialize`. Without that bound, the sixth large paste took 8.2 s. With
+  all terms, a paste of 10,000 terms takes 0.63 s at 130 catalog rows,
+  against 0.05 s before. A journal of 40 real prompts with 28 starter
+  skills changed four skill sets. The gap appears as a catalog grows. Skip
   prompts without terms. An empty FTS5 `MATCH` string raises a syntax
-  error.
+  error. See the [note](notes/skill-discovery.md).

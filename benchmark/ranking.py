@@ -81,7 +81,6 @@ LATE = (
 SAMPLE = (
     "Computes the signed total of a field-log sample: input is the raw bytes of the file, output is one signed integer."
 )
-CAPPED = 12
 RANKINGS = {
     "alphabetical": "lower(skill) IN (SELECT value FROM terms) DESC,skill,section LIMIT 5",
     "matched": (
@@ -94,7 +93,7 @@ RANKED = """
   SELECT skill,section,description FROM (
     SELECT c.skill,c.section,c.description,bm25(_skill_fts) AS score FROM catalog c
       JOIN _skill_fts ON _skill_fts.skill=c.skill AND _skill_fts.section=c.section
-      WHERE _skill_fts MATCH ?2
+      WHERE _skill_fts MATCH ?3
     UNION ALL
     SELECT skill,section,description,0 FROM catalog WHERE (skill='specialize'{rule}
   ) ORDER BY lower(skill) IN (SELECT value FROM terms) DESC,score,skill,section LIMIT 5
@@ -106,10 +105,10 @@ CHAT = (run.ROOT / "src/chat.rs").read_text()
 
 def rules(chat):
     stop = re.search(r'let stop = "([^"]+)"', chat)
-    cap = re.search(r"terms\.len\(\) == (\d+)", chat)
-    if not stop:
-        raise RuntimeError("could not read the stop list from src/chat.rs")
-    return stop.group(1).split(), int(cap.group(1)) if cap else None
+    cap = re.search(r"let earlier_terms = (\d+);", chat)
+    if not (stop and cap) or re.search(r"terms\.len\(\) == \d+", chat):
+        raise RuntimeError("could not read the term rule from src/chat.rs")
+    return stop.group(1).split(), int(cap.group(1))
 
 
 def terms(text, stop, cap=None):
@@ -140,17 +139,17 @@ def queries():
     return statements, build, list(rankings)[list(rankings.values()).index(flat)]
 
 
-def label(config):
+def label(config, cap):
     variant, capped = config
-    return f"{variant}-{CAPPED if capped else 'all'}"
+    return f"{variant}-{cap if capped else 'all'}"
 
 
-def request(statements, config, words):
+def request(statements, config, words, cap):
     variant, capped = config
+    params = {"1": json.dumps(words[capped]), "2": cap}
     if variant == "bm25":
-        match = " OR ".join(f'"{word}"' for word in words[capped]) or None
-        return statements[variant], {"1": json.dumps(words[capped]), "2": match}
-    return statements[variant], {"1": json.dumps(words[capped])}
+        params["3"] = " OR ".join(f'"{word}"' for word in words[capped]) or None
+    return statements[variant], params
 
 
 class Workspace:
@@ -183,7 +182,7 @@ class Workspace:
             for _ in range(5):
                 self.db.execute("DELETE FROM _skill_fts")
                 start = time.perf_counter()
-                self.db.execute(self.build, {"1": "[]"})
+                self.db.execute(self.build, {"1": "[]", "2": 0})
                 builds.append((time.perf_counter() - start) * 1e6)
         self.index_us = statistics.median(builds)
         self.rows = self.db.execute(
@@ -195,7 +194,13 @@ class Workspace:
 
     def native(self, query, params):
         for number, value in params.items():
-            literal = "NULL" if value is None else "'" + value.replace("'", "''") + "'"
+            literal = (
+                "NULL"
+                if value is None
+                else str(value)
+                if isinstance(value, int)
+                else "'" + value.replace("'", "''") + "'"
+            )
             query = query.replace(f"?{number}", literal)
         return json.loads(self.command(query))
 
@@ -280,31 +285,31 @@ def measure(case, found):
     )
 
 
-def select(workspace, statements, config, words):
+def select(workspace, statements, config, words, cap):
     if not words[config[1]]:
         return []
-    return workspace.candidates(*request(statements, config, words))
+    return workspace.candidates(*request(statements, config, words, cap))
 
 
-def replay(workspace, statements, configs, cases, stop):
+def replay(workspace, statements, configs, cases, stop, cap):
     results = []
     for case in cases:
-        words = {capped: terms(case["prompt"], stop, CAPPED if capped else None) for capped in (True, False)}
-        found = {label(config): select(workspace, statements, config, words) for config in configs}
+        words = {capped: terms(case["prompt"], stop, cap if capped else None) for capped in (True, False)}
+        found = {label(config, cap): select(workspace, statements, config, words, cap) for config in configs}
         results.append(
             dict(case, terms=words, candidates=found, measures={name: measure(case, found[name]) for name in found})
         )
     return results
 
 
-def check(workspace, statements, configs, results):
+def check(workspace, statements, configs, results, cap):
     for case in results:
         for config in configs:
             if not case["terms"][config[1]]:
                 continue
-            native = workspace.native(*request(statements, config, case["terms"]))
-            if native != case["candidates"][label(config)]:
-                raise RuntimeError(f"the binary and the replay disagree on a candidate list: {label(config)}")
+            native = workspace.native(*request(statements, config, case["terms"], cap))
+            if native != case["candidates"][label(config, cap)]:
+                raise RuntimeError(f"the binary and the replay disagree on a candidate list: {label(config, cap)}")
 
 
 def summarize(results):
@@ -360,16 +365,16 @@ def journal_summary(results, labels, current):
     )
 
 
-def latency(workspace, statements, configs, case, repeat):
+def latency(workspace, statements, configs, case, cap, repeat):
     out = {}
     for config in configs:
-        query, params = request(statements, config, case["terms"])
+        query, params = request(statements, config, case["terms"], cap)
         samples = []
         for _ in range(repeat):
             start = time.perf_counter()
             workspace.db.execute(query, params).fetchall()
             samples.append((time.perf_counter() - start) * 1e6)
-        out[label(config)] = round(statistics.median(samples))
+        out[label(config, cap)] = round(statistics.median(samples))
     return out
 
 
@@ -399,10 +404,8 @@ def main():
         )
     stop, cap = rules(CHAT)
     statements, build, variant = queries()
-    if cap not in (None, CAPPED):
-        raise RuntimeError(f"src/chat.rs caps terms at {cap}; this replay compares {CAPPED} and all terms")
-    labels = [label(config) for config in CONFIGS]
-    current = f"{variant}-{cap or 'all'}"
+    labels = [label(config, cap) for config in CONFIGS]
+    current = f"{variant}-all"
     summary = {}
     os.umask(0o077)
     out = run.BASE / ".runs" / ("ranking-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
@@ -414,7 +417,7 @@ def main():
         embedded_skills=embedded,
         skills_sha256=sha256(SKILLS.encode()).hexdigest(),
         chat_sha256=sha256(CHAT.encode()).hexdigest(),
-        term_cap=cap,
+        earlier_terms=cap,
         stop_words=len(stop),
         seed=SEED,
         harness={p.name: sha256(p.read_bytes()).hexdigest() for p in run.BASE.glob("*.py")},
@@ -427,20 +430,20 @@ def main():
         for size in args.distractors:
             workspace.load(catalog(size), workspace.starters)
             summary["catalog_rows"][size] = workspace.rows
-            trials[size] = replay(workspace, statements, CONFIGS, cases(), stop)
+            trials[size] = replay(workspace, statements, CONFIGS, cases(), stop, cap)
             summary[size] = summarize(trials[size])
         last = trials[args.distractors[-1]]
-        check(workspace, statements, CONFIGS, last)
+        check(workspace, statements, CONFIGS, last, cap)
         longest = max(last, key=lambda case: len(case["terms"][False]))
-        summary["latency_us"] = latency(workspace, statements, CONFIGS, longest, args.repeat)
+        summary["latency_us"] = latency(workspace, statements, CONFIGS, longest, cap, args.repeat)
         summary["index_build_us"] = round(workspace.index_us)
         (out / "cases.json").write_text(json.dumps(trials, indent=2))
         (out / "summary.json").write_text(json.dumps(summary, indent=2))
         if args.journal:
             rows, prompts = journal(args.journal)
             workspace.load(rows)
-            results = replay(workspace, statements, CONFIGS, prompts, stop)
-            check(workspace, statements, CONFIGS, results)
+            results = replay(workspace, statements, CONFIGS, prompts, stop, cap)
+            check(workspace, statements, CONFIGS, results, cap)
             summary["journal"] = journal_summary(results, labels, current)
             summary["journal"]["catalog_rows"] = workspace.rows
             (out / "summary.json").write_text(json.dumps(summary, indent=2))

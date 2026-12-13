@@ -444,11 +444,13 @@ pattern narrow enough to distinguish a changing input from a fixed rule.
 
 A skill is a short procedure stored in the `skills` table. The native
 runtime matches request terms against skill names, section titles and
-short descriptions. Luna can select one of up to five candidates during
-routing. For a prose procedure, the main model receives up to 1,200
-characters. For a Python or SQL procedure, it receives the skill name,
-execution arguments and up to 160 characters of description. It can
-inspect the source with SQL. Selection alone never executes a skill.
+short descriptions. It offers up to five candidates: exact name matches
+first, then the candidates with the most matched terms. Luna can select
+one of them during routing. For a prose procedure, the main model
+receives up to 1,200 characters. For a Python or SQL procedure, it
+receives the skill name, execution arguments and up to 160 characters of
+description. It can inspect the source with SQL. Selection alone never
+executes a skill.
 
 To describe an executable skill, save a second row with the same skill
 name and section `description`. Include the purpose, inputs and output.

@@ -393,11 +393,13 @@ uv run --no-project python3 benchmark/ranking.py --journal ~/.walnut.db
 
 [Skill discovery](../sql/skills.sql) offers five candidates for each
 request. The replay compares three rankings. Each runs with the first 12
-request terms and with all terms. It reads the stop list and the term cap
-from `src/chat.rs`.
+request terms and with all terms. It reads the stop list and the
+leading-term bound from `src/chat.rs`.
 
-- `alphabetical` is the current query.
-- `matched` orders candidates by the number of matched terms.
+- `alphabetical` fills free slots in name order after exact names. The
+  runtime used it before December 13, 2026.
+- `matched` orders candidates by the number of matched terms. It is the
+  current query.
 - `bm25` ranks an FTS5 index of the skill name and description. The index
   uses the porter tokenizer.
 
@@ -413,9 +415,9 @@ different lists.
 
 `--journal` replays the prompts of one workspace with its own catalog. It
 opens the database read-only and saves no prompt text. It counts the
-recorded candidate lists that the current query reproduces and the lists
-that each ranking changes. Without saved skill runs, a journal has no
-target and cannot score relevance.
+recorded candidate lists that each ranking reproduces and the lists that
+it changes. Without saved skill runs, a journal has no target and cannot
+score relevance.
 
 The designed cases isolate each mechanism. They do not estimate rates for
 a real workspace. Latency is the median of 200 queries in the Python
@@ -431,20 +433,33 @@ December 13, 2026 snapshot. Offered targets out of 44:
 | 40, all terms | 16 | 43 | 44 |
 | 130, all terms | 2 | 42 | 44 |
 
-The current order offered 2 of 44 targets at 130 catalog rows. Ranking by
-matched terms with all terms offered 42. The bm25 ranking with all terms
-offered 44. The 12-term cap removed each of the ten late requests. Exact
-names did not help. A hyphenated name never equals one term. The `matched`
-ranking missed two natural requests, where a sibling skill matched the
-same number of terms. Per query, `alphabetical` took 0.8 ms, `matched`
-took 5.3 ms with all terms and `bm25` took 0.9 ms, plus a 0.5 ms index
-build.
+The alphabetical order offered 2 of 44 targets at 130 catalog rows.
+Ranking by matched terms with all terms offered 42. The bm25 ranking with
+all terms offered 44. The 12-term cap removed each of the ten late
+requests. Exact names did not help. A hyphenated name never equals one
+term. The `matched` ranking missed two natural requests, where a sibling
+skill matched the same number of terms. Per query, `alphabetical` took
+0.8 ms, `matched` took 5.3 ms with all terms and `bm25` took 0.9 ms, plus
+a 0.5 ms index build.
 
-The journal replay used 40 prompts and 28 starter skills. The current
-query reproduced 11 of 14 recorded lists. `matched` with the first 12
-terms changed no skill set. With all terms it changed four lists. `bm25`
-changed four and eight lists. It lengthened the mean list from 1.1 to 1.4
-and 1.5 skills. Without targets, treat these as changes and not gains.
+The runtime adopted `matched` with all terms on December 13, 2026. A
+rerun reproduced the table above. The [runtime](../src/chat.rs) keeps the
+first 12 terms for two lookups: the past-chat search and the rule that
+offers `specialize`. With a scripted model reply and 130 catalog rows, a
+turn with four terms took 44 ms before and after the change. A paste of
+10,000 terms took 0.63 s, against 0.05 s before. The cost of the scan
+grows with the terms and with the catalog rows. Without the bound, the
+`specialize` rule added about 1.5 s to a large paste for each earlier
+large paste among the last 40 requests. See the
+[research note](../notes/skill-discovery.md).
+
+The journal replay used 40 prompts and 28 starter skills. The
+alphabetical query reproduced 11 of 14 recorded lists, which it produced.
+`matched` with all terms reproduced 7. It changed four skill sets and one
+order. It lengthened the mean list from 1.1 to 1.25 skills. `bm25` with
+12 terms and with all terms changed four and eight lists. It lengthened
+the mean list to 1.4 and 1.5 skills. Without targets, treat these as
+changes and not gains.
 
 ## Compare learning over time
 

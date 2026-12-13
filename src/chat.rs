@@ -1123,10 +1123,11 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
             terms.push(term)
         }
     }
+    let earlier_terms = 12;
     let skills: String = if discover && !terms.is_empty() {
         db.query_row(
             include_str!("../sql/skills.sql"),
-            [deser_json::to_string(&terms)?],
+            params![deser_json::to_string(&terms)?, earlier_terms as i64],
             |r| r.get(0),
         )?
     } else {
@@ -1150,7 +1151,7 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         .map(|m| m.as_str());
     let search = terms
         .iter()
-        .take(12)
+        .take(earlier_terms)
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>()
         .join(" OR ");

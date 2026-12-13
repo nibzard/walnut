@@ -10,7 +10,7 @@ WITH catalog AS (
       AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))
     AND s.section NOT IN ('description','lua') AND s.skill<>'learning_policy'
     AND length(s.skill) BETWEEN 1 AND 160 AND length(s.section)<=240
-), terms AS (SELECT value FROM json_each(?1)), recent AS (
+), terms AS (SELECT value FROM json_each(?1)), early AS (SELECT value FROM terms LIMIT ?2), recent AS (
   SELECT body->>'$' AS request FROM _log WHERE kind='user' ORDER BY id DESC LIMIT 40 OFFSET 1
 ), candidates AS (
   SELECT skill,section,description FROM catalog
@@ -18,7 +18,7 @@ WITH catalog AS (
     OR instr(' '||lower(coalesce(description,section)),' '||value)>0)
   OR (skill='specialize' AND coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='auto_skills'),1)<>0
     AND (SELECT count(*) FROM recent WHERE EXISTS(
-      SELECT 1 FROM terms WHERE instr(' '||lower(request),' '||value)>0))>=2)
+      SELECT 1 FROM early WHERE instr(' '||lower(request),' '||value)>0))>=2)
   ORDER BY lower(skill) IN (SELECT value FROM terms) DESC,
     (SELECT count(*) FROM terms WHERE instr(' '||name,' '||value)>0
       OR instr(' '||lower(coalesce(description,section)),' '||value)>0) DESC,
