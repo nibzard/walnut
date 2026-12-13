@@ -71,7 +71,7 @@ DEFAULTS = {
     "team_cents_per_million": 0,
     "max_rows": 50,
     "max_chars": 8000,
-    "sql_timeout": 10,
+    "sql_timeout": 10.0,
     "lease": 120,
 }
 

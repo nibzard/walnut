@@ -334,7 +334,7 @@ fn sql(
         reads: language == "reads",
         max_rows: setting("max_rows", 50)?,
         max_chars: setting("max_chars", 8000)?,
-        timeout: setting("sql_timeout", 10)? as u64,
+        timeout: sandbox::sql_timeout(db)?,
     };
     let line: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
     say(

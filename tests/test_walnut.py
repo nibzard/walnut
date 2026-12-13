@@ -94,7 +94,7 @@ def test_the_sandbox_refuses(store, query):
 
 
 def test_runaway_queries_are_interrupted(store):
-    store.db.execute("INSERT INTO _config VALUES ('sql_timeout', 1)")
+    store.db.execute("INSERT INTO _config VALUES ('sql_timeout', 0.2)")
     agent(
         store, ["WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c", "SELECT 1"]
     ).ask("loop")

@@ -394,5 +394,9 @@
   reflection test was deleted with its feature. All 29 tests pass in 5
   seconds.
 - 2026-12-13. Both runtimes read `sql_timeout` as whole seconds. Python
-  casts each setting to the type of its default, so `0.2` becomes `0` and
-  every SQL call fails with `SQL timeout`. Rust casts it to an integer.
+  cast each setting to the type of its default, so `0.2` became `0` and
+  every SQL call failed with `SQL timeout`. Rust cast it to an integer.
+  Python now defaults to `10.0`. Rust reads the value as REAL through
+  `sandbox::sql_timeout`. A fake model server at `OPENAI_BASE_URL`
+  confirmed that Rust interrupts a runaway query after 0.3 seconds and
+  then runs `SELECT 1`. Settings of 0 still time out every SQL call.

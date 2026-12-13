@@ -17,7 +17,17 @@ pub struct Policy {
     pub reads: bool,
     pub max_rows: usize,
     pub max_chars: usize,
-    pub timeout: u64,
+    pub timeout: Duration,
+}
+
+pub fn sql_timeout(db: &Connection) -> Result<Duration> {
+    let seconds: f64 = db.query_row(
+        "SELECT coalesce((SELECT CAST(v AS REAL) FROM _config WHERE k='sql_timeout'),10)",
+        [],
+        |r| r.get(0),
+    )?;
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| "sql_timeout must be a nonnegative number of seconds".into())
 }
 
 #[derive(Default)]
@@ -209,7 +219,7 @@ fn query(db: &Connection, sql: &str, p: Policy) -> Result<StatementOutput> {
 
 pub fn run(db: &mut Connection, turn: i64, sql: &str, p: Policy) -> Result<String> {
     let deadline = Instant::now()
-        .checked_add(Duration::from_secs(p.timeout))
+        .checked_add(p.timeout)
         .ok_or("invalid timeout")?;
     let mut prefix = if p.reads {
         "\0".to_string()
@@ -312,19 +322,17 @@ pub fn decision_inputs(
     sql: &str,
 ) -> Result<Vec<(rusqlite::types::Value, String)>> {
     use rusqlite::{fallible_iterator::FallibleIterator, types::Value};
-    let timeout: u32 = db.query_row(
-        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='sql_timeout'),10)",
-        [],
-        |r| r.get(0),
-    )?;
-    let deadline = Instant::now() + Duration::from_secs(timeout.into());
+    let timeout = sql_timeout(db)?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or("invalid timeout")?;
     let policy = Policy {
         reads: true,
         destructive: false,
         delivery: false,
         max_rows: 100,
         max_chars: 50000,
-        timeout: timeout.into(),
+        timeout,
     };
     db.authorizer(Some(move |ctx: AuthContext<'_>| {
         if allowed(ctx, policy, "\0", &mut Actions::default()) {
