@@ -44,7 +44,7 @@ repository root. Each command prints nothing on success.
 for f in formal/lean/*.lean; do lean "$f" || break; done
 ```
 
-## Verify the automatic approval decision
+## Verify four runtime decisions
 
 Run these commands from the repository root on x86-64 Linux. The first
 two commands install the [Anneal command](https://crates.io/crates/cargo-anneal/0.2.0-alpha.18)
@@ -54,20 +54,31 @@ and its pinned toolchain. The verifier uses a Linux namespace sandbox.
 cargo install --locked cargo-anneal --version '=0.2.0-alpha.18'
 cargo anneal setup
 mkdir -p target
-cargo anneal verify rustc src/approval.rs \
-  --crate-name walnut_approval \
-  --spec-file Spec=formal/anneal/Spec.lean \
-  --proof-file Proof=formal/anneal/Proof.lean \
-  --receipt-out target/approval-receipt.json
+for name in approval permission recovery retry; do
+  spec=${name^}
+  if [ "$name" = approval ]; then spec=Spec; fi
+  cargo anneal verify rustc "src/$name.rs" \
+    --crate-name "walnut_$name" \
+    --spec-file "Spec=formal/anneal/$spec.lean" \
+    --proof-file Proof=formal/anneal/Proof.lean \
+    --receipt-out "target/$name-current.json" || break
+done
 ```
 
-Check the exit status and the receipt together. Expect `crate_verified`
-and an empty `taint_reasons` list. Compare the source digest with
-`sha256sum src/approval.rs`.
+On 2026-12-13 all four receipts reported `crate_verified` with empty
+`taint_reasons`. The source hashes matched the Rust modules. All four
+standalone Lean models also passed. The [proof](anneal/Proof.lean) checks
+termination and the expected Boolean result for all eight inputs per
+function in the experimental Anneal compiler model.
 
-The [specification](anneal/Spec.lean) requires termination and the correct
-Boolean result for every input. The [proof](anneal/Proof.lean) checks the
-compiler representation of [the function](../src/approval.rs) in isolation.
-Walnut includes this same file as a module. The proof assumes the caller
-supplies accurate ownership, journal and process flags. It excludes the
-database queries, flag parsing, full binary and operating system.
+| Rust module | Lean specification |
+|---|---|
+| [Automatic approval](../src/approval.rs) | [Approval](anneal/Spec.lean) |
+| [Local access](../src/permission.rs) | [Permission](anneal/Permission.lean) |
+| [Starting a local action](../src/recovery.rs) | [Recovery](anneal/Recovery.lean) |
+| [Keeping delivery pending](../src/retry.rs) | [Retry](anneal/Retry.lean) |
+
+The caller must supply accurate flags. The proofs exclude database queries,
+transactions, network calls, the full binary and the operating system.
+Can a future version of [Anneal](https://github.com/google/anneal) verify
+the Rust code that obtains these flags from SQLite?

@@ -12,7 +12,7 @@ def call (owned logged enabled : Bool) : Query :=
 def result (owned logged enabled : Bool) : TerminalOut :=
   .returned ⟨.bool (owned && logged && enabled), ⟨[]⟩⟩
 
-noncomputable def approval (program : Program) : Prop :=
+noncomputable def decision (program : Program) : Prop :=
   ∀ owned logged enabled : Bool,
     let entry := entryProgForBody program 0
     let query := call owned logged enabled
@@ -20,6 +20,6 @@ noncomputable def approval (program : Program) : Prop :=
     SatisfiesPost entry query (fun out => out = expected) ∧
       (¬ Diverges entry query) ∧ Behavior entry query expected
 
-noncomputable def specs : Specs := ⟨fun _ _ => True, approval⟩
+noncomputable def specs : Specs := ⟨fun _ _ => True, decision⟩
 end Spec
 end

@@ -63,7 +63,8 @@ impl Broker {
 
 pub fn run(mode: &str, prompt: &str) -> Result<()> {
     Broker::connect()?;
-    if std::env::var_os("OPENAI_API_KEY").is_some() || crate::script::evaluate("3+4", false)? != "7"
+    if std::env::var_os("OPENAI_API_KEY").is_some()
+        || !matches!(crate::script::evaluate("3+4", None)?, crate::script::Step::Finished(v) if v=="7")
     {
         return Err("invalid benchmark environment".into());
     }

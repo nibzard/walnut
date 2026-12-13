@@ -7,15 +7,15 @@ namespace Proof
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 
 theorem execution (a b c : Bool) :
-    execProg (entryProgForBody Captured.program 0) 12 (Spec.call a b c)
+    execProg (entryProgForBody Captured.program 0) 48 (Spec.call a b c)
       (fun out => out = Spec.result a b c) := by
   cases a <;> cases b <;> cases c <;> rfl
 
-theorem correctness : Spec.approval Captured.program := by
+theorem correctness : Spec.decision Captured.program := by
   intro a b c
   have ⟨post, terminates, out, returned, result⟩ :=
     wellFormed_and_spec_of_wp (entryProgForBody Captured.program 0)
-      (Spec.call a b c) 12 (fun out => out = Spec.result a b c)
+      (Spec.call a b c) 48 (fun out => out = Spec.result a b c)
       (wpProg_of_execProg (execution a b c))
   exact ⟨post, terminates, result ▸ returned⟩
 

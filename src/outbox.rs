@@ -115,7 +115,7 @@ pub fn deliver(db: &Connection) -> Result<usize> {
             sent += 1
         }
         db.execute("UPDATE outbox SET attempts=attempts+1,
-        status=CASE WHEN status='sent' OR ?1 IS NULL THEN 'sent' WHEN attempts+1>=5 THEN 'failed' ELSE 'pending' END,
+        status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts+1>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
         error=CASE WHEN status='sent' THEN NULL ELSE ?1 END WHERE id=?2",params![error,id])?;
     }
     Ok(sent)

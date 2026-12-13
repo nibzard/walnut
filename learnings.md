@@ -326,3 +326,14 @@
   checking [native benchmark parity](benchmark/README.md#compare-the-native-and-python-runtimes).
   Concurrent workers can record the same calls in different orders.
   SQLite turn identifiers can also differ between runs.
+- 2026-12-13. Save the [Monty suspension](notes/monty.md#native-suspension-checks-on-2026-12-13)
+  before dispatch. Commit each SQLite effect with its host result.
+  A restart can then continue the script without repeating the effect.
+  An authenticated snapshot still contains readable program data.
+- 2026-12-13. [Anneal](formal/README.md#verify-four-runtime-decisions)
+  checked all eight inputs to each of four compiled decisions. Keep
+  checking the SQLite inputs separately. A failed offline outbox item
+  stayed pending through four attempts and stopped at five.
+- 2026-12-13. A [private workspace trial](notes/rust-parity.md#private-workspace-trial-on-2026-12-13)
+  retained all 780 existing journal entries. Compare each changed skill
+  against its shipped hash when checking migration.

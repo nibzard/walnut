@@ -12,7 +12,7 @@ enum Next {
     Respond,
     Route,
     Review(String),
-    Script(String, String, bool),
+    Script(String, String),
     Done(String),
     Paused,
 }
@@ -255,8 +255,22 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
     } else {
         (language, code)
     };
-    if matches!(language.as_str(), "lua" | "python") {
-        return Ok(Next::Script(id, code, language == "lua"));
+    if language == "python" {
+        return Ok(Next::Script(id, code));
+    }
+    if language == "lua" {
+        if let Some(translated) = crate::migration::translate(&code) {
+            return Ok(Next::Script(id, translated));
+        }
+        crate::tools::record(
+            db,
+            session,
+            turn,
+            &id,
+            Err("legacy Lua needs review and conversion to Python".into()),
+            started,
+        )?;
+        return Ok(Next::Continue);
     }
     if !matches!(language.as_str(), "sql" | "reads") {
         crate::tools::record(
@@ -269,6 +283,41 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         )?;
         return Ok(Next::Continue);
     }
+    let output = sql(db, session, turn, owner, &language, &code)?;
+    let ok = output.is_ok();
+    let result = crate::tools::record(db, session, turn, &id, output, started)?;
+    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? != 0 {
+        crate::team::draft(db, turn, result, &code)?;
+    }
+    Ok(Next::Continue)
+}
+
+pub fn host_sql(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    id: &str,
+    language: &str,
+    code: &str,
+) -> Result<bool> {
+    let started = std::time::Instant::now();
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    renew(db, session, owner)?;
+    let output = sql(db, session, turn, owner, language, code)?;
+    crate::tools::record(db, session, turn, id, output, started)?;
+    db.execute_batch("COMMIT")?;
+    Ok(false)
+}
+
+fn sql(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    language: &str,
+    code: &str,
+) -> Result<Result<String>> {
     let granted = crate::local::grants(db, session, turn)?;
     let setting = |key: &str, default: usize| {
         db.query_row(
@@ -293,7 +342,7 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         &format!("  sql: {}", line.chars().take(160).collect::<String>()),
     );
     db.execute_batch("SAVEPOINT agent")?;
-    let result = sandbox::run(db, turn, &code, policy);
+    let result = sandbox::run(db, turn, code, policy);
     if interrupted() {
         return Err("interrupted".into());
     }
@@ -313,12 +362,7 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         }
     };
     crate::undo::clear(db)?;
-    let ok = output.is_ok();
-    let result = crate::tools::record(db, session, turn, &id, output, started)?;
-    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? != 0 {
-        crate::team::draft(db, turn, result, &code)?;
-    }
-    Ok(Next::Continue)
+    Ok(output)
 }
 
 pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
@@ -380,8 +424,8 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     return Ok(Some(answer));
                 }
             }
-            Next::Script(id, code, legacy) => {
-                if crate::tools::execute(db, session, turn, &owner, &id, &code, legacy)? {
+            Next::Script(id, code) => {
+                if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
                     return Ok(None);
                 }
             }

@@ -55,3 +55,13 @@ The model assumes serialized transitions and a stable key. The
 The [tool dispatcher](../src/tools.rs) looks for prior approvals. Lean
 does not verify those implementations, command side effects or signal
 timing.
+
+## Rust decisions checked on 2026-12-13
+
+[Anneal](https://github.com/google/anneal) verified the four Rust modules
+listed in the [reproduction instructions](../formal/README.md). Each
+receipt matched the source digest and reported no taint reasons. The
+[shared proof](../formal/anneal/Proof.lean) uses 48 execution steps as
+a bound for each input. A smaller bound of 12 did not cover all paths.
+The checks cover the compiled Boolean decisions in isolation. How can
+we connect the SQLite query results to the inputs of these proofs?

@@ -105,3 +105,10 @@ CREATE TABLE IF NOT EXISTS _usage_turns (
  usage INTEGER PRIMARY KEY REFERENCES _usage, turn INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _usage_by_turn ON _usage_turns(turn);
+CREATE TABLE IF NOT EXISTS _monty (
+    turn INTEGER NOT NULL, call_id TEXT NOT NULL, step INTEGER NOT NULL,
+    request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
+    snapshot BLOB NOT NULL, signature BLOB NOT NULL, result TEXT,
+    PRIMARY KEY (turn,call_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _legacy_skills(skill TEXT PRIMARY KEY,body TEXT NOT NULL);

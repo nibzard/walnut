@@ -57,6 +57,13 @@ pub fn record(
     let ok = result.is_ok();
     let output = result.unwrap_or_else(|e| format!("error: {e}"));
     let body:String=db.query_row("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output],|r|r.get(0))?;
+    if db.execute("UPDATE _monty SET result=substr(?1,1,min(64000,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000))) WHERE turn=?2 AND request_id=?3 AND result IS NULL",params![output,turn,id])?==1 {
+        return runtime::log(db,session,turn,"host",&body);
+    }
+    db.execute(
+        "DELETE FROM _monty WHERE turn=? AND call_id=?",
+        params![turn, id],
+    )?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(
         "UPDATE _skill_runs SET result_id=?,ok=?,seconds=? WHERE turn=? AND call_id=?",
@@ -252,24 +259,78 @@ pub fn execute(
     owner: &str,
     id: &str,
     code: &str,
-    legacy: bool,
 ) -> Result<bool> {
+    use crate::{
+        script::{self, Step},
+        suspension::Checkpoint,
+    };
     let started = Instant::now();
-    let call = Local {
+    let outer = Local {
         session,
         turn,
         owner,
         id,
         excerpts: Default::default(),
     };
-    let evaluated = crate::script::evaluate(code, legacy);
+    let checkpoint = Checkpoint::load(db, session, turn, id, code)?;
+    let resume = if let Some(ref state) = checkpoint {
+        let Some(result) = state.result.as_deref() else {
+            let call = Local {
+                session,
+                turn,
+                owner,
+                id: &state.token,
+                excerpts: Default::default(),
+            };
+            return dispatch(db, call, &state.request, started);
+        };
+        Some((state.bytes.as_slice(), result))
+    } else {
+        None
+    };
+    let evaluated = script::evaluate(code, resume);
     if runtime::interrupted() {
         return Err("interrupted".into());
     }
-    let json = match evaluated {
-        Ok(json) => json,
-        Err(e) => return finish(db, &call, Err(e), started, None),
-    };
+    match evaluated {
+        Ok(Step::Finished(json)) if checkpoint.is_some() => {
+            let value: String = db.query_row("SELECT py_json(?,0)", [json], |r| r.get(0))?;
+            finish(db, &outer, Ok(value), started, None)
+        }
+        Ok(Step::Finished(json)) => dispatch(db, outer, &json, started),
+        Ok(Step::Call(request, bytes)) => {
+            let step = checkpoint.map_or(1, |c| c.step + 1);
+            if step > 16 {
+                return finish(
+                    db,
+                    &outer,
+                    Err("use at most 16 host calls per script".into()),
+                    started,
+                    None,
+                );
+            }
+            let next = Checkpoint {
+                step,
+                request,
+                bytes,
+                token: format!("host-{}", uuid::Uuid::new_v4()),
+                result: None,
+            };
+            next.save(db, session, turn, owner, id, code)?;
+            Ok(false)
+        }
+        Err(e) => finish(db, &outer, Err(e), started, None),
+    }
+}
+
+fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) -> Result<bool> {
+    let Local {
+        session,
+        turn,
+        owner,
+        id,
+        ..
+    } = call;
     let (list, op, args): (bool, Option<String>, Option<String>) = db.query_row(
         "SELECT json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END),
         CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' END,?1->'arguments'",
@@ -293,10 +354,16 @@ pub fn execute(
     let op = op.unwrap_or_default();
     let args = args.unwrap_or_else(|| "null".into());
     if list {
-        let result = call.read_many(db, &json);
+        let result = call.read_many(db, json);
         return finish(db, &call, result, started, None);
     }
     match op.as_str() {
+        "sql" | "reads" => {
+            let Some(code) = field::<String>(db, &args, "code", "text")? else {
+                return finish(db, &call, Err("missing SQL code".into()), started, None);
+            };
+            runtime::host_sql(db, session, turn, owner, id, &op, &code)
+        }
         "luna" | "decide" | "choose" | "decide_batch" => {
             let decision = crate::decisions::Call {
                 session,
@@ -442,7 +509,7 @@ pub fn execute(
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             runtime::renew(&tx, session, owner)?;
             tx.execute_batch("SAVEPOINT work_tool")?;
-            let result = apply(&tx, session, turn, &json);
+            let result = apply(&tx, session, turn, json);
             if result.is_err() {
                 tx.execute_batch("ROLLBACK TO work_tool")?;
             }
@@ -543,11 +610,17 @@ impl Local<'_> {
         limit: Option<usize>,
     ) -> Result<String> {
         let grants = local::grants(db, self.session, self.turn)?;
-        if !grants.contains("local") && !grants.contains("ask") {
-            return local::denied("start chat with walnut-rs --allow-local");
-        }
-        if local::with(|a| a.declined) {
-            return local::denied("local access declined for this turn");
+        let declined = local::with(|a| a.declined);
+        if !crate::permission::may_access(
+            grants.contains("local"),
+            grants.contains("ask"),
+            declined,
+        ) {
+            return local::denied(if declined {
+                "local access declined for this turn"
+            } else {
+                "start chat with walnut-rs --allow-local"
+            });
         }
         if name != "command" && !local::with(|a| a.permissions.contains("local")) {
             if !local::allow_reads() {
@@ -586,12 +659,12 @@ impl Local<'_> {
             }
             _ => (),
         }
-        let approved: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _log WHERE session=? AND turn=? AND kind='approved' AND json_extract(body,'$')=?)",
-            params![self.session, self.turn, self.id],
-            |r| r.get(0),
-        )?;
-        if approved {
+        let (owned,approved,recorded):(bool,bool,bool)=db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind IN ('result','host') AND body->>'call_id'=?4)",
+             params![self.session,self.owner,self.turn,self.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if !crate::recovery::may_start(owned, approved, recorded) {
             return local::denied(
                 "interrupted after approval, verify the outcome before requesting another action",
             );

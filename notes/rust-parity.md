@@ -476,7 +476,7 @@ the update. Explicit destructive permission and a new automatic grant allowed it
 
 The [Monty implementation](monty.md) supersedes the earlier Lua default
 and the earlier distribution measurements. The model now receives
-`python`, `reads`, `sql` and `skill`. Older Lua programs can still run.
+`python`, `reads`, `sql` and `skill`. The 2026-12-13 build converts a limited subset of older Lua programs.
 
 ## Release follow-up on 2026-12-12
 
@@ -612,3 +612,20 @@ It rejected the benchmark entry point. The native scheduler and Monty
 calculation ran with no Python on the executable search path. Python
 reopened a native backup of the example workbook and counted 47 claims
 totaling 10,195.15 euros. SQLite reported a clean integrity check.
+
+## Private workspace trial on 2026-12-13
+
+I made a local SQLite backup and ran the native executable as `walnut`
+with a private home directory. I used no model key or live delivery.
+Sessions, configuration, usage, owner SQL, log, backup and undo succeeded.
+A seeded [Monty](monty.md) script wrote one memory row and paused.
+I removed the trial wakeup to simulate its expiry. A fresh process
+returned 42 from the earlier query. Undo removed the trial row.
+SQLite integrity checks passed on the copy and its backup. All 780 prior
+journal entries matched. Only one old skill changed. Its body matched
+the old built-in Python instructions. This workspace had no Lua programs.
+
+The [native build](../Cargo.toml) no longer includes Lua. A separate
+fixture converted a literal request with nested inputs. The Python
+reference CLI keeps its original dependencies. How many custom Lua
+programs in other workspaces require manual conversion?

@@ -22,7 +22,9 @@ enforces permissions and uses the journal to resume interrupted work.
 On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the native
 executable from the repository root. It bundles SQLite and [Monty](https://github.com/pydantic/monty).
 The native command runs Python snippets without a system Python installation.
-It retains Lua for older skills and pending calls. The examples for
+It converts simple Lua returns and literal requests to Python. It keeps
+the original saved bodies in `_legacy_skills`. Review unsupported Lua
+programs manually. The native build has no Lua interpreter. The examples for
 `exec` below use the native command. The original `uv run walnut` still uses Lua.
 
 ```sh
@@ -516,7 +518,23 @@ End the script with a JSON-compatible expression such as `sum(range(10))`.
 Walnut ignores printed output.
 
 Monty runs a subset of Python in a separate process. It has no direct
-filesystem or network access. Use `request(operation, arguments)` as the
+filesystem or network access. For dependent operations, call `host`.
+It returns the tool output as text. Check for an `error:` prefix.
+Each call uses the current permissions. For example, run this script
+with the Python language.
+
+```python
+rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
+rows if rows.startswith("error:") else int(rows.splitlines()[1])
+```
+
+Use up to 16 host calls per script. Each successful write commits
+independently. A later error does not undo a previous call. After a
+host call, the final expression is data. Walnut saves suspended scripts
+in SQLite. Back up `~/.walnut-snapshot.key` separately and keep it private.
+To resume a pending script, use the same key and Monty version.
+
+For scripts without host calls, use `request(operation, arguments)` as the
 final expression. This builds a request. Walnut checks permissions and
 runs the operation after the script exits. Read the result in the next
 model step.

@@ -34,23 +34,28 @@ The child has a 256 MiB address space limit, a recursion limit of 128 and
 a two-second interpreter limit. The parent stops it after four seconds.
 Source and output limits are 32,000 characters and 256,000 bytes.
 
-A script constructs a request as its final expression. The existing
-[dispatcher](../src/tools.rs) applies permissions, records results and
-commits SQLite effects. The recovery boundary is the tool call. A retry
-can rerun uncommitted calculations. No interpreter snapshot enters the
-workspace. The [seed migration](../src/store.rs) checks the hash of each
-shipped instruction before changing it. Keep Lua available for stored
-programs and historical calls.
+## Native suspension checks on 2026-12-13
 
-For possible future support for calls within a running script, consider
-the following constraints.
+The [dispatcher](../src/tools.rs) still supports final request values.
+A direct `host` call pauses the worker. The [checkpoint](../src/suspension.rs)
+includes the pending operation and up to 4 MiB of interpreter state.
+Walnut authenticates the bytes, source, session, turn, call, step, operation,
+request ID and format version with HMAC-SHA256 before restoring the worker.
+A local private key resides outside the database. Authentication does
+not encrypt local variables or protect a database from its owner.
+Treat the database and backups as sensitive. The
+[SQL sandbox](../src/sandbox.rs) denies access to the private tables.
 
-Each host call needs the current turn's permission checks. Bind a stored
-suspension to its program version, turn, call and step. Apply SQLite effects
-and save the response in one transaction. Recheck ownership after network
-calls. Never store secrets in a snapshot. On resume, validate the producer
-version and integrity before loading opaque bytes. The
-[Monty security guide](https://github.com/pydantic/monty/blob/c0204f9134d40db27d68cf91c537e2864ede50ec/docs/security.md#deserializing-snapshots)
+A forced journal insertion failure rolled back the memory write.
+Retry committed it once. In another run a modified snapshot failed
+authentication. Restoring the original snapshot resumed after sleep
+without repeating the write. A read of `_secrets` returned a denial.
+The SQLite transaction includes the tool result. External effects retain
+their existing recovery rules. The
+[migration](../src/migration.rs) handles literal Lua returns, limited
+arithmetic and literal requests. Unknown programs require manual review.
+
+The [Monty security guide](https://github.com/pydantic/monty/blob/c0204f9134d40db27d68cf91c537e2864ede50ec/docs/security.md#deserializing-snapshots)
 makes the caller responsible for snapshot provenance.
 
 How should a user

@@ -45,11 +45,18 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
             }
         }
     }
+    if claim(db, "_legacy_python_v1")? {
+        crate::migration::saved(db)?;
+    }
+    let direct = claim(db, "_python_host_v1")?;
     let migrate = claim(db, "_monty_v1")?;
     let team = claim(db, "_team_defaults_v3")?;
     let luna = claim(db, "_luna_defaults_v2")?;
     for (skill, section, body) in &data.skills {
         let hashes: &[&str] = match skill.as_str() {
+            "python" if direct => {
+                &["7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e"]
+            }
             "team" if team => &[
                 "a6d06cdf863757298aed96cbda707515f0ee6a4b744afd8613fbc8f6dda65ee2",
                 "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7",
@@ -109,6 +116,9 @@ pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
     let mut db = Connection::open(path)?;
     let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
         | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("walnut_retry", 3, flags, |ctx| {
+        Ok(crate::retry::pending(ctx.get(0)?, ctx.get(1)?, ctx.get(2)?))
+    })?;
     db.create_scalar_function("py_json", 2, flags, |ctx| {
         crate::local::dumps(&ctx.get::<String>(0)?, ctx.get::<bool>(1)?, false)
             .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))

@@ -5,11 +5,14 @@ mod benchmark;
 mod chat;
 mod decisions;
 mod local;
-mod lua;
+mod migration;
 mod model;
 mod outbox;
 mod owner;
 mod peers;
+mod permission;
+mod recovery;
+mod retry;
 mod run;
 mod runtime;
 mod sandbox;
@@ -17,6 +20,7 @@ mod schedule;
 mod script;
 mod sources;
 mod store;
+mod suspension;
 mod team;
 mod terminal;
 mod tls;
@@ -123,8 +127,8 @@ fn dispatch() -> Result<()> {
     {
         return benchmark::run(mode, prompt);
     }
-    if args == ["--lua-child"] || args == ["--monty-child"] {
-        return script::child(args[0] == "--lua-child");
+    if args == ["--monty-resume"] || args == ["--monty-child"] {
+        return script::child(args[0] == "--monty-resume");
     }
     let mut grants = Vec::new();
     while args.first().is_some_and(|s| {

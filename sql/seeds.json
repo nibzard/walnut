@@ -59,7 +59,7 @@
     [
       "python",
       "Calculate values and request host operations",
-      "Monty runs Python without direct file or network access. End with a JSON-compatible value or a request. The host executes the final request after the script finishes.\nExample: sum(x*x for x in range(5))\nFor a quick model judgment use request(\"decide\", {\"text\": \"Invoice due tomorrow\", \"question\": \"Is this urgent?\"})"
+      "Monty runs Python without direct file or network access. For dependent operations use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}). host returns text immediately, including error messages. Use up to 16 host calls and end with data. Without host calls, end with a json-compatible value or a request. The host executes the final request after the script finishes.\nExample: sum(x*x for x in range(5))\nFor a quick model judgment use request(\"decide\", {\"text\": \"Invoice due tomorrow\", \"question\": \"Is this urgent?\"})"
     ],
     [
       "research",
