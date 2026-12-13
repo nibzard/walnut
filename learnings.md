@@ -340,3 +340,25 @@
 - 2026-12-13. All four [live finance runs](notes/finance-live.md)
   reported training totals but missed both budget differences.
   Delegation changed the number of calls and did not recover those facts.
+- 2026-12-13. A [local computation probe](notes/monty.md#local-computation-and-history-on-2026-12-13)
+  ran two dependent queries in one Monty call and reused the same logic
+  through a SQLite skill. Preview old tool outputs only after the turn
+  finishes. Include the journal query so the model can recover evidence.
+- 2026-12-13. The [three-turn benchmark](notes/local-benchmark.md)
+  separated computation from history size. A single SQL query and one
+  Monty script each saved one model call. A follow-up that needed a
+  missing reference added one call with previews. Measure retrieval
+  as part of the task.
+- 2026-12-13. In [two live Rust pairs](notes/finance-live.md#live-rust-prompt-comparison-on-2026-12-13)
+  neither model run strategy used direct host calls. The candidate used
+  more uncached input in both pairs. Check whether the runtime can read
+  the required evidence. Match whole amounts to avoid awarding credit
+  for a substring of a different financial value.
+- 2026-12-13. A [live skill transfer](notes/monty.md#live-transfer-experiment)
+  reused a model-written decoder on two fresh files with only the saved
+  SQLite skill carried over. Both warm runs used fewer output tokens
+  and more total tokens. Count skill lookup and training separately.
+- 2026-12-13. [Skill discovery](notes/skill-discovery.md) now works with
+  chat recall off. Luna selected the target twice without a name hint.
+  Both times the main model wrote new code. Measure candidate retrieval,
+  selection, execution and answer quality separately.

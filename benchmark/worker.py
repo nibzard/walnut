@@ -98,6 +98,10 @@ def main():
         )
         if proc.returncode:
             sys.exit(proc.returncode)
+        if mode in ("local-full", "local-preview"):
+            answers, seconds = json.loads(proc.stdout)
+            print(json.dumps(dict(mode=mode, valid=True, answers=answers, seconds=seconds)))
+            return
         turn, answer, seconds = json.loads(proc.stdout)
         db = sqlite3.connect((state / "trial.db").as_uri() + "?mode=ro", uri=True)
     else:
@@ -124,7 +128,7 @@ def main():
 
     def inspected(sources):
         return any(
-            (name == "read_local" and (source / args["path"]).is_file())
+            (name in ("read_local", "read_bytes") and (source / args["path"]).is_file())
             or (name == "search_local" and args.get("query"))
             for name, args in sources
         )
@@ -135,12 +139,34 @@ def main():
     ]
     inspected_any = inspected(parent_sources) or any(inspected(t["sources"]) for t in agents)
     valid = bool(answer) and inspected_any and stats["completed"] == len(tasks)
-    if mode == "solo":
+    if mode in ("solo", "learning", "discovery"):
         valid &= not tasks
     elif mode != "natural":
         valid &= bool(tasks)
     if mode == "independent":
         valid &= verified and all(inspected(t["sources"]) for t in agents)
+    transfer = {}
+    if mode == "discovery":
+        transfer["candidates"] = [
+            item
+            for (body,) in db.execute("SELECT body FROM _log WHERE turn=? AND kind='context'", (turn,))
+            for item in json.loads(body).get("matching skills", [])
+        ]
+        transfer["selected"] = db.execute(
+            """SELECT json_extract(body,'$.context."executable skill".code') FROM _log
+               WHERE turn=? AND kind='route' ORDER BY id DESC LIMIT 1""",
+            (turn,),
+        ).fetchone()[0]
+        transfer["descriptions"] = db.execute(
+            "SELECT skill,body FROM skills WHERE section='description' AND length(body)<=512"
+        ).fetchall()
+    if mode in ("learning", "discovery"):
+        transfer["learned"] = db.execute(
+            "SELECT skill,body FROM skills WHERE section='python' AND length(body)<=8000"
+        ).fetchall()
+        transfer["used"] = db.execute(
+            "SELECT skill,code FROM _skill_runs WHERE turn=? AND language='python' AND ok=1", (turn,)
+        ).fetchall()
     print(
         json.dumps(
             dict(
@@ -152,6 +178,7 @@ def main():
                 parent_sources=parent_sources,
                 assignments=agents,
                 answer=answer,
+                **transfer,
             )
         )
     )

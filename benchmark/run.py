@@ -55,15 +55,18 @@ EXAMPLES = [
     f"examples/{name}"
     for name in ("expenses.csv", "expenses.xlsx", "invoices.json", "meeting-notes.txt", "travel-policy.md")
 ]
+AMOUNTS = {
+    "total": "10195.15",
+    "approved": "9106.35",
+    "pending": "992.80",
+    "rejected": "96.00",
+    "training over": "310.00",
+    "training approved under": "170.00",
+    "travel over": "32.20",
+}
 FINANCE = {
-    "total": r"10195\.15",
-    "approved": r"9106\.35",
-    "pending": r"992\.80",
-    "rejected": r"96\.00",
-    "training over": r"310\.00",
-    "training approved under": r"170\.00",
-    "travel over": r"32\.20",
-    "vienna rate": r"178(\.00)?\b",
+    **{name: rf"(?<![\d.]){re.escape(value)}(?!\d|\.\d)" for name, value in AMOUNTS.items()},
+    "vienna rate": r"(?<![\d.])178(?:\.00)?\b(?!\.\d)",
     "missing receipts": r"(?s)(?=.*#21\b)(?=.*#33\b)(?=.*#44\b)",
     "taxi": r"#8\b",
     "invoice conflict": r"(?s)(?=.*2026-008)(?=.*Atlas)(?=.*Lumen)",
@@ -85,6 +88,24 @@ def score(answer):
     missed = [k for k, v in FINANCE.items() if not re.search(v, text)]
     false = [k for k, v in FALSE.items() if re.search(v, text)]
     return dict(score=len(FINANCE) - len(missed) - len(false), missed=missed, false=false)
+
+
+def budget_sheet(data):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    try:
+        rows = book["Budget"].iter_rows(max_col=2, values_only=True)
+        if next(rows) != ("Category", "Budget (EUR)"):
+            raise ValueError("unexpected budget headers")
+        limits = {name: amount for name, amount in rows if name and name != "Total"}
+        if not limits or not all(isinstance(amount, (int, float)) for amount in limits.values()):
+            raise ValueError("missing category budgets")
+        return "Budget sheet from examples/expenses.xlsx, category limits in euros: " + json.dumps(limits)
+    finally:
+        book.close()
 
 
 def snapshot(names):
@@ -144,7 +165,7 @@ def synthetic(path, body, mode, native, finance):
     return {"output": [item], "usage": {"input_tokens": 100, "output_tokens": 10}}
 
 
-def serve(channel, live, mode, nonce, limit, native, finance):
+def serve(channel, live, mode, nonce, limit, native, finance, probe=None):
     api = API()
     lock = threading.Lock()
 
@@ -156,7 +177,9 @@ def serve(channel, live, mode, nonce, limit, native, finance):
                 body = json.loads(body)
             if path not in ("/responses", "/decisions"):
                 raise ValueError("unexpected path")
-            if not live:
+            if probe is not None:
+                response = probe(path, body)
+            elif not live:
                 response = synthetic(path, body, mode, native, finance)
             elif path == "/responses":
                 if body["model"] != "gpt-6.2-sol" or any(t.get("type") != "function" for t in body["tools"]):
@@ -210,6 +233,40 @@ def serve(channel, live, mode, nonce, limit, native, finance):
             channel.shutdown(socket.SHUT_RDWR)
 
 
+def execution_trace(db):
+    rows = db.execute("""
+        SELECT l.id, json_extract(f.value,'$.call_id'), json_extract(f.value,'$.arguments'),
+               r.body->>'output'
+        FROM _log l JOIN json_each(l.body) f
+        LEFT JOIN _log r ON r.turn=l.turn AND r.kind='result'
+          AND r.body->>'call_id'=json_extract(f.value,'$.call_id')
+        WHERE l.kind='model' AND f.type='object' AND f.value->>'type'='function_call'
+        ORDER BY l.id,f.key
+    """)
+    steps = []
+    for batch, call, arguments, output in rows:
+        try:
+            args = json.loads(arguments) if isinstance(arguments, str) else arguments
+        except ValueError:
+            args = None
+        args = args if isinstance(args, dict) else {}
+        code = str(args.get("code", ""))
+        language = args.get("language")
+        operations = re.findall(r"""\b(?:request|host)\s*\(\s*['"]([a-z_]+)['"]""", code)
+        steps.append(
+            dict(
+                batch=batch,
+                call=call,
+                language=language,
+                operations=operations,
+                aggregate=bool(re.search(r"(?i)\b(?:sum|count|avg|min|max)\s*\(", code)),
+                host=bool(re.search(r"\bhost\s*\(", code)),
+                status="missing" if output is None else "error" if str(output).startswith("error:") else "ok",
+            )
+        )
+    return steps
+
+
 def trace(state):
     path = state / "trial.db"
     if not path.is_file() or path.is_symlink():
@@ -223,6 +280,10 @@ def trace(state):
         messages = db.execute("SELECT count(*),count(seen) FROM _team_messages WHERE kind='message'").fetchone()
         return dict(
             calls=calls,
+            executions=execution_trace(db),
+            host_calls=db.execute("SELECT count(*) FROM _log WHERE kind='host'").fetchone()[0],
+            model_calls=sum(kind == "model" for _, kind, *_ in calls),
+            tool_results=db.execute("SELECT count(*) FROM _log WHERE kind='result'").fetchone()[0],
             reads=reads,
             repeated_excerpts=len(reads) - len({h for _, h in reads}),
             messages=messages,
@@ -233,7 +294,7 @@ def trace(state):
         db.close()
 
 
-def run(files, mode, prompt, args):
+def run(files, mode, prompt, args, probe=None):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         source = root / "source"
@@ -270,7 +331,16 @@ def run(files, mode, prompt, args):
             )
         broker = threading.Thread(
             target=serve,
-            args=(parent, args.live, mode, uuid.uuid4().hex, args.calls, bool(args.native), args.case == "finance"),
+            args=(
+                parent,
+                args.live,
+                mode,
+                uuid.uuid4().hex,
+                args.calls,
+                bool(args.native),
+                args.case == "finance",
+                probe,
+            ),
             daemon=True,
         )
         started = time.monotonic()
@@ -314,12 +384,15 @@ def main():
         help="send snapshot excerpts to the configured model provider",
     )
     parser.add_argument("--native", metavar="PATH", help="use a Walnut RS binary built with --features benchmark")
+    parser.add_argument("--budget-sheet", action="store_true", help="include category limits from the finance workbook")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calls", type=int, default=100)
     parser.add_argument("--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"])
     parser.add_argument("--case", choices=["roadmap", "coordination", "parallel", "finance"], default="roadmap")
     args = parser.parse_args()
+    if args.budget_sheet and args.case != "finance":
+        parser.error("--budget-sheet requires --case finance")
     if len(set(args.modes)) != len(args.modes):
         parser.error("select each mode once")
     if min(args.repeat, args.timeout, args.calls) < 1:
@@ -331,6 +404,8 @@ def main():
     os.umask(0o077)
     files = snapshot(FILES + (EXAMPLES if args.case == "finance" else []))
     prompt = (BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")).read_text()
+    if args.budget_sheet:
+        prompt += "\n" + budget_sheet(files["examples/expenses.xlsx"])
     hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
     manifest = dict(
         files=hashes,
@@ -367,6 +442,9 @@ def main():
         valid = [x for x in samples if x["mode"] == mode and x["valid"]]
         summary[mode] = {"valid": len(valid), "total": args.repeat}
         if valid:
+            for name in ("model_calls", "host_calls", "tool_results"):
+                if all(name in x["trace"] for x in valid):
+                    summary[mode]["median_" + name] = median(x["trace"][name] for x in valid)
             for field in (
                 "seconds",
                 "uncached_input",

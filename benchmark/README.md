@@ -260,3 +260,152 @@ bytes. Line numbers start at one. Use the returned absolute byte offset
 with the same range to continue. Both local operations accept a positive
 `max_chars` that can only lower the existing output budget. A budget too
 small for the response format can return an error.
+
+## Measure local computation and history previews
+
+Run the offline comparison from the repository root. Use a multiple of
+six repetitions to balance the position of each configuration.
+
+```sh
+cargo build --release --locked --features benchmark
+cp target/release/walnut-rs target/walnut-local-bench
+uv run python3 benchmark/local.py --native target/walnut-local-bench --repeat 12
+cargo build --release --locked
+```
+
+[The runner](local.py) generates 48 claims per seed. Each configuration
+starts with the same claims in a new isolated workspace. The runner rotates
+the order across seeds. The broker supplies scripted responses and never
+calls a provider. The [native worker](../src/benchmark.rs) runs three turns.
+
+1. Read the claims and count the rows.
+2. Find the category of claim 17 and sum that category in cents.
+3. Recover the exact reference of claim 24 from the first result.
+
+The second turn uses two separate SQL calls, one Monty program with
+two host calls or a single SQL query with a subquery. The third turn uses either full history or a preview.
+With a preview, the broker executes the suggested journal query through
+Walnut. This deliberately measures the cost of retrieving missing evidence.
+
+The runner checks all answers against the fixture, compares journal and
+broker counts and exits with an error on any failed trial. Each trial
+records the input size and tool output size for every main model request.
+Input bytes measure compact UTF-8 JSON for the input array only. They
+exclude instructions, tool definitions and Luna. Timing includes loading
+the fixture and running the turns. No live token or cost estimate applies.
+
+The printed directory contains a manifest with hashes, individual trials,
+`summary.json` with medians and valid counts, and `paired.json` with median
+differences by seed. Each difference is the second value minus the first.
+Only pairs with two valid runs contribute. Check failures before using
+the medians. Use the live finance case to check model behavior. Its summary
+now separates main model calls, host calls and tool results.
+
+## Compare live solo finance trials
+
+Use the same [finance prompt](finance.md), source snapshot and runner
+for both executables. Save each benchmark build under a separate name.
+Run the baseline first in the first pair and the candidate first in
+the next pair. Each live trial sends example data to the configured
+provider and incurs model charges.
+
+```sh
+for binary in target/walnut-bench target/walnut-local-bench target/walnut-local-bench target/walnut-bench
+do
+  uv run python3 benchmark/run.py --live --case finance --modes solo --calls 50 --timeout 300 --native "$binary"
+done
+```
+
+Record the four directories printed by the runner in order. Supply the
+baseline first in each pair, even when it ran second. For example, with
+the directory names stored in shell variables, run this command.
+
+```sh
+uv run python3 benchmark/compare.py --pair "$first" "$second" --pair "$fourth" "$third"
+```
+
+The [comparison](compare.py) checks matching manifests and consistent
+binary order. It reports the median candidate minus baseline change
+across complete pairs. It lists failed samples and exits with an error
+if a pair is incomplete. Keep the report with the manifests.
+
+Each tool trace groups exec requests by model response. A batch with
+multiple calls indicates a single model decision. It does not imply
+concurrent execution. The aggregate flag detects common function names
+in submitted code. A host call count comes from the SQLite journal.
+Python requests include file reads, so a Python count alone cannot show
+that the model computed a result locally. Inspect the answers and
+missing score patterns as well as the token counts. A single-turn
+finance trial cannot measure previews of earlier turns.
+
+The default finance case leaves the workbook unimported. The local
+reader handles text files, so the category limits in the binary workbook
+can be inaccessible. Add `--budget-sheet` to both runs to include only
+category names and limits from the workbook in the prompt. The model
+still calculates actual spending and differences. The manifest includes
+the exact prompt. Keep these trials separate from the default case.
+
+The comparison recalculates both scores with the current amount matching
+rules and keeps the original scores for reference. Exact numeric boundaries
+prevent a travel total of €1,432.20 from matching the €32.20 overrun.
+Scores still require a human check for the meaning of each amount.
+
+## Measure reuse of a model-written skill
+
+Build the benchmark binary and run the [learning benchmark](learning.py).
+It uses generated binary data. A live run sends requests to the configured
+provider. Two repetitions run one training task and four evaluation tasks.
+
+```sh
+cargo build --release --locked --features benchmark
+cp target/release/walnut-rs target/walnut-learn-bench
+uv run python3 benchmark/learning.py --live --native target/walnut-learn-bench --repeat 2
+cargo build --release --locked
+```
+
+The training prompt describes a binary record layout and asks the model
+to write, store and execute a Python skill. The runner checks the signed
+total independently. It requires the executed source to match the saved
+body. Only that one SQLite skill transfers to the warm workspace.
+Every trial starts in a separate process with a new database. The cold
+workspace gets no learned skill. Both receive the same prompt and file
+within a pair. The runner alternates order and changes the data per pair.
+
+The summary reports exact answers and skill execution separately.
+Differences are warm minus cold over pairs with two correct answers.
+The training token count is separate. A failed transfer returns a
+nonzero exit code. The task names the skill and describes the format.
+It measures reuse given a hint. It does not assess spontaneous discovery
+or inferring a format from bytes alone.
+
+## Measure automatic skill discovery
+
+Build the native benchmark and run [discovery.py](discovery.py).
+Two repetitions make eleven live turns including training.
+
+```sh
+cargo build --release --locked --features benchmark
+cp target/release/walnut-rs target/walnut-discovery-bench
+uv run python3 benchmark/discovery.py --live --native target/walnut-discovery-bench --repeat 2
+cargo build --release --locked
+```
+
+The model creates and verifies a Python skill and writes its description.
+Each evaluation starts with a new workspace and chat recall disabled.
+The runner reverses the order on alternate seeds. It checks the answer,
+candidate list, routing decision and executed source independently.
+
+| Condition | Transferred skill | Discovery | Request |
+|---|---|---|---|
+| Cold | No | On | Compute the total |
+| Manual | Yes | Off | Compute the total |
+| Automatic | Yes | On | Compute the total |
+| Named | Yes | On | Compute the total with an explicit skill hint |
+| Control | Yes | On | Count bytes and skip the total |
+
+Compare the first three conditions on identical prompts. A correct
+answer can come from newly generated code. Check the execution count
+before attributing a result to reuse. The control checks for unnecessary
+execution. The summary includes calls, usage and elapsed time. The
+older learning benchmark disables discovery to preserve its manual
+lookup comparison.

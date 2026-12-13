@@ -91,3 +91,74 @@ to libc, libm and libgcc_s. I repeated the checks above on this binary.
 Over 20 fresh child processes per language, summing squares from 0 to
 999 took a median of 1.62 ms with Monty and 1.34 ms with Lua. Both
 returned 332833500. This measures child startup and calculation only.
+
+## Local computation and history on 2026-12-13
+
+The [model instructions](../src/model.rs) prefer an existing skill,
+SQL aggregation or a single Monty script for dependent operations.
+[Skill execution](../src/tools.rs) pins the selected version for recovery.
+The existing [learning path](../src/team.rs) promotes eligible repeated
+read queries. A one-off Monty script does not create a new skill.
+
+I used a loopback model and a temporary database. The scripted model
+requested two dependent SQL operations in a single Python tool call.
+The journal held two host results. Only the final value 42 appeared in
+model history for that call. The same procedure worked as a named Python
+skill. The selected skill run recorded success.
+
+The [history query](../sql/history.sql) keeps the first 640 and last 256
+characters of long outputs from completed turns. It adds a retrieval
+query. A 7,002-character output stayed intact during its turn. The next
+turn saw 964 characters. The retrieval query returned all 7,000 payload
+characters through the SQL sandbox. An error and a short result stayed
+unchanged. The journal retained the original output.
+
+The loopback model chose the operations in advance. Will a live model
+choose fewer calls without losing evidence? How often will retrieval
+offset the smaller history? Measure cache hits and answer quality as well
+as total tokens before changing the threshold.
+
+## General byte access and skill reuse on 2026-12-13
+
+The installed Monty worker decoded Base64 and hexadecimal strings.
+Attempts to import `zipfile`, `xml.etree.ElementTree` and `struct` failed.
+The Excel importer remains available to the owner. The new
+[Monty helper](../src/script.rs) returns Python bytes from an approved
+regular file. The [dispatcher](../src/tools.rs) uses the existing local
+permission gate. The [file reader](../src/local.rs) checks each relative
+path component and limits the encoded response to the output budget.
+
+An isolated smoke run checked bytes 255, 0 and 1 across a range boundary,
+empty output at EOF, and rejection of an oversized whole-file read,
+negative offsets and parent traversal. The six [history and computation
+cases](local-benchmark.md) also passed once each after this change.
+
+### Live transfer experiment
+
+The [runner](../benchmark/learning.py) generated a field log with a header,
+flag bytes and little-endian amounts. The prompt explained the layout.
+The model wrote a 10-line decoder in Python and saved it as a SQLite
+skill. The runtime has no field log parser. Each evaluation workspace
+started fresh. The warm workspace received only the verified skill.
+The two prompts in each pair were identical and mentioned the skill name.
+See the [procedure](../benchmark/README.md#measure-reuse-of-a-model-written-skill).
+
+Local run `learning-20261213-100950-b137f64e` used gpt-6.2-sol and
+gpt-6-luna. The call column counts main model requests. Tokens include
+Luna. Every answer matched the independent calculation.
+
+| Stage | Answer | Calls | Tokens | Output tokens | Seconds |
+|---|---:|---:|---:|---:|---:|
+| Training | -330155 | 5 | 6,276 | 329 | 10.624 |
+| First cold | 37149 | 3 | 3,297 | 126 | 3.747 |
+| First warm | 37149 | 4 | 4,426 | 95 | 4.000 |
+| Second warm | 127231 | 3 | 3,487 | 63 | 3.470 |
+| Second cold | 127231 | 3 | 3,288 | 123 | 3.737 |
+
+Both warm runs executed the exact saved source. Both cold runs generated
+Python. Output decreased from 249 to 158 tokens across the two tasks.
+Total usage increased from 6,585 to 7,913 before counting training.
+Both warm runs looked up the skill body. One queried its name and body
+separately. Two pairs cannot establish general savings. Would supplying
+a short skill description reduce discovery calls? Will a model find
+the right procedure without a name hint or a repeated format description?
