@@ -92,6 +92,32 @@ uncached input, output, elapsed time and scores. The trace lists session,
 call type, input, cached input and output in that order. Check first calls
 separately. A high overall cache share can come from within-session reuse.
 
+## Score the finance case
+
+The [finance case](finance.md) repeats a five-task review of the Studio
+Orah files in `examples/`. The snapshot adds those five files. The
+sandbox cannot read `expenses.xlsx`, so agents use `expenses.csv`. It
+holds the same 47 claims.
+
+Live runs score each answer automatically against `FINANCE` in
+[the runner](run.py). Each matched fact gives one point, up to 11. Each
+`FALSE` pattern subtracts one point. The trial JSON lists `missed` and
+`false` keys, and `summary.json` reports `median_score`. The patterns check
+amounts and IDs, not reasoning. Read each `review-*.md` before you trust
+a score.
+
+```sh
+uv run python3 benchmark/run.py --live --case finance --modes solo team --repeat 3 --calls 60 --timeout 300
+```
+
+The reference answer has these facts. Approved claims total €9,106.35,
+pending claims €992.80, and rejected claims €96.00, for €10,195.15 in all.
+Training is €310.00 over with all claims and €170.00 under on approved
+claims. Travel is €32.20 over in both views. Hotel #41 costs €178.00 a
+night against a €160.00 cap. Claims #21, #33 and #44 lack receipts. Taxi
+#8 is below the receipt threshold. The meeting notes name Atlas for
+invoice 2026-008, but the export names Lumen.
+
 ## Score the roadmap case
 
 Score each randomly named `review-*.md` before opening its trial JSON.

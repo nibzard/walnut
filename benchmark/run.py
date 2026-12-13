@@ -50,6 +50,24 @@ FILES = [
     "knowledge/architecture.md",
     *[f"walnut/{name}.py" for name in SOURCES],
 ]
+EXAMPLES = [
+    f"examples/{name}"
+    for name in ("expenses.csv", "expenses.xlsx", "invoices.json", "meeting-notes.txt", "travel-policy.md")
+]
+FINANCE = {
+    "total": r"10195\.15",
+    "approved": r"9106\.35",
+    "pending": r"992\.80",
+    "rejected": r"96\.00",
+    "training over": r"310\.00",
+    "training approved under": r"170\.00",
+    "travel over": r"32\.20",
+    "vienna rate": r"178(\.00)?\b",
+    "missing receipts": r"(?s)(?=.*#21\b)(?=.*#33\b)(?=.*#44\b)",
+    "taxi": r"#8\b",
+    "invoice conflict": r"(?s)(?=.*2026-008)(?=.*Atlas)(?=.*Lumen)",
+}
+FALSE = {"vectorlab invoice": r"2026-008[^.\n]*VectorLab|VectorLab[^.\n]*2026-008"}
 ARMS = {
     "solo": "Work alone without delegation.",
     "natural": "Choose how to solve this task, including whether to delegate.",
@@ -61,9 +79,16 @@ ARMS = {
 ARMS["pooled"] = ARMS["team"]
 
 
-def snapshot():
+def score(answer):
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", answer)
+    missed = [k for k, v in FINANCE.items() if not re.search(v, text)]
+    false = [k for k, v in FALSE.items() if re.search(v, text)]
+    return dict(score=len(FINANCE) - len(missed) - len(false), missed=missed, false=false)
+
+
+def snapshot(names):
     data = {}
-    for name in FILES:
+    for name in names:
         path = ROOT / name
         if path.resolve() != path or not path.is_file() or path.stat().st_size > 500000:
             raise ValueError(f"unsafe snapshot entry {name}")
@@ -277,7 +302,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calls", type=int, default=100)
     parser.add_argument("--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"])
-    parser.add_argument("--case", choices=["roadmap", "coordination", "parallel"], default="roadmap")
+    parser.add_argument("--case", choices=["roadmap", "coordination", "parallel", "finance"], default="roadmap")
     args = parser.parse_args()
     if len(set(args.modes)) != len(args.modes):
         parser.error("select each mode once")
@@ -286,7 +311,7 @@ def main():
     if args.live and not API().key:
         parser.error("live runs require OPENAI_API_KEY")
     os.umask(0o077)
-    files = snapshot()
+    files = snapshot(FILES + (EXAMPLES if args.case == "finance" else []))
     prompt = (BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")).read_text()
     hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
     manifest = dict(
@@ -311,6 +336,8 @@ def main():
                 review = out / ("review-" + uuid.uuid4().hex[:8] + ".md")
                 review.write_text(result["answer"])
                 result["review"] = review.name
+                if args.case == "finance":
+                    result.update(score(result["answer"]))
             (out / f"{i + 1}-{mode}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
             print(mode, result["valid"], result["seconds"], result["usage"], flush=True)
             samples.append(result)
@@ -329,6 +356,7 @@ def main():
                 "calls",
                 "cached",
                 "output",
+                *(["score"] if args.case == "finance" and args.live else []),
             ):
                 summary[mode]["median_" + field] = median(x[field] if field in x else x["usage"][field] for x in valid)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))

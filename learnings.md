@@ -229,3 +229,24 @@
   Walnut. Keep its late import exception local to that file. The
   [cleanup comparison](notes/simplification-review.md#python-cleanup-on-2026-12-12)
   records the offline runs and nine existing test failures.
+- 2026-12-12. Turn 671 took 123 seconds. The expense totals matched the
+  [claims](examples/expenses.csv). The orchestrator used 95.9 seconds of
+  model time and 218,520 input tokens, including 186,411 cached tokens.
+  Five workers used 12,844 uncached input tokens. Workers 13, 15, and 16
+  queried workbook data. Worker 14 received invoice facts. Worker 17
+  proposed report checks and placed two separate [follow-ups](examples/meeting-notes.txt)
+  together. The final report correctly flagged the [invoice](examples/invoices.json)
+  conflict. A matched solo run is needed to measure the benefit of delegation.
+  The single-call task-list turn had no cache hits on 16,145 input tokens.
+- 2026-12-12. `Agent._recent` shortens the previous answer to 1,500
+  characters only for the Luna route question. The main model reads the
+  full session through `Agent._history`. The usage line now shows the
+  orchestrator's share of team tokens and hides a zero artifact count.
+  Files that shell commands write outside the workspace are not tracked.
+- 2026-12-12. The [finance case](benchmark/README.md#score-the-finance-case)
+  compares solo and team runs on `examples/`. It scores 11 facts and one
+  known false claim. The saved reports of turn 671 score 11. Worker 17's
+  answer triggers the false-claim pattern. The sandbox cannot read
+  `expenses.xlsx`, because `read_local` accepts UTF-8 text only.
+- 2026-12-12. The README uses `logo.svg` at 180 pixels. Use `icon.svg` at 16 or 32
+  pixels to keep the face and shell line clear. The terminal uses `◐`.

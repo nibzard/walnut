@@ -118,7 +118,7 @@ def console():
 
 def heading(ui, detail):
     ui.print()
-    ui.print(Text.assemble(("  ◒  Walnut", GOLD), ("   " + detail, MUTED)))
+    ui.print(Text.assemble(("  ◐  Walnut", GOLD), ("   " + detail, MUTED)))
 
 
 def listing(ui, entries):
@@ -295,15 +295,13 @@ def usage_line(stats):
     def count(key, unit):
         return f"{stats[key]:,} {unit}" + ("" if stats[key] == 1 else "s")
 
-    return " · ".join(
-        (
-            count("agents", "agent"),
-            count("calls", "call"),
-            count("tokens", "token"),
-            f"{stats['cached']:,} cached",
-            count("artifacts", "artifact"),
-        )
-    )
+    tokens = count("tokens", "token")
+    if stats["agents"]:
+        tokens += f" ({stats['parent_tokens']:,} orchestrator)"
+    parts = [count("agents", "agent"), count("calls", "call"), tokens, f"{stats['cached']:,} cached"]
+    if stats["artifacts"]:
+        parts.append(count("artifacts", "artifact"))
+    return " · ".join(parts)
 
 
 class Progress:

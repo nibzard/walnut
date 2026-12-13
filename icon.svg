@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-labelledby="title">
+  <title id="title">Walnut</title>
+  <g stroke="#482312" stroke-width="2" stroke-linejoin="round">
+    <path d="M14 7Q15 0 25 1Q23 8 14 7Z" fill="#86CE58" stroke="#264625"/>
+    <path d="M14 6C20 9 26 5 29 16C33 32 8 37 3 22Q0 12 14 6Z" fill="#E39749"/>
+    <path d="M14 6C5 15 13 16 10 21Q9 27 16 30" fill="none"/>
+    <path d="M14 18l.3 1M23 16l.3 1M17 22q2 2 4-1" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>
