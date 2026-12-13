@@ -1,0 +1,31 @@
+# Design: Twelve leading terms for lookups against past requests
+
+## Problem
+Skill discovery moved from alphabetical order to matched-term ranking
+over all request terms (d3e45ab). The same term list also built the
+past-chat search and fed the rule that offers specialize.
+
+## Approach
+Keep all terms for ranking skills. Bound the two lookups that compare a
+request with earlier requests to the first 12 terms. One constant in
+src/chat.rs (earlier_terms) supplies the search string and the LIMIT of
+the early CTE in sql/skills.sql.
+
+## Key Trade-offs
+- An unbounded past-chat search took 0.6 s at 1,000 terms and 3.8 s at
+  5,000 terms on 20,000 saved chats.
+- Without the bound, the specialize rule compared each term with the
+  last 40 requests. The sixth large paste took 8.2 s. With the bound
+  each paste took 0.63 s.
+- The bound keeps the trigger behavior of specialize unchanged. One
+  workspace offered it in 0 of 40 prompts, before and after.
+- A request that states its topic after the twelfth term can still miss
+  related past chats. Skill ranking no longer has that gap.
+- Skill ranking has no bound. A 10,000-term paste costs 0.63 s at 130
+  catalog rows. The cost is linear in terms and catalog rows.
+- One search string per skill row instead of two predicates gained only
+  5 percent, so the query keeps the form that the replay measured.
+
+## References
+- notes/skill-discovery.md
+- benchmark/ranking.py
