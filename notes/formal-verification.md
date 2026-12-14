@@ -110,5 +110,6 @@ capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
 | --- | ---: | --- |
 | `WasmReplay` (`Heartbeat = TRUE`) | 89 | Passed `AtomicLocal`, `OnceCommitted`, `NoReplayAfterLog`, `NoStartAfterLog`, `StableKey`, `ExactReplay`, `Progress` |
 | `WasmReplayStall` (`Heartbeat = FALSE`) | 397 | Passed `AtomicLocal`, `OnceCommitted`, `NoStartAfterLog`, `StableKey`, `ExactReplay`, `Progress` |
-| `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools 1.7.4 |
-| All 5 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output) |
+| `WasmBranchMerge` | 138 | Passed `VerifiedOnlyCommits`, `NoLostUpdate`, `ConflictDiscards`, `Progress` |
+| `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools |
+| All 5 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output), covering `may_merge_branch` and `use_accel` fallback |

@@ -166,6 +166,10 @@ while True:
     sys.stdout = _out
     sys.stderr = _err
     try:
+        if os.path.isdir("/workspace/.pylib"):
+            _imp = sys.modules.get("importlib")
+            if _imp is not None:
+                _imp.invalidate_caches()
         if _RW:
             os.chdir("/workspace")
         _tree = ast.parse(_src, "<walnut>", "exec")
@@ -483,12 +487,76 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        return Err("usage: walnut wasm install-pkg <wheel_or_zip> ...".into());
+    }
+    let tx = db.immediate()?;
+    let mut u = crate::undo::Undo::new(&tx, 0, true)?;
+    u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
+    let mut installed = 0usize;
+    let mut total_bytes = 0usize;
+    for arg in args {
+        let file = fs::File::open(arg)?;
+        let mut archive = ZipArchive::new(file)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let rel_s = rel.to_string_lossy().replace('\\', "/");
+            if rel_s.split('/').any(|s| s.ends_with(".dist-info") || s.ends_with(".egg-info") || s == "__pycache__") {
+                continue;
+            }
+            let lower = rel_s.to_ascii_lowercase();
+            if [".so", ".pyd", ".dylib", ".dll"].iter().any(|ext| lower.ends_with(ext))
+                || lower.contains(".so.")
+            {
+                return Err(format!("native extension binary is not permitted in WASI sandbox: {rel_s}").into());
+            }
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data)?;
+            total_bytes += data.len();
+            if total_bytes > 32 * 1024 * 1024 {
+                return Err("pure-Python package install exceeds 32 MiB limit".into());
+            }
+            let vpath = format!("/.pylib/{rel_s}");
+            vfs::write_bytes(&tx, &vpath, &data)?;
+            installed += 1;
+        }
+    }
+    u.reset(&tx)?;
+    tx.commit()?;
+    println!("installed {installed} files ({total_bytes} bytes) under /workspace/.pylib");
+    Ok(())
+}
+
 use wasmtime_wasi::I32Exit;
 
+#[cfg(target_os = "linux")]
 fn os_pipe() -> Result<(File, File)> {
     let mut fds = [0 as libc::c_int; 2];
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         return Err(std::io::Error::last_os_error().into());
+    }
+    let r = unsafe { File::from(OwnedFd::from_raw_fd(fds[0])) };
+    let w = unsafe { File::from(OwnedFd::from_raw_fd(fds[1])) };
+    Ok((r, w))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn os_pipe() -> Result<(File, File)> {
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    for fd in fds {
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
     }
     let r = unsafe { File::from(OwnedFd::from_raw_fd(fds[0])) };
     let w = unsafe { File::from(OwnedFd::from_raw_fd(fds[1])) };
@@ -558,7 +626,7 @@ impl WarmWorker {
             .args(&["python", "/walnut_prelude/_run.py"])
             .envs(&[
                 ("PYTHONHOME", "/"),
-                ("PYTHONPATH", "/walnut_prelude"),
+                ("PYTHONPATH", "/walnut_prelude:/workspace/.pylib"),
                 ("HOME", "/workspace"),
                 ("PYTHONNOUSERSITE", "1"),
                 ("WALNUT_RW", if rw_workspace { "1" } else { "0" }),
@@ -909,6 +977,7 @@ fn daemon_sock_path() -> Result<PathBuf> {
     Ok(dir.join(format!("cpython-daemon-{}.sock", unsafe { libc::geteuid() })))
 }
 
+#[cfg(target_os = "linux")]
 fn peer_uid_ok(stream: &UnixStream) -> bool {
     let mut cred = libc::ucred {
         pid: 0,
@@ -926,6 +995,14 @@ fn peer_uid_ok(stream: &UnixStream) -> bool {
         )
     };
     rc == 0 && cred.uid == unsafe { libc::geteuid() }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peer_uid_ok(stream: &UnixStream) -> bool {
+    let mut uid: libc::uid_t = 0;
+    let mut gid: libc::gid_t = 0;
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    rc == 0 && uid == unsafe { libc::geteuid() }
 }
 
 fn daemon_ping(sock: &Path) -> bool {
@@ -1566,9 +1643,9 @@ pub fn run_replay(
     let json = outcome.result_json.unwrap_or_else(|| "null".into());
     if calls == 0
         && db.scalar::<bool>(
-            "SELECT json_type(?1,'$.operation') IS NOT NULL OR
+            "SELECT coalesce(json_type(?1,'$.operation') IS NOT NULL OR
                  (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
-                    WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
+                    WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END)), 0)",
             [&json],
         )?
     {

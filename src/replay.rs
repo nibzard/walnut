@@ -441,7 +441,12 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
             .optional()?;
         if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) = compiled {
             let pre = pre_key.zip(pre_bytes);
-            if source_lang.starts_with("accel-") {
+            if crate::wasm_policy::use_accel(
+                true,
+                source_lang.starts_with("accel-"),
+                true,
+                false,
+            ) {
                 let sql_opt = stored_source
                     .as_deref()
                     .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());

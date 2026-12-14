@@ -897,11 +897,16 @@ fn execute(path: &str, task: i64) -> Result<bool> {
     let turn = match turn {
         Some(turn) => turn,
         None => {
-            let permissions: Vec<String> = if grant.is_some() {
+            let mut permissions: Vec<String> = if grant.is_some() {
                 vec!["local".into()]
             } else {
                 Vec::new()
             };
+            if local::with(|a| {
+                a.permissions.contains("destructive") || a.permissions.contains("yolo")
+            }) {
+                permissions.push("destructive".into());
+            }
             let turn = runtime::start_in(&tx, &session, &prompt, &permissions)?;
             tx.execute(
                 "UPDATE _team_tasks SET state='running',turn=? WHERE id=?",

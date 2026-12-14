@@ -20,7 +20,14 @@ use tempfile::NamedTempFile;
 struct TableSnap {
     ddl: String,
     cols: Vec<String>,
+    explicit_pk: bool,
     rows: BTreeMap<i64, Vec<Value>>,
+}
+
+enum RowAction {
+    Delete(i64),
+    Upsert(i64, Vec<Value>),
+    Append(Vec<Value>),
 }
 
 type FsSnap = BTreeMap<String, (String, Option<String>, i64, i64)>;
@@ -38,7 +45,19 @@ fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
     let mut map = BTreeMap::new();
     for (name, ddl) in public_tables(db)? {
         let (cols, rows) = table_rows(db, &name)?;
-        map.insert(name, TableSnap { ddl, cols, rows });
+        let explicit_pk: bool = db.scalar(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE pk>0)",
+            [&name],
+        )?;
+        map.insert(
+            name,
+            TableSnap {
+                ddl,
+                cols,
+                explicit_pk,
+                rows,
+            },
+        );
     }
     Ok(map)
 }
@@ -414,25 +433,78 @@ pub fn merge_isolated(
     let main_tables = snapshot_tables(&tx)?;
     let main_fs = snapshot_fs(&tx)?;
 
+    let mut table_row_plans: BTreeMap<String, Vec<RowAction>> = BTreeMap::new();
+    let mut table_conflict: Option<String> = None;
+    let mut file_conflict: Option<String> = None;
     for name in &changed_tables {
-        if main_tables.get(name) != state.base_tables.get(name) {
-            drop(tx);
-            let _ = main_db.execute(
-                "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
-                params![format!("conflict: table {name}"), branch_id],
-            );
-            return Err(format!("branch merge conflict on table {name}").into());
+        match (
+            state.base_tables.get(name),
+            main_tables.get(name),
+            branch_tables.get(name),
+        ) {
+            (Some(base_t), Some(main_t), Some(branch_t))
+                if base_t.ddl == main_t.ddl && base_t.ddl == branch_t.ddl =>
+            {
+                let mut main_changed = BTreeSet::new();
+                for rowid in base_t.rows.keys().chain(main_t.rows.keys()) {
+                    if main_t.rows.get(rowid) != base_t.rows.get(rowid) {
+                        main_changed.insert(*rowid);
+                    }
+                }
+                let mut branch_changed = BTreeSet::new();
+                for rowid in base_t.rows.keys().chain(branch_t.rows.keys()) {
+                    if branch_t.rows.get(rowid) != base_t.rows.get(rowid) {
+                        branch_changed.insert(*rowid);
+                    }
+                }
+                let mut actions = Vec::new();
+                for rowid in branch_changed {
+                    let in_base = base_t.rows.contains_key(&rowid);
+                    if in_base && main_changed.contains(&rowid) {
+                        table_conflict = Some(format!("table {name} row {rowid}"));
+                        break;
+                    }
+                    match branch_t.rows.get(&rowid) {
+                        None => actions.push(RowAction::Delete(rowid)),
+                        Some(vals) if !in_base && main_changed.contains(&rowid) => {
+                            if base_t.explicit_pk {
+                                table_conflict = Some(format!("table {name} pk {rowid}"));
+                                break;
+                            }
+                            actions.push(RowAction::Append(vals.clone()));
+                        }
+                        Some(vals) => actions.push(RowAction::Upsert(rowid, vals.clone())),
+                    }
+                }
+                if table_conflict.is_some() {
+                    break;
+                }
+                table_row_plans.insert(name.clone(), actions);
+            }
+            _ => {
+                if main_tables.get(name) != state.base_tables.get(name) {
+                    table_conflict = Some(format!("table {name}"));
+                    break;
+                }
+            }
         }
     }
-    for p in &changed_paths {
-        if main_fs.get(p) != state.base_fs.get(p) {
-            drop(tx);
-            let _ = main_db.execute(
-                "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
-                params![format!("conflict: path {p}"), branch_id],
-            );
-            return Err(format!("branch merge conflict on {p}").into());
+    if table_conflict.is_none() {
+        for p in &changed_paths {
+            if main_fs.get(p) != state.base_fs.get(p) {
+                file_conflict = Some(format!("path {p}"));
+                break;
+            }
         }
+    }
+    if !crate::wasm_policy::may_merge_branch(true, table_conflict.is_some(), file_conflict.is_some()) {
+        drop(tx);
+        let msg = table_conflict.or(file_conflict).unwrap_or_else(|| "denied".into());
+        let _ = main_db.execute(
+            "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
+            params![format!("conflict: {msg}"), branch_id],
+        );
+        return Err(format!("branch merge conflict on {msg}").into());
     }
 
     let mut u = undo::Undo::new(&tx, turn, true)?;
@@ -450,6 +522,34 @@ pub fn merge_isolated(
     let mut sql_ops = 0usize;
     for name in &changed_tables {
         let ident = undo::ident(name);
+        if let Some(actions) = table_row_plans.get(name) {
+            let bt = branch_tables.get(name).unwrap();
+            let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
+            let upsert_ph = vec!["?"; bt.cols.len() + 1].join(",");
+            let append_ph = vec!["?"; bt.cols.len()].join(",");
+            let upsert_sql =
+                format!("INSERT OR REPLACE INTO {ident}(rowid,{col_sql}) VALUES({upsert_ph})");
+            let append_sql = format!("INSERT INTO {ident}({col_sql}) VALUES({append_ph})");
+            let del_sql = format!("DELETE FROM {ident} WHERE rowid=?");
+            for act in actions {
+                match act {
+                    RowAction::Delete(rowid) => {
+                        tx.execute(&del_sql, [rowid])?;
+                    }
+                    RowAction::Upsert(rowid, vals) => {
+                        let mut p = Vec::with_capacity(vals.len() + 1);
+                        p.push(Value::Integer(*rowid));
+                        p.extend(vals.iter().cloned());
+                        tx.execute(&upsert_sql, rusqlite::params_from_iter(p))?;
+                    }
+                    RowAction::Append(vals) => {
+                        tx.execute(&append_sql, rusqlite::params_from_iter(vals.iter().cloned()))?;
+                    }
+                }
+                sql_ops += 1;
+            }
+            continue;
+        }
         match (main_tables.get(name), branch_tables.get(name)) {
             (Some(_), None) => {
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
@@ -486,27 +586,7 @@ pub fn merge_isolated(
                     sql_ops += 1;
                 }
             }
-            (Some(mt), Some(bt)) => {
-                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
-                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
-                let ins = format!("INSERT OR REPLACE INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
-                for rowid in mt.rows.keys() {
-                    if !bt.rows.contains_key(rowid) {
-                        tx.execute(&format!("DELETE FROM {ident} WHERE rowid=?"), [rowid])?;
-                        sql_ops += 1;
-                    }
-                }
-                for (rowid, vals) in &bt.rows {
-                    if mt.rows.get(rowid) != Some(vals) {
-                        let mut p = Vec::with_capacity(vals.len() + 1);
-                        p.push(Value::Integer(*rowid));
-                        p.extend(vals.iter().cloned());
-                        tx.execute(&ins, rusqlite::params_from_iter(p))?;
-                        sql_ops += 1;
-                    }
-                }
-            }
-            (None, None) => {}
+            _ => {}
         }
     }
 

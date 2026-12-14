@@ -438,9 +438,9 @@ pub fn execute(
             if !had_effects
                 && let Some(ref json) = outcome.result_json
                 && db.scalar::<bool>(
-                    "SELECT (json_type(?1)='object' AND json_type(?1,'$.operation')='text')
+                    "SELECT coalesce((json_type(?1)='object' AND json_type(?1,'$.operation') IS 'text')
                      OR (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
-                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END))",
+                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END)), 0)",
                     [json],
                 )?
             {
@@ -482,7 +482,7 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
         id,
         ..
     } = call;
-    let (list, op, arguments): (bool, Option<String>, Option<String>) = db.tuple("SELECT json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END),
+    let (list, op, arguments): (bool, Option<String>, Option<String>) = db.tuple("SELECT coalesce(json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END), 0),
         CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' END,?1->'arguments'",
         [&json])?;
     let done = |db: &mut Connection, result| finish(db, &call, result, started, None);

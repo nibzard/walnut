@@ -18,7 +18,10 @@ check_walnut_model() {
 check_walnut_model Outbox Outbox &&
 check_walnut_model Runtime Runtime &&
 check_walnut_model RuntimeStall Runtime &&
-check_walnut_model Scheduler Scheduler
+check_walnut_model Scheduler Scheduler &&
+check_walnut_model WasmReplay WasmReplay &&
+check_walnut_model WasmReplayStall WasmReplay &&
+check_walnut_model WasmBranchMerge WasmBranchMerge
 ```
 
 All four checks should finish without errors. Terminal states are intentional.

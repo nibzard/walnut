@@ -77,13 +77,26 @@ CPython 3.15 WASI (`src/wasm/cpython.rs`).
   Python on runtime trap. `walnut wasm daemon start|stop|status` keeps warm
   CPython-WASI workers alive across CLI processes over a `0600`/`SO_PEERCRED`
   Unix domain socket (`cpython_daemon=1` or active socket).
-- **Branch-per-worker isolated teams**
+- **Branch-per-worker isolated teams & row-level 3-way merge**
   ([`src/team.rs`](../src/team.rs), [`src/wasm/branch.rs`](../src/wasm/branch.rs)):
   Passing `isolate: true` (or `team_isolate=1`) with optional `verify_sql`
-  forks an isolated SQLite + `/workspace` snapshot per team worker, checks
-  `verify_sql`, syncs token usage back to `_team_budgets`, and performs a
-  3-way conflict check (`merge_isolated`) against `main` so disjoint tables
-  and files commit together with `_undo` while conflicting writers fail safely.
+  forks an isolated SQLite + `/workspace` snapshot per team worker, forwards
+  explicit `--allow-destructive` / `--yolo` grants, checks `verify_sql`,
+  syncs token usage back to `_team_budgets`, and performs a row-level 3-way
+  conflict check (`merge_isolated`, gated by `wasm_policy::may_merge_branch`)
+  so disjoint tables, files, implicit-rowid appends, and disjoint row updates
+  merge cleanly together with `_undo` while conflicting writers on the same
+  existing row, explicit primary key, DDL, or file fail safely.
+- **Pure-Python packages & macOS portability**
+  ([`src/wasm/cpython.rs`](../src/wasm/cpython.rs),
+  [`src/wasm/cli.rs`](../src/wasm/cli.rs)):
+  `walnut wasm install-pkg <wheel_or_zip>...` unpacks pure-Python packages
+  into `/workspace/.pylib` atomically under `_undo` (ignoring `*.dist-info`,
+  `*.egg-info`, and `__pycache__`) and rejects `.so`/`.pyd`/`.dylib`/`.dll`
+  native extensions upfront. Warm workers expose `/workspace/.pylib` on
+  `PYTHONPATH` with `importlib.invalidate_caches()`. `os_pipe` and
+  `peer_uid_ok` provide `#[cfg]` fallbacks off Linux (`pipe2`/`SO_PEERCRED` ->
+  POSIX `pipe` + `fcntl`, `getpeereid`).
 
 ## Measured checks (`target/release/walnut`, 2026-12-14)
 
@@ -92,23 +105,34 @@ process startup unless noted):
 
 | Benchmark | Measured result |
 | --- | --- |
-| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0350 s |
-| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0083 s (`1000\t1000`) |
-| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0387 s |
-| Offline `walnut wasm replay` parity check | 0.0053 s (`replayed: 7 == recorded: 7`) |
-| 3-way parallel speculative `branch race` | 0.0691 s (1 committed, 2 discarded) |
-| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0134 s/turn avg (vs 0.0938 s CPython-WASI) |
-| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1075 s exec (lazy boot imports), 0.0137 s `undo` |
+| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0345 s |
+| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0050 s (`1000\t1000`) |
+| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0350 s |
+| Offline `walnut wasm replay` parity check | 0.0085 s (`replayed: 7 == recorded: 7`) |
+| 3-way parallel speculative `branch race` | 0.0772 s (1 committed, 2 discarded) |
+| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0124 s/turn avg (vs 0.0967 s CPython-WASI) |
+| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1049 s exec, 0.0117 s `undo` |
 
 All 10 workloads in `uv run python benchmark/longitudinal.py --native target/release/walnut --repeats 6`
 passed (`filter`, `regional`, and `squares` 6/6 reuses; `rejection` stayed
-unpublished), with `squares` proposal verification down to `0.1711 s` (from
-`0.7896 s`). End-to-end verification also passed for model-synthesized
-scalar & SQL-backed `accel-wat` parity + fallback, cross-process daemon CLI
-turns (`0.0375 s` avg vs `0.0965 s` cold CLI avg, ~2.57× speedup), 3-way
-isolated team merges + conflict rejection + `verify_sql` discard, all 5 Lean
-proofs (`formal/lean/*.lean`), and all 6 TLC models (`WasmReplay`,
-`WasmReplayStall`, `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler`).
+unpublished; `squares` total `0.6287 s` vs `0.8953 s` off and `0.9148 s`
+original). Targeted checks passed for pure-Python `install-pkg` (`[WALNUT]`,
+`.so` rejected with `native extension binary`), all 5 parallel row-level
+branch-merge and `--allow-destructive` forwarding checks (`APPEND`,
+`DENIED_WITHOUT_FLAG`, `DISJOINT_UPDATE`, `ROW_CONFLICT`, `PK_CONFLICT`),
+plain-dict Python return values without an `"operation"` key (`{'a': 1}`
+after fixing SQLite 3-valued `NULL` evaluation in [`src/tools.rs`](../src/tools.rs)),
+all 5 Lean proofs (`formal/lean/*.lean`), and all 7 TLC configs (`WasmReplay`,
+`WasmReplayStall`, `WasmBranchMerge`, `Outbox`, `Runtime`, `RuntimeStall`,
+`Scheduler`).
+
+In a live 4-turn OpenAI recurring benchmark on `examples/expenses.csv` and
+`examples/travel-policy.md` via `~/.local/bin/walnut` (all 8 turns `status: ok`,
+matching totals `€10,195.15`, 47 rows, `€216.92` avg, `€633.30` flagged),
+cold CLI (`WALNUT_CPYTHON_DAEMON=0`) finished in `63.782 s` across 28 calls
+(`51,774` tokens, `14,478` cached, `3,455` output) while persistent
+`walnut wasm daemon start` (`WALNUT_CPYTHON_DAEMON=1`) finished in `59.259 s`
+across 24 calls (`44,109` tokens, `10,077` cached, `3,469` output).
 
 ## End-user chat and import integration
 

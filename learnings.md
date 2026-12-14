@@ -655,3 +655,23 @@
     `SCHEMA_VERSION = 6`, [branch](src/wasm/branch.rs), [team](src/team.rs)).
     Verified end-to-end on `target/release/walnut`, `wasm_os.py`, all 10 cases
     of `longitudinal.py --repeats 6`, all 5 Lean proofs, and all 6 TLC models.
+  - Added pure-Python wheel/zip installation into `/workspace/.pylib`
+    (`walnut wasm install-pkg`, rejecting native `.so`/`.pyd`/`.dylib`/`.dll`
+    extensions), cross-platform `os_pipe` / `peer_uid_ok` fallbacks off Linux,
+    row-level 3-way `merge_isolated` (supporting disjoint row updates and
+    implicit-rowid appends while rejecting overlapping row or explicit PK edits),
+    forwarding `--allow-destructive` / `--yolo` into isolated team worker
+    turns ([team](src/team.rs)), and [WasmBranchMerge](formal/WasmBranchMerge.tla) +
+    extended [WasmPolicy.lean](formal/lean/WasmPolicy.lean) invariants for
+    `may_merge_branch` and `use_accel` fallback. Live 4-turn OpenAI dogfooding
+    on `examples/expenses.csv` + `examples/travel-policy.md` surfaced a SQLite
+    3-valued `NULL` evaluation bug in [tools](src/tools.rs) when Python
+    returned a plain dict without an `"operation"` key (`json_type(?1,'$.operation')='text'`
+    yielded `NULL`); fixed with `IS 'text'` + `coalesce(..., 0)`. Installed
+    `/home/agent/.local/bin/walnut -> /home/agent/wal/target/release/walnut`.
+    All 8 live OpenAI turns (cold `63.782 s` / 28 calls / 51,774 tokens vs
+    daemon `59.259 s` / 24 calls / 44,109 tokens), all 5 parallel row-merge /
+    permission tests, `install-pkg`, `wasm_os.py` (all 4 suites), all 10 cases
+    of `longitudinal.py --repeats 6`, all 5 Lean proofs, and all 7 TLC configs
+    (`WasmReplay`, `WasmReplayStall`, `WasmBranchMerge`, `Outbox`, `Runtime`,
+    `RuntimeStall`, `Scheduler`) passed on the final release binary.
