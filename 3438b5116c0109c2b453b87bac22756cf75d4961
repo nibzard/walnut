@@ -1,0 +1,1 @@
+Context: implements OSC 7501 (Program Status Protocol rev 0.4) for interactive chat. Decisions: no feature-detection query (it would compete with rustyline for input); no tmux passthrough (spec gives none); status not journaled because it is display only. Untested: team task child records.
