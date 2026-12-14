@@ -1,0 +1,13 @@
+# Context
+
+## Background
+Adds an optional Model Context Protocol (MCP) client to Walnut across stdio and Streamable HTTP transports, schema v7 tables (`_mcp_servers`, `_mcp_tools`, `_mcp_resources`, `_mcp_chats`, `_mcp_delegates`, `_mcp_prompts`), `/mcp` chat picker, Python `mcp()`/`mcp_read()` + `request("mcp_call"|"mcp_read")`, prompt-to-skill import, delegated-agent authorization, and TLA+ spec `formal/McpCall.tla`.
+
+## Why This Way
+- Keeps YOLO prompting on first delegated-agent access to an MCP server (matches `McpCall.tla` and keeps least privilege for child agents).
+- Sends configured `--header` credentials and `MCP-Protocol-Version` on HTTP session `DELETE` teardown, rejects mismatched `--env`/`--header` flags, and checks `runtime::interrupted()` between HTTP requests and SSE lines.
+- Persists isolated-branch delegate grants/denials to the main workspace DB as well as the branch copy.
+
+## Related
+- notes/mcp-client.md
+- formal/McpCall.tla
