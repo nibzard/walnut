@@ -197,4 +197,28 @@ twice. The [shared file commit](../src/wasm/vfs.rs#L381) kept the file at
 one byte on retry. A fresh call appended the second byte.
 
 Open question: Should a future merge support views and triggers?
+
+### Checks before v0.2.0
+
+I repeated the checks on the `v0.2.0` binary in new disposable
+workspaces. All 33 checks passed, with all four
+[WebAssembly suites](../benchmark/wasm_os.py) and all 10 cases of
+`benchmark/longitudinal.py --repeats 6`.
+
+- A race rejected `SELECT 0.0`, `SELECT 0`, `SELECT false`,
+  `SELECT 1 WHERE 0`, `SELECT NULL`, text, a blob, two columns, two
+  rows, and two queries. It committed nothing. `SELECT 1`, `SELECT 0.5`,
+  `SELECT -1`, and `SELECT EXISTS(...)` committed.
+- A branch update kept a row that a second process inserted after the
+  fork. It also kept the child rows of the changed parent row.
+- A merged unique index rejected a duplicate row. Undo removed it.
+- Two commands in one branch both appended to a file.
+- A commit dropped an old index and merged a new table with an index.
+  Undo reversed both.
+
+To repeat the retry check for file changes, note that the turn is the
+`id` of the `user` row in `_log`. The next `walnut wasm exec` call uses
+`max(id) + 1` as its turn. Copy the `wasi_fs_commit` row to that turn
+and to its `cli-TURN` call ID before the second call. A copy to
+`turn + 1` does not conflict, and the second call appends again.
 The current merge rejects changes to them.

@@ -831,3 +831,11 @@
   before applying the file changes. Give each independent branch command
   a distinct call ID so that recovery skips only retries.
   [Recovery check](notes/wasm-runtime.md#checks-after-the-fixes)
+- 2026-12-14. Tag a release only from a clean tree. A review left four
+  verified fixes uncommitted, and commit `493fc06` holds them before the
+  `v0.2.0` tag. `benchmark/wasm_os.py` and 33 checks in disposable
+  workspaces passed on the release binary.
+  [Release checks](notes/wasm-runtime.md#checks-before-v020).
+  Open: `docs/index.html` is still the 0.1.0 guide. It has no `walnut mcp`,
+  `/mcp`, `mcp_timeout`, `mcp_spill_bytes`, or `mcp_pool`. The README
+  documents them.
