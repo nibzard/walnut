@@ -1,0 +1,17 @@
+# Design: Runtime performance optimization pass
+
+## Problem
+Local runtime latency was dominated by WAL `PRAGMA synchronous=FULL` fsyncs on every commit (17-81 fsyncs per turn), read-only `BEGIN IMMEDIATE` + lease-renewal write transactions causing writer-lock contention in teams, and per-host-call Monty subprocess respawning with 3 tempfiles and repeated snapshot dumps/loads.
+
+## Approach
+- Switch WAL connections to `PRAGMA synchronous=NORMAL`, check `PRAGMA journal_mode` before switching to WAL, add a sub-millisecond `busy_handler`, gate schema/seed setup via `PRAGMA user_version=1`, and add `_usage_session_kind`, `_undo_turn`, and `_artifacts_turn` indexes.
+- Make `runtime::drive` / `step`, `model::respond`, and `team::ready` check state read-only and only open `BEGIN IMMEDIATE` when writes are required; make `Heartbeat` open its connection lazily after `lease/3`.
+- Keep one persistent Monty child worker per script over `UnixStream::pair` (`MSG_NOSIGNAL` + `poll` timeouts) while retaining `_monty` HMAC crash-recovery checkpoints (with cached key) and skipping snapshot dumps in read-only replay.
+- Pool `ureq::Agent` and `TlsConfig` in `tls.rs`, cache hot regexes in `LazyLock`, use a channel-driven worker pool in `team::drain`, use read-only MVCC snapshots in `replay::snapshot`, and scan directory entries in place in `local::Search`.
+
+## Key Trade-offs
+- `PRAGMA synchronous=NORMAL` in WAL mode remains 100% process-crash durable and corruption-safe, but uncheckpointed WAL frames may roll back cleanly on sudden OS power loss.
+- Persistent Monty child keeps `RLIMIT_AS` process isolation and full crash-recovery checkpoints at the cost of one socketpair per script execution.
+
+## References
+- Benchmarked 2.7x-9.3x faster on disk across single-turn, 15-host-call Monty (253.8ms -> 27.4ms), 3-worker team (320.4ms -> 52.4ms), and `benchmark/longitudinal.py` (5.55s -> 1.22s).
