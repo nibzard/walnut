@@ -1,0 +1,21 @@
+# Context
+
+## Background
+A review of commit 0be5901 replayed the merge statements of the
+isolated worker in a temporary database. The record is in
+notes/wasm-runtime.md, section "Review of 0be5901 on 2026-12-14".
+The change was already in the working tree. Claude Code committed
+it without edits.
+
+## Why This Way
+OR ABORT stops the merge and rolls back the transaction. The worker
+then reports a failure. INSERT OR REPLACE reported success and
+removed a different row.
+
+## Gotchas
+- A swap of two unique values in one merge is open. SQLite can
+  reject the first update before the second runs.
+- See the todo note of this commit for defects that are still open.
+
+## Related
+- benchmark/wasm_os.py, suite effects_branch
