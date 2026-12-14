@@ -1,0 +1,8 @@
+Follow-ups from notes/mcp-client.md open questions. Chose fs_blobs
+spill and read-only MCP in verified skills. OAuth and warm stdio
+pooling are deferred: pooling waits for start-time measurements, and
+OAuth needs a browser flow and token storage design.
+
+Verification replays MCP from _wasm_effects of the case's original
+exec, so checks stay deterministic and never touch servers. Smoke
+checks used a stub model and a 40-line stdio server under /tmp/mcpf.
