@@ -113,3 +113,25 @@ capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
 | `WasmBranchMerge` | 138 | Passed `VerifiedOnlyCommits`, `NoLostUpdate`, `ConflictDiscards`, `Progress` |
 | `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools |
 | All 5 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output), covering `may_merge_branch` and `use_accel` fallback |
+
+## MCP client, 2026-12-14
+
+I ran the MCP checks with TLA+ tools 1.7.4 (SHA-256 `936a2620…e050e88`)
+and Java 21. See the [MCP client note](mcp-client.md).
+
+| Configuration | Distinct states | Result |
+|---|---:|---|
+| McpCall | 4,557 | Passed AtMostOnce, MarkedBeforeEffect, ApprovedEffect, BranchReadsOnly, NoPromptWithoutChat, DelegateGranted, SavedOnce and Progress |
+| McpCallRetry | 1,899 before stopping | Found a violation of AtMostOnce |
+
+The first version had 1,508 states before the model added delegated agents.
+Two early drafts of the new model failed. `ApprovedEffect` read the current
+approval state, which a later prompt can change, so it now uses a history
+flag. `Progress` failed when the owner toggled the server forever between
+the agent prompt and the call. The code marks and calls right after the
+answer, so the model now does the same in one step.
+
+The failure is a crash after the server ran a tool that is not read-only
+and before Walnut saved the result. Without the marker check, the resumed
+call runs the tool again. [`Local::mcp`](../src/tools.rs) checks
+`recovery::may_start` before such a call.

@@ -6,6 +6,7 @@ mod benchmark;
 mod chat;
 mod decisions;
 mod local;
+mod mcp;
 mod migration;
 mod model;
 mod outbox;
@@ -194,6 +195,7 @@ fn dispatch() -> Result<()> {
             wasm::cli::command(&mut db, &args[0], &args[1..])
         }
         "team" => team::command(&args[1..]),
+        "mcp" => mcp::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
             Err("unknown option".into())
         }

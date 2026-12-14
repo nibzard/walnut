@@ -93,6 +93,12 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_team_subscriptions"
                         | "_team_facts"
                         | "_team_reviews"
+                        | "_mcp_servers"
+                        | "_mcp_tools"
+                        | "_mcp_resources"
+                        | "_mcp_chats"
+                        | "_mcp_delegates"
+                        | "_mcp_prompts"
                 )
         }
         Function { function_name } => !function_name.eq_ignore_ascii_case("load_extension"),

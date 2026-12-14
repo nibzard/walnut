@@ -21,7 +21,7 @@ const TASK_HEADERS: &[&str] = &["Task", "State", "Result"];
 const CHAT_USER: &str =
     "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
 
-const COMMANDS: [(&str, &str); 45] = [
+const COMMANDS: [(&str, &str); 47] = [
     ("/help", "List chat commands"),
     ("/clock", "Show local time, UTC and Unix time"),
     ("/model", "Choose the workspace model and reasoning effort"),
@@ -39,6 +39,8 @@ const COMMANDS: [(&str, &str); 45] = [
     ("/history", "Show recent turns"),
     ("/files [PATH]", "List saved files or inspect a local path"),
     ("/permissions", "Show active permissions"),
+    ("/mcp", "Choose MCP servers for this chat"),
+    ("/mcp NAME", "Attach or detach one MCP server"),
     ("/undo [TURN]", "Review and undo SQLite changes"),
     ("/task PROMPT", "Queue a background task"),
     ("/watch SECONDS PROMPT", "Repeat a task"),
@@ -180,6 +182,7 @@ impl Completer for Slash {
             "/send" => "SELECT name FROM _team_agents WHERE active",
             "/assign" => "SELECT name FROM _team_agents WHERE active AND kind!='temporary'",
             "/skill" => "SELECT DISTINCT skill FROM skills ORDER BY skill",
+            "/mcp" => "SELECT name FROM _mcp_servers ORDER BY name",
             "/switch" => {
                 "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50"
             }
@@ -233,6 +236,20 @@ fn approve(description: &str) -> bool {
             .ok()
             .flatten()
             .is_some_and(|l| l.trim() == "yes")
+    })
+}
+
+fn pick(description: &str, options: &[&str]) -> Option<usize> {
+    terminal::pause(|| {
+        println!();
+        terminal::wrapped(GOLD, description);
+        terminal::program("blocked", Some("permission"), Some(description));
+        for (i, option) in options.iter().enumerate() {
+            println!("  {:>2}. {option}", i + 1);
+        }
+        let line = ask(&format!("  Choose 1-{} > ", options.len())).ok().flatten()?;
+        let n: usize = line.trim().parse().ok()?;
+        (1..=options.len()).contains(&n).then(|| n - 1)
     })
 }
 
@@ -381,6 +398,7 @@ impl Chat<'_> {
             self.grants,
             self.interactive.then_some(approve as local::Approve),
         );
+        local::with(|a| a.pick = self.interactive.then_some(pick as local::Pick));
         if !self.interactive {
             return Ok(());
         }
@@ -408,6 +426,16 @@ impl Chat<'_> {
         }
         if local::with(|a| a.ask_local) {
             say(MUTED, "  Local files and commands · ask before use");
+        }
+        if self.db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _mcp_servers)", [])? {
+            let on = crate::mcp::attached(&self.db, &self.session)?;
+            say(
+                MUTED,
+                &format!(
+                    "  MCP · {}",
+                    if on.is_empty() { "none attached · /mcp to choose".into() } else { on.join(", ") }
+                ),
+            );
         }
         let previous: Option<String> = self
             .db
@@ -574,6 +602,58 @@ impl Chat<'_> {
         Ok(())
     }
 
+    fn mcp(&mut self, name: Option<&str>) -> Result<()> {
+        let servers: Vec<(String, String)> = self.db.tuples(
+            "SELECT name,name||coalesce(' · '||nullif(nullif(title,''),name),'')||' · '||(SELECT count(*) FROM _mcp_tools t WHERE t.server=s.name)||' tools · '||policy
+               ||CASE WHEN error IS NOT NULL THEN ' · refresh failed' ELSE '' END FROM _mcp_servers s ORDER BY name",
+            [],
+        )?;
+        if servers.is_empty() {
+            say(GOLD, "  No MCP servers. Add one with walnut mcp add NAME -- COMMAND ARGS");
+            return Ok(());
+        }
+        let attached = |chat: &Self| crate::mcp::attached(&chat.db, &chat.session);
+        match name {
+            Some(name) if !servers.iter().any(|(n, _)| n == name) => {
+                say(GOLD, "  Use a server name from /mcp.");
+                return Ok(());
+            }
+            Some(name) => {
+                let on = !attached(self)?.iter().any(|n| n == name);
+                crate::mcp::attach(&self.db, &self.session, name, on)?;
+            }
+            None => loop {
+                let on = attached(self)?;
+                let labels: Vec<String> = servers
+                    .iter()
+                    .map(|(n, l)| format!("[{}] {l}", if on.contains(n) { "x" } else { " " }))
+                    .collect();
+                let mut options: Vec<(&str, &str)> = servers
+                    .iter()
+                    .zip(&labels)
+                    .map(|((n, _), l)| (n.as_str(), l.as_str()))
+                    .collect();
+                options.push(("", "Done"));
+                match choose("MCP servers for this chat · choose one to attach or detach", &options, "")? {
+                    None | Some("") => break,
+                    Some(choice) => {
+                        let flip = !on.iter().any(|n| n == choice);
+                        crate::mcp::attach(&self.db, &self.session, choice, flip)?;
+                    }
+                }
+            },
+        }
+        let on = attached(self)?;
+        say(
+            GREEN,
+            &format!(
+                "  MCP · {}",
+                if on.is_empty() { "none attached".into() } else { on.join(", ") }
+            ),
+        );
+        Ok(())
+    }
+
     fn team(&mut self, command: &str, value: &str) -> Result<()> {
         let op = &command[1..];
         let mut args = vec![op.to_string()];
@@ -652,6 +732,8 @@ impl Chat<'_> {
                 }
             }
             ("/permissions", _) => self.permissions(),
+            ("/mcp", _) => self.mcp(None)?,
+            (_, "/mcp") => self.mcp(Some(value.trim()))?,
             ("/clock", _) => println!("{}", crate::model::clock()?),
             ("/history", _) => Output::Table.show(&self.db, "SELECT turn AS Turn,datetime(at,'unixepoch','localtime') AS [Local time],substr(json_extract(body,'$'),1,120) AS Question FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20", [&self.session])?,
             ("/memory", _) => Output::Table.show(&self.db, "SELECT id AS ID,fact AS Preference FROM walnut_memory ORDER BY id DESC", [])?,

@@ -732,3 +732,34 @@
     `× walnut` error, `walnut` idle), saving the prior title with `CSI 22;0 t`
     and restoring it with `OSC 0` + `CSI 23;0 t` on exit, gated by TTY and
     `WALNUT_NO_STATUS`.
+- 2026-12-14. MCP client on branch `feat/mcp-client`. The owner registers
+  servers with `walnut mcp add`. Each chat attaches servers with `/mcp`.
+  Only attached servers add text to the developer message. Python calls
+  `mcp(server, tool, arguments)` and `mcp_read(server, uri)`. Live checks
+  against `ohya mcp` v0.10.0 on a temporary hub: 12 to 18 ms for each call
+  with a new process, 89 ms for a probe that also lists the tools.
+  [MCP client note](notes/mcp-client.md)
+  - Python `host(op, ...)` for generic operations failed on `main` with
+    `missing host_call operation`. The kernel read `operation` from the
+    nested arguments. The fix reads it from the top level of the request
+    and keeps the nested form for raw WASM.
+  - The WASM kernel runs a pending external `host_call` again after a
+    crash. MCP calls use the `approved` marker to stay at-most-once.
+  - `branch_race` candidates can make host calls. MCP allows only
+    read-only tools in branches.
+  - `walnut run --session X` stores the session as `agent-X`.
+  - In a subquery on `_mcp_tools`, a bare `name` resolves to the tool name.
+    Qualify the server name.
+- 2026-12-14. MCP follow-up. Delegated agents get no servers by default.
+  Their first call asks the user in the parent chat: this agent, all agents
+  of the chat, or deny. Streamable HTTP works with JSON and SSE responses and
+  header secrets. MCP prompts become editable text skills `mcp-SERVER-NAME`.
+  [MCP client note](notes/mcp-client.md)
+  - Children of a chat run in worker threads of the chat process. Prompts
+    from children need a lock so that they do not overlap.
+  - SQLite drops the JSON subtype of a scalar subquery. Wrap it in `json()`
+    inside `json_object`, or the server receives a string.
+  - Python MCP SDK 2.3.0 renamed FastMCP to `MCPServer`. Pin `mcp<2` for
+    FastMCP test servers.
+  - `pkill -f PATTERN` matches the shell that runs it when the pattern
+    appears in the same command line. Use `pgrep -f "name[.]py" | xargs kill`.

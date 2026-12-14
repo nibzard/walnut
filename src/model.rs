@@ -418,6 +418,9 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
             ws_files.join(", ")
         ));
     }
+    if let Some(mcp) = crate::mcp::context(db, session)? {
+        info.push(mcp);
+    }
     info.push(r#"Use language python for full CPython 3.15 stdlib over /workspace, and request("branch_race",{"candidates":[...]}) to test competing solutions in isolated branches."#.into());
     text.push_str(&info.join(" "));
     Ok(text)

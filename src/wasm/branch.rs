@@ -42,6 +42,16 @@ struct BranchState {
 
 static BRANCHES: LazyLock<Mutex<HashMap<String, BranchState>>> = LazyLock::new(Default::default);
 
+pub fn is_branch(db: &Connection) -> bool {
+    let Some(path) = db.path() else {
+        return false;
+    };
+    let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .values()
+        .any(|b| b.temp.path() == std::path::Path::new(path))
+}
+
 fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
     let mut map = BTreeMap::new();
     for (name, ddl) in public_tables(db)? {

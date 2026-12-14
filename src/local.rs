@@ -34,11 +34,15 @@ pub fn denied<T>(text: &str) -> Result<T> {
 }
 
 pub type Approve = fn(&str) -> bool;
+pub type Pick = fn(&str, &[&str]) -> Option<usize>;
+
+pub static PROMPT: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 pub struct Access {
     pub permissions: BTreeSet<String>,
     pub approve: Option<Approve>,
+    pub pick: Option<Pick>,
     pub ask_local: bool,
     pub declined: bool,
     pub chat: Option<(i64, bool)>,
@@ -57,6 +61,7 @@ pub fn configure(permissions: &[String], approve: Option<Approve>) {
         a.permissions = permissions.iter().cloned().collect();
         a.ask_local = approve.is_some() && !a.permissions.contains("local");
         a.approve = approve;
+        a.pick = None;
         a.declined = false;
         a.chat = None;
         a.children.clear();

@@ -344,6 +344,7 @@ pub fn run_subcall(
             let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
             crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
         }
+        "mcp_call" | "mcp_read" => call.mcp(db, op, args),
         _ => Err(format!("unsupported host_call operation {op}").into()),
     }
 }
@@ -520,6 +521,18 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
             decision.run(db, args)
         }
         name if LOCAL.contains(&name) => call.run(db, name, args, None),
+        "mcp_call" | "mcp_read" => {
+            let limit = team::cfg(db, "max_chars", 8000)? as usize;
+            call.mcp(db, &op, args).and_then(|raw| {
+                let text = crate::mcp::text(db, &raw)?;
+                let shown = local::clip(&text, limit.saturating_sub(60));
+                Ok(if shown.len() < text.len() {
+                    format!("{shown}\n[truncated. Python mcp() returns the full result]")
+                } else {
+                    text
+                })
+            })
+        }
         "search_sources" => {
             let query = crate::store::json_text(db, args, "$.query")?;
             query
@@ -804,6 +817,169 @@ impl Local<'_> {
             }
             _ => Err(format!("unknown tool {name}").into()),
         }
+    }
+
+    fn mcp(&self, db: &mut Connection, name: &str, args: &str) -> Result<String> {
+        let resource = name == "mcp_read";
+        if resource {
+            fields(db, args, &["server", "uri"], &[])?;
+        } else {
+            fields(db, args, &["server", "tool"], &["arguments"])?;
+        }
+        let server: String = field(db, args, "server", "text")?.ok_or("give a server name")?;
+        let main = crate::wasm::branch::is_branch(db)
+            .then(crate::store::open)
+            .transpose()?;
+        let shared = main.as_ref().unwrap_or(db);
+        let parent = if team::delegated(self.session) {
+            let Some((root, root_turn)) = crate::mcp::root(db, self.session)? else {
+                return local::denied("this agent has no parent chat with MCP servers");
+            };
+            if !crate::mcp::attached(shared, &root)?.contains(&server) {
+                return local::denied(&format!(
+                    "MCP server {server} is not attached to the parent chat"
+                ));
+            }
+            Some((root, root_turn))
+        } else {
+            if !crate::mcp::attached(db, self.session)?.contains(&server) {
+                return local::denied(&format!(
+                    "MCP server {server} is not attached to this chat. Ask the user to run /mcp {server}"
+                ));
+            }
+            None
+        };
+        let present = |turn: i64| local::with(|a| a.chat.is_some_and(|(t, _)| t == turn));
+        let (target, arguments, read_only) = if resource {
+            let uri: String = field(db, args, "uri", "text")?.ok_or("give a resource uri")?;
+            (uri, String::new(), true)
+        } else {
+            let tool: String = field(db, args, "tool", "text")?.ok_or("give a tool name")?;
+            let arguments: String = db.scalar("SELECT coalesce(json(?->'arguments'),'{}')", [args])?;
+            if !db.scalar::<bool>("SELECT json_type(?)='object'", [&arguments])? {
+                return Err("give the tool arguments as a JSON object".into());
+            }
+            let read_only: Option<bool> = db
+                .scalar(
+                    "SELECT read_only FROM _mcp_tools WHERE server=? AND name=?",
+                    [&server, &tool],
+                )
+                .optional()?;
+            let read_only = read_only.ok_or_else(|| {
+                format!("unknown tool {tool} on {server}. Check _mcp_tools or ask the owner to run walnut mcp refresh {server}")
+            })?;
+            (tool, arguments, read_only)
+        };
+        let policy: String = db.scalar("SELECT policy FROM _mcp_servers WHERE name=?", [&server])?;
+        let grants = local::grants(db, self.session, self.turn)?;
+        let branch =
+            self.owner == "branch" || self.id.starts_with(&format!("wasm-{}-race-", self.turn));
+        if branch && !read_only {
+            return local::denied("branches run only read-only MCP tools");
+        }
+        let (owned, approved, recorded): (bool, bool, bool) = db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind IN ('result','host') AND body->>'call_id'=?4)",
+             params![self.session, self.owner, self.turn, self.id])?;
+        if !read_only && !crate::recovery::may_start(owned, approved, recorded) {
+            return local::denied(
+                "interrupted during an MCP call, verify the outcome before calling the tool again",
+            );
+        }
+        let shown = if resource {
+            format!("read resource {target}")
+        } else {
+            format!(
+                "call {target}{} with {}",
+                if read_only { " (read-only hint)" } else { "" },
+                local::clip(&arguments, 600)
+            )
+        };
+        let mut asked = false;
+        if let Some((root, root_turn)) = &parent {
+            let _turn = local::PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+            match crate::mcp::delegate(shared, root, &server, self.session)? {
+                Some(true) => (),
+                Some(false) => {
+                    return local::denied(&format!(
+                        "the user denied this agent access to MCP server {server}. Do not retry"
+                    ));
+                }
+                None => {
+                    let pick = local::with(|a| a.pick).filter(|_| !branch && present(*root_turn));
+                    let Some(pick) = pick else {
+                        return local::denied(&format!(
+                            "MCP server {server} needs the user's permission for agents. Report this to the parent agent"
+                        ));
+                    };
+                    let agent: String = db
+                        .scalar("SELECT agent FROM _team_tasks WHERE session=?", [self.session])
+                        .optional()?
+                        .unwrap_or_else(|| self.session.to_string());
+                    let choice = pick(
+                        &format!("Agent {agent} asks to use MCP server {server}: {shown}.\nThe server runs with your user access. The result goes to the agent."),
+                        &[
+                            "Allow this agent and this call",
+                            "Allow all agents in this chat",
+                            "Deny this agent",
+                        ],
+                    );
+                    let save = |agent: &str, allowed: bool| -> Result<()> {
+                        crate::mcp::grant(db, root, &server, agent, allowed)?;
+                        if let Some(main) = &main {
+                            crate::mcp::grant(main, root, &server, agent, allowed)?;
+                        }
+                        Ok(())
+                    };
+                    match choice {
+                        Some(0) => save(self.session, true)?,
+                        Some(1) => save("*", true)?,
+                        _ => {
+                            save(self.session, false)?;
+                            return local::denied(&format!(
+                                "the user denied this agent access to MCP server {server}. Do not retry"
+                            ));
+                        }
+                    }
+                    asked = true;
+                }
+            }
+        }
+        let auto = asked
+            || grants.contains("yolo")
+            || policy == "allow"
+            || (policy == "reads" && read_only);
+        if !auto {
+            let turn = parent.as_ref().map_or(self.turn, |(_, t)| *t);
+            let approver = local::with(|a| a.approve).filter(|_| !branch && present(turn));
+            let Some(approver) = approver else {
+                let wider = if read_only { "reads" } else { "allow" };
+                return local::denied(&format!(
+                    "MCP server {server} needs approval. Use interactive walnut, or ask the owner to run walnut mcp policy {server} {wider}"
+                ));
+            };
+            let _turn = local::PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+            let who = if parent.is_some() { "An agent asks to" } else { "Walnut asks to" };
+            if !approver(&format!(
+                "{who} use MCP server {server}: {shown}?\nThe server runs with your user access. The result goes to the model."
+            )) {
+                return local::denied("MCP call declined. Do not retry");
+            }
+        }
+        self.owned(db, "approved", &deser_json::to_string(self.id)?)?;
+        let clock = Instant::now();
+        let result = if resource {
+            crate::mcp::read(db, &server, &target)
+        } else {
+            crate::mcp::call(db, &server, &target, &arguments)
+        };
+        let tx = runtime::owned(db, self.session, self.owner)?;
+        tx.execute(
+            "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at) VALUES(?,'mcp',?,0,0,0,?,unixepoch('subsec'))",
+            params![self.session, format!("{server}.{target}"), clock.elapsed().as_secs_f64()],
+        )?;
+        tx.commit()?;
+        result
     }
 
     fn read_many(&self, db: &mut Connection, json: &str) -> Result<String> {

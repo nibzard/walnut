@@ -249,3 +249,38 @@ CREATE TABLE IF NOT EXISTS _wasm_branches (
   created INTEGER NOT NULL DEFAULT (unixepoch()),
   finished INTEGER
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS _mcp_servers (
+  name TEXT PRIMARY KEY CHECK (name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9_-]*'),
+  argv TEXT CHECK (json_type(argv)='array' AND json_array_length(argv)>0),
+  url TEXT CHECK (url GLOB 'http://*' OR url GLOB 'https://*'),
+  env TEXT NOT NULL DEFAULT '{}' CHECK (json_type(env)='object'),
+  headers TEXT NOT NULL DEFAULT '{}' CHECK (json_type(headers)='object'),
+  policy TEXT NOT NULL DEFAULT 'ask' CHECK (policy IN ('ask','reads','allow')),
+  auto INTEGER NOT NULL DEFAULT 0 CHECK (auto IN (0,1)),
+  title TEXT, version TEXT, protocol TEXT, instructions TEXT, error TEXT, refreshed_at REAL,
+  CHECK ((argv IS NULL) <> (url IS NULL))
+) STRICT;
+CREATE TABLE IF NOT EXISTS _mcp_tools (
+  server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, name TEXT NOT NULL, title TEXT, description TEXT,
+  input_schema TEXT, output_schema TEXT, read_only INTEGER NOT NULL, destructive INTEGER NOT NULL, idempotent INTEGER NOT NULL,
+  PRIMARY KEY (server, name)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _mcp_resources (
+  server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, uri TEXT NOT NULL, name TEXT, description TEXT, mime_type TEXT,
+  PRIMARY KEY (server, uri)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _mcp_chats (
+  session TEXT NOT NULL, server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, attached INTEGER NOT NULL CHECK (attached IN (0,1)),
+  PRIMARY KEY (session, server)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _mcp_delegates (
+  session TEXT NOT NULL, server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, agent TEXT NOT NULL,
+  allowed INTEGER NOT NULL CHECK (allowed IN (0,1)), at REAL NOT NULL DEFAULT (unixepoch('subsec')),
+  PRIMARY KEY (session, server, agent)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _mcp_prompts (
+  server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, name TEXT NOT NULL, skill TEXT NOT NULL UNIQUE,
+  section TEXT NOT NULL, upstream TEXT NOT NULL, imported TEXT NOT NULL, refreshed_at REAL NOT NULL,
+  PRIMARY KEY (server, name)
+) STRICT;
