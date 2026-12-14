@@ -1,0 +1,1 @@
+Chose a runtime check over a system-prompt hint: it costs no tokens, and the model cannot exit the chat itself. Only exact one-word matches trigger, so multi-word text such as 'help me fix this' still goes to the model.
