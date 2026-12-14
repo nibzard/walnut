@@ -1,0 +1,10 @@
+# Context
+
+## Background
+Addresses two review findings on commits 07a50b4 and 36d9164:
+1. Remote peer tasks (`scope = "{peer}/{id}"`, `owner = "{name}:{sender}"`) bypassed the child `destructive` grant filter because they matched neither `turn:%` nor `event:%`.
+2. `Chat::repl` preserved `hinted` across non-hinted turns, so sending a bare word once suppressed hints for that word on later unrelated turns.
+
+## Why This Way
+- Narrowed the owner-spawn allow arm in `team::execute` to scopes without `:` or `/` and owners without `:`, denying destructive grants to peer tasks while keeping owner CLI `walnut team spawn` working.
+- Took `hinted` out of state at the start of each line in `Chat::repl` and only re-stored it when emitting a hint, clearing it on empty input or `Ctrl+C`.
