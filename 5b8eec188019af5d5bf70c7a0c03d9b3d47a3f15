@@ -1,0 +1,3 @@
+# Todo
+- last_session picks the newest chat from any directory. Recording the
+  working directory in _log needs a schema change.
