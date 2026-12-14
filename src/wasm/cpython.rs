@@ -413,10 +413,13 @@ fn load_cpython_module(dir: &Path) -> Result<Module> {
 fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
     let target = cache_dir()?;
     let dl_url = url.unwrap_or(DEFAULT_CPYTHON_URL);
-    let mut response = crate::tls::agent(120)?
+    let mut response = crate::tls::download(120)?
         .get(dl_url)
         .call()
         .map_err(|e| format!("CPython WASI download failed: {e}"))?;
+    if response.status() != 200 {
+        return Err(format!("CPython WASI download failed: HTTP {} from {dl_url}", response.status()).into());
+    }
     let mut bytes = Vec::new();
     response
         .body_mut()

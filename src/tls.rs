@@ -2,7 +2,7 @@ use crate::Result;
 use std::{collections::HashMap, ffi::OsString, sync::Mutex};
 use ureq::tls::{PemItem, TlsConfig, parse_pem};
 
-static AGENTS: Mutex<Option<HashMap<(u64, Option<OsString>), ureq::Agent>>> = Mutex::new(None);
+static AGENTS: Mutex<Option<HashMap<(u64, u32, Option<OsString>), ureq::Agent>>> = Mutex::new(None);
 static TLS: Mutex<Option<HashMap<Option<OsString>, TlsConfig>>> = Mutex::new(None);
 
 fn cert_key() -> Option<OsString> {
@@ -10,7 +10,15 @@ fn cert_key() -> Option<OsString> {
 }
 
 pub fn agent(seconds: u64) -> Result<ureq::Agent> {
-    let key = (seconds, cert_key());
+    build(seconds, 0)
+}
+
+pub fn download(seconds: u64) -> Result<ureq::Agent> {
+    build(seconds, 5)
+}
+
+fn build(seconds: u64, redirects: u32) -> Result<ureq::Agent> {
+    let key = (seconds, redirects, cert_key());
     {
         let guard = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(found) = guard.as_ref().and_then(|map| map.get(&key)) {
@@ -19,7 +27,8 @@ pub fn agent(seconds: u64) -> Result<ureq::Agent> {
     }
     let created: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(config()?)
-        .max_redirects(0)
+        .max_redirects(redirects)
+        .https_only(redirects > 0)
         .timeout_global(Some(std::time::Duration::from_secs(seconds)))
         .http_status_as_error(false)
         .build()
