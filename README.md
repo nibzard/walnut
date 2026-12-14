@@ -1177,6 +1177,8 @@ Run `walnut config` to see the current values. Run
 | `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |
 | `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
+| `mcp_timeout` | `60` | Seconds for each MCP server connection and call |
+| `mcp_spill_bytes` | `16777216` | Largest MCP result that `request("mcp_call")` saves under `/workspace/mcp/` |
 
 ### Environment variables
 

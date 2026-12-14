@@ -499,6 +499,116 @@ pub fn text(db: &Connection, result: &str) -> Result<String> {
     )?)
 }
 
+fn slug(text: &str) -> String {
+    let mut out: String = text
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
+        .take(60)
+        .collect();
+    if out.is_empty() {
+        out.push('x');
+    }
+    out
+}
+
+pub fn shown(
+    db: &Connection,
+    turn: i64,
+    args: &str,
+    resource: bool,
+    raw: &str,
+    limit: usize,
+) -> Result<String> {
+    let text = text(db, raw)?;
+    let total = text.chars().count();
+    if total <= limit {
+        return Ok(text);
+    }
+    let cap = crate::team::cfg(db, "mcp_spill_bytes", 16 << 20)?.max(0) as usize;
+    let used: i64 = db.scalar(
+        "SELECT coalesce(sum(size),0) FROM fs_entries WHERE kind='file'",
+        [],
+    )?;
+    if raw.len() > cap || (used.max(0) as usize).saturating_add(raw.len()) > 48 << 20 {
+        let footer = format!(
+            "\n[{total} characters, too large to save in /workspace. Python mcp() returns the full result]"
+        );
+        let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
+        return Ok(format!("{shown}{footer}"));
+    }
+    let (server, target): (String, String) = db.tuple(
+        "SELECT ?1->>'server',coalesce(?1->>'tool',?1->>'uri','')",
+        [args],
+    )?;
+    let kind = if resource { "resource" } else { "tool" };
+    let path = format!(
+        "/mcp/{}/{kind}-{}-{:.12}.json",
+        slug(&server),
+        slug(&target),
+        crate::sha256(raw)
+    );
+    let mut undo = crate::undo::Undo::new(db, turn, true)?;
+    undo.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
+    crate::wasm::vfs::write_bytes(db, &path, raw.as_bytes())?;
+    undo.reset(db)?;
+    let footer = format!(
+        "\n[{total} characters. Full JSON result in /workspace{path}. Load it in Python with json.load(open('/workspace{path}'))]"
+    );
+    let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
+    Ok(format!("{shown}{footer}"))
+}
+
+pub fn calls(code: &str) -> bool {
+    code.contains("mcp")
+}
+
+pub fn read_only(db: &Connection, request: &str) -> Result<()> {
+    let (op, server, tool): (Option<String>, Option<String>, Option<String>) = db.tuple(
+        "SELECT ?1->>'operation',?1->>'$.arguments.server',?1->>'$.arguments.tool'",
+        [request],
+    )?;
+    match op.as_deref() {
+        Some("mcp_read") => Ok(()),
+        Some("mcp_call") => {
+            let safe: Option<bool> = db
+                .scalar(
+                    "SELECT read_only FROM _mcp_tools WHERE server=? AND name=?",
+                    params![server, tool],
+                )
+                .optional()?;
+            if safe == Some(true) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "verified skills call only read-only MCP tools, and {} on {} is not marked read-only",
+                    tool.unwrap_or_default(),
+                    server.unwrap_or_default()
+                )
+                .into())
+            }
+        }
+        _ => Err("verified skills call only host('reads', ...), mcp() and mcp_read()".into()),
+    }
+}
+
+pub fn recorded(db: &Connection, turn: i64, call: &str, request: &str) -> Result<String> {
+    read_only(db, request)?;
+    db.scalar::<Option<String>>(
+        "WITH want AS (SELECT group_concat(fullkey||'|'||type||'|'||quote(atom),char(31) ORDER BY fullkey) k
+                       FROM json_tree(?3,'$.arguments'))
+         SELECT e.response FROM _wasm_effects e
+         WHERE e.turn=?1 AND e.call_id=?2 AND e.kind='host_call' AND e.ok=1 AND e.response IS NOT NULL
+           AND e.request->>'operation' IS ?3->>'operation'
+           AND (SELECT group_concat(fullkey||'|'||type||'|'||quote(atom),char(31) ORDER BY fullkey)
+                FROM json_tree(e.request,'$.arguments')) IS (SELECT k FROM want)
+         ORDER BY e.seq LIMIT 1",
+        params![turn, call, request],
+    )
+    .optional()?
+    .flatten()
+    .ok_or_else(|| "replay has no recorded MCP result for this request in the original turn".into())
+}
+
 struct Prompt {
     name: String,
     skill: String,

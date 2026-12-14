@@ -1,6 +1,6 @@
 # MCP client
 
-Research date: 2026-12-14. Branch: `feat/mcp-client`.
+Research date: 2026-12-14. Branches: `feat/mcp-client`, `feat/mcp-followups`.
 
 Walnut acts as a Model Context Protocol (MCP) client. MCP is optional. The
 owner registers servers once for the workspace. Each chat attaches only the
@@ -136,7 +136,8 @@ table that starts with `_`.
 
 `--yolo` skips per-call approval prompts on attached servers (it still asks
 before a delegated agent first uses a server). Branches cannot ask and run only
-read-only tools. Replay never calls MCP.
+read-only tools. Replay checks never call MCP servers. See
+[Replay-verified skills](#replay-verified-skills).
 
 ### Delegated agents
 
@@ -181,6 +182,41 @@ ID. If Walnut stops before it saves the result, a resumed turn refuses to run
 a tool that is not read-only again. It tells the model to check the outcome.
 Read-only tools and resource reads can run again.
 
+### Large results
+
+`request("mcp_call")` and `request("mcp_read")` return at most `max_chars`
+characters to the model. When the text is longer, Walnut saves the full
+JSON result as `/workspace/mcp/SERVER/tool-NAME-DIGEST.json` (or
+`resource-...`) in `fs_entries` and `fs_blobs`. The output shows the start
+of the text and the path. The file and the journal result commit in one
+transaction, and `walnut undo` removes the file. Results larger than
+`mcp_spill_bytes` (16 MiB), or results that would take the workspace over
+48 MiB, are only clipped. The Python workspace limit is 64 MiB. Python
+`mcp()` still returns the full result directly.
+
+### Replay-verified skills
+
+A Python skill can call `mcp()` and `mcp_read()` for read-only tools and
+resources.
+
+1. During verification, each MCP request gets the response that was
+   recorded in `_wasm_effects` for the case's original exec. The match
+   uses the operation and the arguments, independent of key order. No
+   server runs. A request without a recorded response fails the check.
+2. A tool that `_mcp_tools.read_only` does not mark read-only fails the
+   check, in verification and in live runs.
+3. A live run of the verified skill uses the normal gates: attached
+   server, policy, approval, and the `approved` marker. Walnut ends the
+   read transaction of the skill before the call, saves the response in
+   `_wasm_effects` under the skill call ID, and starts a new read
+   transaction.
+4. Walnut does not compile or accept a WASM accelerator for a skill whose
+   code mentions `mcp`. An accelerator cannot fetch live data.
+
+A live MCP call (including any interactive approval prompt under policy
+`ask`) counts toward the 10-second limit of a verified skill; use policy
+`reads` for servers called by verified skills.
+
 ### Context
 
 The developer message lists only attached servers. It gives the tool names
@@ -188,10 +224,35 @@ when there are 12 tools or fewer, and the tool count otherwise. It points the
 model at `_mcp_tools` and `_mcp_servers.instructions` for details. Servers
 that are not attached add no text.
 
+## Smoke checks for the follow-ups on 2026-12-14
+
+All checks used a 40-line stdio MCP server in Python with tools `big`
+(read-only, returns `n` characters), `price` (read-only, structured
+content) and `poke` (not read-only). A stub Responses API server sent the
+`exec` calls.
+
+- `request("mcp_call")` for 20,000 characters returned 7,996 characters
+  with the path. A later Python exec loaded the file and counted 20,000
+  characters. A 50-character result was returned unchanged.
+- `walnut undo` for the turn removed the saved file.
+- A proposal `double-price` with cases from two turns that called
+  `price` for AAA and BBB was saved. Verification on a later CCC turn
+  passed. The server got no calls during either check. No WASM artifact
+  was created.
+- `skill double-price "BBB"` called the server once, wrote an `approved`
+  row and a `_wasm_effects` row, and returned 50.
+- A proposal that called `poke` failed with "verified skills call only
+  read-only MCP tools". A proposal that changed the arguments failed
+  with "replay has no recorded MCP result".
+- `request("replay", {"result": N})` for an MCP exec returned the
+  recorded value without a server call.
+- A version 7 workspace moved to version 8. The seeded `specialize`
+  skill got the MCP sentence. `PRAGMA integrity_check` returned `ok`.
+
 ## Open questions
 
 - HTTP calls cannot be interrupted with Ctrl+C. Only `mcp_timeout` stops them.
 - Add a warm process pool when measurements show that the start time matters.
-- Let replay-verified skills call read-only MCP tools.
-- Save large results to `fs_blobs` and return a path.
+- A live MCP call in a verified skill shares the 10-second limit. Slow
+  servers make the skill fail, and the model falls back to fresh work.
 - OAuth for remote servers. The first version supports header credentials.
