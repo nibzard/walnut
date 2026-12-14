@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -115,15 +115,17 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     let migrate = claim(db, "_monty_v1")?;
     let team = claim(db, "_team_defaults_v3")?;
     let replay = claim(db, "_replay_defaults_v1")?;
+    let replay_mcp = claim(db, "_replay_defaults_v2")?;
     let workspace = claim(db, "_workspace_defaults_v2")?;
     let luna = claim(db, "_luna_defaults_v2")?;
     let cpython_py = claim(db, "_cpython_python_v2")?;
     let team_v4 = claim(db, "_team_defaults_v4")?;
     for (skill, section, body) in &data.skills {
         let hashes: &[&str] = match skill.as_str() {
-            "specialize" if replay => {
-                &["efe04831452a8f91baabeb9d2903fce5815effb8670e5c759d525145a9f3cef7"]
-            }
+            "specialize" if replay || replay_mcp => &[
+                "efe04831452a8f91baabeb9d2903fce5815effb8670e5c759d525145a9f3cef7",
+                "b6a5492e77c6388c6797937bf7a347af386a2d8e770b65bb754e5873640b4d32",
+            ],
             "workspace" if workspace => {
                 &["d623d98817a0f8a88eb0d501d31c478efdd26dcfb7e11746e93866d4377e6720"]
             }

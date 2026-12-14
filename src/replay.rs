@@ -10,9 +10,56 @@ use rusqlite::{
     params,
 };
 use std::{
+    cell::Cell,
     collections::HashSet,
     time::{Duration, Instant},
 };
+
+enum Mcp<'a> {
+    Recorded(i64, String),
+    Live {
+        session: &'a str,
+        owner: &'a str,
+        turn: i64,
+        id: &'a str,
+    },
+}
+
+fn live(db: &mut Connection, mcp: &Mcp, seq: i64, request: &str) -> Result<String> {
+    let Mcp::Live {
+        session,
+        owner,
+        turn,
+        id,
+    } = *mcp
+    else {
+        return Err("MCP calls do not run here".into());
+    };
+    crate::mcp::read_only(db, request)?;
+    let (op, args): (String, String) = db.tuple(
+        "SELECT ?1->>'operation',coalesce(json(?1->'arguments'),'{}')",
+        [request],
+    )?;
+    if !db.is_autocommit() {
+        db.execute_batch("COMMIT")?;
+    }
+    let token = format!("{id}-mcp-{seq}");
+    let (ok, response) = match crate::tools::run_subcall(db, session, turn, owner, &token, &op, &args) {
+        Ok(raw) => (true, raw),
+        Err(e) => (
+            false,
+            db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
+        ),
+    };
+    let tx = crate::runtime::owned(db, session, owner)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok) VALUES(?,?,?,'host_call',?,?,?,?)",
+        params![turn, id, seq, crate::sha256(request), request, response, ok],
+    )?;
+    tx.commit()?;
+    db.execute_batch("BEGIN DEFERRED")?;
+    Ok(response)
+}
 
 fn snapshot(db: &Connection) -> Result<Connection> {
     if let Some(path) = db.path().filter(|p| !p.is_empty()) {
@@ -84,6 +131,8 @@ fn compute(
     code: &str,
     input: Option<&str>,
     deadline: Instant,
+    mcp: &Mcp,
+    used: &Cell<bool>,
 ) -> Result<String> {
     let p = policy(db)?;
     if lang == "reads" {
@@ -110,23 +159,48 @@ fn compute(
         return Err("replay timeout".into());
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
-    crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, sql| {
-        read(conn, sql, None, p, deadline)
+    let mut seq = 0;
+    crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, request| {
+        let (kind, sql): (Option<String>, Option<String>) = conn.tuple(
+            "SELECT ?1->>'kind', coalesce(?1->>'query', ?1->>'$.arguments.code')",
+            [request],
+        )?;
+        match (kind.as_deref(), sql) {
+            (Some("sql_read"), Some(sql)) => {
+                Ok(deser_json::to_string(&read(conn, &sql, None, p, deadline)?)?)
+            }
+            (Some("host_call"), _) => {
+                used.set(true);
+                seq += 1;
+                match mcp {
+                    Mcp::Recorded(turn, call) => crate::mcp::recorded(conn, *turn, call, request),
+                    Mcp::Live { .. } => live(conn, mcp, seq, request),
+                }
+            }
+            _ => Err("only host('reads', ...), mcp() and mcp_read() run in replay".into()),
+        }
     })
 }
 
-fn original(db: &mut Connection, result: i64, deadline: Instant) -> Result<(i64, String, String)> {
-    let (turn, lang, code): (i64, String, String) = db
+fn original(
+    db: &mut Connection,
+    result: i64,
+    deadline: Instant,
+    used: &Cell<bool>,
+) -> Result<(i64, String, String, String)> {
+    let (turn, lang, code, call): (i64, String, String, String) = db
         .tuple(
-            "SELECT turn,language,code FROM _replay_examples WHERE id=?",
+            "SELECT e.turn,e.language,e.code,l.body->>'call_id' FROM _replay_examples e JOIN _log l ON l.id=e.id WHERE e.id=?",
             [result],
         )
         .optional()?
         .ok_or("choose a successful result from a completed turn")?;
+    let recorded = Mcp::Recorded(turn, call.clone());
     Ok((
         turn,
-        compute(db, &lang, &code, None, deadline)?,
+        compute(db, &lang, &code, None, deadline, &recorded, used)?,
         crate::sha256(code.trim()),
+        call,
     ))
 }
 
@@ -157,7 +231,9 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         if proposal.is_some() {
             return Err("use cases to verify a proposal".into());
         }
-        return Ok(Evaluation::Output(original(&mut db, result, deadline)?.1));
+        return Ok(Evaluation::Output(
+            original(&mut db, result, deadline, &Cell::new(false))?.1,
+        ));
     }
     if team::cfg(&db, "auto_skills", 1)? == 0 {
         return Err("automatic learning is disabled".into());
@@ -206,8 +282,9 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     let mut sources = HashSet::new();
     let mut outputs = HashSet::new();
     let mut cached_expected = Vec::with_capacity(cases.len());
+    let used = Cell::new(false);
     for (result, input, held) in &cases {
-        let (turn, expected, source) = original(&mut db, *result, deadline)?;
+        let (turn, expected, source, call) = original(&mut db, *result, deadline, &used)?;
         if *held && turn <= frozen {
             return Err("use a turn started after the proposal".into());
         }
@@ -223,6 +300,8 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
             &candidate.code,
             Some(input),
             deadline,
+            &Mcp::Recorded(turn, call),
+            &used,
         )?;
         if actual != expected {
             return Err(format!("replay mismatch for result {result}").into());
@@ -233,7 +312,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     if proposal.is_some() && (outputs.len() as i64) < minimum {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
-    let wasm = if proposal.is_some() {
+    let wasm = if proposal.is_some() && !used.get() && !crate::mcp::calls(&candidate.code) {
         let maybe = crate::wasm::compile::compile_candidate(
             Some(&db),
             &candidate.language,
@@ -347,6 +426,9 @@ pub fn accelerate_skill(
         )
         .optional()?
         .ok_or("unknown verified skill")?;
+    if crate::mcp::calls(&skill_code) {
+        return Err("skills that call MCP tools need live data and cannot be accelerated".into());
+    }
     let (spec, holdout): (String, Option<String>) = source
         .tuple(
             "SELECT spec, holdout FROM _proposals WHERE skill=? AND verified IS NOT NULL AND schema_hash=? ORDER BY id DESC LIMIT 1",
@@ -369,7 +451,15 @@ pub fn accelerate_skill(
     }
     let p = policy(&db)?;
     for (i, (_, input, _)) in cases.iter().enumerate() {
-        let expected = compute(&mut db, &skill_lang, &skill_code, Some(input), deadline)?;
+        let expected = compute(
+            &mut db,
+            &skill_lang,
+            &skill_code,
+            Some(input),
+            deadline,
+            &Mcp::Recorded(0, String::new()),
+            &Cell::new(false),
+        )?;
         let payload = match sql {
             Some(q) => {
                 let rows_text = read(&mut db, q, None, p, deadline)?;
@@ -418,7 +508,13 @@ pub fn accelerate_skill(
     Ok(format!("accelerated {skill} ({accel_lang}) -> {digest}"))
 }
 
-pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
+pub fn execute(
+    db: &mut Connection,
+    session: &str,
+    owner: &str,
+    turn: i64,
+    id: &str,
+) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
         let (skill, lang, code, input, hash): (String, String, String, String, String) = db.tuple(
@@ -439,7 +535,9 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
                 params![skill, hash, source_sha],
             )
             .optional()?;
-        if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) = compiled {
+        if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) =
+            compiled.filter(|_| !crate::mcp::calls(&code))
+        {
             let pre = pre_key.zip(pre_bytes);
             if crate::wasm_policy::use_accel(
                 true,
@@ -500,7 +598,13 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
                 }
             }
         }
-        compute(db, &lang, &code, Some(&input), deadline)
+        let mcp = Mcp::Live {
+            session,
+            owner,
+            turn,
+            id,
+        };
+        compute(db, &lang, &code, Some(&input), deadline, &mcp, &Cell::new(false))
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

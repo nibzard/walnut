@@ -1616,7 +1616,7 @@ pub fn run_replay(
     input_json: Option<&str>,
     max_chars: usize,
     timeout: Duration,
-    mut read_fn: impl FnMut(&mut Connection, &str) -> Result<String>,
+    mut effect: impl FnMut(&mut Connection, &str) -> Result<String>,
 ) -> Result<String> {
     let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
     let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
@@ -1641,16 +1641,7 @@ pub fn run_replay(
                 return Err("too many replay reads".into());
             }
             let conn = unsafe { &mut *db_ptr };
-            let (kind, sql): (Option<String>, Option<String>) = conn.tuple(
-                "SELECT ?1->>'kind', coalesce(?1->>'query', ?1->>'$.arguments.code')",
-                [req_json],
-            )?;
-            if kind.as_deref() != Some("sql_read") {
-                return Err("only host('reads', ...) is allowed in replay".into());
-            }
-            let sql = sql.ok_or("only host('reads', ...) is allowed in replay")?;
-            let text = read_fn(conn, &sql)?;
-            Ok(deser_json::to_string(&text)?)
+            effect(conn, req_json)
         },
     )?;
     let json = outcome.result_json.unwrap_or_else(|| "null".into());

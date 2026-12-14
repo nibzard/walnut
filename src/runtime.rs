@@ -457,7 +457,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             }
             Next::Verified(id) => {
                 let started = std::time::Instant::now();
-                let result = crate::replay::execute(db, turn, &id);
+                let result = crate::replay::execute(db, session, &owner, turn, &id);
                 let tx = owned(db, session, &owner)?;
                 crate::tools::record(&tx, session, turn, &id, result, started)?;
                 tx.commit()?;

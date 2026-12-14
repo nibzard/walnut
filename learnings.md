@@ -792,3 +792,17 @@
   The same word on the next line goes to the model.
   - `pgrep -f 'cargo build'` in a wait loop matches its own shell, so the
     loop never ends. Use `pgrep -f "cargo[ ]build"`.
+- 2026-12-14. Large MCP results from `request("mcp_call")` go to
+  `/workspace/mcp/` in `fs_blobs` and the output gives the path.
+  Replay-verified Python skills can call read-only MCP tools. Checks use
+  the responses recorded in `_wasm_effects`. Live runs use the normal
+  gates. [MCP client note](notes/mcp-client.md#replay-verified-skills)
+  - `walnut config` accepts only keys from `defaults` in `sql/seeds.json`.
+    `mcp_timeout` was missing, so the timeout hint pointed at a setting
+    that the CLI refused. Add each new `team::cfg` key there.
+  - A seeded skill text reaches existing workspaces only through a new
+    claim key, the old body digest, and a `SCHEMA_VERSION` bump.
+  - `db.scalar::<Option<T>>` fails with "Query returned no rows" when no
+    row matches. Add `.optional()?.flatten()`.
+  - The model router uses `/responses` without tools. A stub model must
+    send scripted `exec` calls only to requests that list the `exec` tool.

@@ -522,16 +522,12 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
         }
         name if LOCAL.contains(&name) => call.run(db, name, args, None),
         "mcp_call" | "mcp_read" => {
-            let limit = team::cfg(db, "max_chars", 8000)? as usize;
-            call.mcp(db, &op, args).and_then(|raw| {
-                let text = crate::mcp::text(db, &raw)?;
-                let shown = local::clip(&text, limit.saturating_sub(60));
-                Ok(if shown.len() < text.len() {
-                    format!("{shown}\n[truncated. Python mcp() returns the full result]")
-                } else {
-                    text
-                })
-            })
+            let limit = team::cfg(db, "max_chars", 8000)?.max(0) as usize;
+            let fetched = call.mcp(db, &op, args);
+            let resource = op == "mcp_read";
+            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                crate::mcp::shown(tx, turn, args, resource, &fetched?, limit).map(Some)
+            });
         }
         "search_sources" => {
             let query = crate::store::json_text(db, args, "$.query")?;
