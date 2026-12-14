@@ -602,3 +602,12 @@
     `/workspace` files in `developer(...)`, and exposing `branch_race` +
     `fs_*` + `/fs` + `/wasm` in chat makes the WASM runtime directly usable
     without CLI setup.
+  - Replacing exit-86 CPython reboots with a single-boot live OS pipe
+    (`wasmtime_wasi::cli::{InputFile, OutputFile}` over `libc::pipe2`),
+    precompiling stdlib `.pyc` once (`python -m compileall -q /lib`),
+    checking `(len, mtime)` on `python.wasm` instead of re-hashing 31 MiB
+    per CLI start, and storing portable `(precompiled_key, precompiled)`
+    blobs in `_wasm_artifacts` cut CPython-WASI latency from `132.5–895.9 ms`
+    to `51.5–74.5 ms` (`~0.13 ms` per extra `walnut.reads` RPC) and put
+    Tier-2 Futamura WASM skills on par with Monty (`13.8 ms` vs `14.0 ms`
+    CLI turn) while running warm in-SQLite UDFs at `~1.5 µs/call`.

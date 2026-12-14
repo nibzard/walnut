@@ -25,9 +25,15 @@ pub const MAX_MEMORY: usize = 268_435_456;
 pub const MAX_OUTPUT: usize = 256_000;
 const MODULE_CACHE_CAP: usize = 64;
 
-pub type Registry = Arc<RwLock<HashMap<String, Vec<u8>>>>;
+#[derive(Clone)]
+pub struct ArtifactEntry {
+    pub wasm: Vec<u8>,
+    pub precompiled: Option<(String, Vec<u8>)>,
+}
 
-static REGISTRIES: LazyLock<Mutex<HashMap<usize, Weak<RwLock<HashMap<String, Vec<u8>>>>>>> =
+pub type Registry = Arc<RwLock<HashMap<String, ArtifactEntry>>>;
+
+static REGISTRIES: LazyLock<Mutex<HashMap<usize, Weak<RwLock<HashMap<String, ArtifactEntry>>>>>> =
     LazyLock::new(Default::default);
 static MODULE_CACHE: LazyLock<Mutex<VecDeque<([u8; 32], Module)>>> =
     LazyLock::new(Default::default);
@@ -77,19 +83,25 @@ pub fn sync_registry(db: &Connection) -> Result<()> {
     if !exists {
         return Ok(());
     }
-    let rows = db.tuples::<(String, Vec<u8>)>(
-        "SELECT name, wasm FROM _wasm_artifacts WHERE name IS NOT NULL",
+    let rows = db.tuples::<(String, Vec<u8>, Option<String>, Option<Vec<u8>>)>(
+        "SELECT name, wasm, precompiled_key, precompiled FROM _wasm_artifacts WHERE name IS NOT NULL",
         [],
     )?;
     let mut guard = registry.write().unwrap_or_else(|e| e.into_inner());
     guard.clear();
-    for (name, wasm) in rows {
-        guard.insert(name, wasm);
+    for (name, wasm, key, bytes) in rows {
+        guard.insert(
+            name,
+            ArtifactEntry {
+                wasm,
+                precompiled: key.zip(bytes),
+            },
+        );
     }
     Ok(())
 }
 
-pub fn lookup_registry(db: &Connection, name: &str) -> Result<Option<Vec<u8>>> {
+pub fn lookup_registry(db: &Connection, name: &str) -> Result<Option<ArtifactEntry>> {
     let key = unsafe { db.handle() as usize };
     let target = {
         let map = REGISTRIES.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,11 +109,26 @@ pub fn lookup_registry(db: &Connection, name: &str) -> Result<Option<Vec<u8>>> {
     };
     if let Some(registry) = target {
         let guard = registry.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(bytes) = guard.get(name) {
-            return Ok(Some(bytes.clone()));
+        if let Some(entry) = guard.get(name) {
+            return Ok(Some(entry.clone()));
         }
     }
     Ok(None)
+}
+
+pub fn host_precompile_key() -> String {
+    format!(
+        "wasmtime-51.0.1-{}-{}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    )
+}
+
+pub fn precompile_wasm(wasm: &[u8]) -> (Option<String>, Option<Vec<u8>>) {
+    match engine().precompile_module(wasm) {
+        Ok(bytes) => (Some(host_precompile_key()), Some(bytes)),
+        Err(_) => (None, None),
+    }
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
@@ -119,6 +146,13 @@ pub fn compile_wat_or_wasm(input: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn compile_module(wasm: &[u8]) -> Result<Module> {
+    compile_module_with_cache(wasm, None)
+}
+
+pub fn compile_module_with_cache(
+    wasm: &[u8],
+    precompiled: Option<(&str, &[u8])>,
+) -> Result<Module> {
     let digest = sha256_bytes(wasm);
     {
         let mut cache = MODULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -129,7 +163,14 @@ pub fn compile_module(wasm: &[u8]) -> Result<Module> {
             return Ok(module);
         }
     }
-    let module = Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e}"))?;
+    let module = if let Some((key, bytes)) = precompiled
+        && key == host_precompile_key()
+        && let Ok(m) = unsafe { Module::deserialize(engine(), bytes) }
+    {
+        m
+    } else {
+        Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e}"))?
+    };
     let mut cache = MODULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= MODULE_CACHE_CAP {
         cache.pop_front();
@@ -163,11 +204,22 @@ pub fn run_pure_json(
     fuel: u64,
     memory_bytes: usize,
 ) -> Result<String> {
+    run_pure_json_cached(wasm_or_wat, None, func, input_json, fuel, memory_bytes)
+}
+
+pub fn run_pure_json_cached(
+    wasm_or_wat: &[u8],
+    precompiled: Option<(&str, &[u8])>,
+    func: &str,
+    input_json: &str,
+    fuel: u64,
+    memory_bytes: usize,
+) -> Result<String> {
     if input_json.len() > MAX_OUTPUT {
         return Err("WASM input exceeds 256000 bytes".into());
     }
     let wasm = compile_wat_or_wasm(wasm_or_wat)?;
-    let module = compile_module(&wasm)?;
+    let module = compile_module_with_cache(&wasm, precompiled)?;
     let mem_cap = memory_bytes.clamp(65_536, MAX_MEMORY);
     let mut store = Store::new(
         engine(),

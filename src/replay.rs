@@ -384,14 +384,14 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         let source_sha = crate::sha256(&code);
-        let compiled: Option<(Vec<u8>, String)> = db
+        let compiled: Option<(Vec<u8>, String, Option<String>, Option<Vec<u8>>)> = db
             .tuple(
-                "SELECT wasm, source_lang FROM _wasm_artifacts
+                "SELECT wasm, source_lang, precompiled_key, precompiled FROM _wasm_artifacts
                  WHERE name=? AND schema_hash=? AND source_sha256=?",
                 params![skill, hash, source_sha],
             )
             .optional()?;
-        if let Some((wasm, source_lang)) = compiled {
+        if let Some((wasm, source_lang, pre_key, pre_bytes)) = compiled {
             let sql = if source_lang == "python-tier2" {
                 crate::wasm::compile::parse_python_sql_tier2(&code).map(|p| p.sql)
             } else {
@@ -401,8 +401,10 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
                 Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
                 None => None,
             };
-            if let Ok(out) = crate::wasm::compile::execute_artifact(
+            let pre = pre_key.zip(pre_bytes);
+            if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
                 &wasm,
+                pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
                 sql.as_deref(),
                 rows_out.as_deref(),
                 &input,

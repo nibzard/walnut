@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -229,13 +229,18 @@ pub fn open_path(path: &str) -> Result<Connection> {
                 FROM _log e JOIN _log u ON u.id=e.turn
                 WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
             }
-            for column in ["claim TEXT", "claimed_until REAL"] {
+            for (table, column) in [
+                ("outbox", "claim TEXT"),
+                ("outbox", "claimed_until REAL"),
+                ("_wasm_artifacts", "precompiled BLOB"),
+                ("_wasm_artifacts", "precompiled_key TEXT"),
+            ] {
                 let name = column.split(' ').next().unwrap_or_default();
                 if !tx.scalar::<bool>(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('outbox') WHERE name=?)",
-                    [name],
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+                    [table, name],
                 )? {
-                    tx.execute_batch(&format!("ALTER TABLE outbox ADD COLUMN {column}"))?;
+                    tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
                 }
             }
             seed(&tx, data)?;

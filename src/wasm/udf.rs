@@ -1,5 +1,8 @@
 use crate::Result;
-use crate::wasm::{DEFAULT_FUEL, DEFAULT_MEMORY, Registry, compile_wat_or_wasm, run_pure_json};
+use crate::wasm::{
+    DEFAULT_FUEL, DEFAULT_MEMORY, Registry, compile_wat_or_wasm, run_pure_json,
+    run_pure_json_cached,
+};
 use rusqlite::{
     Connection, Result as SqlResult,
     functions::FunctionFlags,
@@ -126,15 +129,25 @@ pub fn register(db: &Connection, registry: Registry) -> Result<()> {
                 ));
             }
         };
-        let wasm = {
+        let entry = {
             let guard = reg_scalar.read().unwrap_or_else(|e| e.into_inner());
             guard.get(&name).cloned()
         }
         .ok_or_else(|| {
             rusqlite::Error::UserFunctionError(format!("unknown WASM module {name}").into())
         })?;
-        run_pure_json(&wasm, &func, &input, DEFAULT_FUEL, DEFAULT_MEMORY)
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+        run_pure_json_cached(
+            &entry.wasm,
+            entry
+                .precompiled
+                .as_ref()
+                .map(|(k, b)| (k.as_str(), b.as_slice())),
+            &func,
+            &input,
+            DEFAULT_FUEL,
+            DEFAULT_MEMORY,
+        )
+        .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
     })?;
     const VTAB: Module<WasmTab> = Module::eponymous_only_module();
     db.create_module("wasm_vtab", &VTAB, Some(registry))?;
@@ -255,16 +268,16 @@ unsafe impl VTabCursor for WasmTabCursor {
     ) -> SqlResult<()> {
         self.rows.clear();
         self.pos = 0;
-        let module_bytes = match args.get::<Value>(0)? {
-            Value::Blob(b) => b,
+        let (module_bytes, precompiled) = match args.get::<Value>(0)? {
+            Value::Blob(b) => (b, None),
             Value::Text(name_or_wat) => {
                 let maybe_reg = {
                     let guard = self.registry.read().unwrap_or_else(|e| e.into_inner());
                     guard.get(&name_or_wat).cloned()
                 };
                 match maybe_reg {
-                    Some(b) => b,
-                    None => name_or_wat.into_bytes(),
+                    Some(entry) => (entry.wasm, entry.precompiled),
+                    None => (name_or_wat.into_bytes(), None),
                 }
             }
             _ => {
@@ -279,8 +292,17 @@ unsafe impl VTabCursor for WasmTabCursor {
         } else {
             "null".into()
         };
-        let out = run_pure_json(&module_bytes, &func, &input, DEFAULT_FUEL, DEFAULT_MEMORY)
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))?;
+        let out = run_pure_json_cached(
+            &module_bytes,
+            precompiled
+                .as_ref()
+                .map(|(k, b)| (k.as_str(), b.as_slice())),
+            &func,
+            &input,
+            DEFAULT_FUEL,
+            DEFAULT_MEMORY,
+        )
+        .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))?;
         self.rows = json_elements(&out);
         Ok(())
     }

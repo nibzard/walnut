@@ -58,13 +58,18 @@ process startup unless noted):
 
 | Benchmark | Measured result |
 | --- | --- |
-| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0378 s |
-| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0052 s (`1000\t1000`) |
-| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0362 s |
-| Offline `walnut wasm replay` parity check | 0.0052 s (`replayed: 7 == recorded: 7`) |
-| 3-way parallel speculative `branch race` | 0.0673 s (1 committed, 2 discarded) |
-| Tier-2 Futamura `claims-squares` compiled `.wasm` | 432 bytes, 6/6 parity reuses, 0.0144 s/turn avg |
-| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.5153 s exec, 0.0107 s `undo` |
+| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0314 s (1,000 warm SQL calls: 0.0058 s total) |
+| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0085 s (`1000\t1000`) |
+| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0364 s |
+| Offline `walnut wasm replay` parity check | 0.0062 s (`replayed: 7 == recorded: 7`) |
+| 3-way parallel speculative `branch race` | 0.0627 s (1 committed, 2 discarded) |
+| Tier-2 Futamura `claims-squares` compiled `.wasm` | 432 bytes, 6/6 parity reuses, 0.0138 s/turn avg |
+| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.0776 s exec (live pipe + `.pyc`), 0.0104 s `undo` |
+
+CPython-WASI timing probes (`target/release/walnut`, CLI process startup
+included): `print(1)` 51.5 ms (down from 132.5 ms); `1× walnut.reads` 73.3 ms
+(down from 494.7 ms); `3× walnut.reads` 73.6 ms (down from 895.9 ms);
+`10× walnut.reads` 74.5 ms (~0.13 ms per additional RPC over the live pipe).
 
 All 10 workloads in `uv run python benchmark/longitudinal.py --native target/release/walnut --repeats 6`
 passed with 6/6 skill reuses in every mode, and migrating a `user_version=1`

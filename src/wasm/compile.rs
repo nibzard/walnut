@@ -1,5 +1,8 @@
 use crate::Result;
-use crate::wasm::{DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, run_pure_json, sync_registry};
+use crate::wasm::{
+    DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm, run_pure_json_cached,
+    sync_registry,
+};
 use regex::Regex;
 use rusqlite::{Connection, params};
 use std::{fs, process::Command, sync::LazyLock};
@@ -595,9 +598,10 @@ pub fn save_artifact(
 ) -> Result<String> {
     let digest = crate::sha256(&compiled.wasm);
     let source_sha = crate::sha256(code);
+    let (pre_key, pre_bytes) = precompile_wasm(&compiled.wasm);
     db.execute(
-        "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,fuel_limit,memory_bytes,schema_hash)
-         VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,precompiled,precompiled_key,fuel_limit,memory_bytes,schema_hash)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             digest,
             skill,
@@ -606,6 +610,8 @@ pub fn save_artifact(
             source_sha,
             code,
             compiled.wasm,
+            pre_bytes,
+            pre_key,
             DEFAULT_FUEL as i64,
             DEFAULT_MEMORY as i64,
             schema_hash
@@ -635,9 +641,19 @@ pub fn execute_artifact(
     rows_output: Option<&str>,
     input_json: &str,
 ) -> Result<String> {
+    execute_artifact_cached(wasm, None, sql, rows_output, input_json)
+}
+
+pub fn execute_artifact_cached(
+    wasm: &[u8],
+    precompiled: Option<(&str, &[u8])>,
+    sql: Option<&str>,
+    rows_output: Option<&str>,
+    input_json: &str,
+) -> Result<String> {
     let payload = match (sql, rows_output) {
         (Some(_), Some(rows)) => build_rows_array_input(input_json, rows)?,
         _ => input_json.to_string(),
     };
-    run_pure_json(wasm, "run", &payload, DEFAULT_FUEL, DEFAULT_MEMORY)
+    run_pure_json_cached(wasm, precompiled, "run", &payload, DEFAULT_FUEL, DEFAULT_MEMORY)
 }

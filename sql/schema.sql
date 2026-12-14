@@ -214,6 +214,8 @@ CREATE TABLE IF NOT EXISTS _wasm_artifacts (
   source_sha256 TEXT NOT NULL,
   source TEXT,
   wasm BLOB NOT NULL,
+  precompiled BLOB,
+  precompiled_key TEXT,
   fuel_limit INTEGER NOT NULL DEFAULT 50000000,
   memory_bytes INTEGER NOT NULL DEFAULT 33554432,
   schema_hash TEXT,

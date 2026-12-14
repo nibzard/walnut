@@ -5,13 +5,16 @@ use crate::{runtime, team, tools};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     cell::RefCell,
-    env, fs,
-    io::Read,
+    env,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    os::fd::{FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use wasmtime::{Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime_wasi::cli::{InputFile, OutputFile};
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
@@ -19,29 +22,26 @@ use zip::ZipArchive;
 
 const DEFAULT_CPYTHON_URL: &str = "https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.15.2/python-3.15.2-wasi_sdk-33.zip";
 const DEFAULT_CPYTHON_FUEL: u64 = 5_000_000_000;
+const COMPILEALL_FUEL: u64 = 50_000_000_000;
 const DEFAULT_CPYTHON_MEMORY: usize = 134_217_728;
-const YIELD_CODE: i32 = 86;
-const YIELD_MARKER: &str = "\x1eWALNUT_YIELD:";
-const MAX_YIELDS: usize = 32;
+const RPC_MARKER: &str = "\x1eWALNUT_RPC:";
 
-const WALNUT_PY: &str = r#"import json, os, sys
-try:
-    with open("/walnut_prelude/_effects.json", "r", encoding="utf-8") as _f:
-        _CACHED = json.load(_f)
-except Exception:
-    _CACHED = []
-_IDX = 0
+const WALNUT_PY: &str = r#"import json, sys
+_SEQ = 0
 def _call(kind, **kw):
-    global _IDX
-    i = _IDX
-    _IDX += 1
-    if i < len(_CACHED):
-        return _CACHED[i]
-    payload = {"seq": _IDX, "kind": kind}
+    global _SEQ
+    _SEQ += 1
+    payload = {"seq": _SEQ, "kind": kind}
     payload.update(kw)
-    sys.stdout.write("\n\x1eWALNUT_YIELD:" + json.dumps(payload) + "\n")
+    sys.stdout.write("\x1eWALNUT_RPC:" + json.dumps(payload, separators=(",", ":")) + "\n")
     sys.stdout.flush()
-    os._exit(86)
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("walnut host pipe closed")
+    resp = json.loads(line)
+    if isinstance(resp, dict) and "__walnut_fatal__" in resp:
+        raise RuntimeError(resp["__walnut_fatal__"])
+    return resp
 def sql(query):
     return _call("sql_exec", query=query)
 def reads(query):
@@ -142,46 +142,99 @@ fn extract_zip_bundle(zip_path: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+fn meta_fingerprint(wasm_path: &Path) -> Result<String> {
+    let meta = fs::metadata(wasm_path)?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(format!(
+        "{}\0{}\0{}",
+        crate::wasm::host_precompile_key(),
+        meta.len(),
+        mtime
+    ))
+}
+
 fn precompile_bundle(dir: &Path) -> Result<(String, Module)> {
     let wasm_path = dir.join("python.wasm");
-    let wasm_bytes = fs::read(&wasm_path)?;
-    let sha = crate::sha256(&wasm_bytes);
-    let meta = format!("wasmtime-51.0.1\0{sha}");
+    let fp = meta_fingerprint(&wasm_path)?;
     let cwasm_path = dir.join("python.cwasm");
     let meta_path = dir.join("python.cwasm.meta");
     if cwasm_path.is_file()
         && meta_path.is_file()
-        && fs::read_to_string(&meta_path).ok().as_deref() == Some(meta.as_str())
+        && fs::read_to_string(&meta_path).ok().as_deref() == Some(fp.as_str())
         && let Ok(module) = unsafe { Module::deserialize_file(engine(), &cwasm_path) }
     {
-        return Ok((sha, module));
+        return Ok((fp, module));
     }
+    let wasm_bytes = fs::read(&wasm_path)?;
     let compiled = engine()
         .precompile_module(&wasm_bytes)
         .map_err(|e| format!("CPython WASI precompile failed: {e}"))?;
     fs::write(&cwasm_path, &compiled)?;
-    fs::write(&meta_path, &meta)?;
+    fs::write(&meta_path, &fp)?;
     let module = unsafe { Module::deserialize(engine(), &compiled) }
         .map_err(|e| format!("CPython WASI load failed: {e}"))?;
-    Ok((sha, module))
+    Ok((fp, module))
+}
+
+fn precompile_stdlib(dir: &Path, module: &Module) -> Result<()> {
+    let marker = dir.join("lib").join(".pyc_ready");
+    if marker.is_file() {
+        return Ok(());
+    }
+    let mut linker: Linker<CpythonState> = Linker::new(engine());
+    p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi)?;
+    let stdout_pipe = MemoryOutputPipe::new(64_000);
+    let stderr_pipe = MemoryOutputPipe::new(64_000);
+    let mut wasi_builder = WasiCtxBuilder::new();
+    wasi_builder
+        .stdout(stdout_pipe)
+        .stderr(stderr_pipe)
+        .args(&["python", "-m", "compileall", "-q", "/lib"])
+        .env("PYTHONHOME", "/")
+        .preopened_dir(dir.join("lib"), "/lib", FsPerms::ReadWrite)?;
+    let state = CpythonState {
+        limits: StoreLimitsBuilder::new()
+            .memory_size(DEFAULT_CPYTHON_MEMORY)
+            .table_elements(16384)
+            .instances(2)
+            .build(),
+        wasi: wasi_builder.build_p1(),
+    };
+    let mut store = Store::new(engine(), state);
+    store.limiter(|s| &mut s.limits);
+    store.set_fuel(COMPILEALL_FUEL)?;
+    configure_deadline(&mut store, Duration::from_secs(120));
+    let instance = linker.instantiate(&mut store, module)?;
+    let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
+    let res = start.call(&mut store, ());
+    if let Err(err) = res
+        && !matches!(err.downcast_ref::<I32Exit>(), Some(I32Exit(0)))
+    {
+        return Err(format!("CPython stdlib compileall failed: {err}").into());
+    }
+    fs::write(marker, b"1")?;
+    Ok(())
 }
 
 fn load_cpython_module(dir: &Path) -> Result<Module> {
     let wasm_path = dir.join("python.wasm");
-    let mut f = fs::File::open(&wasm_path)?;
-    let mut head = Vec::new();
-    f.read_to_end(&mut head)?;
-    let sha = crate::sha256(&head);
+    let fp = meta_fingerprint(&wasm_path)?;
     {
         let guard = CPYTHON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_sha, module)) = guard.as_ref()
-            && *cached_sha == sha
+        if let Some((cached_fp, module)) = guard.as_ref()
+            && *cached_fp == fp
         {
             return Ok(module.clone());
         }
     }
-    let (sha, module) = precompile_bundle(dir)?;
-    *CPYTHON_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((sha, module.clone()));
+    let (fp, module) = precompile_bundle(dir)?;
+    let _ = precompile_stdlib(dir, &module);
+    *CPYTHON_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((fp, module.clone()));
     Ok(module)
 }
 
@@ -201,7 +254,9 @@ fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
     let temp_zip = tempfile::NamedTempFile::new()?;
     fs::write(temp_zip.path(), &bytes)?;
     extract_zip_bundle(temp_zip.path(), &target)?;
-    let (sha, _) = precompile_bundle(&target)?;
+    let (_, module) = precompile_bundle(&target)?;
+    precompile_stdlib(&target, &module)?;
+    let sha = crate::sha256(fs::read(target.join("python.wasm"))?);
     Ok((target, sha))
 }
 
@@ -256,7 +311,9 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
         } else {
             return Err("expected a .zip file or directory with python.wasm and lib/".into());
         }
-        precompile_bundle(&target)?.0
+        let (_, module) = precompile_bundle(&target)?;
+        precompile_stdlib(&target, &module)?;
+        crate::sha256(fs::read(target.join("python.wasm"))?)
     } else {
         install_from_url(url.as_deref())?.1
     };
@@ -265,6 +322,16 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
         target.display()
     );
     Ok(())
+}
+
+fn os_pipe() -> Result<(File, File)> {
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let r = unsafe { File::from(OwnedFd::from_raw_fd(fds[0])) };
+    let w = unsafe { File::from(OwnedFd::from_raw_fd(fds[1])) };
+    Ok((r, w))
 }
 
 pub fn run_direct(
@@ -281,142 +348,174 @@ pub fn run_direct(
         .max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
         .clamp(16 << 20, MAX_MEMORY);
+    if runtime::interrupted() {
+        return Err("interrupted".into());
+    }
+    let kernel = RefCell::new(Kernel::new(
+        db,
+        session,
+        turn,
+        owner,
+        call_id,
+        false,
+        fuel_limit,
+    )?);
+    let prelude_dir = tempfile::TempDir::new()?;
+    fs::write(prelude_dir.path().join("walnut.py"), WALNUT_PY)?;
+    let ws = vfs::WasiWorkspace::materialize(db)?;
+    let (host_read, guest_write) = os_pipe()?;
+    let (guest_read, host_write) = os_pipe()?;
+    let stderr_pipe = MemoryOutputPipe::new(64_000);
     let mut linker: Linker<CpythonState> = Linker::new(engine());
     p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi)?;
+    let mut wasi_builder = WasiCtxBuilder::new();
+    wasi_builder
+        .stdin(InputFile::new(guest_read))
+        .stdout(OutputFile::new(guest_write))
+        .stderr(stderr_pipe.clone())
+        .args(&["python", "-c", code])
+        .envs(&[
+            ("PYTHONHOME", "/"),
+            ("PYTHONPATH", "/walnut_prelude"),
+            ("HOME", "/workspace"),
+            ("PYTHONNOUSERSITE", "1"),
+        ])
+        .preopened_dir(bundle.join("lib"), "/lib", FsPerms::ReadOnly)?
+        .preopened_dir(prelude_dir.path(), "/walnut_prelude", FsPerms::ReadOnly)?
+        .preopened_dir(ws.path(), "/workspace", FsPerms::ReadWrite)?
+        .preopened_dir(ws.path(), ".", FsPerms::ReadWrite)?;
+    let state = CpythonState {
+        limits: StoreLimitsBuilder::new()
+            .memory_size(mem_limit)
+            .table_elements(16384)
+            .instances(2)
+            .build(),
+        wasi: wasi_builder.build_p1(),
+    };
+    let mut store = Store::new(engine(), state);
+    store.limiter(|s| &mut s.limits);
+    store.set_fuel(fuel_limit)?;
+    configure_deadline(&mut store, Duration::from_secs(30));
 
-    for _attempt in 0..=MAX_YIELDS {
-        if runtime::interrupted() {
-            return Err("interrupted".into());
-        }
-        let kernel = RefCell::new(Kernel::new(
-            db,
-            session,
-            turn,
-            owner,
-            call_id,
-            false,
-            fuel_limit,
-        )?);
-        let prelude_dir = tempfile::TempDir::new()?;
-        fs::write(prelude_dir.path().join("walnut.py"), WALNUT_PY)?;
-        fs::write(
-            prelude_dir.path().join("_effects.json"),
-            kernel.borrow().cached_responses_json(),
-        )?;
-        let ws = vfs::WasiWorkspace::materialize(db)?;
-        let stdout_pipe = MemoryOutputPipe::new(MAX_OUTPUT);
-        let stderr_pipe = MemoryOutputPipe::new(64_000);
-        let mut wasi_builder = WasiCtxBuilder::new();
-        wasi_builder
-            .stdout(stdout_pipe.clone())
-            .stderr(stderr_pipe.clone())
-            .args(&["python", "-B", "-c", code])
-            .envs(&[
-                ("PYTHONHOME", "/"),
-                ("PYTHONPATH", "/walnut_prelude"),
-                ("HOME", "/workspace"),
-                ("PYTHONNOUSERSITE", "1"),
-            ])
-            .preopened_dir(bundle.join("lib"), "/lib", FsPerms::ReadOnly)?
-            .preopened_dir(prelude_dir.path(), "/walnut_prelude", FsPerms::ReadOnly)?
-            .preopened_dir(ws.path(), "/workspace", FsPerms::ReadWrite)?
-            .preopened_dir(ws.path(), ".", FsPerms::ReadWrite)?;
-        let state = CpythonState {
-            limits: StoreLimitsBuilder::new()
-                .memory_size(mem_limit)
-                .table_elements(16384)
-                .instances(2)
-                .build(),
-            wasi: wasi_builder.build_p1(),
-        };
-        let mut store = Store::new(engine(), state);
-        store.limiter(|s| &mut s.limits);
-        store.set_fuel(fuel_limit)?;
-        configure_deadline(&mut store, Duration::from_secs(30));
-
-        let instance = linker.instantiate(&mut store, &module)?;
-        let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
-        let call_res = start.call(&mut store, ());
-        let fuel_left = store.get_fuel().unwrap_or(0);
-        let stdout_bytes = stdout_pipe.contents();
-        let stderr_bytes = stderr_pipe.contents();
-        let stdout_text = String::from_utf8_lossy(&stdout_bytes).into_owned();
-        let stderr_text = String::from_utf8_lossy(&stderr_bytes).into_owned();
-        drop(store);
-
-        let exit_code = match call_res {
-            Ok(()) => 0,
-            Err(err) => match err.downcast_ref::<I32Exit>() {
-                Some(I32Exit(code)) => *code,
-                None => {
-                    let msg = if stderr_text.trim().is_empty() {
-                        format!("CPython-WASI trap: {err}")
-                    } else {
-                        format!("CPython-WASI trap: {err}\n{}", stderr_text.trim())
-                    };
-                    return Err(msg.into());
-                }
-            },
-        };
-
-        if exit_code == YIELD_CODE {
-            let yield_line = stdout_text
-                .lines()
-                .rev()
-                .find_map(|line| line.strip_prefix(YIELD_MARKER))
-                .ok_or("CPython-WASI yield missing payload")?;
-            let target_seq: i64 = {
-                let k = kernel.borrow();
-                let s: i64 = db.scalar(
-                    "SELECT coalesce(CAST(?->>'seq' AS INTEGER),0)",
-                    [yield_line],
-                )?;
-                let next_expected = k.logged.len() as i64 + 1;
-                if s > 0 { s } else { next_expected }
-            };
-            {
-                let mut k = kernel.borrow_mut();
-                k.seq = target_seq - 1;
-            }
-            Kernel::apply_effect_ref(&kernel, yield_line, fuel_left)?;
-            continue;
-        }
-        if exit_code != 0 {
-            let detail = if stderr_text.trim().is_empty() {
-                stdout_text.trim().to_string()
-            } else {
-                stderr_text.trim().to_string()
-            };
-            return Err(format!("CPython-WASI exited with code {exit_code}: {detail}").into());
-        }
-
-        let diff = ws.diff()?;
-        if !diff.writes.is_empty() || !diff.deletes.is_empty() {
-            let next_seq = kernel.borrow().logged.keys().next_back().copied().unwrap_or(0) + 1;
-            let fuel_used = fuel_limit.saturating_sub(fuel_left) as i64;
-            let tx = runtime::owned(db, session, owner)?;
-            let (writes, deletes) = vfs::commit_diff(&tx, turn, &diff)?;
-            let summary = format!("{{\"writes\":{writes},\"deletes\":{deletes}}}");
-            let req_hash = crate::sha256(format!("wasi_fs_commit\0{summary}"));
-            tx.execute(
-                "INSERT OR IGNORE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,1,?)",
-                params![turn, call_id, next_seq, "wasi_fs_commit", req_hash, summary, summary, fuel_used],
-            )?;
-            tx.commit()?;
-        }
-
-        let clean_lines: Vec<&str> = stdout_text
-            .lines()
-            .filter(|l| !l.starts_with(YIELD_MARKER))
-            .collect();
-        let output = clean_lines.join("\n").trim().to_string();
-        return Ok(if output.is_empty() {
-            "ok".into()
-        } else {
-            output
+    let mut user_stdout = String::new();
+    let mut rpc_error: Option<String> = None;
+    let guest_outcome = std::thread::scope(|scope| {
+        let handle = scope.spawn(move || -> (wasmtime::Result<()>, u64) {
+            let res = (|| -> wasmtime::Result<()> {
+                let instance = linker.instantiate(&mut store, &module)?;
+                let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
+                start.call(&mut store, ())
+            })();
+            let left = store.get_fuel().unwrap_or(0);
+            drop(store);
+            (res, left)
         });
+
+        let mut reader = BufReader::new(host_read);
+        let mut writer = Some(host_write);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if let Some((prefix, rest)) = line.split_once(RPC_MARKER) {
+                        if !prefix.is_empty() {
+                            user_stdout.push_str(prefix);
+                        }
+                        if user_stdout.len() > MAX_OUTPUT {
+                            rpc_error = Some("CPython-WASI output exceeds 256000 bytes".into());
+                            writer.take();
+                            continue;
+                        }
+                        let req_json = rest.trim();
+                        match Kernel::apply_effect_ref(&kernel, req_json, 0) {
+                            Ok(resp) => {
+                                if let Some(w) = writer.as_mut()
+                                    && (writeln!(w, "{resp}").is_err() || w.flush().is_err())
+                                {
+                                    writer.take();
+                                }
+                            }
+                            Err(e) => {
+                                let msg = deser_json::to_string(&e.to_string())
+                                    .unwrap_or_else(|_| "\"error\"".into());
+                                if let Some(w) = writer.as_mut() {
+                                    let _ = writeln!(w, "{{\"__walnut_fatal__\":{msg}}}");
+                                    let _ = w.flush();
+                                }
+                                writer.take();
+                            }
+                        }
+                    } else {
+                        user_stdout.push_str(&line);
+                        if user_stdout.len() > MAX_OUTPUT {
+                            rpc_error = Some("CPython-WASI output exceeds 256000 bytes".into());
+                            writer.take();
+                        }
+                    }
+                }
+                Err(e) => {
+                    rpc_error = Some(format!("CPython-WASI pipe read failed: {e}"));
+                    writer.take();
+                    break;
+                }
+            }
+        }
+        drop(writer);
+        handle.join().unwrap()
+    });
+
+    if let Some(err) = rpc_error {
+        return Err(err.into());
     }
-    Err("CPython-WASI exceeded 32 host effect yields".into())
+    let (call_res, fuel_left) = guest_outcome;
+    let stderr_bytes = stderr_pipe.contents();
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let exit_code = match call_res {
+        Ok(()) => 0,
+        Err(err) => match err.downcast_ref::<I32Exit>() {
+            Some(I32Exit(code)) => *code,
+            None => {
+                let msg = if stderr_text.trim().is_empty() {
+                    format!("CPython-WASI trap: {err}")
+                } else {
+                    format!("CPython-WASI trap: {err}\n{}", stderr_text.trim())
+                };
+                return Err(msg.into());
+            }
+        },
+    };
+    if exit_code != 0 {
+        let detail = if stderr_text.trim().is_empty() {
+            user_stdout.trim().to_string()
+        } else {
+            stderr_text.trim().to_string()
+        };
+        return Err(format!("CPython-WASI exited with code {exit_code}: {detail}").into());
+    }
+
+    let diff = ws.diff()?;
+    if !diff.writes.is_empty() || !diff.deletes.is_empty() {
+        let next_seq = kernel.borrow().seq + 1;
+        let fuel_used = fuel_limit.saturating_sub(fuel_left) as i64;
+        let tx = runtime::owned(db, session, owner)?;
+        let (writes, deletes) = vfs::commit_diff(&tx, turn, &diff)?;
+        let summary = format!("{{\"writes\":{writes},\"deletes\":{deletes}}}");
+        let req_hash = crate::sha256(format!("wasi_fs_commit\0{summary}"));
+        tx.execute(
+            "INSERT OR IGNORE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,1,?)",
+            params![turn, call_id, next_seq, "wasi_fs_commit", req_hash, summary, summary, fuel_used],
+        )?;
+        tx.commit()?;
+    }
+
+    let output = user_stdout.trim().to_string();
+    Ok(if output.is_empty() {
+        "ok".into()
+    } else {
+        output
+    })
 }
 
 pub fn execute(

@@ -125,20 +125,6 @@ impl Kernel {
         })
     }
 
-    pub(crate) fn cached_responses_json(&self) -> String {
-        let mut items = Vec::new();
-        let mut seq = 1i64;
-        while let Some(row) = self.logged.get(&seq) {
-            if let Some(resp) = &row.response {
-                items.push(resp.clone());
-                seq += 1;
-            } else {
-                break;
-            }
-        }
-        format!("[{}]", items.join(","))
-    }
-
     pub(crate) fn apply_effect_ref(
         cell: &RefCell<Self>,
         req_json: &str,
@@ -441,8 +427,8 @@ impl Kernel {
 fn load_module_bytes(db: &Connection, language: &str, code: &str) -> Result<Vec<u8>> {
     let trimmed = code.trim();
     if let Some(name) = trimmed.strip_prefix('@') {
-        if let Some(bytes) = lookup_registry(db, name)? {
-            return Ok(bytes);
+        if let Some(entry) = lookup_registry(db, name)? {
+            return Ok(entry.wasm);
         }
         let bytes: Option<Vec<u8>> = db
             .scalar("SELECT wasm FROM _wasm_artifacts WHERE name=?", [name])

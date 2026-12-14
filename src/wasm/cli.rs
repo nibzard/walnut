@@ -2,7 +2,8 @@ use crate::Result;
 use crate::store::Query;
 use crate::terminal::Output;
 use crate::wasm::{
-    DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, run_pure_json, sync_registry, vfs,
+    DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm, run_pure_json_cached,
+    sync_registry, vfs,
 };
 use rusqlite::{Connection, params};
 use std::{
@@ -117,10 +118,11 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
                 None
             };
             let schema_hash: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
+            let (pre_key, pre_bytes) = precompile_wasm(&wasm);
             db.execute(
-                "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,schema_hash)
-                 VALUES(?,?,?,?,?,?,?,?)",
-                params![digest, name, abi, source_lang, source_sha, source, wasm, schema_hash],
+                "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,precompiled,precompiled_key,schema_hash)
+                 VALUES(?,?,?,?,?,?,?,?,?,?)",
+                params![digest, name, abi, source_lang, source_sha, source, wasm, pre_bytes, pre_key, schema_hash],
             )?;
             sync_registry(db)?;
             println!("loaded {name} ({} bytes, {abi})", wasm.len());
@@ -129,14 +131,25 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             let target = &rest[0];
             let func = &rest[1];
             let input = rest.get(2).map(String::as_str).unwrap_or("null");
-            let wasm = if Path::new(target).exists() {
-                std::fs::read(target)?
+            let (wasm, pre) = if Path::new(target).exists() {
+                (std::fs::read(target)?, None)
             } else {
-                db.scalar::<Vec<u8>>("SELECT wasm FROM _wasm_artifacts WHERE name=?", [target])?
+                let (w, k, p): (Vec<u8>, Option<String>, Option<Vec<u8>>) = db.tuple(
+                    "SELECT wasm, precompiled_key, precompiled FROM _wasm_artifacts WHERE name=?",
+                    [target],
+                )?;
+                (w, k.zip(p))
             };
             println!(
                 "{}",
-                run_pure_json(&wasm, func, input, DEFAULT_FUEL, DEFAULT_MEMORY)?
+                run_pure_json_cached(
+                    &wasm,
+                    pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                    func,
+                    input,
+                    DEFAULT_FUEL,
+                    DEFAULT_MEMORY
+                )?
             );
         }
         "exec" if rest.len() == 2 => {
