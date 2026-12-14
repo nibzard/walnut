@@ -571,3 +571,87 @@
   is unaffected where model calls dominate, and `synchronous=NORMAL` remains
   process-crash durable and corruption-safe while allowing uncheckpointed
   WAL commits to roll back on sudden OS power loss.
+- 2026-12-14. Embedding [Wasmtime](src/wasm/mod.rs) 51.0.1 + WASI P1 turned
+  SQLite into a deterministic, transactional agent runtime
+  ([notes/wasm-runtime.md](notes/wasm-runtime.md)):
+  - Pure `wasm_wat`, `wasm_eval`, `wasm_call`, and `wasm_vtab` must remain
+    strictly import-free; keeping a per-connection `Weak<RwLock<Registry>>`
+    keyed by SQLite handle lets `wasm_call` and `wasm_vtab` resolve
+    `_wasm_artifacts` without re-entrant SQLite queries or cross-branch
+    leakage.
+  - Per the WebAssembly spec, `StoreLimits` denying `memory.grow` returns `-1`
+    rather than trapping; guest code or fuel/epoch limits catch runaway
+    allocation.
+  - Precompiling CPython 3.15 WASI (`python.wasm` -> `python.cwasm`) avoids
+    re-running Cranelift on every invocation (~0.51 s total CLI round-trip
+    for CSV+JSON+SQL+FS), and CPython stdlib imports require ~`5_000_000_000`
+    default fuel (`500_000_000` exhausts fuel inside `_PyTokenizer_Get`).
+  - `walnut.py` yield-and-replay (`sys.exit(86)` + `\x1eWALNUT_YIELD:`)
+    must include the 1-indexed `seq` in the yield payload so subsequent
+    effect yields advance past seq 1 cleanly instead of colliding on `k.seq=0`.
+  - When `WasiWorkspace` commits file deletions into `fs_entries`,
+    `undo::Undo::new(db, turn, true)` is required because `undo.rs` installs
+    `BEFORE DELETE` abort triggers whenever `destructive` is `false`.
+  - In `wasm-encoder` 0.264.0, `MemArg` uses `target: MemArgTarget::Memory(0)`
+    and `ordering: None` instead of `memory_index`.
+  - Monty (`python`) remains worthwhile alongside CPython-WASI: Monty starts
+    in ~2 ms for zero-dependency `request(...)` dispatch and tiny arithmetic,
+    while CPython-WASI (`~0.51 s` with `.cwasm` cache) covers full Python
+    stdlib and `/workspace` file work.
+  - Mirroring `walnut import` into `/workspace/<name>`, listing active
+    `/workspace` files in `developer(...)`, and exposing `branch_race` +
+    `fs_*` + `/fs` + `/wasm` in chat makes the WASM runtime directly usable
+    without CLI setup.
+  - Replacing exit-86 CPython reboots with a single-boot live OS pipe
+    (`wasmtime_wasi::cli::{InputFile, OutputFile}` over `libc::pipe2`),
+    precompiling stdlib `.pyc` once (`python -m compileall -q /lib`),
+    checking `(len, mtime)` on `python.wasm` instead of re-hashing 31 MiB
+    per CLI start, and storing portable `(precompiled_key, precompiled)`
+    blobs in `_wasm_artifacts` cut CPython-WASI latency from `132.5–895.9 ms`
+    to `51.5–74.5 ms` (`~0.13 ms` per extra `walnut.reads` RPC) and put
+    Tier-2 Futamura WASM skills on par with Monty (`13.8 ms` vs `14.0 ms`
+    CLI turn) while running warm in-SQLite UDFs at `~1.5 µs/call`.
+  - Removed Monty (`monty`, `monty-types`, `hmac`, `src/script.rs`,
+    `src/suspension.rs`) and unified `python` execution onto
+    [CPython-WASI](src/wasm/cpython.rs) plus an offline native parser
+    ([fast_req](src/wasm/fast_req.rs)) for literal `request(...)` /
+    `[request(...), ...]` dispatch. Smoke checks on `target/release/walnut`
+    verified `request(...)` dispatch offline (`WALNUT_CPYTHON_WASM=/nonexistent`,
+    `cpython_auto_install=0`), CPython stdlib + `ast.parse` final-expr JSON +
+    `host('reads', ...)` + `walnut.sql(...)` + `/workspace` mutations, VFS
+    discard on uncaught exceptions, and `walnut undo <turn>` cleanup.
+    Updated `SCHEMA_VERSION` to 5 with unified seeded `python` skill;
+    `wasm_os.py` (all 4 suites: 432 B Tier-2 WASM `0.0132 s` vs CPython-WASI
+    `0.078 s`, 6/6 parity reuses, CPython-WASI `0.0838 s` + `undo 0.0115 s`),
+    all 10 cases of `longitudinal.py --repeats 6`, all 5 Lean proofs
+    (`formal/lean/*.lean`), and all 6 TLA+ TLC checks (`WasmReplay`,
+    `WasmReplayStall`, `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler`)
+    passed cleanly.
+  - Dogfooding `examples/` with live OpenAI turns surfaced four bugs that are
+    now fixed: `walnut import` now accepts multiple positional files ([artifact](src/artifact.rs)),
+    `replay_logged` ([wasm runtime](src/wasm/runtime.rs)) parses text-encoded
+    model `arguments` JSON and replays logged Python calls (including calls
+    that wrote `/workspace` via disposable workspace replay), CPython user
+    code compiles against `linecache["<walnut>"]` instead of colliding with
+    `walnut.py`, and `_wasm_effects` no longer logs the entire fuel budget on
+    intermediate CPython RPCs. Added checkout/checkin warm CPython worker
+    pools (`WORKSPACE_POOL`, `REPLAY_POOL`), cached `expected` outputs in
+    [replay](src/replay.rs) (`squares` `proposal_check_seconds` dropped from
+    `0.7896 s` to `0.3061 s`, 10-call Python turn in `0.2194 s`), expanded
+    Tier-2 compilation in [compile](src/wasm/compile.rs) (`walnut.reads`,
+    optional filters, `sum`/`len`/`min`/`max`, arithmetic/abs maps, recursive
+    integer AST compiler with Python `//`/`%`), and added `/wasm [effects|replay|branches]`
+    in [chat](src/chat.rs). Live dogfood (`22 s`, 5 calls, 12,924 tokens),
+    targeted PTY/Tier-2/fuel checks, `wasm_os.py`, `longitudinal.py`, Lean,
+    and TLC all passed after the final binary build.
+  - Added lazy stdlib imports in `WORKER_PY` (cutting cold single-shot CPython
+    WASI CLI turn from `0.1519–0.1911 s` back to `0.0938–0.1075 s` and
+    `squares` `proposal_check_seconds` to `0.1711 s`), model-synthesized
+    `accel-*` parity verification (`replay::accelerate_skill`) supporting both
+    scalar and `{"sql": ...}`-backed WAT/WASM/Rust accelerators with runtime
+    trap fallback, a `SO_PEERCRED`-guarded Unix socket sidecar (`walnut wasm daemon`,
+    cutting CLI round-trip avg from `0.0965 s` to `0.0375 s`), and 3-way
+    conflict-checked branch-per-worker isolated teams (`_team_branches` at
+    `SCHEMA_VERSION = 6`, [branch](src/wasm/branch.rs), [team](src/team.rs)).
+    Verified end-to-end on `target/release/walnut`, `wasm_os.py`, all 10 cases
+    of `longitudinal.py --repeats 6`, all 5 Lean proofs, and all 6 TLC models.

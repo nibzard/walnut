@@ -74,7 +74,7 @@ pub fn program(
     }
     let (1, Some(language), Some(code)) = (count, language, code) else {
         return Err(
-            "the skill needs exactly one executable section named sql, reads or python".into(),
+            "the skill needs exactly one executable section named sql, reads, python, wasm, wat, wasi or cpython".into(),
         );
     };
     let input = if proposal.is_some() {
@@ -129,13 +129,6 @@ pub fn record(
     let ok = result.is_ok();
     let output = result.unwrap_or_else(|e| format!("error: {e}"));
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
-    if db.execute("UPDATE _monty SET result=substr(?1,1,min(64000,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000))) WHERE turn=?2 AND request_id=?3 AND result IS NULL",params![output,turn,id])?==1 {
-        return runtime::log(db,session,turn,"host",&body);
-    }
-    db.execute(
-        "DELETE FROM _monty WHERE turn=? AND call_id=?",
-        params![turn, id],
-    )?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(
         "UPDATE _skill_runs SET result_id=?,ok=?,seconds=? WHERE turn=? AND call_id=?",
@@ -169,6 +162,51 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             if due as f64<=jiff::Timestamp::now().as_duration().as_secs_f64(){return Err("choose a future wake time".into())}
             db.execute("INSERT INTO _wakeups VALUES(?,?) ON CONFLICT(turn_id) DO UPDATE SET due_at=excluded.due_at",[turn,due])?;
             Ok(format!("Paused until {when}"))
+        }
+        "fs_list"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.unwrap_or_else(||"/".into());
+            crate::wasm::vfs::list_json(db,&path)
+        }
+        "fs_read"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            crate::wasm::vfs::read_text(db,&path)
+        }
+        "fs_write"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            let content=crate::store::json_text(db,args,"$.content")?.ok_or("missing content")?;
+            let mut u=crate::undo::Undo::new(db,turn,true)?;
+            u.cover(db,&["fs_blobs".into(),"fs_entries".into()])?;
+            let n=crate::wasm::vfs::write_bytes(db,&path,content.as_bytes())?;
+            u.reset(db)?;
+            Ok(format!("wrote {n} bytes to {path}"))
+        }
+        "fs_delete"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            let recursive:bool=db.scalar("SELECT coalesce(?->>'recursive',0)",[args])?;
+            let mut u=crate::undo::Undo::new(db,turn,true)?;
+            u.cover(db,&["fs_entries".into()])?;
+            let n=crate::wasm::vfs::delete_path(db,&path,recursive)?;
+            u.reset(db)?;
+            Ok(format!("removed {n} entries"))
+        }
+        "wasm_compile"=>{
+            let skill=crate::store::json_text(db,args,"$.skill")?.ok_or("missing skill")?;
+            let accel_lang=crate::store::json_text(db,args,"$.language")?;
+            let accel_code=crate::store::json_text(db,args,"$.code")?;
+            let accel_sql=crate::store::json_text(db,args,"$.sql")?;
+            if let (Some(lang),Some(code))=(accel_lang,accel_code) {
+                crate::replay::accelerate_skill(db,&skill,&lang,&code,accel_sql.as_deref())
+            } else {
+                let (lang,code):(String,String)=db.tuple(
+                    "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",
+                    [&skill],
+                )?;
+                let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;
+                match crate::wasm::compile::try_promote(db,&skill,&lang,&code,&schema_hash)? {
+                    Some(digest)=>Ok(format!("compiled {skill} -> {digest}")),
+                    None=>Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
+                }
+            }
         }
         _=>Err(format!("unknown tool {op}").into())
     }
@@ -235,6 +273,79 @@ fn schedule(
         return Err("schedule declined".into());
     }
     Ok((due, prompt, every))
+}
+
+pub fn run_subcall(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    id: &str,
+    op: &str,
+    args: &str,
+) -> Result<String> {
+    let call = Local {
+        session,
+        turn,
+        owner,
+        id,
+        excerpts: Default::default(),
+    };
+    if LOCAL.contains(&op) {
+        return call.run(db, op, args, None);
+    }
+    match op {
+        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
+        | "fs_read" | "fs_write" | "fs_delete" | "wasm_compile" => {
+            let tx = runtime::owned(db, session, owner)?;
+            let out = apply(&tx, session, turn, op, args)?;
+            tx.commit()?;
+            Ok(out)
+        }
+        "search_sources" => {
+            let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
+            let (text, response, model, seconds) = crate::sources::search(db, &query)?;
+            let tx = runtime::owned(db, session, owner)?;
+            crate::model::usage(&tx, session, turn, "search", &model, &response, seconds)?;
+            tx.commit()?;
+            Ok(text)
+        }
+        "fetch_source" => {
+            let url = crate::store::json_text(db, args, "$.url")?.ok_or("give a text URL")?;
+            let (url, content) = crate::sources::fetch(&url)?;
+            let tx = runtime::owned(db, session, owner)?;
+            let art_id = Artifact {
+                name: local::clip(&url, 200),
+                format: "txt",
+                content: content.as_bytes(),
+                source: Some(&url),
+                inputs: &[],
+            }
+            .save(&tx, Some(session), Some(turn))?;
+            tx.commit()?;
+            Ok(format!(
+                "Source artifact {art_id}\nURL: {url}\n{}",
+                local::clip(&content, 6000)
+            ))
+        }
+        "consult" => {
+            let (model, body) = consult(db, session, args)?;
+            let clock = Instant::now();
+            let response = crate::model::post("/responses", &body)?;
+            let seconds = clock.elapsed().as_secs_f64();
+            let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'", [&response])?;
+            let tx = runtime::owned(db, session, owner)?;
+            crate::model::usage(&tx, session, turn, "consult", &model, &response, seconds)?;
+            tx.commit()?;
+            Ok(text)
+        }
+        "branch_race" => {
+            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
+            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
+            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
+        }
+        _ => Err(format!("unsupported host_call operation {op}").into()),
+    }
 }
 
 fn finish(
@@ -311,10 +422,6 @@ pub fn execute(
     id: &str,
     code: &str,
 ) -> Result<bool> {
-    use crate::{
-        script::{Step, Worker},
-        suspension::Checkpoint,
-    };
     let started = Instant::now();
     let outer = Local {
         session,
@@ -323,132 +430,26 @@ pub fn execute(
         id,
         excerpts: Default::default(),
     };
-    let sleeping = |db: &Connection| -> Result<bool> {
-        Ok(db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
-            [turn],
-        )?)
-    };
-    let assignment = team::delegated(session) && team::parent_task(db, session)?.is_some();
-    let checkpoint = Checkpoint::load(db, session, turn, id, code)?;
-    let mut step = checkpoint.as_ref().map_or(0, |c| c.step);
-    let mut had_host = checkpoint.is_some();
-    let started_worker = if let Some(state) = checkpoint {
-        let result = match state.result {
-            Some(result) => result,
-            None => {
-                let call = Local {
-                    session,
-                    turn,
-                    owner,
-                    id: &state.token,
-                    excerpts: Default::default(),
-                };
-                if dispatch(db, call, &state.request, started)? {
-                    return Ok(true);
-                }
-                if sleeping(db)? {
-                    return Ok(false);
-                }
-                if assignment {
-                    team::check(db, turn)?;
-                }
-                let Some(result) = db
-                    .scalar::<Option<String>>(
-                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
-                        params![turn, id],
-                    )
-                    .optional()?
-                    .flatten()
-                else {
-                    return Ok(false);
-                };
-                result
-            }
-        };
-        Worker::resume_snapshot(&state.bytes, &result)
-    } else {
-        Worker::start(code, true)
-    };
-    if runtime::interrupted() {
-        return Err("interrupted".into());
+    if let Some(json) = crate::wasm::fast_req::parse_request_expr(code) {
+        return dispatch(db, outer, &json, started);
     }
-    let (mut worker, mut evaluated) = match started_worker {
-        Ok((worker, first)) => (worker, Ok(first)),
-        Err(e) => return finish(db, &outer, Err(e), started, None),
-    };
-    loop {
-        if runtime::interrupted() {
-            return Err("interrupted".into());
+    match crate::wasm::cpython::run_python_outcome(db, session, turn, owner, id, code) {
+        Ok((outcome, had_effects)) => {
+            if !had_effects
+                && let Some(ref json) = outcome.result_json
+                && db.scalar::<bool>(
+                    "SELECT (json_type(?1)='object' AND json_type(?1,'$.operation')='text')
+                     OR (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
+                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END))",
+                    [json],
+                )?
+            {
+                return dispatch(db, outer, json, started);
+            }
+            let text = crate::wasm::cpython::format_outcome(db, outcome);
+            finish(db, &outer, text, started, None)
         }
-        match evaluated {
-            Ok(Step::Finished(json)) if had_host => {
-                drop(worker);
-                let value: String = db.scalar("SELECT py_json(?,0)", [json])?;
-                return finish(db, &outer, Ok(value), started, None);
-            }
-            Ok(Step::Finished(json)) => {
-                drop(worker);
-                return dispatch(db, outer, &json, started);
-            }
-            Ok(Step::Call(request, bytes)) => {
-                step += 1;
-                if step > 16 {
-                    drop(worker);
-                    return finish(
-                        db,
-                        &outer,
-                        Err("use at most 16 host calls per script".into()),
-                        started,
-                        None,
-                    );
-                }
-                had_host = true;
-                let token = format!("host-{}", uuid::Uuid::new_v4());
-                let next = Checkpoint {
-                    step,
-                    request: request.clone(),
-                    bytes,
-                    token: token.clone(),
-                    result: None,
-                };
-                next.save(db, session, turn, owner, id, code)?;
-                let call = Local {
-                    session,
-                    turn,
-                    owner,
-                    id: &token,
-                    excerpts: Default::default(),
-                };
-                if dispatch(db, call, &request, started)? {
-                    return Ok(true);
-                }
-                if sleeping(db)? {
-                    return Ok(false);
-                }
-                if runtime::interrupted() {
-                    return Err("interrupted".into());
-                }
-                if assignment {
-                    team::check(db, turn)?;
-                }
-                let Some(result) = db
-                    .scalar::<Option<String>>(
-                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
-                        params![turn, id],
-                    )
-                    .optional()?
-                    .flatten()
-                else {
-                    return Ok(false);
-                };
-                evaluated = worker.resume(&result);
-            }
-            Err(e) => {
-                drop(worker);
-                return finish(db, &outer, Err(e), started, None);
-            }
-        }
+        Err(e) => finish(db, &outer, Err(e), started, None),
     }
 }
 
@@ -551,6 +552,11 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 checked?.save(tx, turn, started).map(Some)
             });
+        }
+        "branch_race" => {
+            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
+            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
+            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
         }
         "fetch_source" => {
             let url = crate::store::json_text(db, args, "$.url")?;

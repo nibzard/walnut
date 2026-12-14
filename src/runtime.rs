@@ -15,6 +15,7 @@ enum Next {
     Review(String),
     Finish(String),
     Script(String, String),
+    Wasm(String, String, String),
     Verified(String),
     Done(String),
     Paused,
@@ -287,7 +288,8 @@ fn step(
         return Ok(Next::Verified(id));
     }
     match language.as_str() {
-        "python" => return Ok(Next::Script(id, code)),
+        "python" | "cpython" => return Ok(Next::Script(id, code)),
+        "wasm" | "wat" | "wasi" => return Ok(Next::Wasm(id, language, code)),
         "lua" => {
             return match crate::migration::translate(&code) {
                 Some(script) => Ok(Next::Script(id, script)),
@@ -462,6 +464,13 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             }
             Next::Script(id, code) => {
                 if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
+                    return Ok(None);
+                }
+            }
+            Next::Wasm(id, language, code) => {
+                if crate::wasm::runtime::execute(
+                    db, session, turn, &owner, &id, &language, &code,
+                )? {
                     return Ok(None);
                 }
             }

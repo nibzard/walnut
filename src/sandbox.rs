@@ -80,6 +80,8 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_replay_examples"
                         | "_executions"
                         | "_bindings"
+                        | "_wasm_artifacts"
+                        | "_wasm_branches"
                         | "_team_evidence"
                         | "_team_ratings"
                         | "_team_agents"
@@ -303,6 +305,7 @@ pub fn run(
     p: Policy,
     input: Option<Binding<'_>>,
 ) -> Result<String> {
+    crate::wasm::sync_registry(db)?;
     let deadline = Instant::now()
         .checked_add(p.timeout)
         .ok_or("invalid timeout")?;

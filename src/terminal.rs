@@ -42,6 +42,8 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("export ID PATH", "Write a saved file"),
             ("sql STATEMENT", "Run SQL as the owner outside the sandbox"),
             ("backup PATH", "Save a consistent SQLite snapshot"),
+            ("fs ...", "Inspect or sync transactional SQLite WASI-FS"),
+            ("wasm ...", "Manage, execute, replay, or branch WASM modules"),
             ("undo [turn]", "Reverse tracked changes"),
             ("usage [session]", "Inspect tokens, cache hits and time"),
             ("config [key [value]]", "Read or change settings"),

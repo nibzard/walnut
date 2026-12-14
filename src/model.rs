@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For dependent steps use one Monty python script. Example: rows = host('sql', {'code':'SELECT count(*) AS n FROM skills'})\nrows if rows.startswith('error:') else int(rows.splitlines()[1]). host returns bounded text. Check errors and truncation. Each of up to 16 calls commits separately. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No top-level return, print, direct files or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
+const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For Python use python (runs full CPython 3.15 in WASM over /workspace with stdlib, host('reads'|'sql', {'code': ...}), and walnut.* RPC). Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
 pub fn configured(db: &Connection) -> Result<String> {
     Ok(db.scalar(
@@ -406,6 +406,19 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
             info.push("Read only. Use --review for commands and edits.".into());
         }
     }
+    let ws_files = crate::store::Query::column::<String>(
+        db,
+        "SELECT path FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 15",
+        [],
+    )
+    .unwrap_or_default();
+    if !ws_files.is_empty() {
+        info.push(format!(
+            "SQLite /workspace files: {} (use python or fs_read/fs_write; reversible via /undo).",
+            ws_files.join(", ")
+        ));
+    }
+    info.push(r#"Use language python for full CPython 3.15 stdlib over /workspace, and request("branch_race",{"candidates":[...]}) to test competing solutions in isolated branches."#.into());
     text.push_str(&info.join(" "));
     Ok(text)
 }

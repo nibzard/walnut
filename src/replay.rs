@@ -2,7 +2,6 @@ use crate::store::Query;
 use crate::{
     Result, local,
     sandbox::{self, Binding, Policy},
-    script::{Step, Worker},
     team,
 };
 use rusqlite::{
@@ -90,52 +89,30 @@ fn compute(
     if lang == "reads" {
         return read(db, code, input.map(Binding::Json), p, deadline);
     }
-    if lang != "python" {
-        return Err("replay accepts only reads and python".into());
+    if matches!(lang, "wat" | "wasm") {
+        let compiled = crate::wasm::compile_wat_or_wasm(code.as_bytes())?;
+        let out = crate::wasm::run_pure_json(
+            &compiled,
+            "run",
+            input.unwrap_or("null"),
+            crate::wasm::DEFAULT_FUEL,
+            crate::wasm::DEFAULT_MEMORY,
+        )?;
+        if out.chars().count() > p.max_chars {
+            return Err("replay output too large".into());
+        }
+        return Ok(out);
     }
-    let program = match input {
-        Some(json) => format!("value = {}\n{code}", local::dumps(json, false, true)?),
-        None => code.to_owned(),
-    };
+    if !matches!(lang, "python" | "cpython") {
+        return Err("replay accepts only reads, python, wat and wasm".into());
+    }
     if Instant::now() >= deadline {
         return Err("replay timeout".into());
     }
-    let (mut worker, mut step) = Worker::start(&program, false)?;
-    for calls in 0..=16 {
-        if Instant::now() >= deadline {
-            return Err("replay timeout".into());
-        }
-        match step {
-            Step::Finished(json) => {
-                if calls == 0 && db.scalar::<bool>("SELECT json_type(?1,'$.operation') IS NOT NULL OR
-                     (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
-                        WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
-                    [&json])? {
-                    return Err("replay cannot dispatch requests".into());
-                }
-                let output = local::dumps(&json, false, false)?;
-                if output.chars().count() > p.max_chars {
-                    return Err("replay output too large".into());
-                }
-                return Ok(output);
-            }
-            Step::Call(request, _) => {
-                if calls == 16 {
-                    break;
-                }
-                let sql: String = db
-                    .scalar(
-                        "SELECT ?1->>'$.arguments.code' WHERE ?1->>'operation'='reads'",
-                        [request],
-                    )
-                    .optional()?
-                    .ok_or("only host('reads', ...) is allowed in replay")?;
-                let result = read(db, &sql, None, p, deadline)?;
-                step = worker.resume(&result)?;
-            }
-        }
-    }
-    Err("too many replay reads".into())
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, sql| {
+        read(conn, sql, None, p, deadline)
+    })
 }
 
 fn original(db: &mut Connection, result: i64, deadline: Instant) -> Result<(i64, String, String)> {
@@ -167,6 +144,7 @@ pub enum Evaluation {
         spec: String,
         schema: String,
         verification: Option<(i64, String)>,
+        wasm: Option<crate::wasm::compile::CompiledArtifact>,
     },
 }
 
@@ -227,6 +205,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     let mut inputs = HashSet::new();
     let mut sources = HashSet::new();
     let mut outputs = HashSet::new();
+    let mut cached_expected = Vec::with_capacity(cases.len());
     for (result, input, held) in &cases {
         let (turn, expected, source) = original(&mut db, *result, deadline)?;
         if *held && turn <= frozen {
@@ -248,27 +227,63 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         if actual != expected {
             return Err(format!("replay mismatch for result {result}").into());
         }
+        cached_expected.push(expected);
         outputs.insert(actual);
     }
     if proposal.is_some() && (outputs.len() as i64) < minimum {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
+    let wasm = if proposal.is_some() {
+        let maybe = crate::wasm::compile::compile_candidate(
+            Some(&db),
+            &candidate.language,
+            &candidate.code,
+        )?;
+        if let Some(ref artifact) = maybe {
+            let p = policy(&db)?;
+            let mut parity_ok = true;
+            for ((_, input, _), expected) in cases.iter().zip(&cached_expected) {
+                let rows_out = match artifact.sql.as_deref() {
+                    Some(sql) => Some(read(&mut db, sql, None, p, deadline)?),
+                    None => None,
+                };
+                let actual = crate::wasm::compile::execute_artifact(
+                    &artifact.wasm,
+                    artifact.sql.as_deref(),
+                    artifact.has_filter,
+                    rows_out.as_deref(),
+                    input,
+                );
+                if !matches!(actual, Ok(ref out) if out == expected) {
+                    parity_ok = false;
+                    break;
+                }
+            }
+            if parity_ok { maybe } else { None }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     Ok(Evaluation::Checked {
         spec,
         schema: hash,
         verification: proposal.map(|id| (id, args.to_owned())),
+        wasm,
     })
 }
 
 impl Evaluation {
     pub fn save(self, db: &Connection, turn: i64, started: Instant) -> Result<String> {
-        let (spec, hash, verification) = match self {
+        let (spec, hash, verification, wasm) = match self {
             Self::Output(output) => return Ok(output),
             Self::Checked {
                 spec,
                 schema,
                 verification,
-            } => (spec, schema, verification),
+                wasm,
+            } => (spec, schema, verification, wasm),
         };
         if schema(db)? != hash || team::cfg(db, "auto_skills", 1)? == 0 {
             return Err("workspace changed, repeat evaluation".into());
@@ -296,6 +311,9 @@ impl Evaluation {
             {
                 return Err("proposal changed, repeat evaluation".into());
             }
+            if let Some(artifact) = wasm {
+                let _ = crate::wasm::compile::save_artifact(db, &c.skill, &c.code, &hash, &artifact);
+            }
             Ok(format!("Verified skill {}", c.skill))
         } else {
             db.execute(
@@ -311,11 +329,100 @@ impl Evaluation {
     }
 }
 
+pub fn accelerate_skill(
+    source: &Connection,
+    skill: &str,
+    language: &str,
+    code: &str,
+    sql: Option<&str>,
+) -> Result<String> {
+    if !matches!(language, "wat" | "wasm" | "rust") {
+        return Err("synthesize accelerator in wat, wasm, or rust".into());
+    }
+    let hash = schema(source)?;
+    let (skill_lang, skill_code): (String, String) = source
+        .tuple(
+            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','cpython','wat','wasm') LIMIT 1",
+            [skill],
+        )
+        .optional()?
+        .ok_or("unknown verified skill")?;
+    let (spec, holdout): (String, Option<String>) = source
+        .tuple(
+            "SELECT spec, holdout FROM _proposals WHERE skill=? AND verified IS NOT NULL AND schema_hash=? ORDER BY id DESC LIMIT 1",
+            params![skill, hash],
+        )
+        .optional()?
+        .ok_or("skill must be verified on the current workspace schema before acceleration")?;
+    let Some(artifact) = crate::wasm::compile::compile_candidate(Some(source), language, code)?
+    else {
+        return Err(format!("could not compile {language} accelerator for {skill}").into());
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut db = snapshot(source)?;
+    let cases = db.tuples::<(i64, String, bool)>(
+        include_str!("../sql/cases.sql"),
+        params![spec, holdout.as_deref()],
+    )?;
+    if cases.is_empty() {
+        return Err("missing verification cases for skill".into());
+    }
+    let p = policy(&db)?;
+    for (i, (_, input, _)) in cases.iter().enumerate() {
+        let expected = compute(&mut db, &skill_lang, &skill_code, Some(input), deadline)?;
+        let payload = match sql {
+            Some(q) => {
+                let rows_text = read(&mut db, q, None, p, deadline)?;
+                db.scalar::<String>(
+                    "SELECT json_object('input', json(?1), 'rows', ?2)",
+                    params![input, rows_text],
+                )?
+            }
+            None => input.clone(),
+        };
+        let actual = crate::wasm::run_pure_json(
+            &artifact.wasm,
+            "run",
+            &payload,
+            crate::wasm::DEFAULT_FUEL,
+            crate::wasm::DEFAULT_MEMORY,
+        )
+        .map_err(|e| format!("WASM accelerator failed parity case {}: {e}", i + 1))?;
+        if actual != expected {
+            return Err(format!(
+                "WASM accelerator parity mismatch on case {}: got {actual}, expected {expected}",
+                i + 1
+            )
+            .into());
+        }
+    }
+    let stored_source = match sql {
+        Some(q) => source.scalar::<String>(
+            "SELECT json_object('sql', ?1, 'code', ?2)",
+            params![q, code],
+        )?,
+        None => code.to_string(),
+    };
+    let accel_lang = format!("accel-{language}");
+    let skill_sha = crate::sha256(&skill_code);
+    let digest = crate::wasm::compile::save_entry(
+        source,
+        skill,
+        "udf-json-v1",
+        &accel_lang,
+        &skill_sha,
+        &stored_source,
+        &hash,
+        &artifact.wasm,
+    )?;
+    Ok(format!("accelerated {skill} ({accel_lang}) -> {digest}"))
+}
+
 pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
-        let (lang, code, input, hash): (String, String, String, String) = db.tuple(
-            "SELECT r.language,r.code,b.input,p.schema_hash FROM _bindings b
+        let (skill, lang, code, input, hash): (String, String, String, String, String) = db.tuple(
+            "SELECT r.skill,r.language,r.code,b.input,p.schema_hash FROM _bindings b
              JOIN _skill_runs r USING(turn,call_id) JOIN _proposals p ON p.id=b.proposal
              WHERE b.turn=? AND b.call_id=?",
             params![turn, id],
@@ -323,13 +430,72 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
         if hash != schema(db)? {
             return Err("stale verified skill".into());
         }
-        compute(
-            db,
-            &lang,
-            &code,
-            Some(&input),
-            Instant::now() + Duration::from_secs(10),
-        )
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let source_sha = crate::sha256(&code);
+        let compiled: Option<(Vec<u8>, String, Option<String>, Option<String>, Option<Vec<u8>>)> = db
+            .tuple(
+                "SELECT wasm, source_lang, source, precompiled_key, precompiled FROM _wasm_artifacts
+                 WHERE name=? AND schema_hash=? AND source_sha256=?",
+                params![skill, hash, source_sha],
+            )
+            .optional()?;
+        if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) = compiled {
+            let pre = pre_key.zip(pre_bytes);
+            if source_lang.starts_with("accel-") {
+                let sql_opt = stored_source
+                    .as_deref()
+                    .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
+                let payload = match sql_opt.as_deref() {
+                    Some(q) => {
+                        if let Ok(rows_text) = read(db, q, None, policy(db)?, deadline) {
+                            db.scalar::<String>(
+                                "SELECT json_object('input', json(?1), 'rows', ?2)",
+                                params![&input, rows_text],
+                            )
+                            .ok()
+                        } else {
+                            None
+                        }
+                    }
+                    None => Some(input.clone()),
+                };
+                if let Some(p) = payload
+                    && let Ok(out) = crate::wasm::run_pure_json_cached(
+                        &wasm,
+                        pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                        "run",
+                        &p,
+                        crate::wasm::DEFAULT_FUEL,
+                        crate::wasm::DEFAULT_MEMORY,
+                    )
+                {
+                    return Ok(out);
+                }
+            } else {
+                let plan = if source_lang == "python-tier2" {
+                    crate::wasm::compile::parse_python_sql_tier2(&code)
+                } else {
+                    None
+                };
+                let sql = plan.as_ref().map(|p| p.sql.as_str());
+                let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
+                let rows_out = match sql {
+                    Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
+                    None => None,
+                };
+                if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
+                    &wasm,
+                    pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                    sql,
+                    has_filter,
+                    rows_out.as_deref(),
+                    &input,
+                ) {
+                    return Ok(out);
+                }
+            }
+        }
+        compute(db, &lang, &code, Some(&input), deadline)
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

@@ -19,15 +19,15 @@ mod run;
 mod runtime;
 mod sandbox;
 mod schedule;
-mod script;
 mod sources;
 mod store;
-mod suspension;
 mod team;
 mod terminal;
 mod tls;
 mod tools;
 mod undo;
+mod wasm;
+mod wasm_policy;
 use deser::{Deserialize, Serialize};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{env, error::Error, time::Duration};
@@ -128,18 +128,6 @@ fn dispatch() -> Result<()> {
     {
         return benchmark::run(mode, prompt);
     }
-    if matches!(
-        args.as_slice(),
-        [flag] if matches!(
-            flag.as_str(),
-            "--monty-resume" | "--monty-child" | "--monty-child-nosnap"
-        )
-    ) {
-        return script::child(
-            args[0] == "--monty-resume",
-            args[0] != "--monty-child-nosnap",
-        );
-    }
     let mut grants = Vec::new();
     let mut args = args.as_slice();
     while let Some((flag, rest)) = args.split_first() {
@@ -201,6 +189,10 @@ fn dispatch() -> Result<()> {
         }
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
+        "fs" | "wasm" => {
+            let mut db = store::open()?;
+            wasm::cli::command(&mut db, &args[0], &args[1..])
+        }
         "team" => team::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
             Err("unknown option".into())

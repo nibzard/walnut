@@ -16,12 +16,9 @@ deser-json = "0.10.2"
 encoding_rs = "0.8.44"
 jiff = "1.1.1"
 libc = "0.2"
-hmac = "0.13"
-monty = "=1.7.0"
-monty-types = "=1.7.0"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.13.2"
-rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions", "vtab"] }
 rustix = { version = "1.1.6", features = ["fs", "termios"] }
 rustyline = { version = "19", features = ["derive"] }
 sha2 = "0.11.3"
@@ -32,6 +29,10 @@ unicode-width = "0.2"
 ureq = "3.6.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 wait-timeout = "0.2.1"
+wasm-encoder = "0.264.0"
+wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "wat", "async"] }
+wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2"] }
+wat = "1.264.0"
 zip = { version = "9.9.0", default-features = false }
 
 [profile.release]
