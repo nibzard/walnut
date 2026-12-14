@@ -302,9 +302,10 @@ pub fn merge_isolated(
     branch_id: &str,
     turn: i64,
     destructive: bool,
+    finish: &dyn Fn(&Connection) -> Result<()>,
 ) -> Result<(usize, usize)> {
     let (path, _) = load_active(main_db, branch_id)?;
-    let result = merge_changes(main_db, branch_id, turn, &path, MergeAccess::Team(destructive));
+    let result = merge_changes(main_db, branch_id, turn, &path, MergeAccess::Team(destructive, finish));
     if let Err(err) = &result {
         let _ = main_db.execute(
             "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
@@ -317,7 +318,7 @@ pub fn merge_isolated(
 
 enum MergeAccess<'a> {
     Caller(&'a str, &'a str),
-    Team(bool),
+    Team(bool, &'a dyn Fn(&Connection) -> Result<()>),
 }
 
 fn open_base(path: &Path) -> Result<Connection> {
@@ -378,9 +379,10 @@ fn merge_changes(
         MergeAccess::Caller(session, owner) if owner != "cli" => runtime::owned(main_db, session, owner)?,
         _ => main_db.immediate()?,
     };
+    tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
     let destructive = match access {
         MergeAccess::Caller(session, owner) => may_destroy(&tx, session, turn, owner)?,
-        MergeAccess::Team(allowed) => allowed,
+        MergeAccess::Team(allowed, _) => allowed,
     };
     let (_, base_schema) = load_active(&tx, branch_id)?;
     if matches!(access, MergeAccess::Caller(..))
@@ -673,6 +675,9 @@ fn merge_changes(
         "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=?",
         params![summary, branch_id],
     )?;
+    if let MergeAccess::Team(_, finish) = access {
+        finish(&tx)?;
+    }
     tx.commit()?;
     Ok((sql_ops, fs_ops))
 }

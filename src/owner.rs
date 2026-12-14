@@ -2,6 +2,8 @@ use crate::store::Query;
 use crate::terminal::Output;
 use crate::{Result, store};
 use rusqlite::Connection;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::{io, path::Path};
 
 pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(replace(json_extract(body,'$'),char(10),' '),1,64) AS [Last message]
@@ -69,6 +71,77 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn target(sql: &str) -> Option<(String, i64)> {
+    let (rest, insert) = if let Some(r) = sql.strip_prefix("INSERT INTO \"") {
+        (r, true)
+    } else if let Some(r) = sql
+        .strip_prefix("DELETE FROM \"")
+        .or_else(|| sql.strip_prefix("UPDATE \""))
+    {
+        (r, false)
+    } else {
+        return None;
+    };
+    let mut table = String::new();
+    let mut chars = rest.chars();
+    loop {
+        match chars.next()? {
+            '"' if chars.as_str().starts_with('"') => {
+                table.push('"');
+                chars.next();
+            }
+            '"' => break,
+            c => table.push(c),
+        }
+    }
+    let row = if insert {
+        let (_, values) = chars.as_str().split_once(" VALUES (")?;
+        values.split_once(',')?.0.trim().parse().ok()?
+    } else {
+        chars.as_str().rsplit_once(" = ")?.1.trim().parse().ok()?
+    };
+    Some((table.to_lowercase(), row))
+}
+
+fn written(path: &str, statements: &[String]) -> Result<Vec<Vec<(String, Option<i64>)>>> {
+    use rusqlite::hooks::{AuthAction::*, AuthContext, Authorization};
+    let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let seen = Arc::new(Mutex::new(HashSet::new()));
+    let sink = seen.clone();
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if let Insert { table_name }
+        | Update { table_name, .. }
+        | Delete { table_name }
+        | CreateTable { table_name }
+        | DropTable { table_name }
+        | AlterTable { table_name, .. }
+        | CreateIndex { table_name, .. }
+        | DropIndex { table_name, .. } = ctx.action
+            && !table_name.starts_with("sqlite_")
+        {
+            sink.lock().unwrap().insert(table_name.to_lowercase());
+        }
+        Authorization::Allow
+    }))?;
+    let mut tables = Vec::with_capacity(statements.len());
+    for sql in statements {
+        seen.lock().unwrap().clear();
+        let _ = db.prepare(sql);
+        let row = target(sql);
+        tables.push(
+            std::mem::take(&mut *seen.lock().unwrap())
+                .into_iter()
+                .map(|t| {
+                    let id = row.as_ref().filter(|(r, _)| *r == t).map(|(_, id)| *id);
+                    (t, id)
+                })
+                .collect(),
+        );
+    }
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    Ok(tables)
+}
+
 pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize)> {
     let tx = db.immediate()?;
     let turn: Option<i64> = tx.scalar("SELECT coalesce(?,max(turn)) FROM _undo", [requested])?;
@@ -76,6 +149,29 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
         "SELECT sql FROM _undo WHERE turn=? ORDER BY id DESC",
         [turn],
     )?;
+    let later = tx.tuples::<(i64, String)>(
+        "SELECT turn,sql FROM _undo WHERE turn<>?1 AND id>(SELECT min(id) FROM _undo WHERE turn=?1) ORDER BY id",
+        [turn],
+    )?;
+    tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
+    if !later.is_empty() {
+        let path = tx.path().unwrap_or_default().to_string();
+        let mine: Vec<(String, Option<i64>)> =
+            written(&path, &statements)?.into_iter().flatten().collect();
+        let sqls: Vec<String> = later.iter().map(|(_, sql)| sql.clone()).collect();
+        for ((other, _), tables) in later.iter().zip(written(&path, &sqls)?) {
+            if let Some((table, _)) = tables.iter().find(|(t, r)| {
+                mine.iter()
+                    .any(|(m, mr)| m == t && (r.is_none() || mr.is_none() || r == mr))
+            }) {
+                return Err(format!(
+                    "turn {other} changed {table} after turn {}. Undo turn {other} first.",
+                    turn.unwrap_or_default()
+                )
+                .into());
+            }
+        }
+    }
     for sql in &statements {
         tx.execute(sql, [])?;
     }

@@ -22,14 +22,10 @@ fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
         }
         [cmd, path] if cmd == "ls" => {
             let norm = vfs::normalize_path(path)?;
-            let like = if norm == "/" {
-                "/%".to_string()
-            } else {
-                format!("{norm}/%")
-            };
+            let like = vfs::below(&norm);
             Output::Table.show(
                 db,
-                "SELECT path, kind, size, substr(coalesce(blob_sha256,''),1,12) AS sha256 FROM fs_entries WHERE path=?1 OR path LIKE ?2 ORDER BY path",
+                "SELECT path, kind, size, substr(coalesce(blob_sha256,''),1,12) AS sha256 FROM fs_entries WHERE path=?1 OR substr(path,1,length(?2))=?2 ORDER BY path",
                 params![norm, like],
             )?;
         }

@@ -119,16 +119,20 @@ pub fn read_text(db: &Connection, raw_path: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+pub fn below(norm: &str) -> String {
+    if norm == "/" {
+        "/".into()
+    } else {
+        format!("{norm}/")
+    }
+}
+
 pub fn list_json(db: &Connection, raw_path: &str) -> Result<String> {
     let prefix = normalize_path(raw_path)?;
-    let like_pat = if prefix == "/" {
-        "/%".to_string()
-    } else {
-        format!("{prefix}/%")
-    };
+    let like_pat = below(&prefix);
     Ok(db.scalar(
         "SELECT coalesce(json_group_array(json_object('path',path,'kind',kind,'size',size,'sha256',blob_sha256,'mtime',mtime)),'[]')
-         FROM (SELECT path,kind,size,blob_sha256,mtime FROM fs_entries WHERE path=?1 OR path LIKE ?2 ORDER BY path LIMIT 1000)",
+         FROM (SELECT path,kind,size,blob_sha256,mtime FROM fs_entries WHERE path=?1 OR substr(path,1,length(?2))=?2 ORDER BY path LIMIT 1000)",
         params![prefix, like_pat],
     )?)
 }
@@ -139,16 +143,16 @@ pub fn delete_path(db: &Connection, raw_path: &str, recursive: bool) -> Result<u
         return Err("cannot delete root directory".into());
     }
     if recursive {
-        let like_pat = format!("{path}/%");
+        let like_pat = below(&path);
         let n = db.execute(
-            "DELETE FROM fs_entries WHERE path=?1 OR path LIKE ?2",
+            "DELETE FROM fs_entries WHERE path=?1 OR substr(path,1,length(?2))=?2",
             params![path, like_pat],
         )?;
         Ok(n)
     } else {
         let has_children: bool = db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path LIKE ?)",
-            [format!("{path}/%")],
+            "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE substr(path,1,length(?1))=?1)",
+            [below(&path)],
         )?;
         if has_children {
             return Err("directory not empty".into());
@@ -210,14 +214,10 @@ pub fn export_host(db: &Connection, vfs_path: &str, host_path: &Path) -> Result<
         return Ok(1);
     }
     fs::create_dir_all(host_path)?;
-    let like_pat = if norm == "/" {
-        "/%".to_string()
-    } else {
-        format!("{norm}/%")
-    };
+    let like_pat = below(&norm);
     let files = db.tuples::<(String, Vec<u8>)>(
         "SELECT e.path, b.data FROM fs_entries e JOIN fs_blobs b ON b.sha256=e.blob_sha256
-         WHERE e.kind='file' AND e.path LIKE ? ORDER BY e.path",
+         WHERE e.kind='file' AND substr(e.path,1,length(?1))=?1 ORDER BY e.path",
         [like_pat],
     )?;
     let mut count = 0usize;
@@ -411,9 +411,6 @@ pub fn commit_diff(
     }
     let mut u = undo::Undo::new(db, turn, true)?;
     u.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
-    for (path, data) in &diff.writes {
-        write_bytes(db, path, data)?;
-    }
     for path in &diff.deletes {
         let exists: bool = db.scalar(
             "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path=?)",
@@ -422,6 +419,9 @@ pub fn commit_diff(
         if exists {
             delete_path(db, path, true)?;
         }
+    }
+    for (path, data) in &diff.writes {
+        write_bytes(db, path, data)?;
     }
     u.reset(db)?;
     Ok(())

@@ -160,6 +160,7 @@ fn compute(
     }
     let remaining = deadline.get().saturating_duration_since(Instant::now());
     let mut seq = 0;
+    let mut consumed = Vec::new();
     crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, request| {
         let (kind, sql): (Option<String>, Option<String>) = conn.tuple(
             "SELECT ?1->>'kind', coalesce(?1->>'query', ?1->>'$.arguments.code')",
@@ -173,7 +174,9 @@ fn compute(
                 used.set(true);
                 seq += 1;
                 match mcp {
-                    Mcp::Recorded(turn, call) => crate::mcp::recorded(conn, *turn, call, request),
+                    Mcp::Recorded(turn, call) => {
+                        crate::mcp::recorded(conn, *turn, call, request, &mut consumed)
+                    }
                     Mcp::Live { .. } => {
                         let t0 = Instant::now();
                         let res = live(conn, mcp, seq, request);

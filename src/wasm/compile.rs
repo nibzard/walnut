@@ -294,6 +294,59 @@ fn emit_py_mod_fn() -> Function {
     f
 }
 
+fn emit_checked_fn(op: Ins<'static>) -> Function {
+    let mut f = Function::new([(1, ValType::I64)]);
+    let (a, b, r) = (0, 1, 2);
+    f.instruction(&Ins::LocalGet(a))
+        .instruction(&Ins::LocalGet(b))
+        .instruction(&op)
+        .instruction(&Ins::LocalSet(r));
+    match op {
+        Ins::I64Add => {
+            f.instruction(&Ins::LocalGet(a))
+                .instruction(&Ins::LocalGet(r))
+                .instruction(&Ins::I64Xor)
+                .instruction(&Ins::LocalGet(b))
+                .instruction(&Ins::LocalGet(r))
+                .instruction(&Ins::I64Xor)
+                .instruction(&Ins::I64And)
+                .instruction(&Ins::I64Const(0))
+                .instruction(&Ins::I64LtS);
+        }
+        Ins::I64Sub => {
+            f.instruction(&Ins::LocalGet(a))
+                .instruction(&Ins::LocalGet(b))
+                .instruction(&Ins::I64Xor)
+                .instruction(&Ins::LocalGet(a))
+                .instruction(&Ins::LocalGet(r))
+                .instruction(&Ins::I64Xor)
+                .instruction(&Ins::I64And)
+                .instruction(&Ins::I64Const(0))
+                .instruction(&Ins::I64LtS);
+        }
+        _ => {
+            f.instruction(&Ins::LocalGet(a))
+                .instruction(&Ins::I64Const(0))
+                .instruction(&Ins::I64Ne)
+                .instruction(&Ins::If(BlockType::Result(ValType::I32)))
+                .instruction(&Ins::LocalGet(r))
+                .instruction(&Ins::LocalGet(a))
+                .instruction(&Ins::I64DivS)
+                .instruction(&Ins::LocalGet(b))
+                .instruction(&Ins::I64Ne)
+                .instruction(&Ins::Else)
+                .instruction(&Ins::I32Const(0))
+                .instruction(&Ins::End);
+        }
+    }
+    f.instruction(&Ins::If(BlockType::Empty))
+        .instruction(&Ins::Unreachable)
+        .instruction(&Ins::End)
+        .instruction(&Ins::LocalGet(r))
+        .instruction(&Ins::End);
+    f
+}
+
 pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
     let mut types = TypeSection::new();
     types.ty().function([ValType::I32], [ValType::I32]);
@@ -309,6 +362,9 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
     funcs.function(1);
     funcs.function(1);
     funcs.function(2);
+    funcs.function(1);
+    funcs.function(1);
+    funcs.function(1);
 
     let mut mems = MemorySection::new();
     mems.memory(MemoryType {
@@ -431,12 +487,12 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
         .instruction(&Ins::BrIf(1))
         .instruction(&Ins::LocalGet(val))
         .instruction(&Ins::I64Const(10))
-        .instruction(&Ins::I64Mul)
+        .instruction(&Ins::Call(6))
         .instruction(&Ins::LocalGet(ch))
         .instruction(&Ins::I32Const(48))
         .instruction(&Ins::I32Sub)
         .instruction(&Ins::I64ExtendI32U)
-        .instruction(&Ins::I64Add)
+        .instruction(&Ins::Call(4))
         .instruction(&Ins::LocalSet(val))
         .instruction(&Ins::LocalGet(pos))
         .instruction(&Ins::I32Const(1))
@@ -451,7 +507,7 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
         .instruction(&Ins::If(BlockType::Empty))
         .instruction(&Ins::I64Const(0))
         .instruction(&Ins::LocalGet(val))
-        .instruction(&Ins::I64Sub)
+        .instruction(&Ins::Call(5))
         .instruction(&Ins::LocalSet(val))
         .instruction(&Ins::End);
 
@@ -493,13 +549,13 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
             run_fn
                 .instruction(&Ins::LocalGet(val))
                 .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Mul);
+                .instruction(&Ins::Call(6));
         }
         (_, MapKind::Abs) => {
             run_fn
                 .instruction(&Ins::I64Const(0))
                 .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Sub)
+                .instruction(&Ins::Call(5))
                 .instruction(&Ins::LocalGet(val))
                 .instruction(&Ins::LocalGet(val))
                 .instruction(&Ins::I64Const(0))
@@ -510,13 +566,13 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
             run_fn
                 .instruction(&Ins::LocalGet(val))
                 .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::I64Mul);
+                .instruction(&Ins::Call(6));
         }
         (_, MapKind::Add(k)) => {
             run_fn
                 .instruction(&Ins::LocalGet(val))
                 .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::I64Add);
+                .instruction(&Ins::Call(4));
         }
         (_, MapKind::FloorDiv(k)) => {
             run_fn
@@ -537,7 +593,7 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
             run_fn
                 .instruction(&Ins::LocalGet(acc))
                 .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::I64Add)
+                .instruction(&Ins::Call(4))
                 .instruction(&Ins::LocalSet(acc));
         }
         AggKind::Min => {
@@ -627,7 +683,7 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
         .instruction(&Ins::If(BlockType::Empty))
         .instruction(&Ins::I64Const(0))
         .instruction(&Ins::LocalGet(acc))
-        .instruction(&Ins::I64Sub)
+        .instruction(&Ins::Call(5))
         .instruction(&Ins::LocalSet(abs_acc))
         .instruction(&Ins::Else)
         .instruction(&Ins::LocalGet(acc))
@@ -692,6 +748,9 @@ pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
     codes.function(&emit_py_div_fn());
     codes.function(&emit_py_mod_fn());
     codes.function(&run_fn);
+    codes.function(&emit_checked_fn(Ins::I64Add));
+    codes.function(&emit_checked_fn(Ins::I64Sub));
+    codes.function(&emit_checked_fn(Ins::I64Mul));
 
     let mut module = Module::new();
     module
@@ -891,7 +950,7 @@ fn emit_scalar(expr: &ScalarExpr, ins: &mut Vec<Ins<'static>>, next_local: &mut 
         ScalarExpr::Neg(a) => {
             ins.push(Ins::I64Const(0));
             emit_scalar(a, ins, next_local);
-            ins.push(Ins::I64Sub);
+            ins.push(Ins::Call(4));
         }
         ScalarExpr::Abs(a) => {
             let tmp = alloc();
@@ -899,7 +958,7 @@ fn emit_scalar(expr: &ScalarExpr, ins: &mut Vec<Ins<'static>>, next_local: &mut 
             ins.push(Ins::LocalSet(tmp));
             ins.push(Ins::I64Const(0));
             ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::I64Sub);
+            ins.push(Ins::Call(4));
             ins.push(Ins::LocalGet(tmp));
             ins.push(Ins::LocalGet(tmp));
             ins.push(Ins::I64Const(0));
@@ -911,22 +970,22 @@ fn emit_scalar(expr: &ScalarExpr, ins: &mut Vec<Ins<'static>>, next_local: &mut 
             emit_scalar(a, ins, next_local);
             ins.push(Ins::LocalTee(tmp));
             ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::I64Mul);
+            ins.push(Ins::Call(5));
         }
         ScalarExpr::Add(a, b) => {
             emit_scalar(a, ins, next_local);
             emit_scalar(b, ins, next_local);
-            ins.push(Ins::I64Add);
+            ins.push(Ins::Call(3));
         }
         ScalarExpr::Sub(a, b) => {
             emit_scalar(a, ins, next_local);
             emit_scalar(b, ins, next_local);
-            ins.push(Ins::I64Sub);
+            ins.push(Ins::Call(4));
         }
         ScalarExpr::Mul(a, b) => {
             emit_scalar(a, ins, next_local);
             emit_scalar(b, ins, next_local);
-            ins.push(Ins::I64Mul);
+            ins.push(Ins::Call(5));
         }
         ScalarExpr::FloorDiv(a, b) => {
             emit_scalar(a, ins, next_local);
@@ -988,6 +1047,9 @@ pub fn compile_scalar_python(code: &str) -> Option<Vec<u8>> {
     funcs.function(0);
     funcs.function(0);
     funcs.function(1);
+    funcs.function(0);
+    funcs.function(0);
+    funcs.function(0);
     let mut exports = ExportSection::new();
     exports.export("run", ExportKind::Func, 2);
     let mut ins = Vec::new();
@@ -1002,6 +1064,9 @@ pub fn compile_scalar_python(code: &str) -> Option<Vec<u8>> {
     codes.function(&emit_py_div_fn());
     codes.function(&emit_py_mod_fn());
     codes.function(&f);
+    codes.function(&emit_checked_fn(Ins::I64Add));
+    codes.function(&emit_checked_fn(Ins::I64Sub));
+    codes.function(&emit_checked_fn(Ins::I64Mul));
     let mut module = Module::new();
     module
         .section(&types)

@@ -436,6 +436,55 @@ pub fn send(
     Ok(Some(id))
 }
 
+struct Lease {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    path: String,
+    session: String,
+    owner: String,
+}
+
+impl Lease {
+    fn hold(path: &str, session: &str, owner: &str) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (flag, db_path, s, o) = (stop.clone(), path.to_string(), session.to_string(), owner.to_string());
+        let worker = std::thread::spawn(move || {
+            let mut ticks = 0u32;
+            while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(500));
+                ticks += 1;
+                if ticks % 40 == 0
+                    && let Ok(db) = store::connect(&db_path)
+                {
+                    let _ = runtime::renew(&db, &s, &o);
+                }
+            }
+        });
+        Self {
+            stop,
+            worker: Some(worker),
+            path: path.into(),
+            session: session.into(),
+            owner: owner.into(),
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        if let Ok(db) = store::connect(&self.path) {
+            let _ = db.execute(
+                "DELETE FROM _runs WHERE session=? AND owner=?",
+                params![self.session, self.owner],
+            );
+        }
+    }
+}
+
 pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result<()> {
     let Some((session, turn, name, owner)) = db
         .tuple::<(String, Option<i64>, String, String)>("UPDATE _team_tasks SET state=?,result=?,finished=unixepoch() WHERE id=? AND state IN ('queued','running') RETURNING session,turn,agent,owner",
@@ -938,11 +987,24 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             [task],
         )
         .optional()?;
+    let lease = match &iso {
+        Some(_) => {
+            let owner: String = tx.scalar("SELECT hex(randomblob(16))", [])?;
+            tx.execute(
+                "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
+                 ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
+                params![&session, &owner],
+            )?;
+            Some(owner)
+        }
+        None => None,
+    };
     tx.commit()?;
     if grant.is_some() {
         local::adopt(turn);
     }
-    if let Some((_, verify_sql)) = iso {
+    if let (Some((_, verify_sql)), Some(owner)) = (iso, lease) {
+        let _lease = Lease::hold(db.path().unwrap_or_default(), &session, &owner);
         let branch_id = crate::wasm::branch::fork(&db, &session, turn, &format!("task-{task}"))?;
         db.execute(
             "UPDATE _team_branches SET branch=? WHERE task=?",
@@ -950,6 +1012,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         )?;
         let bpath = crate::wasm::branch::branch_path(&db, &branch_id)?;
         let mut branch_db = store::connect(&bpath.to_string_lossy())?;
+        branch_db.execute("DELETE FROM _runs WHERE session=?", [&session])?;
         let drive_res = runtime::drive(&mut branch_db, &session, turn);
         let usage_rows = branch_db
             .tuples::<(String, String, i64, i64, i64, f64, f64)>(
@@ -979,7 +1042,15 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             utx.commit()?;
         }
         match drive_res {
-            Ok(_) => {
+            Ok(None) => {
+                drop(branch_db);
+                let _ = crate::wasm::branch::discard(&db, &branch_id);
+                let tx = db.immediate()?;
+                terminal(&tx, task, "failed", "isolated task paused; isolated tasks must finish in one run")?;
+                tx.commit()?;
+                return Ok(false);
+            }
+            Ok(Some(_)) => {
                 if let Some(ref vsql) = verify_sql
                     && let Err(ve) = crate::wasm::branch::verify_branch_sql(&mut branch_db, turn, vsql)
                 {
@@ -1011,13 +1082,17 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                     "SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo'))",
                     params![&session, turn],
                 )?;
-                match crate::wasm::branch::merge_isolated(&mut db, &branch_id, merge_turn, destructive) {
-                    Ok(_) => {
-                        let tx = db.immediate()?;
-                        terminal(&tx, task, "done", &answer)?;
-                        tx.commit()?;
-                        return Ok(true);
+                let finish = |tx: &Connection| -> Result<()> {
+                    let state: Option<String> = tx
+                        .scalar("SELECT state FROM _team_tasks WHERE id=?", [task])
+                        .optional()?;
+                    if state.as_deref() != Some("running") {
+                        return Err(format!("task is {}", state.unwrap_or_default()).into());
                     }
+                    terminal(tx, task, "done", &answer)
+                };
+                match crate::wasm::branch::merge_isolated(&mut db, &branch_id, merge_turn, destructive, &finish) {
+                    Ok(_) => return Ok(true),
                     Err(me) => {
                         let tx = db.immediate()?;
                         terminal(&tx, task, "failed", &local::clip(&me.to_string(), 500))?;

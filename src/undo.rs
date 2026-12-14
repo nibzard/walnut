@@ -90,16 +90,24 @@ impl Undo {
         {
             db.execute_batch(&format!("CREATE TEMP TRIGGER {prefix}{i}_guard BEFORE DELETE ON main.{t} BEGIN SELECT raise(ABORT,'delete denied'); END"))?;
         }
-        if without {
-            return Ok(());
-        }
         let cols = db.column::<String>("SELECT name FROM pragma_table_info(?)", [table])?;
-        let Some(rowid) = ["rowid", "_rowid_", "oid"]
+        let alias = ["rowid", "_rowid_", "oid"]
             .into_iter()
             .find(|alias| !cols.iter().any(|c| c.eq_ignore_ascii_case(alias)))
-        else {
-            return Ok(());
+            .filter(|_| !without);
+        let keys = match alias {
+            Some(alias) => vec![alias.to_string()],
+            None => db.column::<String>(
+                "SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk",
+                [table],
+            )?,
         };
+        if keys.is_empty() {
+            for op in ["INSERT", "UPDATE", "DELETE"] {
+                db.execute_batch(&format!("CREATE TEMP TRIGGER {prefix}{i}_{op} BEFORE {op} ON main.{t} BEGIN SELECT raise(ABORT,'undo cannot track this table; add a primary key'); END"))?;
+            }
+            return Ok(());
+        }
         let names = cols.iter().map(|c| ident(c)).collect::<Vec<_>>();
         let values = names
             .iter()
@@ -111,22 +119,41 @@ impl Undo {
             .map(|c| format!("{} || {}", literal(&format!("{c} = ")), old_value(c)))
             .collect::<Vec<_>>()
             .join(" || ', ' || ");
-        let delete = literal(&format!("DELETE FROM {t} WHERE {rowid} = "));
-        let insert = literal(&format!(
-            "INSERT INTO {t} ({rowid}, {}) VALUES (",
-            names.join(", ")
-        ));
+        let locate = |side: &str| {
+            keys.iter()
+                .map(|k| {
+                    let k = if alias.is_some() { k.clone() } else { ident(k) };
+                    format!("{} || quote({side}.{k})", literal(&format!("{k} = ")))
+                })
+                .collect::<Vec<_>>()
+                .join(" || ' AND ' || ")
+        };
+        let (insert, restore) = match alias {
+            Some(rowid) => (
+                format!(
+                    "{} || OLD.{rowid} || ',' || {values} || ')'",
+                    literal(&format!("INSERT INTO {t} ({rowid}, {}) VALUES (", names.join(", ")))
+                ),
+                format!(", {rowid} = ' || OLD.{rowid} || '"),
+            ),
+            None => (
+                format!(
+                    "{} || {values} || ')'",
+                    literal(&format!("INSERT INTO {t} ({}) VALUES (", names.join(", ")))
+                ),
+                String::new(),
+            ),
+        };
+        let delete = literal(&format!("DELETE FROM {t} WHERE "));
         let update = literal(&format!("UPDATE {t} SET "));
         for (op, expr) in [
-            ("INSERT", format!("{delete} || NEW.{rowid}")),
-            (
-                "DELETE",
-                format!("{insert} || OLD.{rowid} || ',' || {values} || ')'"),
-            ),
+            ("INSERT", format!("{delete} || {}", locate("NEW"))),
+            ("DELETE", insert),
             (
                 "UPDATE",
                 format!(
-                    "{update} || {sets} || ', {rowid} = ' || OLD.{rowid} || ' WHERE {rowid} = ' || NEW.{rowid}"
+                    "{update} || {sets} || '{restore} WHERE ' || {}",
+                    locate("NEW")
                 ),
             ),
         ] {

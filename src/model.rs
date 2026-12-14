@@ -60,8 +60,10 @@ pub fn post(path: &str, body: &str) -> Result<String> {
     }
     let (send, receive) = std::sync::mpsc::channel();
     let (path, body) = (path.to_string(), body.to_string());
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = cancel.clone();
     std::thread::spawn(move || {
-        let _ = send.send(request(&path, &body).map_err(|e| e.to_string()));
+        let _ = send.send(request(&path, &body, &stop).map_err(|e| e.to_string()));
     });
     loop {
         match receive.recv_timeout(Duration::from_millis(100)) {
@@ -70,6 +72,7 @@ pub fn post(path: &str, body: &str) -> Result<String> {
                 return Err("request failed".into());
             }
             Err(_) if crate::runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) => {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Err("interrupted".into());
             }
             Err(_) => (),
@@ -77,7 +80,8 @@ pub fn post(path: &str, body: &str) -> Result<String> {
     }
 }
 
-fn request(path: &str, body: &str) -> Result<String> {
+fn request(path: &str, body: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<String> {
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let (url, key) = endpoint(path)?;
     let (timeout, tries) = if path == "/decisions" {
         (60, 3)
@@ -86,6 +90,9 @@ fn request(path: &str, body: &str) -> Result<String> {
     };
     let agent = crate::tls::agent(timeout)?;
     for attempt in 0..tries {
+        if cancelled() {
+            return Err("interrupted".into());
+        }
         let response = agent
             .post(&url)
             .header("Authorization", format!("Bearer {key}"))
@@ -107,7 +114,13 @@ fn request(path: &str, body: &str) -> Result<String> {
             Err(e) if attempt + 1 == tries => return Err(e.into()),
             Err(_) => (),
         }
-        std::thread::sleep(Duration::from_secs(1 << attempt));
+        let wake = Instant::now() + Duration::from_secs(1 << attempt);
+        while Instant::now() < wake {
+            if cancelled() {
+                return Err("interrupted".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
     Err("request failed".into())
 }
@@ -205,6 +218,22 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     if output == "[]" {
         return Err("missing model output".into());
     }
+    let problem: Option<String> = tx.scalar(
+        "SELECT CASE WHEN coalesce(?1->>'status','completed')<>'completed'
+           THEN 'model response '||(?1->>'status')||coalesce(': '||(?1->>'$.incomplete_details.reason'),'')
+         WHEN EXISTS(SELECT 1 FROM json_each(?2) i,json_each(i.value,'$.content') c WHERE c.value->>'type'='refusal')
+           THEN 'model refused: '||(SELECT group_concat(c.value->>'refusal',char(10)) FROM json_each(?2) i,json_each(i.value,'$.content') c WHERE c.value->>'type'='refusal')
+         WHEN NOT EXISTS(SELECT 1 FROM json_each(?2) i WHERE i.value->>'type'='function_call')
+           AND NOT EXISTS(SELECT 1 FROM json_each(?2) i,json_each(i.value,'$.content') c
+             WHERE i.value->>'type'='message' AND c.value->>'type'='output_text' AND trim(c.value->>'text')<>'')
+           THEN 'model response has no answer or tool call' END",
+        params![response, output],
+    )?;
+    if let Some(problem) = problem {
+        usage(&tx, session, turn, "model", &model, &response, elapsed)?;
+        tx.commit()?;
+        return Err(problem.into());
+    }
     crate::runtime::log(&tx, session, turn, "model", &output)?;
     usage(&tx, session, turn, "model", &model, &response, elapsed)?;
     tx.commit()?;
@@ -265,10 +294,18 @@ struct Compaction<'a> {
 
 impl Compaction<'_> {
     fn run(&mut self, db: &mut Connection) -> Result<bool> {
-        let mut history: String = db.scalar(
-            "SELECT CASE WHEN ?1 THEN ?2 ELSE json_remove(?2,'$[#-1]') END",
-            params![self.has_model, self.history],
-        )?;
+        let current: i64 = if self.has_model {
+            0
+        } else {
+            db.scalar(
+                "SELECT count(*) FROM _log WHERE turn=? AND kind IN ('user','mail','sources')",
+                [self.turn],
+            )?
+        };
+        let mut history = self.history.to_string();
+        for _ in 0..current {
+            history = db.scalar("SELECT json_remove(?,'$[#-1]')", [&history])?;
+        }
         if history == "[]" {
             return Ok(false);
         }
@@ -293,7 +330,7 @@ impl Compaction<'_> {
         let Some(text) = text.filter(|s| !s.is_empty()) else {
             return Ok(false);
         };
-        let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',(SELECT max(id)+1 FROM _log WHERE turn=?2),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn])?;
+        let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',coalesce(CASE WHEN NOT ?3 THEN (SELECT min(id) FROM _log WHERE turn=?2 AND kind IN ('mail','sources')) END,(SELECT max(id)+1 FROM _log WHERE turn=?2)),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn,self.has_model])?;
         crate::runtime::log(&tx, self.session, self.turn, "summary", &summary)?;
         usage(
             &tx,

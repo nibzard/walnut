@@ -1,5 +1,29 @@
 # Walnut learnings
 
+- 2026-12-14. Fixed the 15 findings in `walnut-codebase-review.md`.
+  Smoke checks on a scratch workspace confirmed these fixes:
+  - Workspace paths match by literal prefix. `LIKE` treated `_` as a
+    wildcard and ignored case, so removing `/report_1` also removed
+    `/reportA1` and `/REPORT_1`.
+  - Python sync applies deletes before writes. Replacing a file with a
+    directory no longer loses the new files.
+  - `walnut undo TURN` refuses when a later turn changed the same row, or
+    the same table for statements without a rowid. It compares tables
+    with a SQLite authorizer on a read-only connection.
+  - Undo and branch merges defer foreign keys until commit.
+  - Undo tracks `WITHOUT ROWID` tables by primary key. It refuses writes
+    to tables that have no key.
+  - Compiled scalar and tier-2 skills trap on `i64` overflow, so replay
+    falls back to CPython.
+
+  The team lease, the cancellation guard on merge, the model status check,
+  Ctrl+C retry cancellation, compaction of unread mail, ordered MCP replay
+  and MCP `isError` compile but had no end-to-end run. Branch merge still
+  cannot snapshot `WITHOUT ROWID` tables.
+- 2026-12-14. The default [soul](sql/seeds.json) now asks for concise,
+  clear answers in ASD-STE100 with 20% freedom, and a witty tone.
+  Schema version 11 adds the `_soul_v2` claim. It replaces the soul only
+  when the table holds exactly the old default text, so edited souls stay.
 - 2026-12-14. The [artifacts skill](sql/seeds.json) told the model to give
   only the saved ID, so Walnut suggested `walnut export 3` without a path.
   The command failed with "invalid artifact arguments". The skill now names
@@ -880,3 +904,14 @@
   that started in `~/wal` continued a Ploplet task from `~/ploplet`. `_log`
   does not record the working directory, so a per-directory choice needs
   a schema change.
+
+## 2026-12-14 · Routed effort was hidden in chat
+
+- Luna picks `low`, `medium` or `high` for each turn. `terminal::status`
+  replaced the `effort:` line with a plain `Thinking` label, so the
+  spinner never showed the level. A worker conflict raises the main
+  request to `high` in `sql/respond.sql`, and nothing printed that.
+- Fix: the spinner label is now `Thinking · <level>`. After a review
+  logs a `conflict` revision in auto mode, `decisions::review` prints
+  `effort: high (worker conflict)`. Fixed mode ignores conflicts, so it
+  prints nothing.

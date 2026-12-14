@@ -718,6 +718,10 @@ pub fn shown(
     limit: usize,
 ) -> Result<String> {
     let text = text(db, raw)?;
+    if db.scalar::<bool>("SELECT coalesce(?->>'isError',0)", [raw])? {
+        let message = text.strip_prefix("error: ").unwrap_or(&text);
+        return Err(crate::local::clip(message, limit).to_string().into());
+    }
     let total = text.chars().count();
     if total <= limit {
         return Ok(text);
@@ -789,22 +793,30 @@ pub fn read_only(db: &Connection, request: &str) -> Result<()> {
     }
 }
 
-pub fn recorded(db: &Connection, turn: i64, call: &str, request: &str) -> Result<String> {
+pub fn recorded(
+    db: &Connection,
+    turn: i64,
+    call: &str,
+    request: &str,
+    used: &mut Vec<i64>,
+) -> Result<String> {
     read_only(db, request)?;
-    db.scalar::<Option<String>>(
+    let (seq, response) = db.tuple::<(i64, Option<String>)>(
         "WITH want AS (SELECT group_concat(fullkey||'|'||type||'|'||quote(atom),char(31) ORDER BY fullkey) k
                        FROM json_tree(?3,'$.arguments'))
-         SELECT e.response FROM _wasm_effects e
+         SELECT e.seq,e.response FROM _wasm_effects e
          WHERE e.turn=?1 AND e.call_id=?2 AND e.kind='host_call' AND e.ok=1 AND e.response IS NOT NULL
            AND e.request->>'operation' IS ?3->>'operation'
            AND (SELECT group_concat(fullkey||'|'||type||'|'||quote(atom),char(31) ORDER BY fullkey)
                 FROM json_tree(e.request,'$.arguments')) IS (SELECT k FROM want)
+           AND e.seq NOT IN (SELECT value FROM json_each(?4))
          ORDER BY e.seq LIMIT 1",
-        params![turn, call, request],
+        params![turn, call, request, deser_json::to_string(used)?],
     )
     .optional()?
-    .flatten()
-    .ok_or_else(|| "replay has no recorded MCP result for this request in the original turn".into())
+    .ok_or("replay has no unused recorded MCP result for this request in the original turn")?;
+    used.push(seq);
+    response.ok_or_else(|| "replay has no recorded MCP result for this request in the original turn".into())
 }
 
 struct Prompt {
