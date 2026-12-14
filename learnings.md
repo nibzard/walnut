@@ -715,3 +715,15 @@
   - `src/PROMPT.md` still says "Python with Monty". `benchmark/wasm_os.py`
     reports CPython timings as `monty_*`. `benchmark/learning.py` asks the
     model for `read()`.
+- 2026-12-14. Interactive chat reports its state with OSC 7501 (the
+  Program Status Protocol, spec revision 0.4 at
+  https://www.superlogical.com/rex/docs/build/program-status). The
+  root record moves through `idle`, `working`, `blocked:kind=permission`,
+  `done`, and `error`. Team tasks appear as `id=task/<n>` child records. Exit
+  sends `state=clear`. `done`, `error`, and paused/waiting states stay until
+  the user submits the next line. The status is display output only and is not
+  journaled. Output that is not a terminal, or `WALNUT_NO_STATUS`, turns it off.
+  - A PTY smoke run with a live model showed the root sequence and a
+    declined local read as `blocked`. The child task records were not run.
+  - `walnut chat --new` sends "chat --new" as a prompt. Run plain `walnut`
+    for the REPL.
