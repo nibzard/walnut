@@ -1,0 +1,8 @@
+# Context
+
+## Background
+Merged `feat/mcp-client` into `main` alongside the OSC 7501 and OSC 0 terminal status indicators.
+
+## Why This Way
+- Combined both 2026-12-14 entries in `learnings.md`.
+- Wired `terminal::program("blocked", Some("permission"), Some(description))` into `pick()` in `src/chat.rs` so delegated-agent MCP permission prompts report the same blocked state and `? walnut` tab title as `approve()`.
