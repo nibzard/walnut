@@ -1,0 +1,27 @@
+# Context
+
+## Background
+The release v0.2.0 added the MCP client, but the HTML guide still
+described 0.1.0. GitHub Pages serves docs/ from main, so a push
+publishes the guide.
+
+## Why This Way
+- The guide states a rule: each example ran on the binary in a
+  disposable workspace. All checks for this change used the program
+  from the release archive, not target/release. Another session had
+  rebuilt target/release from main after the tag.
+- One chapter for MCP keeps the table of contents short. The other
+  chapters name MCP only where a reader meets it: permissions, the
+  reference tables, the trust model, and troubleshooting.
+
+## Gotchas
+- curl -O applies to one address. Write -O for each address, or the
+  second file goes to stdout.
+- git add of learnings.md would include the hunk of another session.
+  This commit stores a blob without that hunk with update-index.
+- walnut undo TURN fails when a later turn saved a file with the same
+  content. The guide has a troubleshooting row. The undo is not fixed.
+
+## Related
+- notes/mcp-client.md, section "Guide checks on the release binary"
+- v0.2.0, commit f86774f
