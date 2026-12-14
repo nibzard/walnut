@@ -171,3 +171,30 @@ They covered concurrent appends, unique conflicts on update and append,
 disjoint updates on two table layouts, and distinct and conflicting primary
 keys. A 32 MiB package installed. An oversized package left no files.
 All four [WebAssembly suites](../benchmark/wasm_os.py) passed.
+
+## Branch review on 2026-12-14
+
+I checked [branch commits](../src/wasm/branch.rs#L339) and
+[verification](../src/wasm/branch.rs#L680) at `5c3199e` in temporary databases.
+An unchanged branch removed a row inserted after the fork. An update to
+`z_parent` removed a referencing row in `a_child` through `ON DELETE CASCADE`.
+A race accepted both `SELECT 0.0` and `SELECT 1 WHERE 0`. Another race
+reported success for `CREATE UNIQUE INDEX`, but the index was absent.
+
+### Checks after the fixes
+
+I repeated the checks with the release binary. The shared merge preserved
+the concurrent insert and the child row. A conflicting update failed.
+The merged unique index rejected a duplicate. Undo removed the index
+and restored the changed row without reverting a concurrent update to
+a different row. [Verification](../src/sandbox.rs#L336) now accepts one
+nonzero numeric result. Empty results, zero, null, multiple columns,
+multiple rows, and multiple queries failed.
+
+I copied a successful file append entry in `_wasm_effects` to the next
+call ID and turn in a temporary workspace. The original binary appended
+twice. The [shared file commit](../src/wasm/vfs.rs#L381) kept the file at
+one byte on retry. A fresh call appended the second byte.
+
+Open question: Should a future merge support views and triggers?
+The current merge rejects changes to them.

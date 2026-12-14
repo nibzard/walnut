@@ -824,3 +824,10 @@
     and automatic `refresh_token` refresh stored in `_mcp_oauth`).
   - Opt-in warm stdio pool (`mcp_pool=1`) reduced 5 sequential `mcp()` calls
     to a Python stdio server from `0.233 s` (5 inits) to `0.135 s` (1 init).
+- 2026-12-14. Check the merged database after branch verification.
+  SQLite can cascade deletes when a merge uses `INSERT OR REPLACE`.
+  [Branch review](notes/wasm-runtime.md#branch-review-on-2026-12-14)
+- 2026-12-14. Reserve the filesystem journal entry in the same transaction
+  before applying the file changes. Give each independent branch command
+  a distinct call ID so that recovery skips only retries.
+  [Recovery check](notes/wasm-runtime.md#checks-after-the-fixes)

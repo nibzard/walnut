@@ -602,13 +602,7 @@ fn run_guest(
         let diff = ws.diff()?;
         if !diff.writes.is_empty() || !diff.deletes.is_empty() {
             let tx = runtime::owned(db, session, owner)?;
-            let (writes, deletes) = vfs::commit_diff(&tx, turn, &diff)?;
-            let summary = format!("{{\"writes\":{writes},\"deletes\":{deletes}}}");
-            let req_hash = hash_request("wasi_fs_commit", &summary);
-            tx.execute(
-                "INSERT OR IGNORE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,1,?)",
-                params![turn, call_id, next_seq, "wasi_fs_commit", req_hash, summary, summary, fuel_used],
-            )?;
+            vfs::commit_diff(&tx, turn, call_id, next_seq, &diff, fuel_used)?;
             tx.commit()?;
         }
     }

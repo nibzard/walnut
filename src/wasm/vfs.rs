@@ -378,9 +378,36 @@ impl WasiWorkspace {
     }
 }
 
-pub fn commit_diff(db: &Connection, turn: i64, diff: &VfsDiff) -> Result<(usize, usize)> {
-    if diff.writes.is_empty() && diff.deletes.is_empty() {
-        return Ok((0, 0));
+pub fn commit_diff(
+    db: &rusqlite::Transaction<'_>,
+    turn: i64,
+    call_id: &str,
+    seq: i64,
+    diff: &VfsDiff,
+    fuel_used: i64,
+) -> Result<()> {
+    let summary = format!(
+        "{{\"writes\":{},\"deletes\":{}}}",
+        diff.writes.len(),
+        diff.deletes.len()
+    );
+    let hash = crate::sha256(format!("wasi_fs_commit\0{summary}"));
+    let inserted = db.execute(
+        "INSERT INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used)
+         VALUES(?1,?2,?3,'wasi_fs_commit',?4,?5,?5,1,?6)
+         ON CONFLICT(turn,call_id,seq) DO NOTHING",
+        params![turn, call_id, seq, hash, summary, fuel_used],
+    )?;
+    if inserted == 0 {
+        let committed: bool = db.scalar(
+            "SELECT kind='wasi_fs_commit' AND ok IS 1 AND response IS NOT NULL
+             FROM _wasm_effects WHERE turn=? AND call_id=? AND seq=?",
+            params![turn, call_id, seq],
+        )?;
+        if !committed {
+            return Err(format!("filesystem journal mismatch at sequence {seq}").into());
+        }
+        return Ok(());
     }
     let mut u = undo::Undo::new(db, turn, true)?;
     u.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
@@ -397,5 +424,5 @@ pub fn commit_diff(db: &Connection, turn: i64, diff: &VfsDiff) -> Result<(usize,
         }
     }
     u.reset(db)?;
-    Ok((diff.writes.len(), diff.deletes.len()))
+    Ok(())
 }

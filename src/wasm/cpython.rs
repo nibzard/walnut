@@ -2,7 +2,7 @@ use crate::Result;
 use crate::store::Query;
 use crate::wasm::{MAX_MEMORY, MAX_OUTPUT, configure_deadline, engine, runtime::Kernel, vfs};
 use crate::{local, runtime, team};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension};
 use std::{
     cell::RefCell,
     env,
@@ -1540,13 +1540,7 @@ pub fn run_python_outcome(
     {
         let next_seq = kernel.borrow().seq + 1;
         let tx = runtime::owned(db, session, owner)?;
-        let (writes, deletes) = vfs::commit_diff(&tx, turn, &diff)?;
-        let summary = format!("{{\"writes\":{writes},\"deletes\":{deletes}}}");
-        let req_hash = crate::sha256(format!("wasi_fs_commit\0{summary}"));
-        tx.execute(
-            "INSERT OR IGNORE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,1,?)",
-            params![turn, call_id, next_seq, "wasi_fs_commit", req_hash, summary, summary, fuel_used as i64],
-        )?;
+        vfs::commit_diff(&tx, turn, call_id, next_seq, &diff, fuel_used as i64)?;
         tx.commit()?;
     }
     Ok((outcome, had_effects))

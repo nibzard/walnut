@@ -204,6 +204,7 @@ fn query(
     p: Policy,
     input: Option<Binding<'_>>,
     bound: &mut bool,
+    verify: bool,
 ) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
     let Some(mut stmt) = rusqlite::Batch::new(db, sql).next()? else {
@@ -236,6 +237,24 @@ fn query(
         Some(_) => return Err("expected one :value parameter in a read skill".into()),
         None => stmt.query([])?,
     };
+    if verify {
+        if n != 1 {
+            return Err("verification requires one column".into());
+        }
+        let row = rows.next()?.ok_or("verification returned no rows")?;
+        let passed = match row.get_ref(0)? {
+            ValueRef::Integer(value) => value != 0,
+            ValueRef::Real(value) => value != 0.0,
+            _ => false,
+        };
+        if !passed {
+            return Err("verification requires a nonzero numeric result".into());
+        }
+        if rows.next()?.is_some() {
+            return Err("verification requires one row".into());
+        }
+        return Ok(StatementOutput::Rows("1".into()));
+    }
     let mut count = 0;
     let mut chars = out.chars().count();
     while let Some(row) = rows.next()? {
@@ -311,6 +330,30 @@ pub fn run(
     p: Policy,
     input: Option<Binding<'_>>,
 ) -> Result<String> {
+    run_sql(db, turn, sql, p, input, false)
+}
+
+pub fn verify(db: &mut Connection, turn: i64, sql: &str) -> Result<()> {
+    let policy = Policy {
+        replay: false,
+        destructive: false,
+        delivery: false,
+        reads: true,
+        max_rows: 1,
+        max_chars: 1000,
+        timeout: Duration::from_secs(2),
+    };
+    run_sql(db, turn, sql, policy, None, true).map(|_| ())
+}
+
+fn run_sql(
+    db: &mut Connection,
+    turn: i64,
+    sql: &str,
+    p: Policy,
+    input: Option<Binding<'_>>,
+    verify: bool,
+) -> Result<String> {
     crate::wasm::sync_registry(db)?;
     let deadline = Instant::now()
         .checked_add(p.timeout)
@@ -370,7 +413,7 @@ pub fn run(
         )?;
         let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
         db.set_db_config(triggers, true)?;
-        let result = query(db, part, p, input, &mut bound);
+        let result = query(db, part, p, input, &mut bound, verify);
         db.set_db_config(triggers, false)?;
         db.progress_handler(0, None::<fn() -> bool>)?;
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
@@ -401,6 +444,9 @@ pub fn run(
             StatementOutput::Rows(text) => text,
             StatementOutput::Mutation => format!("ok, {changed} rows changed"),
         };
+        if verify && !outputs.is_empty() {
+            return Err("verification requires one query".into());
+        }
         if p.reads {
             let item = format!("[{}] {output}", outputs.len() + 1);
             size += item.chars().count();

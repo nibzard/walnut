@@ -897,8 +897,11 @@ request("branch_race", {"candidates": [
 
 - A candidate has a `label`, a `language`, `code`, and a `verify_sql`. The
   language can be `sql`, `reads`, `python`, `wat`, `wasm`, or `wasi`.
-- `verify_sql` is a read-only query. Its last output line must not be `0`,
-  `false`, `null`, or `(no rows)`.
+- `verify_sql` is a read-only query. It must return one row with one
+  nonzero numeric value. Use `SELECT EXISTS(...)` to check for a row.
+- Walnut merges row, file, and index changes against the saved copy.
+  Conflicting changes to the same row or file stop the merge.
+  Branches cannot merge changes to views or triggers.
 - The workspace can have up to 128 MiB.
 - The result names the committed branch and the outcome of each candidate.
   `walnut undo TURN` reverses the commit.
