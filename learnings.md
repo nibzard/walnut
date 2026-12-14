@@ -840,3 +840,16 @@
   `/mcp`, `mcp_timeout`, `mcp_spill_bytes`, or `mcp_pool`. The README lists
   the command and the three settings. Only `walnut mcp --help` and the
   [MCP client note](notes/mcp-client.md) describe the MCP commands.
+
+## 2026-12-14 · Chat reopen looked broken
+
+- Walnut reopened the last chat and the finished turn correctly, but the
+  user read it as "did not resume". Causes: Ctrl+C at an idle prompt
+  always suggested `/resume`, and the banner showed only the last prompt.
+- Fix in `src/chat.rs`: the Ctrl+C hint names `/resume` only when a turn
+  is open. The banner shows the last prompt and the last reply, or
+  "Unfinished turn · /resume to continue".
+- Open: `last_session` picks the newest chat from any directory. A chat
+  that started in `~/wal` continued a Ploplet task from `~/ploplet`. `_log`
+  does not record the working directory, so a per-directory choice needs
+  a schema change.

@@ -437,14 +437,18 @@ impl Chat<'_> {
                 ),
             );
         }
-        let previous: Option<String> = self
+        let previous: Option<(String, Option<String>)> = self
             .db
-            .scalar("SELECT json_extract(body,'$') FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 1",
-                [&self.session])
+            .query_row("SELECT json_extract(u.body,'$'),(SELECT json_extract(e.body,'$.answer') FROM _log e WHERE e.session=u.session AND e.turn=u.id AND e.kind='end') FROM _log u WHERE u.session=? AND u.kind='user' ORDER BY u.id DESC LIMIT 1",
+                [&self.session], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        if let Some(previous) = previous {
-            let line = previous.split_whitespace().collect::<Vec<_>>().join(" ");
-            say(MUTED, &format!("  Last message   {:.90}", line));
+        if let Some((asked, answer)) = previous {
+            let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+            say(MUTED, &format!("  Continuing chat · you asked   {:.80}", flat(&asked)));
+            match answer {
+                Some(answer) => say(MUTED, &format!("  Last reply   {:.90}", flat(&answer))),
+                None => say(GOLD, "  Unfinished turn · /resume to continue"),
+            }
         }
         println!(
             "{}{}{}{}{}{}{}{}\n",
@@ -1086,9 +1090,14 @@ impl Chat<'_> {
                         return Ok(());
                     }
                     interrupted = Some(now);
+                    let open = matches!(self.open_turn(), Ok(Some(_)));
                     say(
                         MUTED,
-                        "\n  Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work",
+                        if open {
+                            "\n  Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work"
+                        } else {
+                            "\n  Press Ctrl+C again within 2 seconds to exit"
+                        },
                     );
                 }
                 Err(e) => {
