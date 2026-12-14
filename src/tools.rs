@@ -74,7 +74,7 @@ pub fn program(
     }
     let (1, Some(language), Some(code)) = (count, language, code) else {
         return Err(
-            "the skill needs exactly one executable section named sql, reads or python".into(),
+            "the skill needs exactly one executable section named sql, reads, python, wasm, wat, wasi or cpython".into(),
         );
     };
     let input = if proposal.is_some() {
@@ -235,6 +235,44 @@ fn schedule(
         return Err("schedule declined".into());
     }
     Ok((due, prompt, every))
+}
+
+pub fn run_subcall(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    id: &str,
+    op: &str,
+    args: &str,
+) -> Result<String> {
+    let call = Local {
+        session,
+        turn,
+        owner,
+        id,
+        excerpts: Default::default(),
+    };
+    if LOCAL.contains(&op) {
+        return call.run(db, op, args, None);
+    }
+    match op {
+        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" => {
+            let tx = runtime::owned(db, session, owner)?;
+            let out = apply(&tx, session, turn, op, args)?;
+            tx.commit()?;
+            Ok(out)
+        }
+        "search_sources" => {
+            let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
+            let (text, response, model, seconds) = crate::sources::search(db, &query)?;
+            let tx = runtime::owned(db, session, owner)?;
+            crate::model::usage(&tx, session, turn, "search", &model, &response, seconds)?;
+            tx.commit()?;
+            Ok(text)
+        }
+        _ => Err(format!("unsupported host_call operation {op}").into()),
+    }
 }
 
 fn finish(

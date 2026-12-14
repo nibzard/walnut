@@ -28,6 +28,8 @@ mod terminal;
 mod tls;
 mod tools;
 mod undo;
+mod wasm;
+mod wasm_policy;
 use deser::{Deserialize, Serialize};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{env, error::Error, time::Duration};
@@ -201,6 +203,10 @@ fn dispatch() -> Result<()> {
         }
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
+        "fs" | "wasm" => {
+            let mut db = store::open()?;
+            wasm::cli::command(&mut db, &args[0], &args[1..])
+        }
         "team" => team::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
             Err("unknown option".into())

@@ -1,0 +1,20 @@
+pub fn may_sql_write(
+    replay: bool,
+    reads_only: bool,
+    destructive_op: bool,
+    destructive_grant: bool,
+) -> bool {
+    !replay && !reads_only && (!destructive_op || destructive_grant)
+}
+
+pub fn may_fs_write(replay: bool, reads_only: bool) -> bool {
+    !replay && !reads_only
+}
+
+pub fn may_outbox(replay: bool, delivery_grant: bool) -> bool {
+    !replay && delivery_grant
+}
+
+pub fn may_host_call(replay: bool, local_grant: bool, ask: bool, declined: bool) -> bool {
+    !replay && (local_grant || ask) && !declined
+}

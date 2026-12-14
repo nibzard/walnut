@@ -90,8 +90,22 @@ fn compute(
     if lang == "reads" {
         return read(db, code, input.map(Binding::Json), p, deadline);
     }
+    if matches!(lang, "wat" | "wasm") {
+        let compiled = crate::wasm::compile_wat_or_wasm(code.as_bytes())?;
+        let out = crate::wasm::run_pure_json(
+            &compiled,
+            "run",
+            input.unwrap_or("null"),
+            crate::wasm::DEFAULT_FUEL,
+            crate::wasm::DEFAULT_MEMORY,
+        )?;
+        if out.chars().count() > p.max_chars {
+            return Err("replay output too large".into());
+        }
+        return Ok(out);
+    }
     if lang != "python" {
-        return Err("replay accepts only reads and python".into());
+        return Err("replay accepts only reads, python, wat and wasm".into());
     }
     let program = match input {
         Some(json) => format!("value = {}\n{code}", local::dumps(json, false, true)?),
@@ -167,6 +181,7 @@ pub enum Evaluation {
         spec: String,
         schema: String,
         verification: Option<(i64, String)>,
+        wasm: Option<crate::wasm::compile::CompiledArtifact>,
     },
 }
 
@@ -253,22 +268,63 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     if proposal.is_some() && (outputs.len() as i64) < minimum {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
+    let wasm = if proposal.is_some() {
+        let maybe = crate::wasm::compile::compile_candidate(
+            Some(&db),
+            &candidate.language,
+            &candidate.code,
+        )?;
+        if let Some(ref artifact) = maybe {
+            let p = policy(&db)?;
+            let mut parity_ok = true;
+            for (_, input, _) in &cases {
+                let expected = compute(
+                    &mut db,
+                    &candidate.language,
+                    &candidate.code,
+                    Some(input),
+                    deadline,
+                )?;
+                let rows_out = match artifact.sql.as_deref() {
+                    Some(sql) => Some(read(&mut db, sql, None, p, deadline)?),
+                    None => None,
+                };
+                let actual = crate::wasm::compile::execute_artifact(
+                    &artifact.wasm,
+                    artifact.sql.as_deref(),
+                    rows_out.as_deref(),
+                    input,
+                );
+                if !matches!(actual, Ok(ref out) if out == &expected) {
+                    parity_ok = false;
+                    break;
+                }
+            }
+            if parity_ok { maybe } else { None }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     Ok(Evaluation::Checked {
         spec,
         schema: hash,
         verification: proposal.map(|id| (id, args.to_owned())),
+        wasm,
     })
 }
 
 impl Evaluation {
     pub fn save(self, db: &Connection, turn: i64, started: Instant) -> Result<String> {
-        let (spec, hash, verification) = match self {
+        let (spec, hash, verification, wasm) = match self {
             Self::Output(output) => return Ok(output),
             Self::Checked {
                 spec,
                 schema,
                 verification,
-            } => (spec, schema, verification),
+                wasm,
+            } => (spec, schema, verification, wasm),
         };
         if schema(db)? != hash || team::cfg(db, "auto_skills", 1)? == 0 {
             return Err("workspace changed, repeat evaluation".into());
@@ -296,6 +352,9 @@ impl Evaluation {
             {
                 return Err("proposal changed, repeat evaluation".into());
             }
+            if let Some(artifact) = wasm {
+                let _ = crate::wasm::compile::save_artifact(db, &c.skill, &c.code, &hash, &artifact);
+            }
             Ok(format!("Verified skill {}", c.skill))
         } else {
             db.execute(
@@ -314,8 +373,8 @@ impl Evaluation {
 pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
-        let (lang, code, input, hash): (String, String, String, String) = db.tuple(
-            "SELECT r.language,r.code,b.input,p.schema_hash FROM _bindings b
+        let (skill, lang, code, input, hash): (String, String, String, String, String) = db.tuple(
+            "SELECT r.skill,r.language,r.code,b.input,p.schema_hash FROM _bindings b
              JOIN _skill_runs r USING(turn,call_id) JOIN _proposals p ON p.id=b.proposal
              WHERE b.turn=? AND b.call_id=?",
             params![turn, id],
@@ -323,13 +382,35 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
         if hash != schema(db)? {
             return Err("stale verified skill".into());
         }
-        compute(
-            db,
-            &lang,
-            &code,
-            Some(&input),
-            Instant::now() + Duration::from_secs(10),
-        )
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let source_sha = crate::sha256(&code);
+        let compiled: Option<(Vec<u8>, String)> = db
+            .tuple(
+                "SELECT wasm, source_lang FROM _wasm_artifacts
+                 WHERE name=? AND schema_hash=? AND source_sha256=?",
+                params![skill, hash, source_sha],
+            )
+            .optional()?;
+        if let Some((wasm, source_lang)) = compiled {
+            let sql = if source_lang == "python-tier2" {
+                crate::wasm::compile::parse_python_sql_tier2(&code).map(|p| p.sql)
+            } else {
+                None
+            };
+            let rows_out = match sql.as_deref() {
+                Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
+                None => None,
+            };
+            if let Ok(out) = crate::wasm::compile::execute_artifact(
+                &wasm,
+                sql.as_deref(),
+                rows_out.as_deref(),
+                &input,
+            ) {
+                return Ok(out);
+            }
+        }
+        compute(db, &lang, &code, Some(&input), deadline)
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

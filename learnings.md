@@ -571,3 +571,26 @@
   is unaffected where model calls dominate, and `synchronous=NORMAL` remains
   process-crash durable and corruption-safe while allowing uncheckpointed
   WAL commits to roll back on sudden OS power loss.
+- 2026-12-14. Embedding [Wasmtime](src/wasm/mod.rs) 51.0.1 + WASI P1 turned
+  SQLite into a deterministic, transactional agent runtime
+  ([notes/wasm-runtime.md](notes/wasm-runtime.md)):
+  - Pure `wasm_wat`, `wasm_eval`, `wasm_call`, and `wasm_vtab` must remain
+    strictly import-free; keeping a per-connection `Weak<RwLock<Registry>>`
+    keyed by SQLite handle lets `wasm_call` and `wasm_vtab` resolve
+    `_wasm_artifacts` without re-entrant SQLite queries or cross-branch
+    leakage.
+  - Per the WebAssembly spec, `StoreLimits` denying `memory.grow` returns `-1`
+    rather than trapping; guest code or fuel/epoch limits catch runaway
+    allocation.
+  - Precompiling CPython 3.15 WASI (`python.wasm` -> `python.cwasm`) avoids
+    re-running Cranelift on every invocation (~0.51 s total CLI round-trip
+    for CSV+JSON+SQL+FS), and CPython stdlib imports require ~`5_000_000_000`
+    default fuel (`500_000_000` exhausts fuel inside `_PyTokenizer_Get`).
+  - `walnut.py` yield-and-replay (`sys.exit(86)` + `\x1eWALNUT_YIELD:`)
+    must include the 1-indexed `seq` in the yield payload so subsequent
+    effect yields advance past seq 1 cleanly instead of colliding on `k.seq=0`.
+  - When `WasiWorkspace` commits file deletions into `fs_entries`,
+    `undo::Undo::new(db, turn, true)` is required because `undo.rs` installs
+    `BEFORE DELETE` abort triggers whenever `destructive` is `false`.
+  - In `wasm-encoder` 0.264.0, `MemArg` uses `target: MemArgTarget::Memory(0)`
+    and `ordering: None` instead of `memory_index`.

@@ -98,3 +98,17 @@ I ran the [bounded checks](../formal/README.md) again with TLA+ tools
 The models do not cover a heartbeat that stalls longer than the lease,
 for example during a long SQLite lock. Should the heartbeat report a
 lost lease to the driver at once?
+
+## WASM replay and capability policy on 2026-12-14
+
+Added [WasmReplay.tla](../formal/WasmReplay.tla) (`WasmReplay.cfg`,
+`WasmReplayStall.cfg`) and [WasmPolicy.lean](../formal/lean/WasmPolicy.lean)
+modeling crash-safe event-sourced WASM effect replay (`_wasm_effects`) and
+capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
+
+| Check | Distinct states | Result |
+| --- | ---: | --- |
+| `WasmReplay` (`Heartbeat = TRUE`) | 89 | Passed `AtomicLocal`, `OnceCommitted`, `NoReplayAfterLog`, `NoStartAfterLog`, `StableKey`, `ExactReplay`, `Progress` |
+| `WasmReplayStall` (`Heartbeat = FALSE`) | 397 | Passed `AtomicLocal`, `OnceCommitted`, `NoStartAfterLog`, `StableKey`, `ExactReplay`, `Progress` |
+| `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools 1.7.4 |
+| All 5 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output) |

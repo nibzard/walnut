@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -243,6 +243,7 @@ pub fn open_path(path: &str) -> Result<Connection> {
         }
         tx.commit()?;
     }
+    crate::wasm::sync_registry(&db)?;
     Ok(db)
 }
 
@@ -270,5 +271,8 @@ pub fn functions(db: &Connection) -> Result<()> {
         flags | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
         |ctx| Ok(crate::sha256(ctx.get::<String>(0)?)),
     )?;
+    let registry = crate::wasm::attach_registry(db);
+    crate::wasm::udf::register(db, registry)?;
+    crate::wasm::sync_registry(db)?;
     Ok(())
 }

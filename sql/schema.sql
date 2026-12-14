@@ -177,13 +177,69 @@ WHERE r.kind='result' AND item.value->>'type'='function_call' AND item.value->>'
   AND EXISTS(SELECT 1 FROM _log WHERE session=r.session AND turn=r.turn AND kind='end')
   AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE turn=r.turn AND state!='done');
 
-CREATE VIEW IF NOT EXISTS _replay_examples AS
+DROP VIEW IF EXISTS _replay_examples;
+CREATE VIEW _replay_examples AS
 SELECT id,turn,request,language,code FROM _executions
-WHERE ok AND language IN ('reads','python');
+WHERE ok AND language IN ('reads','python','wasm','wat','cpython');
 
-CREATE VIEW IF NOT EXISTS _verified_programs AS
+DROP VIEW IF EXISTS _verified_programs;
+CREATE VIEW _verified_programs AS
 SELECT p.id,p.skill,p.spec->>'language' AS language,p.spec->>'code' AS code,
        p.schema_hash,
        (SELECT count(*)=1 AND max(section=p.spec->>'language' AND body=p.spec->>'code')
-        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','lua')) AS current
+        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','lua','wasm','wat','cpython')) AS current
 FROM _proposals p WHERE p.verified IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS fs_blobs (
+  sha256 TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  data BLOB NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS fs_entries (
+  path TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('file', 'dir', 'symlink')),
+  blob_sha256 TEXT REFERENCES fs_blobs(sha256),
+  mode INTEGER NOT NULL DEFAULT 420,
+  size INTEGER NOT NULL DEFAULT 0,
+  mtime INTEGER NOT NULL,
+  target TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _wasm_artifacts (
+  digest TEXT PRIMARY KEY,
+  name TEXT UNIQUE,
+  abi TEXT NOT NULL CHECK(abi IN ('udf-json-v1', 'vtab-json-v1', 'walnut-component-v1', 'wasi-cli-v2', 'cpython-wasi-v1')),
+  source_lang TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  source TEXT,
+  wasm BLOB NOT NULL,
+  fuel_limit INTEGER NOT NULL DEFAULT 50000000,
+  memory_bytes INTEGER NOT NULL DEFAULT 33554432,
+  schema_hash TEXT,
+  created INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _wasm_effects (
+  turn INTEGER NOT NULL,
+  call_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  request TEXT NOT NULL,
+  response TEXT,
+  ok INTEGER,
+  fuel_used INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (turn, call_id, seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _wasm_branches (
+  id TEXT PRIMARY KEY,
+  parent_turn INTEGER NOT NULL,
+  session TEXT NOT NULL,
+  label TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('active', 'committed', 'discarded')),
+  base_schema_hash TEXT NOT NULL,
+  created INTEGER NOT NULL DEFAULT (unixepoch()),
+  finished INTEGER
+) STRICT;

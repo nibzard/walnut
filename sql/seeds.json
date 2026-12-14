@@ -289,6 +289,26 @@
       "webhook_private",
       "0",
       true
+    ],
+    [
+      "cpython_fuel",
+      "5000000000",
+      true
+    ],
+    [
+      "cpython_memory",
+      "134217728",
+      true
+    ],
+    [
+      "cpython_wasm_dir",
+      "",
+      false
+    ],
+    [
+      "wasm_rustc",
+      "0",
+      true
     ]
   ],
   "before_monty": {
