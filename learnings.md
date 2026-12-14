@@ -837,5 +837,6 @@
   workspaces passed on the release binary.
   [Release checks](notes/wasm-runtime.md#checks-before-v020).
   Open: `docs/index.html` is still the 0.1.0 guide. It has no `walnut mcp`,
-  `/mcp`, `mcp_timeout`, `mcp_spill_bytes`, or `mcp_pool`. The README
-  documents them.
+  `/mcp`, `mcp_timeout`, `mcp_spill_bytes`, or `mcp_pool`. The README lists
+  the command and the three settings. Only `walnut mcp --help` and the
+  [MCP client note](notes/mcp-client.md) describe the MCP commands.

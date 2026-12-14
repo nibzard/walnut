@@ -1132,6 +1132,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut wasm SUBCOMMAND` | Install CPython, run modules, replay effects, and compare candidates |
 | `walnut usage [session]` | Inspect tokens, cache hits, and time |
 | `walnut config [key [value]]` | Read or change settings |
+| `walnut mcp --help` | Register Model Context Protocol (MCP) servers and call their tools |
 | `walnut schedule WHEN PROMPT` | Schedule work |
 | `walnut schedules` | List upcoming work |
 | `walnut cancel-schedule ID` | Cancel a schedule and its unstarted jobs |
