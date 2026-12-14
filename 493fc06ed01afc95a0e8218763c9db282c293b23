@@ -1,0 +1,18 @@
+# Context
+
+## Background
+A review of branch commits at 5c3199e found four defects ("Branch review on 2026-12-14" in `notes/wasm-runtime.md`). The fixes stayed uncommitted in the working tree. This commit lands them before the v0.2.0 release, so that the tag, the binary, and the source agree.
+1. `commit()` used `apply_branch_changes`. It compared the branch with the main workspace and applied `INSERT OR REPLACE`. That removed rows inserted after the fork and cascaded deletes to child rows.
+2. `verify_branch_sql` accepted any output whose last line was not `0`, `false`, `null`, or `(no rows)`.
+3. Merges ignored indexes. A race could report success for `CREATE UNIQUE INDEX` without the index.
+4. `vfs::commit_diff` applied file changes before the caller wrote the `wasi_fs_commit` row with `INSERT OR IGNORE`. A retry that found the row applied the change a second time.
+
+## Why This Way
+- `commit()` and `merge_isolated()` share `merge_changes`, a three-way comparison against the `.base.db` snapshot. `MergeAccess::Caller` applies the permission and schema checks. `MergeAccess::Team` uses the journaled `destructive` grant.
+- `sandbox::verify` accepts one query, one row, and one nonzero numeric column.
+- The merge tracks changed indexes, rejects index conflicts, and records the index DDL in `_undo`.
+- `commit_diff` inserts the journal row first, in the same transaction, with `ON CONFLICT DO NOTHING`. It skips the file changes only when the existing row is a committed `wasi_fs_commit`.
+- Before the release, 33 checks in disposable workspaces passed on the fixed binary, with `benchmark/wasm_os.py` and `benchmark/longitudinal.py --repeats 6`.
+
+## Related
+- notes/wasm-runtime.md
