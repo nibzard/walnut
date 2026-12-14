@@ -1,0 +1,23 @@
+# Context
+
+## Background
+Commit 9e944fc removed Monty and moved Python to CPython in a
+WebAssembly sandbox. The README, the HTML guide, and the knowledge
+pages still described the old interpreter.
+
+## Why This Way
+Each example in the guides ran on target/release/walnut in a
+disposable workspace with a local replacement for the model. The
+guides describe only what works on that binary. The open defects
+are in learnings.md (entry of 2026-12-14) and in the todo note of
+commit cd5e50e.
+
+## Gotchas
+- The third question of benchmark/parallel.md changed. Compare
+  scores from before 2026-12-14 separately.
+- src/PROMPT.md and the benchmark scripts still contain old names.
+  They need a code change.
+
+## Related
+- notes/wasm-runtime.md
+- knowledge/teams.md, section "Isolate a worker"
