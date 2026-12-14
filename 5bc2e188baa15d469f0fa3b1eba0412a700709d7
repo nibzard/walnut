@@ -1,0 +1,12 @@
+# Context
+
+## Background
+Closes four quick-win open defects from `learnings.md`:
+1. `walnut wasm exec` exited 0 when `tools::execute` caught and recorded an error in `_log`.
+2. `walnut wasm compile` returned raw `Query returned no rows` for unknown/ineligible skills.
+3. `walnut wasm` usage without arguments omitted `install-pkg` and `daemon`.
+4. `benchmark/run.py` counted only `_log WHERE kind='host'`, missing CPython WASM effects recorded in `_wasm_effects`.
+
+## Why This Way
+- Tracked `LAST_OK` via thread-local cell in `tools::record` so `execute_cli` still writes the `end` log row and then returns `Err` to exit non-zero.
+- Kept `_log WHERE kind='host'` summed with `_wasm_effects` in `benchmark/run.py` for backwards compatibility with older runs.
