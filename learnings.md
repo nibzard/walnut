@@ -806,3 +806,21 @@
     row matches. Add `.optional()?.flatten()`.
   - The model router uses `/responses` without tools. A stub model must
     send scripted `exec` calls only to requests that list the `exec` tool.
+- 2026-12-14. Cleared remaining open defects and MCP follow-ups on `main`.
+  - `walnut wasm exec` exits non-zero on failure via `LAST_OK`, activates
+    `local::configure` + `local::begin` so Python `read()` works (`[package]\n`),
+    `walnut wasm compile` reports an explicit error for missing/ineligible
+    skills, `walnut wasm` usage includes `install-pkg` and `daemon`, and
+    `benchmark/run.py` sums `_log` + `_wasm_effects` for `host_calls`.
+  - Branches persist across CLI processes under `<db_dir>/.walnut-branches/`
+    with `_wasm_branches.path` (schema v9), `walnut wasm branch list|exec`
+    work end-to-end, `merge_isolated` checks the child turn's journaled
+    `destructive` grant, and owner `walnut fs write|rm|import` and
+    `walnut import` record `_undo` rows via `undo::owner_turn`.
+  - Verified-skill live MCP RPCs pause `WarmWorker`'s epoch deadline and
+    `replay::compute`'s deadline (verified with a 10.5 s live MCP call).
+  - Remote HTTP MCP supports OAuth 2.1 (`walnut mcp add --oauth`, `auth`,
+    `logout` with PKCE `S256`, RFC 9728/8414/7591/8707, loopback callback,
+    and automatic `refresh_token` refresh stored in `_mcp_oauth`).
+  - Opt-in warm stdio pool (`mcp_pool=1`) reduced 5 sequential `mcp()` calls
+    to a Python stdio server from `0.233 s` (5 inits) to `0.135 s` (1 init).

@@ -661,6 +661,8 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
         "delivery".to_string(),
     ];
     let turn = runtime::start(db, session, &format!("wasm exec {language}"), &grants)?;
+    local::configure(&grants, None);
+    local::begin(session, turn);
     let call_id = format!("cli-{turn}");
     let tx = db.immediate()?;
     tx.execute(

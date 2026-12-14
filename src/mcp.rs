@@ -3,12 +3,16 @@ use crate::store::Query;
 use crate::terminal::Output;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    net::TcpListener,
     os::unix::process::CommandExt,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, RecvTimeoutError, channel},
+    sync::{
+        LazyLock, Mutex,
+        mpsc::{Receiver, RecvTimeoutError, channel},
+    },
     time::{Duration, Instant},
 };
 use wait_timeout::ChildExt;
@@ -18,15 +22,18 @@ const MAX_LINE: u64 = 16 << 20;
 const MAX_BODY: u64 = 64 << 20;
 const USAGE: &str = "walnut mcp [list]
 walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--env KEY=SECRET]... -- COMMAND [ARGS...]
-walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--header 'Name=Value']... --url URL
+walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--oauth] [--header 'Name=Value']... --url URL
+walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser] | logout NAME
 walnut mcp tools [NAME] | prompts [NAME] | refresh [NAME] | remove NAME
 walnut mcp policy NAME ask|reads|allow | auto NAME on|off
 walnut mcp call NAME TOOL [JSON]
 Store secrets with: walnut secret SECRET mcp:NAME
 Use a secret in a header value as {{secret:SECRET}}";
 
-static SECRET: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
+static SECRET: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
+static POOL: LazyLock<Mutex<HashMap<(String, String, String), (Client, Instant)>>> =
+    LazyLock::new(Default::default);
 
 struct Process {
     child: Child,
@@ -55,6 +62,11 @@ struct Client {
     next: i64,
     deadline: Instant,
     init: String,
+    pool_key: Option<(String, String, String)>,
+}
+
+pub fn close_pool() {
+    POOL.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 fn secret(db: &Connection, scope: &str, host: Option<&str>, name: &str) -> Result<String> {
@@ -164,6 +176,149 @@ fn loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
+fn urlencode(text: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(*byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn urldecode(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let raw = text.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'+' {
+            bytes.push(b' ');
+            i += 1;
+        } else if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let Ok(hex) = std::str::from_utf8(&raw[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            bytes.push(val);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn b64url(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn check_oauth_transport(url: &str) -> Result<String> {
+    let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
+    let host = uri.host().unwrap_or_default().to_ascii_lowercase();
+    if uri.scheme_str() != Some("https") && !loopback(&host) {
+        return Err("MCP OAuth requires HTTPS".into());
+    }
+    Ok(host)
+}
+
+fn origin_of(url: &str) -> Result<String> {
+    let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
+    let scheme = uri.scheme_str().ok_or("missing URL scheme")?;
+    let authority = uri.authority().ok_or("missing URL host")?.as_str();
+    Ok(format!("{scheme}://{authority}"))
+}
+
+fn http_get_json(db: &Connection, agent: &ureq::Agent, url: &str) -> Result<Option<String>> {
+    let mut resp = agent
+        .get(url)
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| format!("GET {url}: {e}"))?;
+    if resp.status().as_u16() != 200 {
+        return Ok(None);
+    }
+    let body = resp.body_mut().read_to_string()?;
+    let valid: bool = db.scalar(
+        "SELECT json_valid(?1) AND json_type(?1)='object'",
+        [&body],
+    )?;
+    Ok(valid.then_some(body))
+}
+
+fn form_post(agent: &ureq::Agent, url: &str, form: &[(&str, &str)]) -> Result<String> {
+    let encoded: String = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let mut resp = agent
+        .post(url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .send(&encoded)
+        .map_err(|e| format!("POST {url}: {e}"))?;
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}: {}", crate::local::clip(body.trim(), 300)).into());
+    }
+    Ok(body)
+}
+
+fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<Option<String>> {
+    let row: Option<(String, String, Option<String>, String, Option<String>, Option<f64>)> = db
+        .query_row(
+            "SELECT token_url,client_id,client_secret,access_token,refresh_token,expires_at FROM _mcp_oauth WHERE server=?",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()?;
+    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = row else {
+        return Ok(None);
+    };
+    check_oauth_transport(url)?;
+    let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
+    if expires_at.is_some_and(|exp| now + 60.0 >= exp) {
+        if let Some(rt) = refresh_token {
+            check_oauth_transport(&token_url)?;
+            let mut form = vec![
+                ("grant_type", "refresh_token"),
+                ("refresh_token", rt.as_str()),
+                ("client_id", client_id.as_str()),
+                ("resource", url),
+            ];
+            if let Some(cs) = client_secret.as_deref() {
+                form.push(("client_secret", cs));
+            }
+            let body = form_post(&crate::tls::agent(seconds)?, &token_url, &form)
+                .map_err(|e| format!("MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}"))?;
+            let (new_access, new_refresh, expires_in): (Option<String>, Option<String>, Option<f64>) =
+                db.tuple(
+                    "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
+                    [&body],
+                )?;
+            let new_access = new_access
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"))?;
+            let new_exp = expires_in.map(|sec| now + sec);
+            db.execute(
+                "UPDATE _mcp_oauth SET access_token=?,refresh_token=coalesce(?,refresh_token),expires_at=? WHERE server=?",
+                params![new_access, new_refresh, new_exp, name],
+            )?;
+            return Ok(Some(new_access));
+        }
+        if expires_at.is_some_and(|exp| now >= exp) {
+            return Err(format!("MCP {name} OAuth token expired; run walnut mcp auth {name}").into());
+        }
+    }
+    Ok(Some(access_token))
+}
+
 impl Http {
     fn new(db: &Connection, name: &str, url: &str, headers: &str, seconds: u64) -> Result<Self> {
         let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
@@ -187,6 +342,13 @@ impl Http {
             }
             text.push_str(&value[pos..]);
             filled.push((key, text));
+        }
+        if !filled
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+            && let Some(tok) = oauth_token(db, name, url, seconds)?
+        {
+            filled.push(("Authorization".into(), format!("Bearer {tok}")));
         }
         Ok(Http {
             agent: crate::tls::agent(seconds)?,
@@ -304,7 +466,7 @@ impl Drop for Http {
 }
 
 impl Client {
-    fn open(db: &Connection, name: &str) -> Result<Self> {
+    fn open(db: &Connection, name: &str, allow_pool: bool) -> Result<Self> {
         let (argv, url, env, headers): (Option<String>, Option<String>, String, String) = db
             .query_row(
                 "SELECT argv,url,env,headers FROM _mcp_servers WHERE name=?",
@@ -314,6 +476,25 @@ impl Client {
             .optional()?
             .ok_or_else(|| format!("unknown MCP server {name}"))?;
         let seconds = crate::team::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
+        let pooled = allow_pool && crate::team::cfg(db, "mcp_pool", 0)? > 0;
+        if pooled && let Some(argv_s) = argv.as_ref() {
+            let key = (name.to_string(), argv_s.clone(), env.clone());
+            let cached = POOL.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            if let Some((mut client, at)) = cached
+                && at.elapsed() < Duration::from_secs(60)
+                && let Link::Process(p) = &mut client.link
+                && matches!(p.child.try_wait(), Ok(None))
+            {
+                client.deadline = Instant::now() + Duration::from_secs(seconds);
+                client.pool_key = Some(key);
+                return Ok(client);
+            }
+        }
+        let pool_key = if pooled {
+            argv.as_ref().map(|a| (name.to_string(), a.clone(), env.clone()))
+        } else {
+            None
+        };
         let link = match (argv, url) {
             (Some(argv), _) => Link::Process(Process::start(db, name, &argv, &env)?),
             (None, Some(url)) => Link::Http(Http::new(db, name, &url, &headers, seconds)?),
@@ -325,6 +506,7 @@ impl Client {
             next: 0,
             deadline: Instant::now() + Duration::from_secs(seconds),
             init: String::new(),
+            pool_key,
         };
         let init: String = db.scalar(
             "SELECT json_object('protocolVersion',?1,'capabilities',json_object(),'clientInfo',json_object('name','walnut','version',?2))",
@@ -468,18 +650,34 @@ impl Client {
 }
 
 pub fn call(db: &Connection, server: &str, tool: &str, arguments: &str) -> Result<String> {
-    let mut client = Client::open(db, server)?;
+    let mut client = Client::open(db, server, true)?;
     let body: String = db.scalar(
         "SELECT json_object('name',?1,'arguments',json(?2))",
         params![tool, arguments],
     )?;
-    client.request(db, "tools/call", &body)
+    let res = client.request(db, "tools/call", &body);
+    if res.is_ok()
+        && let Some(key) = client.pool_key.take()
+    {
+        POOL.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, (client, Instant::now()));
+    }
+    res
 }
 
 pub fn read(db: &Connection, server: &str, uri: &str) -> Result<String> {
-    let mut client = Client::open(db, server)?;
+    let mut client = Client::open(db, server, true)?;
     let body: String = db.scalar("SELECT json_object('uri',?)", [uri])?;
-    client.request(db, "resources/read", &body)
+    let res = client.request(db, "resources/read", &body);
+    if res.is_ok()
+        && let Some(key) = client.pool_key.take()
+    {
+        POOL.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, (client, Instant::now()));
+    }
+    res
 }
 
 pub fn text(db: &Connection, result: &str) -> Result<String> {
@@ -755,7 +953,7 @@ fn import(db: &Connection, server: &str, found: &[Prompt], out: &mut Refreshed) 
 
 pub fn refresh(db: &mut Connection, name: &str) -> Result<Refreshed> {
     let found = (|| -> Result<(String, Vec<String>, Vec<String>, Vec<Prompt>)> {
-        let mut client = Client::open(db, name)?;
+        let mut client = Client::open(db, name, false)?;
         let tools = client.pages(db, "tools/list")?;
         let resources = if client.has(db, "resources")? {
             client.pages(db, "resources/list")?
@@ -982,16 +1180,288 @@ fn exists(db: &Connection, name: &str) -> Result<()> {
     }
 }
 
+fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
+    let [name, rest @ ..] = args else {
+        return Err("usage: walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser]".into());
+    };
+    exists(db, name)?;
+    let mut scope: Option<String> = None;
+    let mut client_id_arg: Option<String> = None;
+    let mut no_browser = false;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--no-browser" => no_browser = true,
+            "--scope" if i + 1 < rest.len() => {
+                i += 1;
+                scope = Some(rest[i].clone());
+            }
+            "--client-id" if i + 1 < rest.len() => {
+                i += 1;
+                client_id_arg = Some(rest[i].clone());
+            }
+            flag => return Err(format!("unknown option {flag}").into()),
+        }
+        i += 1;
+    }
+    let url: Option<String> = db.scalar("SELECT url FROM _mcp_servers WHERE name=?", [name])?;
+    let url = url.ok_or("OAuth applies only to --url MCP servers")?;
+    check_oauth_transport(&url)?;
+    let seconds = crate::team::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
+    let agent = crate::tls::agent(seconds)?;
+
+    let probe = agent
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .send("{}");
+    let www_auth = probe.ok().and_then(|resp| {
+        resp.headers()
+            .get("www-authenticate")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    });
+    static RM_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)resource_metadata="([^"]+)""#).unwrap()
+    });
+    let prm_url = www_auth
+        .as_deref()
+        .and_then(|h| RM_RE.captures(h).map(|c| c[1].to_string()))
+        .unwrap_or_else(|| format!("{}/.well-known/oauth-protected-resource", origin_of(&url).unwrap_or_default()));
+    let prm = if check_oauth_transport(&prm_url).is_ok() {
+        http_get_json(db, &agent, &prm_url)?
+    } else {
+        None
+    };
+    let (issuer, resource, default_scope): (Option<String>, Option<String>, Option<String>) =
+        match prm {
+            Some(ref json) => db.tuple(
+                "SELECT ?1->>'$.authorization_servers[0]',?1->>'resource',
+                 (SELECT group_concat(value,' ') FROM json_each(?1,'$.scopes_supported'))",
+                [json],
+            )?,
+            None => (None, None, None),
+        };
+    let issuer = issuer.unwrap_or_else(|| origin_of(&url).unwrap_or_default());
+    check_oauth_transport(&issuer)?;
+    let resource = resource.unwrap_or_else(|| url.clone());
+    let chosen_scope = scope.or(default_scope);
+
+    let issuer_base = issuer.trim_end_matches('/');
+    let as_meta = http_get_json(
+        db,
+        &agent,
+        &format!("{issuer_base}/.well-known/oauth-authorization-server"),
+    )?
+    .or(http_get_json(
+        db,
+        &agent,
+        &format!("{issuer_base}/.well-known/openid-configuration"),
+    )?)
+    .ok_or_else(|| format!("could not discover OAuth metadata at {issuer}"))?;
+    let (auth_url, token_url, reg_url): (Option<String>, Option<String>, Option<String>) = db.tuple(
+        "SELECT ?1->>'authorization_endpoint',?1->>'token_endpoint',?1->>'registration_endpoint'",
+        [&as_meta],
+    )?;
+    let auth_url = auth_url.ok_or("OAuth server metadata missing authorization_endpoint")?;
+    let token_url = token_url.ok_or("OAuth server metadata missing token_endpoint")?;
+    check_oauth_transport(&auth_url)?;
+    check_oauth_transport(&token_url)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+
+    let (client_id, client_secret): (String, Option<String>) = if let Some(cid) = client_id_arg {
+        (cid, None)
+    } else if let Some(pair) = db
+        .query_row(
+            "SELECT client_id,client_secret FROM _mcp_oauth WHERE server=? AND issuer=?",
+            [name.as_str(), issuer.as_str()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?
+    {
+        pair
+    } else if let Some(reg) = reg_url {
+        check_oauth_transport(&reg)?;
+        let reg_body: String = db.scalar(
+            "SELECT json_object('client_name','walnut','redirect_uris',json_array(?1),'grant_types',json_array('authorization_code','refresh_token'),'response_types',json_array('code'),'token_endpoint_auth_method','none')",
+            [&redirect_uri],
+        )?;
+        let mut resp = agent
+            .post(&reg)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .send(&reg_body)
+            .map_err(|e| format!("OAuth client registration failed: {e}"))?;
+        let status = resp.status().as_u16();
+        let rbody = resp.body_mut().read_to_string().unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(format!("OAuth client registration HTTP {status}: {}", crate::local::clip(rbody.trim(), 300)).into());
+        }
+        let (cid, csec): (Option<String>, Option<String>) =
+            db.tuple("SELECT ?1->>'client_id',?1->>'client_secret'", [&rbody])?;
+        (
+            cid.ok_or("OAuth registration response missing client_id")?,
+            csec,
+        )
+    } else {
+        return Err("OAuth server has no registration_endpoint; pass --client-id ID".into());
+    };
+
+    let verifier_bytes: Vec<u8> = db.scalar("SELECT randomblob(32)", [])?;
+    let verifier = b64url(&verifier_bytes);
+    let challenge = {
+        use sha2::{Digest, Sha256};
+        b64url(&Sha256::digest(verifier.as_bytes()))
+    };
+    let state: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+
+    let mut query = vec![
+        ("response_type", "code".to_string()),
+        ("client_id", client_id.clone()),
+        ("redirect_uri", redirect_uri.clone()),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256".into()),
+        ("state", state.clone()),
+        ("resource", resource.clone()),
+    ];
+    if let Some(sc) = &chosen_scope {
+        query.push(("scope", sc.clone()));
+    }
+    let sep = if auth_url.contains('?') { '&' } else { '?' };
+    let qs: String = query
+        .iter()
+        .map(|(k, v)| format!("{k}={}", urlencode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let full_auth_url = format!("{auth_url}{sep}{qs}");
+    println!("Open to authorize {name}:\n  {full_auth_url}");
+    if !no_browser {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = Command::new(opener)
+            .arg(&full_auth_url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut stream = loop {
+        if crate::runtime::interrupted() {
+            return Err("OAuth authorization interrupted".into());
+        }
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("timed out waiting for OAuth callback".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    stream.set_nonblocking(false)?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut req_line = String::new();
+    let _ = BufReader::new(&stream).read_line(&mut req_line);
+    let target = req_line.split_whitespace().nth(1).unwrap_or("");
+    let raw_qs = target.split_once('?').map_or("", |(_, q)| q);
+    let mut code: Option<String> = None;
+    let mut cb_state: Option<String> = None;
+    let mut cb_error: Option<String> = None;
+    for pair in raw_qs.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "code" => code = Some(urldecode(v)),
+                "state" => cb_state = Some(urldecode(v)),
+                "error" => cb_error = Some(urldecode(v)),
+                _ => (),
+            }
+        }
+    }
+    let ok_cb = cb_error.is_none() && cb_state.as_deref() == Some(state.as_str()) && code.is_some();
+    let html = if ok_cb {
+        "<html><body><h3>Authorization complete</h3><p>You may close this tab and return to Walnut.</p></body></html>"
+    } else {
+        "<html><body><h3>Authorization failed</h3><p>Check the Walnut terminal for details.</p></body></html>"
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+        html.len()
+    );
+    let _ = stream.flush();
+    if let Some(err) = cb_error {
+        return Err(format!("OAuth authorization denied: {err}").into());
+    }
+    if cb_state.as_deref() != Some(state.as_str()) {
+        return Err("OAuth state mismatch".into());
+    }
+    let code = code.ok_or("OAuth callback missing code")?;
+
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect_uri.as_str()),
+        ("client_id", client_id.as_str()),
+        ("code_verifier", verifier.as_str()),
+        ("resource", resource.as_str()),
+    ];
+    if let Some(cs) = client_secret.as_deref() {
+        form.push(("client_secret", cs));
+    }
+    let tbody = form_post(&agent, &token_url, &form)
+        .map_err(|e| format!("OAuth token exchange failed: {e}"))?;
+    let (access_token, refresh_token, expires_in): (Option<String>, Option<String>, Option<f64>) =
+        db.tuple(
+            "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
+            [&tbody],
+        )?;
+    let access_token = access_token
+        .filter(|s| !s.is_empty())
+        .ok_or("OAuth token response missing access_token")?;
+    let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
+    let expires_at = expires_in.map(|sec| now + sec);
+    db.execute(
+        "INSERT INTO _mcp_oauth(server,issuer,auth_url,token_url,client_id,client_secret,scope,access_token,refresh_token,expires_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(server) DO UPDATE SET issuer=excluded.issuer,auth_url=excluded.auth_url,token_url=excluded.token_url,
+           client_id=excluded.client_id,client_secret=excluded.client_secret,scope=excluded.scope,
+           access_token=excluded.access_token,refresh_token=coalesce(excluded.refresh_token,_mcp_oauth.refresh_token),
+           expires_at=excluded.expires_at",
+        params![
+            name,
+            issuer,
+            auth_url,
+            token_url,
+            client_id,
+            client_secret,
+            chosen_scope,
+            access_token,
+            refresh_token,
+            expires_at
+        ],
+    )?;
+    refreshed(db, name)?;
+    Ok(())
+}
+
 fn add(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
         return Err(USAGE.into());
     };
-    let (mut policy, mut auto, mut env) = ("ask".to_string(), false, "{}".to_string());
+    let (mut policy, mut auto, mut oauth, mut env) = ("ask".to_string(), false, false, "{}".to_string());
     let (mut url, mut headers): (Option<String>, String) = (None, "{}".into());
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
             "--auto" => auto = true,
+            "--oauth" => oauth = true,
             "--policy" if i + 1 < rest.len() => {
                 i += 1;
                 policy = rest[i].clone();
@@ -1055,8 +1525,8 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
     if url.is_some() && env != "{}" {
         return Err("--env applies only to stdio commands".into());
     }
-    if url.is_none() && headers != "{}" {
-        return Err("--header applies only to --url servers".into());
+    if url.is_none() && (headers != "{}" || oauth) {
+        return Err("--header and --oauth apply only to --url servers".into());
     }
     let argv = &rest[i..];
     let argv = match (&url, argv.is_empty()) {
@@ -1079,7 +1549,11 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
         }
         Err(e) => return Err(e.into()),
     }
-    refreshed(db, name)?;
+    if oauth {
+        auth(db, &[name.clone()])?;
+    } else {
+        refreshed(db, name)?;
+    }
     if auto {
         println!("New chats attach {name}. Existing chats attach it with /mcp {name}");
     } else {
@@ -1096,11 +1570,20 @@ pub fn command(args: &[String]) -> Result<()> {
     match words.as_slice() {
         [] | ["list"] => show(&db)?,
         ["add", ..] => add(&mut db, &args[1..])?,
+        ["auth", ..] => auth(&mut db, &args[1..])?,
+        ["logout", name] => {
+            exists(&db, name)?;
+            db.execute("DELETE FROM _mcp_oauth WHERE server=?", [name])?;
+            println!("cleared oauth for {name}");
+        }
         ["remove", name] => {
             exists(&db, name)?;
+            POOL.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(n, _, _), _| n != name);
             let tx = db.immediate()?;
             forget(&tx, name, &[])?;
-            for table in ["_mcp_chats", "_mcp_delegates", "_mcp_tools", "_mcp_resources"] {
+            for table in ["_mcp_chats", "_mcp_delegates", "_mcp_tools", "_mcp_resources", "_mcp_oauth"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE server=?"), [name])?;
             }
             tx.execute("DELETE FROM _mcp_servers WHERE name=?", [name])?;

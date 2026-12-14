@@ -1221,4 +1221,5 @@ pub fn program_clear() {
     *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = (None, false);
     report(&[("state", "clear")], None, None);
     tab_clear();
+    crate::mcp::close_pool();
 }

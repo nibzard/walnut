@@ -112,6 +112,9 @@ _mcp_servers, _mcp_tools     _mcp_chats(session)       attached servers only
 - `_mcp_prompts(server, name, skill, section, upstream, imported)`. Tracks
   each imported prompt skill. `imported` is the text that Walnut wrote last.
   `upstream` is the newest text from the server.
+- `_mcp_oauth(server, issuer, auth_url, token_url, client_id, client_secret,
+  scope, access_token, refresh_token, expires_at)`. Stores OAuth 2.1 tokens
+  for remote HTTP servers. Not exposed to the SQL sandbox.
 
 The model can read these tables. The SQL sandbox blocks writes to every
 table that starts with `_`.
@@ -119,12 +122,13 @@ table that starts with `_`.
 ### Configuration
 
 1. `walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--env KEY=SECRET] -- COMMAND ARGS...`
-   or `walnut mcp add NAME [...] [--header 'Name=Value'] --url URL`
-2. `walnut mcp list`, `tools [NAME]`, `prompts [NAME]`, `refresh [NAME]`
-3. `walnut mcp policy NAME ask|reads|allow`, `walnut mcp auto NAME on|off`
-4. `walnut mcp remove NAME`
-5. `walnut mcp call NAME TOOL [JSON]` runs one tool as the owner for a smoke check.
-6. In chat, `/mcp` opens a picker that attaches and detaches servers. `/mcp NAME` toggles one server.
+   or `walnut mcp add NAME [...] [--oauth] [--header 'Name=Value'] --url URL`
+2. `walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser]` and `walnut mcp logout NAME`
+3. `walnut mcp list`, `tools [NAME]`, `prompts [NAME]`, `refresh [NAME]`
+4. `walnut mcp policy NAME ask|reads|allow`, `walnut mcp auto NAME on|off`
+5. `walnut mcp remove NAME`
+6. `walnut mcp call NAME TOOL [JSON]` runs one tool as the owner for a smoke check.
+7. In chat, `/mcp` opens a picker that attaches and detaches servers. `/mcp NAME` toggles one server.
 
 ### Policy
 
@@ -164,13 +168,29 @@ holds the arguments and messages. Walnut updates a skill only while it still
 matches the text that Walnut wrote. It keeps edited skills, does not
 recreate deleted skills, and skips names that other skills use.
 
-### HTTP
+### HTTP and OAuth 2.1
 
 Walnut posts each JSON-RPC message with `Accept: application/json,
 text/event-stream`. It reads a JSON body or an SSE stream, and stops reading
 SSE after the response to its request. It sends `Mcp-Session-Id` and
 `MCP-Protocol-Version` after `initialize`, and deletes the session at the
-end. Secrets in headers need HTTPS, except on loopback hosts.
+end. Secrets in headers and OAuth endpoints need HTTPS, except on loopback hosts.
+
+For OAuth-protected remote servers (`walnut mcp add --oauth --url ...` or
+`walnut mcp auth NAME`), Walnut discovers Protected Resource Metadata (RFC 9728)
+and Authorization Server Metadata (RFC 8414 / OpenID Configuration), registers
+a dynamic client (RFC 7591) when `--client-id` is omitted, runs Authorization
+Code + PKCE (`S256`) with `resource` (RFC 8707) over a loopback callback, and
+refreshes expiring tokens automatically via `refresh_token`. `walnut mcp logout NAME`
+clears stored tokens.
+
+### Warm stdio pool
+
+When `mcp_pool` is `1` (default `0`), stdio server processes stay open across
+calls in the same process for up to 60 seconds and close on `program_clear()`
+or `walnut mcp remove`. Across 5 sequential Python `mcp()` calls to a mock
+stdio server, `mcp_pool=0` ran 5 `initialize` handshakes in `0.233 s`, while
+`mcp_pool=1` ran 1 `initialize` handshake in `0.135 s`.
 
 Tool annotations come from the server, so they are hints. The owner trusts
 the server when the owner adds it, and can tighten the policy at any time.
@@ -213,9 +233,10 @@ resources.
 4. Walnut does not compile or accept a WASM accelerator for a skill whose
    code mentions `mcp`. An accelerator cannot fetch live data.
 
-A live MCP call (including any interactive approval prompt under policy
-`ask`) counts toward the 10-second limit of a verified skill; use policy
-`reads` for servers called by verified skills.
+Verified-skill live MCP calls pause both the Python worker `epoch_deadline`
+and `replay::compute`'s 10-second deadline while the MCP RPC executes, so slow
+servers (verified with a 10.5 s live MCP sleep completing in 10.64 s) do not
+trigger `WASM timeout`.
 
 ### Context
 
@@ -251,8 +272,6 @@ content) and `poke` (not read-only). A stub Responses API server sent the
 
 ## Open questions
 
-- HTTP calls cannot be interrupted with Ctrl+C. Only `mcp_timeout` stops them.
-- Add a warm process pool when measurements show that the start time matters.
-- A live MCP call in a verified skill shares the 10-second limit. Slow
-  servers make the skill fail, and the model falls back to fresh work.
-- OAuth for remote servers. The first version supports header credentials.
+- HTTP calls cannot be interrupted mid-socket-read with Ctrl+C; only
+  `mcp_timeout` stops an in-flight blocking read (`runtime::interrupted()`
+  is checked before each request and between SSE lines).

@@ -130,13 +130,13 @@ fn compute(
     lang: &str,
     code: &str,
     input: Option<&str>,
-    deadline: Instant,
+    deadline: &Cell<Instant>,
     mcp: &Mcp,
     used: &Cell<bool>,
 ) -> Result<String> {
     let p = policy(db)?;
     if lang == "reads" {
-        return read(db, code, input.map(Binding::Json), p, deadline);
+        return read(db, code, input.map(Binding::Json), p, deadline.get());
     }
     if matches!(lang, "wat" | "wasm") {
         let compiled = crate::wasm::compile_wat_or_wasm(code.as_bytes())?;
@@ -155,10 +155,10 @@ fn compute(
     if !matches!(lang, "python" | "cpython") {
         return Err("replay accepts only reads, python, wat and wasm".into());
     }
-    if Instant::now() >= deadline {
+    if Instant::now() >= deadline.get() {
         return Err("replay timeout".into());
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline.get().saturating_duration_since(Instant::now());
     let mut seq = 0;
     crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, request| {
         let (kind, sql): (Option<String>, Option<String>) = conn.tuple(
@@ -167,14 +167,19 @@ fn compute(
         )?;
         match (kind.as_deref(), sql) {
             (Some("sql_read"), Some(sql)) => {
-                Ok(deser_json::to_string(&read(conn, &sql, None, p, deadline)?)?)
+                Ok(deser_json::to_string(&read(conn, &sql, None, p, deadline.get())?)?)
             }
             (Some("host_call"), _) => {
                 used.set(true);
                 seq += 1;
                 match mcp {
                     Mcp::Recorded(turn, call) => crate::mcp::recorded(conn, *turn, call, request),
-                    Mcp::Live { .. } => live(conn, mcp, seq, request),
+                    Mcp::Live { .. } => {
+                        let t0 = Instant::now();
+                        let res = live(conn, mcp, seq, request);
+                        deadline.set(deadline.get() + t0.elapsed());
+                        res
+                    }
                 }
             }
             _ => Err("only host('reads', ...), mcp() and mcp_read() run in replay".into()),
@@ -185,7 +190,7 @@ fn compute(
 fn original(
     db: &mut Connection,
     result: i64,
-    deadline: Instant,
+    deadline: &Cell<Instant>,
     used: &Cell<bool>,
 ) -> Result<(i64, String, String, String)> {
     let (turn, lang, code, call): (i64, String, String, String) = db
@@ -223,7 +228,7 @@ pub enum Evaluation {
 }
 
 pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Cell::new(Instant::now() + Duration::from_secs(10));
     let mut db = snapshot(source)?;
     let (result, proposal): (Option<i64>, Option<i64>) =
         db.tuple("SELECT ?1->>'result',?1->>'proposal'", [args])?;
@@ -232,7 +237,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
             return Err("use cases to verify a proposal".into());
         }
         return Ok(Evaluation::Output(
-            original(&mut db, result, deadline, &Cell::new(false))?.1,
+            original(&mut db, result, &deadline, &Cell::new(false))?.1,
         ));
     }
     if team::cfg(&db, "auto_skills", 1)? == 0 {
@@ -284,7 +289,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     let mut cached_expected = Vec::with_capacity(cases.len());
     let used = Cell::new(false);
     for (result, input, held) in &cases {
-        let (turn, expected, source, call) = original(&mut db, *result, deadline, &used)?;
+        let (turn, expected, source, call) = original(&mut db, *result, &deadline, &used)?;
         if *held && turn <= frozen {
             return Err("use a turn started after the proposal".into());
         }
@@ -299,7 +304,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
             &candidate.language,
             &candidate.code,
             Some(input),
-            deadline,
+            &deadline,
             &Mcp::Recorded(turn, call),
             &used,
         )?;
@@ -323,7 +328,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
             let mut parity_ok = true;
             for ((_, input, _), expected) in cases.iter().zip(&cached_expected) {
                 let rows_out = match artifact.sql.as_deref() {
-                    Some(sql) => Some(read(&mut db, sql, None, p, deadline)?),
+                    Some(sql) => Some(read(&mut db, sql, None, p, deadline.get())?),
                     None => None,
                 };
                 let actual = crate::wasm::compile::execute_artifact(
@@ -440,7 +445,7 @@ pub fn accelerate_skill(
     else {
         return Err(format!("could not compile {language} accelerator for {skill}").into());
     };
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Cell::new(Instant::now() + Duration::from_secs(15));
     let mut db = snapshot(source)?;
     let cases = db.tuples::<(i64, String, bool)>(
         include_str!("../sql/cases.sql"),
@@ -456,13 +461,13 @@ pub fn accelerate_skill(
             &skill_lang,
             &skill_code,
             Some(input),
-            deadline,
+            &deadline,
             &Mcp::Recorded(0, String::new()),
             &Cell::new(false),
         )?;
         let payload = match sql {
             Some(q) => {
-                let rows_text = read(&mut db, q, None, p, deadline)?;
+                let rows_text = read(&mut db, q, None, p, deadline.get())?;
                 db.scalar::<String>(
                     "SELECT json_object('input', json(?1), 'rows', ?2)",
                     params![input, rows_text],
@@ -526,7 +531,7 @@ pub fn execute(
         if hash != schema(db)? {
             return Err("stale verified skill".into());
         }
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Cell::new(Instant::now() + Duration::from_secs(10));
         let source_sha = crate::sha256(&code);
         let compiled: Option<(Vec<u8>, String, Option<String>, Option<String>, Option<Vec<u8>>)> = db
             .tuple(
@@ -550,7 +555,7 @@ pub fn execute(
                     .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
                 let payload = match sql_opt.as_deref() {
                     Some(q) => {
-                        if let Ok(rows_text) = read(db, q, None, policy(db)?, deadline) {
+                        if let Ok(rows_text) = read(db, q, None, policy(db)?, deadline.get()) {
                             db.scalar::<String>(
                                 "SELECT json_object('input', json(?1), 'rows', ?2)",
                                 params![&input, rows_text],
@@ -583,7 +588,7 @@ pub fn execute(
                 let sql = plan.as_ref().map(|p| p.sql.as_str());
                 let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
                 let rows_out = match sql {
-                    Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
+                    Some(q) => Some(read(db, q, None, policy(db)?, deadline.get())?),
                     None => None,
                 };
                 if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
@@ -604,7 +609,7 @@ pub fn execute(
             turn,
             id,
         };
-        compute(db, &lang, &code, Some(&input), deadline, &mcp, &Cell::new(false))
+        compute(db, &lang, &code, Some(&input), &deadline, &mcp, &Cell::new(false))
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

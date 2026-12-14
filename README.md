@@ -1179,6 +1179,7 @@ Run `walnut config` to see the current values. Run
 | `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
 | `mcp_timeout` | `60` | Seconds for each MCP server connection and call |
 | `mcp_spill_bytes` | `16777216` | Largest MCP result that `request("mcp_call")` saves under `/workspace/mcp/` |
+| `mcp_pool` | `0` | Set to `1` to reuse stdio MCP server processes within a session (60 s idle TTL) |
 
 ### Environment variables
 

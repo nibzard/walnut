@@ -815,7 +815,16 @@ impl WarmWorker {
                             return Err(("Python output exceeds 256000 bytes".into(), false));
                         }
                         let req_json = rest.trim();
-                        match on_rpc(req_json) {
+                        let saved_left = {
+                            let mut guard = self.deadline.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.take().map(|d| d.saturating_duration_since(Instant::now()))
+                        };
+                        let rpc_res = on_rpc(req_json);
+                        if let Some(left) = saved_left {
+                            *self.deadline.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(Instant::now() + left);
+                        }
+                        match rpc_res {
                             Ok(resp) => {
                                 if let Some(w) = self.writer.as_mut()
                                     && (writeln!(w, "{resp}").is_err() || w.flush().is_err())
@@ -1109,7 +1118,7 @@ fn try_run_via_daemon(
         }
         Err(_) => return None,
     };
-    let _ = stream.set_read_timeout(Some(timeout + Duration::from_secs(10)));
+    let _ = stream.set_read_timeout(Some(timeout + Duration::from_secs(120)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let has_files = db.is_some();
     let req_line = {
@@ -1304,7 +1313,10 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
                 writeln!(writer, "{{\"rpc\":{enc}}}")?;
                 writer.flush()?;
                 let mut rline = String::new();
-                if reader.read_line(&mut rline)? == 0 {
+                let _ = reader.get_ref().set_read_timeout(None);
+                let read_res = reader.read_line(&mut rline);
+                let _ = reader.get_ref().set_read_timeout(Some(Duration::from_secs(60)));
+                if read_res? == 0 {
                     return Err("daemon client closed during RPC".into());
                 }
                 let reply: DaemonMsg = deser_json::from_str(rline.trim())?;
