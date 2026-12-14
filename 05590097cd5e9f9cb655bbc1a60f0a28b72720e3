@@ -1,0 +1,8 @@
+# Context
+
+## Background
+Mirrors Walnut's interactive lifecycle state into the terminal tab title via OSC 0 alongside OSC 7501 so terminals without OSC 7501 support still show active status.
+
+## Why This Way
+- Alternates monochrome half-circles `◐ walnut` and `◑ walnut` every ~560ms inside `Progress`, with static markers for `blocked` (`?`), `done` (`✓`), `error` (`×`), and `idle` (`walnut`).
+- Pushes the existing title with `CSI 22;0 t` on first write and restores it with `OSC 0` + `CSI 23;0 t` on `program_clear()`, gated by TTY stdout and `WALNUT_NO_STATUS`.
