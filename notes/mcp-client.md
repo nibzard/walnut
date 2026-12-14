@@ -213,7 +213,9 @@ resources.
 4. Walnut does not compile or accept a WASM accelerator for a skill whose
    code mentions `mcp`. An accelerator cannot fetch live data.
 
-A live MCP call counts toward the 10-second limit of a verified skill.
+A live MCP call (including any interactive approval prompt under policy
+`ask`) counts toward the 10-second limit of a verified skill; use policy
+`reads` for servers called by verified skills.
 
 ### Context
 

@@ -511,23 +511,30 @@ fn slug(text: &str) -> String {
     out
 }
 
-pub fn shown(db: &Connection, turn: i64, args: &str, resource: bool, raw: &str, limit: usize) -> Result<String> {
+pub fn shown(
+    db: &Connection,
+    turn: i64,
+    args: &str,
+    resource: bool,
+    raw: &str,
+    limit: usize,
+) -> Result<String> {
     let text = text(db, raw)?;
-    let room = limit.saturating_sub(240);
-    if text.chars().count() <= limit.saturating_sub(60) {
+    let total = text.chars().count();
+    if total <= limit {
         return Ok(text);
     }
-    let shown = crate::local::clip(&text, room);
-    let total = text.chars().count();
     let cap = crate::team::cfg(db, "mcp_spill_bytes", 16 << 20)?.max(0) as usize;
     let used: i64 = db.scalar(
         "SELECT coalesce(sum(size),0) FROM fs_entries WHERE kind='file'",
         [],
     )?;
-    if raw.len() > cap || used as usize + raw.len() > 48 << 20 {
-        return Ok(format!(
-            "{shown}\n[{total} characters, too large to save in /workspace. Python mcp() returns the full result]"
-        ));
+    if raw.len() > cap || (used.max(0) as usize).saturating_add(raw.len()) > 48 << 20 {
+        let footer = format!(
+            "\n[{total} characters, too large to save in /workspace. Python mcp() returns the full result]"
+        );
+        let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
+        return Ok(format!("{shown}{footer}"));
     }
     let (server, target): (String, String) = db.tuple(
         "SELECT ?1->>'server',coalesce(?1->>'tool',?1->>'uri','')",
@@ -544,9 +551,11 @@ pub fn shown(db: &Connection, turn: i64, args: &str, resource: bool, raw: &str, 
     undo.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
     crate::wasm::vfs::write_bytes(db, &path, raw.as_bytes())?;
     undo.reset(db)?;
-    Ok(format!(
-        "{shown}\n[{total} characters. Full JSON result in /workspace{path}. Load it in Python with json.load(open('/workspace{path}'))]"
-    ))
+    let footer = format!(
+        "\n[{total} characters. Full JSON result in /workspace{path}. Load it in Python with json.load(open('/workspace{path}'))]"
+    );
+    let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
+    Ok(format!("{shown}{footer}"))
 }
 
 pub fn calls(code: &str) -> bool {
