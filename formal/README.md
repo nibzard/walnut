@@ -21,19 +21,21 @@ check_walnut_model RuntimeStall Runtime &&
 check_walnut_model Scheduler Scheduler &&
 check_walnut_model WasmReplay WasmReplay &&
 check_walnut_model WasmReplayStall WasmReplay &&
-check_walnut_model WasmBranchMerge WasmBranchMerge
+check_walnut_model WasmBranchMerge WasmBranchMerge &&
+check_walnut_model McpCall McpCall
 ```
 
-All seven checks should finish without errors. Terminal states are intentional.
+All eight checks should finish without errors. Terminal states are intentional.
 The runtime, scheduler, replay, and merge checks progress with temporal properties.
 
-Run the following commands separately to reproduce the three old failures.
+Run the following commands separately to reproduce the four old failures.
 Each command should exit with an invariant violation.
 
 ```bash
 check_walnut_model Legacy Outbox
 check_walnut_model LegacyRetry Outbox
 check_walnut_model RuntimeWaste Runtime
+check_walnut_model McpCallRetry McpCall
 ```
 
 `Runtime` assumes the lease heartbeat in `drive`. A live owner keeps its
@@ -50,6 +52,15 @@ logged. `WasmReplayStall` lets a live owner lose its lease. The external
 call can then run a second time with the same key. `WasmBranchMerge`
 checks that only a verified branch commits, that a commit keeps its value,
 and that a conflicting branch is discarded.
+`McpCall` checks one MCP tool call for every combination of read-only
+hint, server policy, YOLO, interactive approval, branch, and delegated agent,
+with up to two crashes. The owner can attach or detach the server at any
+time, and a detach clears the grants for agents. It checks that a tool that
+is not read-only runs at most once, that each effect follows the `approved`
+marker in `_log`, that each effect was approved when it ran, that branches
+run only read-only tools, that prompts happen only in an interactive chat,
+and that a delegated agent calls only after the user grants access. `McpCallRetry` runs a pending call again without the marker check,
+as the WASM kernel does for other external calls. It breaks `AtMostOnce`.
 
 When a transaction boundary or retry rule changes, compare its source with
 the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions

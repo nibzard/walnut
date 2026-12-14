@@ -336,9 +336,18 @@ impl Kernel {
             }
             "luna_judge" | "host_call" => {
                 let token = format!("wasm-{turn}-{call_id}-{seq}");
+                let (op, op_args): (Option<String>, String) = db.tuple(
+                    "SELECT CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' ELSE coalesce(?2->>'operation',?2->>'op') END,
+                     CASE WHEN json_type(?1,'$.operation')='text' THEN coalesce(?1->'arguments','{}') ELSE coalesce(?2->'arguments','{}') END",
+                    [req_json, args.as_str()],
+                )?;
                 if kind == "host_call" {
                     let declined = local::with(|a| a.declined);
-                    if !wasm_policy::may_host_call(
+                    if op.as_deref().is_some_and(|op| op.starts_with("mcp_")) {
+                        if replay {
+                            return Err("MCP calls do not run during replay".into());
+                        }
+                    } else if !wasm_policy::may_host_call(
                         replay,
                         grants.contains("local"),
                         grants.contains("ask"),
@@ -368,10 +377,7 @@ impl Kernel {
                     };
                     decision.run(db, &args)
                 } else {
-                    let op = json_str(db, &args, "$.operation")?
-                        .or(json_str(db, &args, "$.op")?)
-                        .ok_or("missing host_call operation")?;
-                    let op_args: String = db.scalar("SELECT coalesce(?->'arguments','{}')", [&args])?;
+                    let op = op.ok_or("missing host_call operation")?;
                     tools::run_subcall(db, &session, turn, &owner, &token, &op, &op_args)
                 };
                 let (ok, resp) = match ext {

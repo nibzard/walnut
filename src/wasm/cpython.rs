@@ -99,6 +99,15 @@ def read(path, offset=0, size=None):
     if not data.startswith("bytes:"):
         raise ValueError(data)
     return base64.b64decode(data[6:])
+def _mcp(operation, arguments):
+    resp = _call("host_call", operation=operation, arguments=arguments)
+    if isinstance(resp, dict) and set(resp) == {"error"}:
+        raise RuntimeError(resp["error"])
+    return resp
+def mcp(server, tool, arguments=None):
+    return _mcp("mcp_call", {"server": server, "tool": tool, "arguments": arguments or {}})
+def mcp_read(server, uri):
+    return _mcp("mcp_read", {"server": server, "uri": uri})
 "#;
 
 const WORKER_PY: &str = r#"import ast, io, json, linecache, math, os, sys, traceback
@@ -156,7 +165,7 @@ while True:
     _err = _CappedIO()
     walnut._SEQ = 0
     linecache.cache["<walnut>"] = (len(_src), None, _src.splitlines(True), "<walnut>")
-    _ns = {"__name__": "__main__", "walnut": walnut, "host": walnut.host, "request": walnut.request, "read": walnut.read}
+    _ns = {"__name__": "__main__", "walnut": walnut, "host": walnut.host, "request": walnut.request, "read": walnut.read, "mcp": walnut.mcp, "mcp_read": walnut.mcp_read}
     if _inp is not None:
         _ns["value"] = json.loads(_inp)
     _ok = True
