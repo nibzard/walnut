@@ -978,6 +978,7 @@ impl Progress {
             let started = Instant::now();
             let mut updated: Option<Instant> = None;
             let mut data: Option<Stats> = None;
+            let mut sent = std::collections::HashMap::new();
             let mut frame = 0;
             loop {
                 if updated.is_none_or(|u| u.elapsed() > Duration::from_millis(500)) {
@@ -985,10 +986,14 @@ impl Progress {
                     if let Some(db) = &monitor {
                         data = stats(db, turn).ok().or(data);
                     }
+                    if let Some(stats) = &data {
+                        tasks_report(&mut sent, &stats.tasks);
+                    }
                 }
                 let mut guard = active();
                 let Some(s) = guard.as_mut() else { break };
                 if !s.paused {
+                    program("working", None, Some(&s.label));
                     let room = width().saturating_sub(3).max(10);
                     let mut lines = vec![format!(
                         "{} {}",
@@ -1030,6 +1035,7 @@ impl Progress {
 
 impl Drop for Progress {
     fn drop(&mut self) {
+        report(&[("state", "clear"), ("id", "task")], None, None);
         if let Some(state) = active().take() {
             clear(&mut io::stdout(), state.drawn);
         }
@@ -1038,4 +1044,115 @@ impl Drop for Progress {
             let _ = handle.join();
         }
     }
+}
+
+static REPORTED: Mutex<Option<String>> = Mutex::new(None);
+
+fn enabled() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| {
+        io::stdout().is_terminal() && std::env::var_os("WALNUT_NO_STATUS").is_none()
+    });
+    *ON
+}
+
+fn encoded(text: &str, limit: usize) -> Option<String> {
+    use base64::Engine;
+    let mut text: String = clean(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
+    while text.len() > limit {
+        text.pop();
+    }
+    (!text.is_empty()).then(|| base64::engine::general_purpose::STANDARD.encode(text))
+}
+
+fn report(pairs: &[(&str, &str)], title: Option<&str>, msg: Option<&str>) {
+    if !enabled() {
+        return;
+    }
+    let mut line = String::from("\x1b]7501;");
+    for (i, (key, value)) in pairs.iter().enumerate() {
+        if i > 0 {
+            line.push(':');
+        }
+        line.push_str(&format!("{key}={value}"));
+    }
+    if let Some(title) = title.and_then(|t| encoded(t, 192)) {
+        line.push_str(&format!(":title={title}"));
+    }
+    if let Some(msg) = msg.and_then(|m| encoded(m, 2048)) {
+        line.push_str(&format!(":msg={msg}"));
+    }
+    line.push_str("\x1b\\");
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(line.as_bytes());
+    let _ = out.flush();
+}
+
+pub fn program(state: &str, kind: Option<&str>, msg: Option<&str>) {
+    let key = format!("{state}:{}:{}", kind.unwrap_or(""), msg.unwrap_or(""));
+    {
+        let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
+        if state == "idle"
+            && last
+                .as_deref()
+                .is_some_and(|l| l.starts_with("done:") || l.starts_with("error:"))
+        {
+            return;
+        }
+        if last.as_deref() == Some(&key) {
+            return;
+        }
+        *last = Some(key);
+    }
+    let mut pairs = vec![("state", state), ("app", "walnut")];
+    if let Some(kind) = kind {
+        pairs.push(("kind", kind));
+    }
+    report(&pairs, None, msg);
+}
+
+pub fn seen() {
+    let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
+    if last
+        .as_deref()
+        .is_some_and(|l| l.starts_with("done:") || l.starts_with("error:"))
+    {
+        *last = None;
+    }
+}
+
+fn tasks_report(
+    sent: &mut std::collections::HashMap<i64, String>,
+    tasks: &[(i64, String, String, String)],
+) {
+    for (number, agent, state, task) in tasks {
+        let state = match state.as_str() {
+            "done" => "done",
+            "failed" | "cancelled" => "error",
+            _ => "working",
+        };
+        if sent.get(number).is_some_and(|s| s == state) {
+            continue;
+        }
+        sent.insert(*number, state.to_string());
+        let id = format!("task/{number}");
+        report(
+            &[("state", state), ("id", &id), ("app", "walnut")],
+            Some(agent),
+            Some(task),
+        );
+    }
+}
+
+pub fn program_clear() {
+    *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    report(&[("state", "clear")], None, None);
 }

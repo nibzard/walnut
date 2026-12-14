@@ -228,6 +228,7 @@ fn ask(prompt: &str) -> Result<Option<String>> {
 fn approve(description: &str) -> bool {
     terminal::pause(|| {
         terminal::wrapped(GOLD, description);
+        terminal::program("blocked", Some("permission"), Some(description));
         ask("  Type yes to approve this action > ")
             .ok()
             .flatten()
@@ -463,6 +464,11 @@ impl Chat<'_> {
                 "SELECT EXISTS(SELECT 1 FROM _team_waits WHERE turn=?)",
                 [turn],
             )?;
+            if waiting {
+                terminal::program("working", None, Some("Waiting for agents"));
+            } else {
+                terminal::program("idle", None, Some("Paused until walnut tick"));
+            }
             say(
                 GOLD,
                 if waiting {
@@ -482,6 +488,7 @@ impl Chat<'_> {
             )
         );
         terminal::answer(&answer);
+        terminal::program("done", None, answer.lines().find(|l| !l.trim().is_empty()));
         say(
             MUTED,
             &format!("  {}", terminal::stats(&self.db, turn)?.usage),
@@ -927,6 +934,7 @@ impl Chat<'_> {
                     &format!("  Job {job} finished · /result {job} or /tasks"),
                 );
             }
+            terminal::program("idle", None, None);
             let read = reader.readline("  › ").and_then(|first| {
                 let mut line = first.trim().to_string();
                 while line.ends_with('\\') {
@@ -940,6 +948,7 @@ impl Chat<'_> {
                 Ok(line) if line.is_empty() => continue,
                 Ok(mut line) => {
                     interrupted = None;
+                    terminal::seen();
                     let (command, _) = line.split_once(' ').unwrap_or((&line, ""));
                     if command.starts_with('/') && !NAMES.contains(&command) {
                         let mut matches: Vec<&str> = NAMES
@@ -969,6 +978,7 @@ impl Chat<'_> {
                 Ok(Some(_)) => return Ok(()),
                 Ok(None) => (),
                 Err(e) if self.interrupted() || e.to_string() == "interrupted" => {
+                    terminal::seen();
                     let now = Instant::now();
                     if interrupted.is_some_and(|t| now - t <= Duration::from_secs(2)) {
                         return Ok(());
@@ -979,7 +989,10 @@ impl Chat<'_> {
                         "\n  Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work",
                     );
                 }
-                Err(e) => say(RED, &format!("  {e}")),
+                Err(e) => {
+                    terminal::program("error", None, Some(&e.to_string()));
+                    say(RED, &format!("  {e}"));
+                }
             }
         }
     }
@@ -1027,7 +1040,9 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         };
         chat.open(last)?;
         if prompt.is_empty() {
-            return chat.repl();
+            let result = chat.repl();
+            terminal::program_clear();
+            return result;
         }
         let status = (|| -> Result<i32> {
             if chat.open_turn()?.is_some() {
@@ -1038,6 +1053,15 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
             }
             chat.work(Some(&prompt))
         })();
+        if status.is_err() && !chat.interrupted() {
+            terminal::program(
+                "error",
+                None,
+                status.as_ref().err().map(|e| e.to_string()).as_deref(),
+            );
+        } else {
+            terminal::program_clear();
+        }
         match status {
             Ok(0) => return Ok(()),
             Ok(code) => std::process::exit(code),
