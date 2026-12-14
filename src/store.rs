@@ -57,11 +57,12 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 #[derive(Deserialize)]
 pub struct Seeds {
     soul: String,
+    previous_soul: String,
     skills: Vec<(String, String, String)>,
     before_monty: std::collections::BTreeMap<String, (String, String)>,
     previous: Vec<(String, String, String)>,
@@ -170,6 +171,12 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
                 params![skill, section, body],
             )?;
         }
+    }
+    if claim(db, "_soul_v2")? {
+        db.execute(
+            "UPDATE soul SET text=?1 WHERE text=?2 AND (SELECT count(*) FROM soul)=1",
+            [&data.soul, &data.previous_soul],
+        )?;
     }
     db.execute(
         "INSERT INTO soul SELECT ? WHERE NOT EXISTS(SELECT 1 FROM soul)",

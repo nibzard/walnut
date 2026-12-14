@@ -941,8 +941,8 @@ pub fn status(event: &str) {
     let line = line.trim();
     state.label = if line.starts_with("sql:") {
         "Working in SQLite".into()
-    } else if line.starts_with("effort:") {
-        "Thinking".into()
+    } else if let Some(level) = line.strip_prefix("effort:") {
+        format!("Thinking · {}", level.trim())
     } else {
         line.chars().take(80).collect()
     };

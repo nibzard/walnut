@@ -349,5 +349,12 @@ pub fn review(
     let tx = runtime::owned(db, session, owner)?;
     runtime::log(&tx, session, turn, "revision", &flags)?;
     tx.commit()?;
+    let raised: bool = db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM json_each(?) WHERE value='conflict') AND coalesce((SELECT v FROM _config WHERE k='effort_mode'),'auto')!='fixed'",
+        [&flags],
+    )?;
+    if raised {
+        runtime::say(session, "  effort: high (worker conflict)");
+    }
     Ok(true)
 }
