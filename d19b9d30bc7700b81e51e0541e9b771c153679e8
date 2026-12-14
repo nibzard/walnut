@@ -1,0 +1,4 @@
+# Context
+
+## Background
+Merged `feat/mcp-followups` (commits 9497eeb and 08b2bbe) into `main`, adding `/workspace/mcp/` spill for large MCP responses, read-only MCP calls inside replay-verified Python skills, `mcp_timeout` / `mcp_spill_bytes` config defaults, schema version 8 `specialize` skill refresh, and exact `max_chars` budget clipping in `mcp::shown`.
