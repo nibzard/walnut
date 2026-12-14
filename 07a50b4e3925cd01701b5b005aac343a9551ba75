@@ -1,0 +1,1 @@
+Fixes four open defects from learnings.md (2026-12-14 review of 0be5901). Verified with a local model stub on target/release/walnut. Still open: read() host call, branch state across processes, _log host count, fs_* names, wasm exec exit code, wasm compile errors, owner undo rows, merge_isolated full rights.
