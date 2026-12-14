@@ -906,7 +906,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                 a.permissions.contains("destructive") || a.permissions.contains("yolo")
             }) && tx.scalar::<bool>(
                 "SELECT coalesce((SELECT CASE
-                   WHEN t.parent IS NULL AND b.scope NOT LIKE 'turn:%' AND b.scope NOT LIKE 'event:%' THEN 1
+                   WHEN t.parent IS NULL AND b.scope NOT LIKE '%:%' AND b.scope NOT LIKE '%/%' AND b.owner NOT LIKE '%:%' THEN 1
                    ELSE EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE kind='permissions' AND turn=coalesce(p.turn,
                      CASE WHEN t.parent IS NULL AND b.scope LIKE 'turn:%' THEN CAST(substr(b.scope,6) AS INTEGER) END)
                      ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo')) END

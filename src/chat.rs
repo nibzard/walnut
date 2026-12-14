@@ -1030,17 +1030,21 @@ impl Chat<'_> {
                 Ok(line)
             });
             let outcome = match read {
-                Ok(line) if line.is_empty() => continue,
+                Ok(line) if line.is_empty() => {
+                    hinted.clear();
+                    continue;
+                }
                 Ok(mut line) => {
                     interrupted = None;
                     terminal::seen();
                     let bare = format!("/{}", line.to_lowercase());
-                    let hint = std::mem::replace(&mut hinted, bare.clone());
+                    let hint = std::mem::take(&mut hinted);
                     if hint != bare
                         && !line.contains(char::is_whitespace)
                         && (NAMES.contains(&bare.as_str()) || bare == "/quit")
                     {
                         say(MUTED, &format!("  Did you mean {bare}? · Enter runs it · delete the slash to send text"));
+                        hinted = bare.clone();
                         prefill = bare;
                         continue;
                     }
@@ -1066,7 +1070,10 @@ impl Chat<'_> {
                     println!();
                     return Ok(());
                 }
-                Err(ReadlineError::Interrupted) => Err("interrupted".into()),
+                Err(ReadlineError::Interrupted) => {
+                    hinted.clear();
+                    Err("interrupted".into())
+                }
                 Err(e) => return Err(e.into()),
             };
             match outcome {

@@ -731,7 +731,7 @@
     and the delegating turn has `destructive` or `yolo` in its journaled
     permissions. The delegating turn is the parent task's turn, or the root
     turn from a `turn:` budget scope. Tasks from `walnut team spawn` keep the
-    process flag. Event tasks get no grant. [Team](src/team.rs)
+    process flag. Event and peer tasks get no grant. [Team](src/team.rs)
   - `src/PROMPT.md` names CPython in WASM. `benchmark/wasm_os.py` reports
     `python_avg_turn_seconds`. The `_monty_v1` migration key in
     [store](src/store.rs) stays, so that old workspaces migrate once.
