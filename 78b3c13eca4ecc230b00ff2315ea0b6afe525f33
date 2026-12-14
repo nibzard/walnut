@@ -1,0 +1,14 @@
+# Context
+
+## Background
+The release entry of f86774f said that the README documents the MCP commands. The README listed the three `mcp_*` settings, but it had no row for `walnut mcp`. The tag `v0.2.0` was still local, so it moved from f86774f to this commit.
+
+## Why This Way
+- One row in the command table of the README names the command. `walnut mcp --help` and `notes/mcp-client.md` hold the details.
+- The learnings entry now names the documents that describe the MCP commands, so that the open documentation work is exact.
+
+## Gotchas
+- Check each claim of the form "X documents Y" against the file before you commit it.
+
+## Related
+- notes/mcp-client.md
