@@ -1,0 +1,15 @@
+# Context
+
+## Background
+Completes the remaining MCP follow-ups from `notes/mcp-client.md` (and activates `local` grants in `wasm::runtime::execute_cli` so Python `read()` works in `walnut wasm exec`):
+1. Live MCP RPCs in verified skills previously shared the 10 s skill deadline and `WarmWorker` epoch deadline.
+2. Remote HTTP MCP servers had header-token auth only, with no OAuth 2.1 flow.
+3. Stdio MCP calls spawned and initialized a fresh process on every call.
+
+## Why This Way
+- `WarmWorker::run_job` pauses its epoch deadline around `on_rpc`, daemon transport extends/clears read timeouts during RPCs, and `replay::compute` advances its deadline by `t0.elapsed()` across `live()` calls.
+- Implements MCP 2025-06-18 OAuth 2.1 (`walnut mcp add --oauth`, `auth`, `logout`) with RFC 9728 / 8414 / 7591 / 8707 + PKCE `S256` and loopback callback, keeping `_mcp_oauth` outside `sandbox.rs`.
+- Adds opt-in `mcp_pool` (`0` default) keeping stdio `Client` processes warm for up to 60 s and closing them in `terminal::program_clear()` / `walnut mcp remove`.
+
+## Related
+- notes/mcp-client.md
