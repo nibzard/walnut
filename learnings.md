@@ -627,3 +627,20 @@
     (`formal/lean/*.lean`), and all 6 TLA+ TLC checks (`WasmReplay`,
     `WasmReplayStall`, `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler`)
     passed cleanly.
+  - Dogfooding `examples/` with live OpenAI turns surfaced four bugs that are
+    now fixed: `walnut import` now accepts multiple positional files ([artifact](src/artifact.rs)),
+    `replay_logged` ([wasm runtime](src/wasm/runtime.rs)) parses text-encoded
+    model `arguments` JSON and replays logged Python calls (including calls
+    that wrote `/workspace` via disposable workspace replay), CPython user
+    code compiles against `linecache["<walnut>"]` instead of colliding with
+    `walnut.py`, and `_wasm_effects` no longer logs the entire fuel budget on
+    intermediate CPython RPCs. Added checkout/checkin warm CPython worker
+    pools (`WORKSPACE_POOL`, `REPLAY_POOL`), cached `expected` outputs in
+    [replay](src/replay.rs) (`squares` `proposal_check_seconds` dropped from
+    `0.7896 s` to `0.3061 s`, 10-call Python turn in `0.2194 s`), expanded
+    Tier-2 compilation in [compile](src/wasm/compile.rs) (`walnut.reads`,
+    optional filters, `sum`/`len`/`min`/`max`, arithmetic/abs maps, recursive
+    integer AST compiler with Python `//`/`%`), and added `/wasm [effects|replay|branches]`
+    in [chat](src/chat.rs). Live dogfood (`22 s`, 5 calls, 12,924 tokens),
+    targeted PTY/Tier-2/fuel checks, `wasm_os.py`, `longitudinal.py`, Lean,
+    and TLC all passed after the final binary build.

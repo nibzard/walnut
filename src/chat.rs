@@ -32,7 +32,7 @@ const COMMANDS: [(&str, &str); 45] = [
     ("/skills", "Browse saved skills"),
     ("/artifacts", "List saved files"),
     ("/fs [PATH]", "List or read transactional /workspace files"),
-    ("/wasm", "List compiled WASM modules and speculative branches"),
+    ("/wasm [SUBCMD]", "Inspect WASM modules, effects, replay, and branches"),
     ("/memory", "Show saved preferences"),
     ("/remember TEXT", "Save a preference"),
     ("/forget ID", "Remove a saved preference"),
@@ -695,29 +695,93 @@ impl Chat<'_> {
                 }
             }
             (_, "/fs") => {
-                if value.is_empty() {
+                let target = value.trim();
+                if target.is_empty() {
                     Output::Table.show(
                         &self.db,
                         "SELECT path AS Path,kind AS Kind,size AS Bytes,substr(coalesce(blob_sha256,''),1,12) AS SHA256 FROM fs_entries ORDER BY path LIMIT 100",
                         [],
                     )?;
                 } else {
-                    println!("{}", terminal::show(&crate::wasm::vfs::read_text(&self.db, value)?));
+                    println!("{}", terminal::show(&crate::wasm::vfs::read_text(&self.db, target)?));
                 }
             }
-            ("/wasm", _) => {
-                Output::Table.show(
-                    &self.db,
-                    "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
-                    [],
-                )?;
-                let branches: i64 = self.db.scalar("SELECT count(*) FROM _wasm_branches", [])?;
-                if branches > 0 {
-                    Output::Table.show(
-                        &self.db,
-                        "SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20",
-                        [],
-                    )?;
+            (_, "/wasm") => {
+                let parts: Vec<&str> = value.split_whitespace().collect();
+                match parts.as_slice() {
+                    [] => {
+                        Output::Table.show(
+                            &self.db,
+                            "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
+                            [],
+                        )?;
+                        let branches: i64 =
+                            self.db.scalar("SELECT count(*) FROM _wasm_branches", [])?;
+                        if branches > 0 {
+                            Output::Table.show(
+                                &self.db,
+                                "SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20",
+                                [],
+                            )?;
+                        }
+                        let effects: i64 =
+                            self.db.scalar("SELECT count(*) FROM _wasm_effects", [])?;
+                        if effects > 0 {
+                            Output::Table.show(
+                                &self.db,
+                                "SELECT turn AS Turn,call_id AS Call,count(*) AS Effects,sum(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS Errors,sum(fuel_used) AS Fuel FROM _wasm_effects GROUP BY turn,call_id ORDER BY turn DESC, rowid DESC LIMIT 20",
+                                [],
+                            )?;
+                        }
+                        let fallbacks: i64 = self
+                            .db
+                            .scalar("SELECT count(*) FROM _skill_runs WHERE ok=0", [])?;
+                        if fallbacks > 0 {
+                            Output::Table.show(
+                                &self.db,
+                                "SELECT turn AS Turn,skill AS Skill,language AS Lang,round(seconds,4) AS Sec FROM _skill_runs WHERE ok=0 ORDER BY rowid DESC LIMIT 10",
+                                [],
+                            )?;
+                        }
+                    }
+                    ["branches"] => {
+                        Output::Table.show(
+                            &self.db,
+                            "SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn,diff_summary AS Summary FROM _wasm_branches ORDER BY rowid DESC LIMIT 30",
+                            [],
+                        )?;
+                    }
+                    ["effects"] => {
+                        Output::Table.show(
+                            &self.db,
+                            "SELECT turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok AS OK,fuel_used AS Fuel,substr(coalesce(response,''),1,80) AS Output FROM _wasm_effects ORDER BY rowid DESC LIMIT 30",
+                            [],
+                        )?;
+                    }
+                    ["effects", turn_str] => {
+                        let t: i64 = turn_str.parse()?;
+                        Output::Table.show(
+                            &self.db,
+                            "SELECT turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok AS OK,fuel_used AS Fuel,substr(coalesce(response,''),1,80) AS Output FROM _wasm_effects WHERE turn=? ORDER BY seq LIMIT 50",
+                            [t],
+                        )?;
+                    }
+                    ["replay", turn_str, call_id] => {
+                        let t: i64 = turn_str.parse()?;
+                        let (replayed, recorded) =
+                            crate::wasm::runtime::replay_logged(&mut self.db, t, call_id)?;
+                        println!("  replayed: {replayed}");
+                        if let Some(rec) = recorded {
+                            println!("  recorded: {rec}");
+                            println!("  parity:   {}", replayed == rec);
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "usage: /wasm [effects [turn] | replay <turn> <call_id> | branches]"
+                                .into(),
+                        );
+                    }
                 }
             }
             (_, "/skill") => Output::Table.show(&self.db, "SELECT section AS Section,body AS Body FROM skills WHERE skill=?", [value])?,

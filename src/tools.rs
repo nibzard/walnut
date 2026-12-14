@@ -192,7 +192,7 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
         "wasm_compile"=>{
             let skill=crate::store::json_text(db,args,"$.skill")?.ok_or("missing skill")?;
             let (lang,code):(String,String)=db.tuple(
-                "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','reads','rust') LIMIT 1",
+                "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",
                 [&skill],
             )?;
             let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;

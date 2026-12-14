@@ -49,22 +49,25 @@ CPython 3.15 WASI (`src/wasm/cpython.rs`).
   isolated snapshots via `rusqlite::backup::Backup`, runs candidates in
   parallel threads, verifies each via `verify_sql`, commits only the
   winner, and discards all losing branches.
-- **CPython-WASI guest runtime** ([`src/wasm/cpython.rs`](../src/wasm/cpython.rs)):
+- **CPython-WASI warm worker runtime** ([`src/wasm/cpython.rs`](../src/wasm/cpython.rs)):
   `walnut wasm install-cpython` installs and precompiles `python.wasm` to
-  `python.cwasm` (`~/.cache/walnut/cpython-wasi`). Scripts run with full
-  CPython 3.15 stdlib over `/workspace` and communicate with Walnut's
-  `_wasm_effects` kernel through the `/walnut_prelude/walnut.py` effect
-  bridge (`walnut.sql`, `walnut.reads`, `walnut.luna`, `walnut.outbox`,
-  `walnut.clock_now`, `walnut.rand_u64`).
+  `python.cwasm` (`~/.cache/walnut/cpython-wasi`). Persistent checkout/checkin
+  worker pools (`WORKSPACE_POOL` and read-only `REPLAY_POOL`) pre-import the
+  CPython 3.15 stdlib once, execute user code compiled with `linecache` entry
+  `"<walnut>"` (so tracebacks report exact user lines), isolate stdout/stderr
+  and `sys.modules` per job, communicate with `_wasm_effects` over the live
+  pipe, and recycle cleanly on traps, fuel exhaustion, or timeout.
 - **Futamura Tier-2 WASM skill compiler**
   ([`src/wasm/compile.rs`](../src/wasm/compile.rs),
   [`src/replay.rs`](../src/replay.rs)):
-  When a proposal passes holdout verification, `replay.rs` attempts
-  in-process compilation via `wasm-encoder` (e.g., SQL-backed
-  filter-map-aggregate Python skills and scalar expressions), verifies exact
-  output parity on every training and holdout case against the snapshot,
-  stores the verified `.wasm` in `_wasm_artifacts`, and runs it directly
-  on reuse while `schema_hash` and `source_sha256` match.
+  When a proposal passes holdout verification (with expected case outputs
+  cached across both checks), `replay.rs` compiles eligible Python and
+  WAT/WASM/Rust skills in-process (`wasm-encoder`), including SQL-backed
+  `host('reads', ...)` / `walnut.reads(...)` queries with optional filters,
+  `sum`/`len`/`min`/`max`, arithmetic/abs map ops, and pure scalar integer
+  AST expressions (`+`, `-`, `*`, `//`, `%`, `**2`, `abs`, `min`, `max`),
+  verifies output parity on every case, and runs the compiled `.wasm` from
+  `_wasm_artifacts` while `schema_hash` and `source_sha256` match.
 
 ## Measured checks (`target/release/walnut`, 2026-12-14)
 
@@ -73,26 +76,28 @@ process startup unless noted):
 
 | Benchmark | Measured result |
 | --- | --- |
-| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0297 s |
-| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0083 s (`1000\t1000`) |
-| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0397 s |
-| Offline `walnut wasm replay` parity check | 0.0053 s (`replayed: 7 == recorded: 7`) |
-| 3-way parallel speculative `branch race` | 0.0641 s (1 committed, 2 discarded) |
-| Tier-2 Futamura `claims-squares` compiled `.wasm` | 432 bytes, 6/6 parity reuses, 0.0132 s/turn avg (vs 0.078 s CPython-WASI) |
-| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.0838 s exec (live pipe + `.pyc`), 0.0115 s `undo` |
-
-CPython-WASI timing probes (`target/release/walnut`, CLI process startup
-included): `print(1)` 51.5 ms (down from 132.5 ms); `1× walnut.reads` 73.3 ms
-(down from 494.7 ms); `3× walnut.reads` 73.6 ms (down from 895.9 ms);
-`10× walnut.reads` 74.5 ms (~0.13 ms per additional RPC over the live pipe).
+| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0351 s |
+| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0067 s (`1000\t1000`) |
+| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0482 s |
+| Offline `walnut wasm replay` parity check | 0.0068 s (`replayed: 7 == recorded: 7`) |
+| 3-way parallel speculative `branch race` | 0.1309 s (1 committed, 2 discarded) |
+| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0163 s/turn avg (vs 0.1519 s CPython-WASI) |
+| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1911 s exec, 0.0192 s `undo` |
 
 All 10 workloads in `uv run python benchmark/longitudinal.py --native target/release/walnut --repeats 6`
-passed with 6/6 skill reuses where eligible (`filter` in original/general,
-`regional` in general, `squares` in general), verified `rejection` stayed
-unpublished, and promoted `claims-squares` to Tier-2 WASM (~11–15 ms/turn vs
-~71–86 ms/turn on CPython-WASI). All 5 Lean proofs (`formal/lean/*.lean`) and
+passed (`filter` and `regional` and `squares` 6/6 reuses; `rejection` stayed
+unpublished), with `squares` proposal verification at `0.3061 s` (down from
+`0.7896 s` before warm workers + cached expected outputs). A 10-call Python
+turn completed in `0.2194 s` total inside one process via warm worker reuse;
+generalized Tier-2 compilation verified `walnut.reads` + `max(abs(...))`,
+unfiltered `sum(int(x)*3 ...)`, `(abs(value - 10) * 3) + (value // 3) - (value % 3)`
+across negative/zero/positive inputs, and pure `wat` skill promotion. Live
+dogfooding on `examples/` (`walnut import examples/*`, OpenAI audit writing
+`/workspace/audit.md` in 22 s across 5 calls / 12,924 tokens, `walnut wasm replay`
+on both logged Python calls including the `/workspace/audit.md` write, and
+`walnut undo`) passed, along with all 5 Lean proofs (`formal/lean/*.lean`) and
 all 6 TLC models (`WasmReplay`, `WasmReplayStall`, `Outbox`, `Runtime`,
-`RuntimeStall`, `Scheduler`) passed with zero errors.
+`RuntimeStall`, `Scheduler`).
 
 ## End-user chat and import integration
 
@@ -106,5 +111,5 @@ all 6 TLC models (`WasmReplay`, `WasmReplayStall`, `Outbox`, `Runtime`,
   `fs_delete`, and `wasm_compile` ([`src/tools.rs`](../src/tools.rs)),
   seeded `python` and `speculate` skills ([`sql/seeds.json`](../sql/seeds.json)),
   live `/workspace` listings in `developer(...)` ([`src/model.rs`](../src/model.rs)),
-  and `/fs` + `/wasm` slash commands ([`src/chat.rs`](../src/chat.rs)).
+  and `/fs` + `/wasm [effects|replay|branches]` slash commands ([`src/chat.rs`](../src/chat.rs)).
 

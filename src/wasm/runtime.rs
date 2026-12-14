@@ -125,6 +125,10 @@ impl Kernel {
         })
     }
 
+    pub(crate) fn db_ptr(&self) -> *mut Connection {
+        self.db
+    }
+
     pub(crate) fn apply_effect_ref(
         cell: &RefCell<Self>,
         req_json: &str,
@@ -728,8 +732,8 @@ pub fn replay_logged(db: &mut Connection, turn: i64, call_id: &str) -> Result<(S
     let (session, language, code, recorded): (String, String, String, Option<String>) = db
         .tuple(
             "SELECT m.session,
-                    coalesce(s.language, item.value->>'arguments'->>'language'),
-                    coalesce(s.code, item.value->>'arguments'->>'code'),
+                    coalesce(s.language, CASE WHEN json_type(item.value,'$.arguments')='text' THEN json(item.value->>'arguments')->>'language' ELSE item.value->'arguments'->>'language' END),
+                    coalesce(s.code, CASE WHEN json_type(item.value,'$.arguments')='text' THEN json(item.value->>'arguments')->>'code' ELSE item.value->'arguments'->>'code' END),
                     r.body->>'output'
              FROM _log m
              JOIN json_each(m.body) item ON item.value->>'call_id'=?2
@@ -741,6 +745,10 @@ pub fn replay_logged(db: &mut Connection, turn: i64, call_id: &str) -> Result<(S
         )
         .optional()?
         .ok_or("WASM call not found in journal")?;
+    if matches!(language.as_str(), "python" | "cpython") {
+        let replayed = crate::wasm::cpython::replay_logged_call(db, &session, turn, call_id, &code)?;
+        return Ok((replayed, recorded));
+    }
     let wasm = load_module_bytes(db, &language, &code)?;
     let (replayed, _) = run_guest(
         db,

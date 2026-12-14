@@ -294,7 +294,11 @@ pub fn read(db: &Connection, id: i64) -> Result<Vec<u8>> {
 pub fn command(cmd: &str, args: &[String]) -> Result<()> {
     let mut db = store::open()?;
     match (cmd, args) {
-        ("import", [path]) => ingest(&mut db, Path::new(path))?,
+        ("import", paths) if !paths.is_empty() => {
+            for path in paths {
+                ingest(&mut db, Path::new(path))?;
+            }
+        }
         ("artifacts", []) => Output::Raw.show(&db, LIST, [])?,
         ("artifacts", [id]) => Output::Table.show(
             &db,

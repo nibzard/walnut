@@ -205,6 +205,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     let mut inputs = HashSet::new();
     let mut sources = HashSet::new();
     let mut outputs = HashSet::new();
+    let mut cached_expected = Vec::with_capacity(cases.len());
     for (result, input, held) in &cases {
         let (turn, expected, source) = original(&mut db, *result, deadline)?;
         if *held && turn <= frozen {
@@ -226,6 +227,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         if actual != expected {
             return Err(format!("replay mismatch for result {result}").into());
         }
+        cached_expected.push(expected);
         outputs.insert(actual);
     }
     if proposal.is_some() && (outputs.len() as i64) < minimum {
@@ -240,14 +242,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         if let Some(ref artifact) = maybe {
             let p = policy(&db)?;
             let mut parity_ok = true;
-            for (_, input, _) in &cases {
-                let expected = compute(
-                    &mut db,
-                    &candidate.language,
-                    &candidate.code,
-                    Some(input),
-                    deadline,
-                )?;
+            for ((_, input, _), expected) in cases.iter().zip(&cached_expected) {
                 let rows_out = match artifact.sql.as_deref() {
                     Some(sql) => Some(read(&mut db, sql, None, p, deadline)?),
                     None => None,
@@ -255,10 +250,11 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
                 let actual = crate::wasm::compile::execute_artifact(
                     &artifact.wasm,
                     artifact.sql.as_deref(),
+                    artifact.has_filter,
                     rows_out.as_deref(),
                     input,
                 );
-                if !matches!(actual, Ok(ref out) if out == &expected) {
+                if !matches!(actual, Ok(ref out) if out == expected) {
                     parity_ok = false;
                     break;
                 }
@@ -355,12 +351,14 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
             )
             .optional()?;
         if let Some((wasm, source_lang, pre_key, pre_bytes)) = compiled {
-            let sql = if source_lang == "python-tier2" {
-                crate::wasm::compile::parse_python_sql_tier2(&code).map(|p| p.sql)
+            let plan = if source_lang == "python-tier2" {
+                crate::wasm::compile::parse_python_sql_tier2(&code)
             } else {
                 None
             };
-            let rows_out = match sql.as_deref() {
+            let sql = plan.as_ref().map(|p| p.sql.as_str());
+            let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
+            let rows_out = match sql {
                 Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
                 None => None,
             };
@@ -368,7 +366,8 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
             if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
                 &wasm,
                 pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
-                sql.as_deref(),
+                sql,
+                has_filter,
                 rows_out.as_deref(),
                 &input,
             ) {

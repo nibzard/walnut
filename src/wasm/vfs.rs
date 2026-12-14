@@ -251,6 +251,113 @@ pub struct WasiWorkspace {
     initial_dirs: BTreeSet<String>,
 }
 
+pub fn clear_dir(root: &Path) -> Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn populate_dir(
+    db: &Connection,
+    root: &Path,
+) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
+    clear_dir(root)?;
+    let mut initial_files = BTreeMap::new();
+    let mut initial_dirs = BTreeSet::new();
+    let dirs = db.column::<String>(
+        "SELECT path FROM fs_entries WHERE kind='dir' AND path!='/' ORDER BY path",
+        [],
+    )?;
+    for d in dirs {
+        let rel = d.trim_start_matches('/');
+        if !rel.is_empty() {
+            fs::create_dir_all(root.join(rel))?;
+            initial_dirs.insert(d);
+        }
+    }
+    let files = db.tuples::<(String, String, Vec<u8>)>(
+        "SELECT e.path, e.blob_sha256, b.data FROM fs_entries e JOIN fs_blobs b ON b.sha256=e.blob_sha256 WHERE e.kind='file' ORDER BY e.path",
+        [],
+    )?;
+    let mut total = 0usize;
+    for (p, sha, data) in files {
+        total += data.len();
+        if total > MAX_WORKSPACE_BYTES {
+            return Err("virtual workspace exceeds 64 MiB limit".into());
+        }
+        let rel = p.trim_start_matches('/');
+        if rel.is_empty() {
+            continue;
+        }
+        let target = root.join(rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(target, &data)?;
+        initial_files.insert(p, sha);
+    }
+    Ok((initial_files, initial_dirs))
+}
+
+pub fn diff_dir(
+    root: &Path,
+    initial_files: &BTreeMap<String, String>,
+    initial_dirs: &BTreeSet<String>,
+) -> Result<VfsDiff> {
+    let mut seen_files = BTreeMap::new();
+    let mut total = 0usize;
+    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+    while let Some((host_dir, vfs_prefix)) = stack.pop() {
+        for entry in fs::read_dir(&host_dir)? {
+            let entry = entry?;
+            let ftype = entry.file_type()?;
+            if ftype.is_symlink() {
+                return Err("symlinks are not permitted in WASI workspace".into());
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let vfs_path = format!("{vfs_prefix}/{name}");
+            if ftype.is_dir() {
+                stack.push((entry.path(), vfs_path));
+            } else if ftype.is_file() {
+                let data = fs::read(entry.path())?;
+                total += data.len();
+                if total > MAX_WORKSPACE_BYTES {
+                    return Err("WASI workspace output exceeds 64 MiB limit".into());
+                }
+                let sha = crate::sha256(&data);
+                seen_files.insert(vfs_path, (sha, data));
+            }
+        }
+    }
+    let mut writes = Vec::new();
+    for (path, (sha, data)) in &seen_files {
+        if initial_files.get(path) != Some(sha) {
+            writes.push((path.clone(), data.clone()));
+        }
+    }
+    let mut deletes = Vec::new();
+    for path in initial_files.keys() {
+        if !seen_files.contains_key(path) {
+            deletes.push(path.clone());
+        }
+    }
+    for dir_path in initial_dirs {
+        let rel = dir_path.trim_start_matches('/');
+        if !rel.is_empty() && !root.join(rel).exists() {
+            deletes.push(dir_path.clone());
+        }
+    }
+    deletes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    Ok(VfsDiff { writes, deletes })
+}
+
 impl WasiWorkspace {
     pub fn path(&self) -> &Path {
         self.dir.path()
@@ -258,40 +365,7 @@ impl WasiWorkspace {
 
     pub fn materialize(db: &Connection) -> Result<Self> {
         let dir = tempfile::TempDir::new()?;
-        let mut initial_files = BTreeMap::new();
-        let mut initial_dirs = BTreeSet::new();
-        let dirs = db.column::<String>(
-            "SELECT path FROM fs_entries WHERE kind='dir' AND path!='/' ORDER BY path",
-            [],
-        )?;
-        for d in dirs {
-            let rel = d.trim_start_matches('/');
-            if !rel.is_empty() {
-                fs::create_dir_all(dir.path().join(rel))?;
-                initial_dirs.insert(d);
-            }
-        }
-        let files = db.tuples::<(String, String, Vec<u8>)>(
-            "SELECT e.path, e.blob_sha256, b.data FROM fs_entries e JOIN fs_blobs b ON b.sha256=e.blob_sha256 WHERE e.kind='file' ORDER BY e.path",
-            [],
-        )?;
-        let mut total = 0usize;
-        for (p, sha, data) in files {
-            total += data.len();
-            if total > MAX_WORKSPACE_BYTES {
-                return Err("virtual workspace exceeds 64 MiB limit".into());
-            }
-            let rel = p.trim_start_matches('/');
-            if rel.is_empty() {
-                continue;
-            }
-            let target = dir.path().join(rel);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(target, &data)?;
-            initial_files.insert(p, sha);
-        }
+        let (initial_files, initial_dirs) = populate_dir(db, dir.path())?;
         Ok(Self {
             dir,
             initial_files,
@@ -300,52 +374,7 @@ impl WasiWorkspace {
     }
 
     pub fn diff(&self) -> Result<VfsDiff> {
-        let mut seen_files = BTreeMap::new();
-        let mut total = 0usize;
-        let mut stack: Vec<(PathBuf, String)> = vec![(self.dir.path().to_path_buf(), String::new())];
-        while let Some((host_dir, vfs_prefix)) = stack.pop() {
-            for entry in fs::read_dir(&host_dir)? {
-                let entry = entry?;
-                let ftype = entry.file_type()?;
-                if ftype.is_symlink() {
-                    return Err("symlinks are not permitted in WASI workspace".into());
-                }
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let vfs_path = format!("{vfs_prefix}/{name}");
-                if ftype.is_dir() {
-                    stack.push((entry.path(), vfs_path));
-                } else if ftype.is_file() {
-                    let data = fs::read(entry.path())?;
-                    total += data.len();
-                    if total > MAX_WORKSPACE_BYTES {
-                        return Err("WASI workspace output exceeds 64 MiB limit".into());
-                    }
-                    let sha = crate::sha256(&data);
-                    seen_files.insert(vfs_path, (sha, data));
-                }
-            }
-        }
-        let mut writes = Vec::new();
-        for (path, (sha, data)) in &seen_files {
-            if self.initial_files.get(path) != Some(sha) {
-                writes.push((path.clone(), data.clone()));
-            }
-        }
-        let mut deletes = Vec::new();
-        for path in self.initial_files.keys() {
-            if !seen_files.contains_key(path) {
-                deletes.push(path.clone());
-            }
-        }
-        for dir_path in &self.initial_dirs {
-            let rel = dir_path.trim_start_matches('/');
-            if !rel.is_empty() && !self.dir.path().join(rel).exists() {
-                deletes.push(dir_path.clone());
-            }
-        }
-        deletes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        Ok(VfsDiff { writes, deletes })
+        diff_dir(self.dir.path(), &self.initial_files, &self.initial_dirs)
     }
 }
 
