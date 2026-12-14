@@ -1,0 +1,2 @@
+- Live MCP calls in verified skills share the 10 s skill deadline.
+- mcp::calls() is a text check for "mcp"; it only blocks acceleration.
