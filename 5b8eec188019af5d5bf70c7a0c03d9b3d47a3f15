@@ -1,0 +1,11 @@
+# Context
+
+## Background
+A user restarted walnut and believed the chat did not resume. The
+session did reopen and its last turn had finished, so /resume was
+correct to say "No unfinished work". The Ctrl+C hint and a banner that
+showed only the last prompt made it look broken.
+
+## Gotchas
+- A bare "exit" was already intercepted by the command hint ("Did you
+  mean /exit?"). An exit alias was tried and reverted to keep that.
