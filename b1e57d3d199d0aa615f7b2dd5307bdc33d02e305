@@ -1,0 +1,13 @@
+# Context
+
+## Background
+Resolves three remaining defects from `learnings.md` (and prepares schema v9 with `_mcp_oauth` for MCP OAuth 2.1):
+1. WASM branches lived in a process-local `NamedTempFile` map, so `walnut wasm branch fork/diff/commit/discard` failed across CLI invocations.
+2. `merge_isolated` always ran with `destructive = true` and `Undo::new(..., true)`.
+3. Owner commands (`walnut fs write|rm|import` and `walnut import`) recorded no `_undo` rows.
+
+## Why This Way
+- Stores active branch DBs and `.base.db` snapshots under `<db_dir>/.walnut-branches/` tracked by `_wasm_branches.path`, and adds `walnut wasm branch list` and `exec` so CLI branches work end-to-end across processes and clean up files on commit/discard.
+- Passes the child turn's journaled `destructive` grant into `merge_isolated`, checking table drops, DDL changes, row deletes, and row updates before applying.
+- Uses `undo::owner_turn` (`_log` session `owner`) so `walnut undo` reverses `walnut fs write|rm|import` and `walnut import` (artifacts, VFS entries, `_inputs`, and imported tables).
+- Exempts `fs_entries`/`fs_blobs` from `Undo`'s `BEFORE DELETE` abort trigger so branch `/workspace` deletes match direct Python `os.remove`.
