@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -242,6 +242,7 @@ pub fn open_path(path: &str) -> Result<Connection> {
                 ("_wasm_artifacts", "precompiled BLOB"),
                 ("_wasm_artifacts", "precompiled_key TEXT"),
                 ("_wasm_branches", "diff_summary TEXT"),
+                ("_wasm_branches", "path TEXT"),
             ] {
                 let name = column.split(' ').next().unwrap_or_default();
                 if !tx.scalar::<bool>(

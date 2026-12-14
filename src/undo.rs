@@ -5,8 +5,12 @@ use rusqlite::{Connection, OptionalExtension};
 pub fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
-fn literal(s: &str) -> String {
+pub fn literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
+}
+
+pub fn owner_turn(tx: &Connection, action: &str) -> Result<i64> {
+    crate::runtime::log(tx, "owner", 0, "owner", &deser_json::to_string(&action)?)
 }
 
 fn old_value(column: &str) -> String {
@@ -79,7 +83,11 @@ impl Undo {
     fn table(&self, db: &Connection, i: usize, table: &str, without: bool) -> Result<()> {
         let (prefix, turn) = (&self.prefix, self.turn);
         let t = ident(table);
-        if !self.destructive || table.eq_ignore_ascii_case("outbox") {
+        if (!self.destructive
+            && !table.eq_ignore_ascii_case("fs_entries")
+            && !table.eq_ignore_ascii_case("fs_blobs"))
+            || table.eq_ignore_ascii_case("outbox")
+        {
             db.execute_batch(&format!("CREATE TEMP TRIGGER {prefix}{i}_guard BEFORE DELETE ON main.{t} BEGIN SELECT raise(ABORT,'delete denied'); END"))?;
         }
         if without {

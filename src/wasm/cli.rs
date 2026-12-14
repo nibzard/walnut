@@ -47,25 +47,41 @@ fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
                 rest.join(" ").into_bytes()
             };
             let tx = db.immediate()?;
+            let turn = crate::undo::owner_turn(&tx, "fs write")?;
+            let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+            u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
             let n = vfs::write_bytes(&tx, path, &data)?;
+            u.reset(&tx)?;
             tx.commit()?;
             println!("wrote {n} bytes to {}", vfs::normalize_path(path)?);
         }
         [cmd, flag, path] if cmd == "rm" && flag == "-r" => {
             let tx = db.immediate()?;
+            let turn = crate::undo::owner_turn(&tx, "fs rm")?;
+            let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+            u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
             let n = vfs::delete_path(&tx, path, true)?;
+            u.reset(&tx)?;
             tx.commit()?;
             println!("removed {n} entries");
         }
         [cmd, path] if cmd == "rm" => {
             let tx = db.immediate()?;
+            let turn = crate::undo::owner_turn(&tx, "fs rm")?;
+            let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+            u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
             let n = vfs::delete_path(&tx, path, false)?;
+            u.reset(&tx)?;
             tx.commit()?;
             println!("removed {n} entries");
         }
         [cmd, host, vfs_path] if cmd == "import" => {
             let tx = db.immediate()?;
+            let turn = crate::undo::owner_turn(&tx, "fs import")?;
+            let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+            u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
             let n = vfs::import_host(&tx, Path::new(host), vfs_path)?;
+            u.reset(&tx)?;
             tx.commit()?;
             println!("imported {n} files to {}", vfs::normalize_path(vfs_path)?);
         }
@@ -76,7 +92,11 @@ fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
                 .unwrap_or_else(|| "imported".into());
             let vfs_path = format!("/{name}");
             let tx = db.immediate()?;
+            let turn = crate::undo::owner_turn(&tx, "fs import")?;
+            let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+            u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
             let n = vfs::import_host(&tx, Path::new(host), &vfs_path)?;
+            u.reset(&tx)?;
             tx.commit()?;
             println!("imported {n} files to {vfs_path}");
         }

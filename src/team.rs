@@ -948,7 +948,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             "UPDATE _team_branches SET branch=? WHERE task=?",
             params![branch_id, task],
         )?;
-        let bpath = crate::wasm::branch::branch_path(&branch_id)?;
+        let bpath = crate::wasm::branch::branch_path(&db, &branch_id)?;
         let mut branch_db = store::connect(&bpath.to_string_lossy())?;
         let drive_res = runtime::drive(&mut branch_db, &session, turn);
         let usage_rows = branch_db
@@ -1007,7 +1007,11 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                     .optional()?
                     .flatten()
                     .unwrap_or(turn);
-                match crate::wasm::branch::merge_isolated(&mut db, &branch_id, merge_turn) {
+                let destructive: bool = db.scalar(
+                    "SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo'))",
+                    params![&session, turn],
+                )?;
+                match crate::wasm::branch::merge_isolated(&mut db, &branch_id, merge_turn, destructive) {
                     Ok(_) => {
                         let tx = db.immediate()?;
                         terminal(&tx, task, "done", &answer)?;

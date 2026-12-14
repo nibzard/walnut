@@ -245,9 +245,23 @@ CREATE TABLE IF NOT EXISTS _wasm_branches (
   label TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('active', 'committed', 'discarded')),
   base_schema_hash TEXT NOT NULL,
+  path TEXT,
   diff_summary TEXT,
   created INTEGER NOT NULL DEFAULT (unixepoch()),
   finished INTEGER
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _mcp_oauth (
+  server TEXT PRIMARY KEY REFERENCES _mcp_servers ON DELETE CASCADE,
+  issuer TEXT NOT NULL,
+  auth_url TEXT NOT NULL,
+  token_url TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  client_secret TEXT,
+  scope TEXT,
+  access_token TEXT NOT NULL,
+  refresh_token TEXT,
+  expires_at REAL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS _mcp_servers (

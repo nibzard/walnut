@@ -10,11 +10,11 @@ use rusqlite::{
     types::Value,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashSet},
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::Duration,
 };
-use tempfile::NamedTempFile;
 
 #[derive(Clone, PartialEq)]
 struct TableSnap {
@@ -33,23 +33,73 @@ enum RowAction {
 
 type FsSnap = BTreeMap<String, (String, Option<String>, i64, i64)>;
 
-struct BranchState {
-    temp: NamedTempFile,
-    base_schema: String,
-    base_tables: BTreeMap<String, TableSnap>,
-    base_fs: FsSnap,
+static ACTIVE_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+fn branch_dir(db: &Connection) -> Result<PathBuf> {
+    let dir = match db.path().filter(|p| !p.is_empty()) {
+        Some(p) => Path::new(p)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join(".walnut-branches"),
+        None => std::env::temp_dir().join("walnut-branches"),
+    };
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
-static BRANCHES: LazyLock<Mutex<HashMap<String, BranchState>>> = LazyLock::new(Default::default);
+fn base_path(path: &Path) -> PathBuf {
+    path.with_extension("base.db")
+}
+
+fn remove_files(path: &Path) {
+    ACTIVE_PATHS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(path);
+    let base = base_path(path);
+    for p in [path, base.as_path()] {
+        let s = p.to_string_lossy();
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{s}{suffix}"));
+        }
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
 
 pub fn is_branch(db: &Connection) -> bool {
     let Some(path) = db.path() else {
         return false;
     };
-    let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .values()
-        .any(|b| b.temp.path() == std::path::Path::new(path))
+    let p = Path::new(path);
+    if p.parent()
+        .and_then(|d| d.file_name())
+        .is_some_and(|n| n == ".walnut-branches")
+    {
+        return true;
+    }
+    ACTIVE_PATHS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(p)
+}
+
+fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String)> {
+    let (path, base_schema): (Option<String>, String) = main_db
+        .query_row(
+            "SELECT path, base_schema_hash FROM _wasm_branches WHERE id=? AND state='active'",
+            [branch_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or("unknown or already closed branch")?;
+    let path = PathBuf::from(path.ok_or("branch has no workspace file")?);
+    if !path.exists() {
+        return Err("branch workspace file is missing".into());
+    }
+    Ok((path, base_schema))
 }
 
 fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
@@ -84,15 +134,11 @@ fn snapshot_fs(db: &Connection) -> Result<FsSnap> {
         .collect())
 }
 
-pub fn branch_path(branch_id: &str) -> Result<std::path::PathBuf> {
-    let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get(branch_id)
-        .map(|s| s.temp.path().to_path_buf())
-        .ok_or_else(|| "unknown or closed branch".into())
+pub fn branch_path(db: &Connection, branch_id: &str) -> Result<PathBuf> {
+    Ok(load_active(db, branch_id)?.0)
 }
 
-fn clone_db_to_temp(db: &Connection) -> Result<NamedTempFile> {
+fn clone_db_to_path(db: &Connection, dst_path: &Path) -> Result<()> {
     let size: i64 = db.scalar(
         "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
         [],
@@ -100,33 +146,34 @@ fn clone_db_to_temp(db: &Connection) -> Result<NamedTempFile> {
     if size > 128 << 20 {
         return Err("workspace exceeds 128 MiB branching limit".into());
     }
-    let temp = NamedTempFile::new()?;
-    let mut dst = Connection::open(temp.path())?;
+    let mut dst = Connection::open(dst_path)?;
     if !matches!(Backup::new(db, &mut dst)?.step(-1)?, StepResult::Done) {
         return Err("workspace busy during branch fork".into());
     }
-    Ok(temp)
+    Ok(())
 }
 
 pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<String> {
     let base_schema: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
-    let base_tables = snapshot_tables(db)?;
-    let base_fs = snapshot_fs(db)?;
     let id: String = db.scalar("SELECT lower(hex(randomblob(8)))", [])?;
-    let temp = clone_db_to_temp(db)?;
-    db.execute(
-        "INSERT INTO _wasm_branches(id,parent_turn,session,label,state,base_schema_hash) VALUES(?,?,?,?,'active',?)",
-        params![id, turn, session, label, base_schema],
-    )?;
-    BRANCHES.lock().unwrap_or_else(|e| e.into_inner()).insert(
-        id.clone(),
-        BranchState {
-            temp,
-            base_schema,
-            base_tables,
-            base_fs,
-        },
-    );
+    let dir = branch_dir(db)?;
+    let path = dir.join(format!("{id}.db"));
+    clone_db_to_path(db, &path)?;
+    if let Err(e) = std::fs::copy(&path, base_path(&path)) {
+        remove_files(&path);
+        return Err(e.into());
+    }
+    if let Err(e) = db.execute(
+        "INSERT INTO _wasm_branches(id,parent_turn,session,label,state,base_schema_hash,path) VALUES(?,?,?,?,'active',?,?)",
+        params![id, turn, session, label, base_schema, path.to_string_lossy().as_ref()],
+    ) {
+        remove_files(&path);
+        return Err(e.into());
+    }
+    ACTIVE_PATHS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path);
     Ok(id)
 }
 
@@ -207,15 +254,7 @@ fn diff_summary(main_db: &Connection, branch_db: &Connection) -> Result<(Vec<Str
 }
 
 pub fn diff_json(main_db: &Connection, branch_id: &str) -> Result<String> {
-    let path = {
-        let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .get(branch_id)
-            .ok_or("unknown or closed branch")?
-            .temp
-            .path()
-            .to_path_buf()
-    };
+    let (path, _) = load_active(main_db, branch_id)?;
     let branch_db = store::connect(&path.to_string_lossy())?;
     let (fs_changed, sql_tables, dropped_tables) = diff_summary(main_db, &branch_db)?;
     Ok(main_db.scalar(
@@ -391,20 +430,17 @@ pub fn commit(
     turn: i64,
     owner: &str,
 ) -> Result<String> {
-    let state = BRANCHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(branch_id)
-        .ok_or("unknown or already closed branch")?;
+    let (path, base_schema) = load_active(main_db, branch_id)?;
     let current_schema: String = main_db.scalar("SELECT digest FROM _replay_schema", [])?;
-    if current_schema != state.base_schema {
+    if current_schema != base_schema {
         main_db.execute(
             "UPDATE _wasm_branches SET state='discarded', finished=unixepoch() WHERE id=?",
             [branch_id],
         )?;
+        remove_files(&path);
         return Err("branch commit conflict: workspace schema changed".into());
     }
-    let branch_db = store::connect(&state.temp.path().to_string_lossy())?;
+    let branch_db = store::connect(&path.to_string_lossy())?;
     let tx = if owner == "cli" {
         main_db.immediate()?
     } else {
@@ -418,6 +454,8 @@ pub fn commit(
         params![summary, branch_id],
     )?;
     tx.commit()?;
+    drop(branch_db);
+    remove_files(&path);
     Ok(format!(
         "{{\"branch\":{},\"committed\":true,\"sql_ops\":{sql_ops},\"fs_ops\":{fs_ops}}}",
         deser_json::to_string(branch_id)?
@@ -428,19 +466,17 @@ pub fn merge_isolated(
     main_db: &mut Connection,
     branch_id: &str,
     turn: i64,
+    destructive: bool,
 ) -> Result<(usize, usize)> {
-    let state = BRANCHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(branch_id)
-        .ok_or("unknown or already closed branch")?;
-    let result = apply_isolated(main_db, branch_id, turn, &state);
+    let (path, _) = load_active(main_db, branch_id)?;
+    let result = apply_isolated(main_db, branch_id, turn, &path, destructive);
     if let Err(err) = &result {
         let _ = main_db.execute(
             "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
             params![format!("merge failed: {err}"), branch_id],
         );
     }
+    remove_files(&path);
     result
 }
 
@@ -448,21 +484,26 @@ fn apply_isolated(
     main_db: &mut Connection,
     branch_id: &str,
     turn: i64,
-    state: &BranchState,
+    path: &Path,
+    destructive: bool,
 ) -> Result<(usize, usize)> {
-    let branch_db = store::connect(&state.temp.path().to_string_lossy())?;
+    let base_db = store::connect(&base_path(path).to_string_lossy())?;
+    let base_tables = snapshot_tables(&base_db)?;
+    let base_fs = snapshot_fs(&base_db)?;
+    drop(base_db);
+    let branch_db = store::connect(&path.to_string_lossy())?;
     let branch_tables = snapshot_tables(&branch_db)?;
     let branch_fs = snapshot_fs(&branch_db)?;
 
     let mut changed_tables: BTreeSet<String> = BTreeSet::new();
-    for name in state.base_tables.keys().chain(branch_tables.keys()) {
-        if state.base_tables.get(name) != branch_tables.get(name) {
+    for name in base_tables.keys().chain(branch_tables.keys()) {
+        if base_tables.get(name) != branch_tables.get(name) {
             changed_tables.insert(name.clone());
         }
     }
     let mut changed_paths: BTreeSet<String> = BTreeSet::new();
-    for p in state.base_fs.keys().chain(branch_fs.keys()) {
-        if state.base_fs.get(p) != branch_fs.get(p) {
+    for p in base_fs.keys().chain(branch_fs.keys()) {
+        if base_fs.get(p) != branch_fs.get(p) {
             changed_paths.insert(p.clone());
         }
     }
@@ -483,7 +524,7 @@ fn apply_isolated(
     let mut file_conflict: Option<String> = None;
     for name in &changed_tables {
         match (
-            state.base_tables.get(name),
+            base_tables.get(name),
             main_tables.get(name),
             branch_tables.get(name),
         ) {
@@ -534,7 +575,7 @@ fn apply_isolated(
                 table_row_plans.insert(name.clone(), actions);
             }
             _ => {
-                if main_tables.get(name) != state.base_tables.get(name) {
+                if main_tables.get(name) != base_tables.get(name) {
                     table_conflict = Some(format!("table {name}"));
                     break;
                 }
@@ -543,7 +584,7 @@ fn apply_isolated(
     }
     if table_conflict.is_none() {
         for p in &changed_paths {
-            if main_fs.get(p) != state.base_fs.get(p) {
+            if main_fs.get(p) != base_fs.get(p) {
                 file_conflict = Some(format!("path {p}"));
                 break;
             }
@@ -555,7 +596,32 @@ fn apply_isolated(
         return Err(format!("branch merge conflict on {msg}").into());
     }
 
-    let mut u = undo::Undo::new(&tx, turn, true)?;
+    let denied = |name: &str| -> Result<()> {
+        if destructive {
+            Ok(())
+        } else {
+            Err(format!("branch merge changes or removes data in {name}; this turn needs --allow-destructive permission").into())
+        }
+    };
+    for (name, actions) in &table_row_plans {
+        if actions
+            .iter()
+            .any(|a| matches!(a, RowAction::Delete(_) | RowAction::Update(..)))
+        {
+            denied(name)?;
+        }
+    }
+    for name in &changed_tables {
+        if !table_row_plans.contains_key(name) {
+            match (main_tables.get(name), branch_tables.get(name)) {
+                (Some(_), None) => denied(name)?,
+                (Some(mt), Some(bt)) if mt.ddl != bt.ddl => denied(name)?,
+                _ => {}
+            }
+        }
+    }
+
+    let mut u = undo::Undo::new(&tx, turn, destructive)?;
     let mut cover_list: Vec<String> = changed_tables
         .iter()
         .filter(|n| main_tables.contains_key(*n))
@@ -734,14 +800,17 @@ pub fn verify_branch_sql(branch_db: &mut Connection, turn: i64, verify_sql: &str
 }
 
 pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
-    BRANCHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(branch_id);
+    let path: Option<String> = main_db
+        .scalar("SELECT path FROM _wasm_branches WHERE id=?", [branch_id])
+        .optional()?
+        .flatten();
     main_db.execute(
         "UPDATE _wasm_branches SET state='discarded', finished=unixepoch() WHERE id=? AND state='active'",
         [branch_id],
     )?;
+    if let Some(p) = path {
+        remove_files(Path::new(&p));
+    }
     Ok(format!(
         "{{\"branch\":{},\"discarded\":true}}",
         deser_json::to_string(branch_id)?
@@ -809,10 +878,7 @@ pub fn race_candidates(
     let mut handles = Vec::with_capacity(candidates.len());
     for (idx, c) in candidates.iter().enumerate() {
         let id = fork(main_db, session, turn, &c.label)?;
-        let path = {
-            let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
-            guard.get(&id).unwrap().temp.path().to_path_buf()
-        };
+        let path = branch_path(main_db, &id)?;
         handles.push((idx, id, path, c));
     }
     let outcomes: Vec<CandidateOutcome> = std::thread::scope(|scope| {
@@ -915,11 +981,47 @@ pub fn race_candidates(
 
 pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
     let [sub, rest @ ..] = args else {
-        return Err("usage: walnut wasm branch <fork|diff|commit|discard|race> ...".into());
+        return Err("usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...".into());
     };
     match sub.as_str() {
+        "list" if rest.is_empty() => {
+            crate::terminal::Output::Table.show(
+                db,
+                "SELECT id, label, state, parent_turn, diff_summary FROM _wasm_branches ORDER BY rowid DESC LIMIT 50",
+                [],
+            )?;
+        }
         "fork" if rest.len() == 1 => {
             println!("{}", fork(db, "cli", 0, &rest[0])?);
+        }
+        "exec" if rest.len() == 3 => {
+            let (path, _) = load_active(db, &rest[0])?;
+            let lang = &rest[1];
+            let code = if Path::new(&rest[2]).exists() {
+                std::fs::read_to_string(&rest[2])?
+            } else {
+                rest[2].clone()
+            };
+            let mut bdb = store::connect(&path.to_string_lossy())?;
+            let out = match lang.as_str() {
+                "sql" | "reads" => {
+                    let policy = Policy {
+                        replay: false,
+                        destructive: true,
+                        delivery: false,
+                        reads: lang == "reads",
+                        max_rows: 100,
+                        max_chars: 16000,
+                        timeout: Duration::from_secs(5),
+                    };
+                    bdb.execute_batch("BEGIN IMMEDIATE")?;
+                    let res = sandbox::run(&mut bdb, 0, &code, policy, None)?;
+                    bdb.execute_batch("COMMIT")?;
+                    res
+                }
+                _ => crate::wasm::runtime::run_in_branch(&mut bdb, "cli", 0, "branch-cli", lang, &code)?,
+            };
+            println!("{out}");
         }
         "diff" if rest.len() == 1 => {
             println!("{}", diff_json(db, &rest[0])?);
@@ -931,7 +1033,7 @@ pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
             println!("{}", discard(db, &rest[0])?);
         }
         "race" if rest.len() == 1 => {
-            let raw = if std::path::Path::new(&rest[0]).exists() {
+            let raw = if Path::new(&rest[0]).exists() {
                 std::fs::read_to_string(&rest[0])?
             } else {
                 rest[0].clone()
@@ -939,7 +1041,7 @@ pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
             let candidates: Vec<Candidate> = deser_json::from_str(&raw)?;
             println!("{}", race_candidates(db, "cli", 0, "cli", &candidates)?);
         }
-        _ => return Err("usage: walnut wasm branch <fork|diff|commit|discard|race> ...".into()),
+        _ => return Err("usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...".into()),
     }
     Ok(())
 }

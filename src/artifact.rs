@@ -267,6 +267,7 @@ fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut data)?;
     let tx = db.immediate()?;
+    let turn = crate::undo::owner_turn(&tx, &format!("import {name}"))?;
     let id = Artifact {
         name,
         format: &format,
@@ -275,12 +276,36 @@ fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
         inputs: &[],
     }
     .save(&tx, None, None)?;
+    tx.execute(
+        "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+        params![turn, format!("DELETE FROM _artifacts WHERE id={id}")],
+    )?;
+    let mut u = crate::undo::Undo::new(&tx, turn, true)?;
+    u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
     crate::wasm::vfs::write_bytes(&tx, &format!("/{name}"), &data)?;
+    u.reset(&tx)?;
     let mut result = vec![id.to_string()];
-    match format.as_str() {
-        "csv" => result.push(table(&tx, id, 1, csv(&data))?),
-        "xlsx" => result.extend(workbook(&tx, id, &data)?),
-        _ => (),
+    let tables = match format.as_str() {
+        "csv" => vec![table(&tx, id, 1, csv(&data))?],
+        "xlsx" => workbook(&tx, id, &data)?,
+        _ => Vec::new(),
+    };
+    for tbl in tables {
+        tx.execute(
+            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+            params![
+                turn,
+                format!("DELETE FROM _inputs WHERE table_name={}", crate::undo::literal(&tbl))
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+            params![
+                turn,
+                format!("DROP TABLE IF EXISTS {}", crate::undo::ident(&tbl))
+            ],
+        )?;
+        result.push(tbl);
     }
     tx.commit()?;
     println!("{}", result.join("\t"));
