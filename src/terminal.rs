@@ -1028,6 +1028,9 @@ impl Progress {
                 frame += 1;
                 thread::park_timeout(Duration::from_millis(80));
             }
+            if !sent.is_empty() {
+                report(&[("state", "clear"), ("id", "task")], None, None);
+            }
         });
         Progress(Some(handle))
     }
@@ -1035,7 +1038,6 @@ impl Progress {
 
 impl Drop for Progress {
     fn drop(&mut self) {
-        report(&[("state", "clear"), ("id", "task")], None, None);
         if let Some(state) = active().take() {
             clear(&mut io::stdout(), state.drawn);
         }
@@ -1046,7 +1048,7 @@ impl Drop for Progress {
     }
 }
 
-static REPORTED: Mutex<Option<String>> = Mutex::new(None);
+static REPORTED: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
 
 fn enabled() -> bool {
     static ON: LazyLock<bool> = LazyLock::new(|| {
@@ -1096,21 +1098,18 @@ fn report(pairs: &[(&str, &str)], title: Option<&str>, msg: Option<&str>) {
     let _ = out.flush();
 }
 
-pub fn program(state: &str, kind: Option<&str>, msg: Option<&str>) {
+fn emit_program(state: &str, kind: Option<&str>, msg: Option<&str>, sticky: bool) {
     let key = format!("{state}:{}:{}", kind.unwrap_or(""), msg.unwrap_or(""));
     {
         let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
-        if state == "idle"
-            && last
-                .as_deref()
-                .is_some_and(|l| l.starts_with("done:") || l.starts_with("error:"))
-        {
+        if state == "idle" && kind.is_none() && msg.is_none() && last.1 {
             return;
         }
-        if last.as_deref() == Some(&key) {
+        if last.0.as_deref() == Some(&key) {
+            last.1 = sticky;
             return;
         }
-        *last = Some(key);
+        *last = (Some(key), sticky);
     }
     let mut pairs = vec![("state", state), ("app", "walnut")];
     if let Some(kind) = kind {
@@ -1119,13 +1118,18 @@ pub fn program(state: &str, kind: Option<&str>, msg: Option<&str>) {
     report(&pairs, None, msg);
 }
 
+pub fn program(state: &str, kind: Option<&str>, msg: Option<&str>) {
+    emit_program(state, kind, msg, false);
+}
+
+pub fn hold(state: &str, msg: Option<&str>) {
+    emit_program(state, None, msg, true);
+}
+
 pub fn seen() {
     let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
-    if last
-        .as_deref()
-        .is_some_and(|l| l.starts_with("done:") || l.starts_with("error:"))
-    {
-        *last = None;
+    if last.1 {
+        *last = (None, false);
     }
 }
 
@@ -1153,6 +1157,6 @@ fn tasks_report(
 }
 
 pub fn program_clear() {
-    *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = (None, false);
     report(&[("state", "clear")], None, None);
 }

@@ -465,9 +465,9 @@ impl Chat<'_> {
                 [turn],
             )?;
             if waiting {
-                terminal::program("working", None, Some("Waiting for agents"));
+                terminal::hold("working", Some("Waiting for agents"));
             } else {
-                terminal::program("idle", None, Some("Paused until walnut tick"));
+                terminal::hold("idle", Some("Paused until walnut tick"));
             }
             say(
                 GOLD,
@@ -488,7 +488,7 @@ impl Chat<'_> {
             )
         );
         terminal::answer(&answer);
-        terminal::program("done", None, answer.lines().find(|l| !l.trim().is_empty()));
+        terminal::hold("done", answer.lines().find(|l| !l.trim().is_empty()));
         say(
             MUTED,
             &format!("  {}", terminal::stats(&self.db, turn)?.usage),
@@ -990,7 +990,7 @@ impl Chat<'_> {
                     );
                 }
                 Err(e) => {
-                    terminal::program("error", None, Some(&e.to_string()));
+                    terminal::hold("error", Some(&e.to_string()));
                     say(RED, &format!("  {e}"));
                 }
             }
@@ -1053,23 +1053,24 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
             }
             chat.work(Some(&prompt))
         })();
-        if status.is_err() && !chat.interrupted() {
-            terminal::program(
-                "error",
-                None,
-                status.as_ref().err().map(|e| e.to_string()).as_deref(),
-            );
-        } else {
-            terminal::program_clear();
-        }
         match status {
-            Ok(0) => return Ok(()),
-            Ok(code) => std::process::exit(code),
+            Ok(0) => {
+                terminal::program_clear();
+                return Ok(());
+            }
+            Ok(code) => {
+                terminal::program_clear();
+                std::process::exit(code);
+            }
             Err(_) if chat.interrupted() => {
+                terminal::program_clear();
                 eprintln!("\nInterrupted. Use walnut resume to continue unfinished work.");
                 std::process::exit(130)
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                terminal::program("error", None, Some(&e.to_string()));
+                return Err(e);
+            }
         }
     }
     let session = match last {

@@ -720,9 +720,9 @@
   https://www.superlogical.com/rex/docs/build/program-status). The
   root record moves through `idle`, `working`, `blocked:kind=permission`,
   `done`, and `error`. Team tasks appear as `id=task/<n>` child records. Exit
-  sends `state=clear`. `done` and `error` stay until the user submits the
-  next line. The status is display output only and is not journaled. Output
-  that is not a terminal, or `WALNUT_NO_STATUS`, turns it off.
+  sends `state=clear`. `done`, `error`, and paused/waiting states stay until
+  the user submits the next line. The status is display output only and is not
+  journaled. Output that is not a terminal, or `WALNUT_NO_STATUS`, turns it off.
   - A PTY smoke run with a live model showed the root sequence and a
     declined local read as `blocked`. The child task records were not run.
   - `walnut chat --new` sends "chat --new" as a prompt. Run plain `walnut`
