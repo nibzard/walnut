@@ -406,6 +406,19 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
             info.push("Read only. Use --review for commands and edits.".into());
         }
     }
+    let ws_files = crate::store::Query::column::<String>(
+        db,
+        "SELECT path FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 15",
+        [],
+    )
+    .unwrap_or_default();
+    if !ws_files.is_empty() {
+        info.push(format!(
+            "SQLite /workspace files: {} (use cpython or fs_read/fs_write; reversible via /undo).",
+            ws_files.join(", ")
+        ));
+    }
+    info.push(r#"Use language cpython for full Python stdlib over /workspace, and request("branch_race",{"candidates":[...]}) to test competing solutions in isolated branches."#.into());
     text.push_str(&info.join(" "));
     Ok(text)
 }

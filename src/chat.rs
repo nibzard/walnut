@@ -21,7 +21,7 @@ const TASK_HEADERS: &[&str] = &["Task", "State", "Result"];
 const CHAT_USER: &str =
     "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
 
-const COMMANDS: [(&str, &str); 43] = [
+const COMMANDS: [(&str, &str); 45] = [
     ("/help", "List chat commands"),
     ("/clock", "Show local time, UTC and Unix time"),
     ("/model", "Choose the workspace model and reasoning effort"),
@@ -31,6 +31,8 @@ const COMMANDS: [(&str, &str); 43] = [
     ("/resume", "Continue unfinished work"),
     ("/skills", "Browse saved skills"),
     ("/artifacts", "List saved files"),
+    ("/fs [PATH]", "List or read transactional /workspace files"),
+    ("/wasm", "List compiled WASM modules and speculative branches"),
     ("/memory", "Show saved preferences"),
     ("/remember TEXT", "Save a preference"),
     ("/forget ID", "Remove a saved preference"),
@@ -187,6 +189,7 @@ impl Completer for Slash {
                 "SELECT id FROM _jobs WHERE done AND turn_id IS NOT NULL ORDER BY id DESC LIMIT 50"
             }
             "/undo" => "SELECT DISTINCT turn FROM _undo ORDER BY turn DESC LIMIT 50",
+            "/fs" => "SELECT path FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 50",
             _ => return Ok((0, Vec::new())),
         };
         let values = self
@@ -669,6 +672,16 @@ impl Chat<'_> {
             ("/artifacts", _) | (_, "/files") => {
                 if value.is_empty() {
                     Output::Table.show(&self.db, crate::artifact::LIST, [])?;
+                    let vfs_count: i64 = self
+                        .db
+                        .scalar("SELECT count(*) FROM fs_entries WHERE kind='file'", [])?;
+                    if vfs_count > 0 {
+                        Output::Table.show(
+                            &self.db,
+                            "SELECT path AS Workspace,size AS Bytes,substr(coalesce(blob_sha256,''),1,12) AS SHA256 FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 50",
+                            [],
+                        )?;
+                    }
                 }
                 if command == "/artifacts" {
                     return Ok(None);
@@ -679,6 +692,32 @@ impl Chat<'_> {
                         "{}",
                         terminal::show(&local::read_local(if value.is_empty() { "." } else { value }, 0, 40000)?)
                     );
+                }
+            }
+            (_, "/fs") => {
+                if value.is_empty() {
+                    Output::Table.show(
+                        &self.db,
+                        "SELECT path AS Path,kind AS Kind,size AS Bytes,substr(coalesce(blob_sha256,''),1,12) AS SHA256 FROM fs_entries ORDER BY path LIMIT 100",
+                        [],
+                    )?;
+                } else {
+                    println!("{}", terminal::show(&crate::wasm::vfs::read_text(&self.db, value)?));
+                }
+            }
+            ("/wasm", _) => {
+                Output::Table.show(
+                    &self.db,
+                    "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
+                    [],
+                )?;
+                let branches: i64 = self.db.scalar("SELECT count(*) FROM _wasm_branches", [])?;
+                if branches > 0 {
+                    Output::Table.show(
+                        &self.db,
+                        "SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20",
+                        [],
+                    )?;
                 }
             }
             (_, "/skill") => Output::Table.show(&self.db, "SELECT section AS Section,body AS Body FROM skills WHERE skill=?", [value])?,
@@ -695,7 +734,7 @@ impl Chat<'_> {
                     println!("  Nothing to undo.");
                 } else if has("yolo")
                     || ask(&format!(
-                        "  Undo {changes} SQLite changes from turn {}? Type yes > ",
+                        "  Undo {changes} SQLite and /workspace changes from turn {}? Type yes > ",
                         turn.unwrap_or_default()
                     ))?
                     .is_some_and(|l| l.trim() == "yes")

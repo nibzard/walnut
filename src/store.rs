@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Deserialize)]
 pub struct Seeds {

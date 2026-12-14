@@ -249,8 +249,14 @@ fn extension(path: &Path) -> String {
 
 fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
     let format = extension(path);
-    if !matches!(format.as_str(), "csv" | "xlsx" | "txt" | "md" | "json") {
-        return Err("use CSV, XLSX, Markdown, plain text, or JSON".into());
+    if !matches!(
+        format.as_str(),
+        "csv" | "xlsx" | "txt" | "md" | "json" | "xml" | "html" | "svg" | "yaml" | "yml" | "toml"
+            | "log"
+            | "py"
+            | "sql"
+    ) {
+        return Err("use CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, or SQL".into());
     }
     let name = path
         .file_name()
@@ -269,6 +275,7 @@ fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
         inputs: &[],
     }
     .save(&tx, None, None)?;
+    crate::wasm::vfs::write_bytes(&tx, &format!("/{name}"), &data)?;
     let mut result = vec![id.to_string()];
     match format.as_str() {
         "csv" => result.push(table(&tx, id, 1, csv(&data))?),

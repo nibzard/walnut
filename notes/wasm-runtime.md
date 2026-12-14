@@ -70,3 +70,18 @@ All 10 workloads in `uv run python benchmark/longitudinal.py --native target/rel
 passed with 6/6 skill reuses in every mode, and migrating a `user_version=1`
 workspace to `user_version=2` preserved existing memory and user tables
 while enabling `fs_entries` and `wasm_eval`.
+
+## End-user chat and import integration
+
+- `walnut import` ([`src/artifact.rs`](../src/artifact.rs)) accepts `csv`,
+  `xlsx`, `txt`, `md`, `json`, `xml`, `html`, `svg`, `yaml`, `yml`, `toml`,
+  `log`, `py`, and `sql`, and mirrors every imported file into
+  `/workspace/<name>` (`fs_entries` + `fs_blobs`).
+- `run_direct` ([`src/wasm/cpython.rs`](../src/wasm/cpython.rs)) auto-installs
+  and precompiles CPython-WASI on first use when `cpython_auto_install=1`.
+- Chat turns expose `branch_race`, `fs_list`, `fs_read`, `fs_write`,
+  `fs_delete`, and `wasm_compile` ([`src/tools.rs`](../src/tools.rs)),
+  seeded `cpython` and `speculate` skills ([`sql/seeds.json`](../sql/seeds.json)),
+  live `/workspace` listings in `developer(...)` ([`src/model.rs`](../src/model.rs)),
+  and `/fs` + `/wasm` slash commands ([`src/chat.rs`](../src/chat.rs)).
+

@@ -170,6 +170,44 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             db.execute("INSERT INTO _wakeups VALUES(?,?) ON CONFLICT(turn_id) DO UPDATE SET due_at=excluded.due_at",[turn,due])?;
             Ok(format!("Paused until {when}"))
         }
+        "fs_list"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.unwrap_or_else(||"/".into());
+            crate::wasm::vfs::list_json(db,&path)
+        }
+        "fs_read"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            crate::wasm::vfs::read_text(db,&path)
+        }
+        "fs_write"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            let content=crate::store::json_text(db,args,"$.content")?.ok_or("missing content")?;
+            let mut u=crate::undo::Undo::new(db,turn,true)?;
+            u.cover(db,&["fs_blobs".into(),"fs_entries".into()])?;
+            let n=crate::wasm::vfs::write_bytes(db,&path,content.as_bytes())?;
+            u.reset(db)?;
+            Ok(format!("wrote {n} bytes to {path}"))
+        }
+        "fs_delete"=>{
+            let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
+            let recursive:bool=db.scalar("SELECT coalesce(?->>'recursive',0)",[args])?;
+            let mut u=crate::undo::Undo::new(db,turn,true)?;
+            u.cover(db,&["fs_entries".into()])?;
+            let n=crate::wasm::vfs::delete_path(db,&path,recursive)?;
+            u.reset(db)?;
+            Ok(format!("removed {n} entries"))
+        }
+        "wasm_compile"=>{
+            let skill=crate::store::json_text(db,args,"$.skill")?.ok_or("missing skill")?;
+            let (lang,code):(String,String)=db.tuple(
+                "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','reads','rust') LIMIT 1",
+                [&skill],
+            )?;
+            let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;
+            match crate::wasm::compile::try_promote(db,&skill,&lang,&code,&schema_hash)? {
+                Some(digest)=>Ok(format!("compiled {skill} -> {digest}")),
+                None=>Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
+            }
+        }
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -589,6 +627,11 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 checked?.save(tx, turn, started).map(Some)
             });
+        }
+        "branch_race" => {
+            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
+            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
+            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
         }
         "fetch_source" => {
             let url = crate::store::json_text(db, args, "$.url")?;

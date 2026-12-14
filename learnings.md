@@ -594,3 +594,11 @@
     `BEFORE DELETE` abort triggers whenever `destructive` is `false`.
   - In `wasm-encoder` 0.264.0, `MemArg` uses `target: MemArgTarget::Memory(0)`
     and `ordering: None` instead of `memory_index`.
+  - Monty (`python`) remains worthwhile alongside CPython-WASI: Monty starts
+    in ~2 ms for zero-dependency `request(...)` dispatch and tiny arithmetic,
+    while CPython-WASI (`~0.51 s` with `.cwasm` cache) covers full Python
+    stdlib and `/workspace` file work.
+  - Mirroring `walnut import` into `/workspace/<name>`, listing active
+    `/workspace` files in `developer(...)`, and exposing `branch_race` +
+    `fs_*` + `/fs` + `/wasm` in chat makes the WASM runtime directly usable
+    without CLI setup.

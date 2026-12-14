@@ -185,6 +185,41 @@ fn load_cpython_module(dir: &Path) -> Result<Module> {
     Ok(module)
 }
 
+fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
+    let target = cache_dir()?;
+    let dl_url = url.unwrap_or(DEFAULT_CPYTHON_URL);
+    let mut response = crate::tls::agent(120)?
+        .get(dl_url)
+        .call()
+        .map_err(|e| format!("CPython WASI download failed: {e}"))?;
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(128 << 20)
+        .read_to_end(&mut bytes)?;
+    let temp_zip = tempfile::NamedTempFile::new()?;
+    fs::write(temp_zip.path(), &bytes)?;
+    extract_zip_bundle(temp_zip.path(), &target)?;
+    let (sha, _) = precompile_bundle(&target)?;
+    Ok((target, sha))
+}
+
+pub fn ensure_bundle(db: &Connection, session: &str) -> Result<PathBuf> {
+    if let Some(dir) = find_bundle(db)? {
+        return Ok(dir);
+    }
+    if team::cfg(db, "cpython_auto_install", 1)? == 0 {
+        return Err(
+            "CPython-WASI is not installed; run `walnut wasm install-cpython` or set WALNUT_CPYTHON_WASM"
+                .into(),
+        );
+    }
+    runtime::say(session, "  installing CPython-WASI runtime (one-time)...");
+    let (dir, _) = install_from_url(None)?;
+    Ok(dir)
+}
+
 pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
     let target = cache_dir()?;
     let mut src_path: Option<String> = None;
@@ -200,10 +235,14 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
                 url = Some(args[i + 1].clone());
                 i += 2;
             }
-            _ => return Err("usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]".into()),
+            _ => {
+                return Err(
+                    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]".into(),
+                );
+            }
         }
     }
-    if let Some(path_str) = src_path {
+    let sha = if let Some(path_str) = src_path {
         let p = Path::new(&path_str);
         if p.is_file() {
             extract_zip_bundle(p, &target)?;
@@ -217,20 +256,14 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
         } else {
             return Err("expected a .zip file or directory with python.wasm and lib/".into());
         }
+        precompile_bundle(&target)?.0
     } else {
-        let dl_url = url.unwrap_or_else(|| DEFAULT_CPYTHON_URL.to_string());
-        let mut response = crate::tls::agent(120)?
-            .get(&dl_url)
-            .call()
-            .map_err(|e| format!("CPython WASI download failed: {e}"))?;
-        let mut bytes = Vec::new();
-        response.body_mut().as_reader().take(128 << 20).read_to_end(&mut bytes)?;
-        let temp_zip = tempfile::NamedTempFile::new()?;
-        fs::write(temp_zip.path(), &bytes)?;
-        extract_zip_bundle(temp_zip.path(), &target)?;
-    }
-    let (sha, _) = precompile_bundle(&target)?;
-    println!("installed CPython-WASI at {} (sha256 {sha:.12})", target.display());
+        install_from_url(url.as_deref())?.1
+    };
+    println!(
+        "installed CPython-WASI at {} (sha256 {sha:.12})",
+        target.display()
+    );
     Ok(())
 }
 
@@ -242,9 +275,7 @@ pub fn run_direct(
     call_id: &str,
     code: &str,
 ) -> Result<String> {
-    let bundle = find_bundle(db)?.ok_or(
-        "CPython-WASI is not installed; run `walnut wasm install-cpython` or set WALNUT_CPYTHON_WASM",
-    )?;
+    let bundle = ensure_bundle(db, session)?;
     let module = load_cpython_module(&bundle)?;
     let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
         .max(100_000) as u64;
