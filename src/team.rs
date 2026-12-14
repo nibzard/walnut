@@ -348,6 +348,24 @@ pub fn spawn(
             }
         }
     }
+    let isolated = match kind(db, args, "isolate")?.as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        Some("integer") => value::<i64>(db, args, "isolate")? != 0,
+        _ => cfg(db, "team_isolate", 0)? != 0,
+    };
+    let verify_sql = crate::store::json_text(db, args, "$.verify_sql")?;
+    if let Some(ref sql) = verify_sql
+        && (sql.trim().is_empty() || sql.chars().count() > 4000)
+    {
+        return Err("verify_sql must be nonempty SQL up to 4000 characters".into());
+    }
+    if isolated || verify_sql.is_some() {
+        db.execute(
+            "INSERT OR IGNORE INTO _team_branches(task,branch,verify_sql) VALUES (?,'',?)",
+            params![task, verify_sql],
+        )?;
+    }
     Ok(Assignment {
         task,
         agent: name,
@@ -547,14 +565,15 @@ pub fn operation(
                         return Err("supply a list of tasks".into());
                     }
                     let budget = raw(db, args, "budget")?.unwrap_or_else(|| "{}".into());
+                    let isolate_raw = raw(db, args, "isolate")?.unwrap_or_else(|| "null".into());
                     let assign = |spec: &str| {
                         spawn(db, session, &scope, spec, parent.as_ref()).map(|a| a.task)
                     };
                     for i in 0..count {
                         let spec: Option<String> = db.scalar("WITH item(v,t) AS (SELECT ?1->(?2),json_type(?1,'$['||?2||']'))
-                            SELECT CASE t WHEN 'text' THEN json_object('task',v->>'$','key',?3,'budget',json(?4))
-                            WHEN 'object' THEN json_set(CASE WHEN json_type(v,'$.key') IS NULL THEN json_set(v,'$.key',?3) ELSE v END,'$.budget',json(?4)) END FROM item",
-                            params![items, i, format!("{call}:{i}"), budget])?;
+                            SELECT CASE t WHEN 'text' THEN json_object('task',v->>'$','key',?3,'budget',json(?4),'isolate',json(?5))
+                            WHEN 'object' THEN json_set(CASE WHEN json_type(v,'$.key') IS NULL THEN json_set(v,'$.key',?3) ELSE v END,'$.budget',json(?4),'$.isolate',coalesce(v->'$.isolate',json(?5))) END FROM item",
+                            params![items, i, format!("{call}:{i}"), budget, isolate_raw])?;
                         let spec = spec.ok_or("give each task as text or a table")?;
                         waiting.push(assign(&spec)?);
                     }
@@ -899,9 +918,121 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             turn
         }
     };
+    let iso: Option<(String, Option<String>)> = tx
+        .tuple(
+            "SELECT branch, verify_sql FROM _team_branches WHERE task=?",
+            [task],
+        )
+        .optional()?;
     tx.commit()?;
     if grant.is_some() {
         local::adopt(turn);
+    }
+    if let Some((_, verify_sql)) = iso {
+        let branch_id = crate::wasm::branch::fork(&db, &session, turn, &format!("task-{task}"))?;
+        db.execute(
+            "UPDATE _team_branches SET branch=? WHERE task=?",
+            params![branch_id, task],
+        )?;
+        let bpath = crate::wasm::branch::branch_path(&branch_id)?;
+        let mut branch_db = store::connect(&bpath.to_string_lossy())?;
+        let drive_res = runtime::drive(&mut branch_db, &session, turn);
+        let usage_rows = branch_db
+            .tuples::<(String, String, i64, i64, i64, f64, f64)>(
+                "SELECT kind, model, tok_in, cached, tok_out, secs, at FROM _usage WHERE session=? ORDER BY id",
+                [&session],
+            )
+            .unwrap_or_default();
+        {
+            let utx = db.immediate()?;
+            let existing = utx
+                .scalar::<i64>("SELECT count(*) FROM _usage WHERE session=?", [&session])
+                .unwrap_or(0) as usize;
+            let mut added_tokens = 0i64;
+            for (kind, model, ti, c, to, secs, at) in usage_rows.into_iter().skip(existing) {
+                utx.execute(
+                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at) VALUES(?,?,?,?,?,?,?,?)",
+                    params![&session, kind, model, ti, c, to, secs, at],
+                )?;
+                added_tokens += ti + to;
+            }
+            if added_tokens > 0 {
+                utx.execute(
+                    "UPDATE _team_budgets SET tokens=tokens+? WHERE id=(SELECT budget FROM _team_tasks WHERE id=?)",
+                    params![added_tokens, task],
+                )?;
+            }
+            utx.commit()?;
+        }
+        match drive_res {
+            Ok(_) => {
+                if let Some(ref vsql) = verify_sql
+                    && let Err(ve) = crate::wasm::branch::verify_branch_sql(&mut branch_db, turn, vsql)
+                {
+                    drop(branch_db);
+                    let _ = crate::wasm::branch::discard(&db, &branch_id);
+                    let tx = db.immediate()?;
+                    terminal(&tx, task, "failed", &local::clip(&ve.to_string(), 500))?;
+                    tx.commit()?;
+                    return Ok(false);
+                }
+                let answer: String = branch_db
+                    .scalar::<Option<String>>(
+                        "SELECT json_extract(body,'$.answer') FROM _log WHERE session=? AND turn=? AND kind='end' ORDER BY id DESC LIMIT 1",
+                        params![&session, turn],
+                    )
+                    .optional()?
+                    .flatten()
+                    .unwrap_or_default();
+                drop(branch_db);
+                let merge_turn: i64 = db
+                    .scalar::<Option<i64>>(
+                        "SELECT CAST(substr(b.scope,6) AS INTEGER) FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.id=? AND b.scope LIKE 'turn:%'",
+                        [task],
+                    )
+                    .optional()?
+                    .flatten()
+                    .unwrap_or(turn);
+                match crate::wasm::branch::merge_isolated(&mut db, &branch_id, merge_turn) {
+                    Ok(_) => {
+                        let tx = db.immediate()?;
+                        terminal(&tx, task, "done", &answer)?;
+                        tx.commit()?;
+                        return Ok(true);
+                    }
+                    Err(me) => {
+                        let tx = db.immediate()?;
+                        terminal(&tx, task, "failed", &local::clip(&me.to_string(), 500))?;
+                        tx.commit()?;
+                        return Ok(false);
+                    }
+                }
+            }
+            Err(e) => {
+                drop(branch_db);
+                let _ = crate::wasm::branch::discard(&db, &branch_id);
+                if e.to_string() == "session busy" {
+                    return Ok(false);
+                }
+                if e.to_string() == "interrupted" {
+                    return Err(e);
+                }
+                let tx = db.immediate()?;
+                if busy(&tx)? {
+                    return Ok(false);
+                }
+                let message = local::clip(&e.to_string(), 500).to_string();
+                let attempts: Option<i64> = tx
+                    .scalar("UPDATE _team_tasks SET attempts=attempts+1,error=? WHERE id=? AND state='running' RETURNING attempts",
+                        params![message, task])
+                    .optional()?;
+                if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
+                    terminal(&tx, task, "failed", &message)?;
+                }
+                tx.commit()?;
+                return Ok(false);
+            }
+        }
     }
     match runtime::drive(&mut db, &session, turn) {
         Ok(_) => Ok(true),

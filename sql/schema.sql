@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS _team_inbox (
 CREATE TABLE IF NOT EXISTS _team_roots (
  task INTEGER PRIMARY KEY REFERENCES _team_tasks, path TEXT, device INTEGER, inode INTEGER
 ) STRICT;
+CREATE TABLE IF NOT EXISTS _team_branches (
+ task INTEGER PRIMARY KEY REFERENCES _team_tasks, branch TEXT NOT NULL DEFAULT '', verify_sql TEXT
+) STRICT;
 CREATE TABLE IF NOT EXISTS _team_evidence (
  id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, source TEXT, sha256 TEXT, excerpt TEXT,
  UNIQUE(turn,source,sha256)
@@ -242,6 +245,7 @@ CREATE TABLE IF NOT EXISTS _wasm_branches (
   label TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('active', 'committed', 'discarded')),
   base_schema_hash TEXT NOT NULL,
+  diff_summary TEXT,
   created INTEGER NOT NULL DEFAULT (unixepoch()),
   finished INTEGER
 ) STRICT;

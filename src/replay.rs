@@ -329,6 +329,95 @@ impl Evaluation {
     }
 }
 
+pub fn accelerate_skill(
+    source: &Connection,
+    skill: &str,
+    language: &str,
+    code: &str,
+    sql: Option<&str>,
+) -> Result<String> {
+    if !matches!(language, "wat" | "wasm" | "rust") {
+        return Err("synthesize accelerator in wat, wasm, or rust".into());
+    }
+    let hash = schema(source)?;
+    let (skill_lang, skill_code): (String, String) = source
+        .tuple(
+            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','cpython','wat','wasm') LIMIT 1",
+            [skill],
+        )
+        .optional()?
+        .ok_or("unknown verified skill")?;
+    let (spec, holdout): (String, Option<String>) = source
+        .tuple(
+            "SELECT spec, holdout FROM _proposals WHERE skill=? AND verified IS NOT NULL AND schema_hash=? ORDER BY id DESC LIMIT 1",
+            params![skill, hash],
+        )
+        .optional()?
+        .ok_or("skill must be verified on the current workspace schema before acceleration")?;
+    let Some(artifact) = crate::wasm::compile::compile_candidate(Some(source), language, code)?
+    else {
+        return Err(format!("could not compile {language} accelerator for {skill}").into());
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut db = snapshot(source)?;
+    let cases = db.tuples::<(i64, String, bool)>(
+        include_str!("../sql/cases.sql"),
+        params![spec, holdout.as_deref()],
+    )?;
+    if cases.is_empty() {
+        return Err("missing verification cases for skill".into());
+    }
+    let p = policy(&db)?;
+    for (i, (_, input, _)) in cases.iter().enumerate() {
+        let expected = compute(&mut db, &skill_lang, &skill_code, Some(input), deadline)?;
+        let payload = match sql {
+            Some(q) => {
+                let rows_text = read(&mut db, q, None, p, deadline)?;
+                db.scalar::<String>(
+                    "SELECT json_object('input', json(?1), 'rows', ?2)",
+                    params![input, rows_text],
+                )?
+            }
+            None => input.clone(),
+        };
+        let actual = crate::wasm::run_pure_json(
+            &artifact.wasm,
+            "run",
+            &payload,
+            crate::wasm::DEFAULT_FUEL,
+            crate::wasm::DEFAULT_MEMORY,
+        )
+        .map_err(|e| format!("WASM accelerator failed parity case {}: {e}", i + 1))?;
+        if actual != expected {
+            return Err(format!(
+                "WASM accelerator parity mismatch on case {}: got {actual}, expected {expected}",
+                i + 1
+            )
+            .into());
+        }
+    }
+    let stored_source = match sql {
+        Some(q) => source.scalar::<String>(
+            "SELECT json_object('sql', ?1, 'code', ?2)",
+            params![q, code],
+        )?,
+        None => code.to_string(),
+    };
+    let accel_lang = format!("accel-{language}");
+    let skill_sha = crate::sha256(&skill_code);
+    let digest = crate::wasm::compile::save_entry(
+        source,
+        skill,
+        "udf-json-v1",
+        &accel_lang,
+        &skill_sha,
+        &stored_source,
+        &hash,
+        &artifact.wasm,
+    )?;
+    Ok(format!("accelerated {skill} ({accel_lang}) -> {digest}"))
+}
+
 pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
@@ -343,35 +432,67 @@ pub fn execute(db: &mut Connection, turn: i64, id: &str) -> Result<String> {
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         let source_sha = crate::sha256(&code);
-        let compiled: Option<(Vec<u8>, String, Option<String>, Option<Vec<u8>>)> = db
+        let compiled: Option<(Vec<u8>, String, Option<String>, Option<String>, Option<Vec<u8>>)> = db
             .tuple(
-                "SELECT wasm, source_lang, precompiled_key, precompiled FROM _wasm_artifacts
+                "SELECT wasm, source_lang, source, precompiled_key, precompiled FROM _wasm_artifacts
                  WHERE name=? AND schema_hash=? AND source_sha256=?",
                 params![skill, hash, source_sha],
             )
             .optional()?;
-        if let Some((wasm, source_lang, pre_key, pre_bytes)) = compiled {
-            let plan = if source_lang == "python-tier2" {
-                crate::wasm::compile::parse_python_sql_tier2(&code)
-            } else {
-                None
-            };
-            let sql = plan.as_ref().map(|p| p.sql.as_str());
-            let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
-            let rows_out = match sql {
-                Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
-                None => None,
-            };
+        if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) = compiled {
             let pre = pre_key.zip(pre_bytes);
-            if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
-                &wasm,
-                pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
-                sql,
-                has_filter,
-                rows_out.as_deref(),
-                &input,
-            ) {
-                return Ok(out);
+            if source_lang.starts_with("accel-") {
+                let sql_opt = stored_source
+                    .as_deref()
+                    .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
+                let payload = match sql_opt.as_deref() {
+                    Some(q) => {
+                        if let Ok(rows_text) = read(db, q, None, policy(db)?, deadline) {
+                            db.scalar::<String>(
+                                "SELECT json_object('input', json(?1), 'rows', ?2)",
+                                params![&input, rows_text],
+                            )
+                            .ok()
+                        } else {
+                            None
+                        }
+                    }
+                    None => Some(input.clone()),
+                };
+                if let Some(p) = payload
+                    && let Ok(out) = crate::wasm::run_pure_json_cached(
+                        &wasm,
+                        pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                        "run",
+                        &p,
+                        crate::wasm::DEFAULT_FUEL,
+                        crate::wasm::DEFAULT_MEMORY,
+                    )
+                {
+                    return Ok(out);
+                }
+            } else {
+                let plan = if source_lang == "python-tier2" {
+                    crate::wasm::compile::parse_python_sql_tier2(&code)
+                } else {
+                    None
+                };
+                let sql = plan.as_ref().map(|p| p.sql.as_str());
+                let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
+                let rows_out = match sql {
+                    Some(q) => Some(read(db, q, None, policy(db)?, deadline)?),
+                    None => None,
+                };
+                if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
+                    &wasm,
+                    pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                    sql,
+                    has_filter,
+                    rows_out.as_deref(),
+                    &input,
+                ) {
+                    return Ok(out);
+                }
             }
         }
         compute(db, &lang, &code, Some(&input), deadline)

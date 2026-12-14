@@ -189,8 +189,9 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             }
         }
         "install-cpython" => crate::wasm::cpython::install_cli(db, rest)?,
+        "daemon" => crate::wasm::cpython::daemon_cli(db, rest)?,
         _ => {
-            return Err("usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython> ...".into());
+            return Err("usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|daemon> ...".into());
         }
     }
     Ok(())

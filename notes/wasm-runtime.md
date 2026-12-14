@@ -68,6 +68,22 @@ CPython 3.15 WASI (`src/wasm/cpython.rs`).
   AST expressions (`+`, `-`, `*`, `//`, `%`, `**2`, `abs`, `min`, `max`),
   verifies output parity on every case, and runs the compiled `.wasm` from
   `_wasm_artifacts` while `schema_hash` and `source_sha256` match.
+- **Model-synthesized WASM acceleration & cross-process daemon**
+  ([`src/replay.rs`](../src/replay.rs), [`src/wasm/cpython.rs`](../src/wasm/cpython.rs)):
+  `request("wasm_compile", {"skill": name, "language": "wat", "code": "...", "sql": "..."})`
+  verifies parity of any synthesized WAT/WASM/Rust accelerator against a
+  verified skill's Python reference on every training and holdout case before
+  saving `accel-<lang>` into `_wasm_artifacts`, falling back transparently to
+  Python on runtime trap. `walnut wasm daemon start|stop|status` keeps warm
+  CPython-WASI workers alive across CLI processes over a `0600`/`SO_PEERCRED`
+  Unix domain socket (`cpython_daemon=1` or active socket).
+- **Branch-per-worker isolated teams**
+  ([`src/team.rs`](../src/team.rs), [`src/wasm/branch.rs`](../src/wasm/branch.rs)):
+  Passing `isolate: true` (or `team_isolate=1`) with optional `verify_sql`
+  forks an isolated SQLite + `/workspace` snapshot per team worker, checks
+  `verify_sql`, syncs token usage back to `_team_budgets`, and performs a
+  3-way conflict check (`merge_isolated`) against `main` so disjoint tables
+  and files commit together with `_undo` while conflicting writers fail safely.
 
 ## Measured checks (`target/release/walnut`, 2026-12-14)
 
@@ -76,28 +92,23 @@ process startup unless noted):
 
 | Benchmark | Measured result |
 | --- | --- |
-| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0351 s |
-| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0067 s (`1000\t1000`) |
-| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0482 s |
-| Offline `walnut wasm replay` parity check | 0.0068 s (`replayed: 7 == recorded: 7`) |
-| 3-way parallel speculative `branch race` | 0.1309 s (1 committed, 2 discarded) |
-| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0163 s/turn avg (vs 0.1519 s CPython-WASI) |
-| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1911 s exec, 0.0192 s `undo` |
+| `wasm_eval(wasm_wat(...))` CLI round-trip | 0.0350 s |
+| `wasm_vtab` 1,000-row stream + SQL `sum`/`count` | 0.0083 s (`1000\t1000`) |
+| Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0387 s |
+| Offline `walnut wasm replay` parity check | 0.0053 s (`replayed: 7 == recorded: 7`) |
+| 3-way parallel speculative `branch race` | 0.0691 s (1 committed, 2 discarded) |
+| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0134 s/turn avg (vs 0.0938 s CPython-WASI) |
+| CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1075 s exec (lazy boot imports), 0.0137 s `undo` |
 
 All 10 workloads in `uv run python benchmark/longitudinal.py --native target/release/walnut --repeats 6`
-passed (`filter` and `regional` and `squares` 6/6 reuses; `rejection` stayed
-unpublished), with `squares` proposal verification at `0.3061 s` (down from
-`0.7896 s` before warm workers + cached expected outputs). A 10-call Python
-turn completed in `0.2194 s` total inside one process via warm worker reuse;
-generalized Tier-2 compilation verified `walnut.reads` + `max(abs(...))`,
-unfiltered `sum(int(x)*3 ...)`, `(abs(value - 10) * 3) + (value // 3) - (value % 3)`
-across negative/zero/positive inputs, and pure `wat` skill promotion. Live
-dogfooding on `examples/` (`walnut import examples/*`, OpenAI audit writing
-`/workspace/audit.md` in 22 s across 5 calls / 12,924 tokens, `walnut wasm replay`
-on both logged Python calls including the `/workspace/audit.md` write, and
-`walnut undo`) passed, along with all 5 Lean proofs (`formal/lean/*.lean`) and
-all 6 TLC models (`WasmReplay`, `WasmReplayStall`, `Outbox`, `Runtime`,
-`RuntimeStall`, `Scheduler`).
+passed (`filter`, `regional`, and `squares` 6/6 reuses; `rejection` stayed
+unpublished), with `squares` proposal verification down to `0.1711 s` (from
+`0.7896 s`). End-to-end verification also passed for model-synthesized
+scalar & SQL-backed `accel-wat` parity + fallback, cross-process daemon CLI
+turns (`0.0375 s` avg vs `0.0965 s` cold CLI avg, ~2.57× speedup), 3-way
+isolated team merges + conflict rejection + `verify_sql` discard, all 5 Lean
+proofs (`formal/lean/*.lean`), and all 6 TLC models (`WasmReplay`,
+`WasmReplayStall`, `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler`).
 
 ## End-user chat and import integration
 

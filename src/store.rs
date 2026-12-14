@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -117,7 +117,8 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     let replay = claim(db, "_replay_defaults_v1")?;
     let workspace = claim(db, "_workspace_defaults_v2")?;
     let luna = claim(db, "_luna_defaults_v2")?;
-    let cpython_py = claim(db, "_cpython_python_v1")?;
+    let cpython_py = claim(db, "_cpython_python_v2")?;
+    let team_v4 = claim(db, "_team_defaults_v4")?;
     for (skill, section, body) in &data.skills {
         let hashes: &[&str] = match skill.as_str() {
             "specialize" if replay => {
@@ -129,10 +130,12 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
             "python" if direct || cpython_py => &[
                 "7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e",
                 "02b0a66346dd4f6d611157f2fcf85abeda3d0022825ecf6695e1e8882f97034d",
+                "10773c5aae9871a8418bf92c6ade2d14afb227f2b4c33d69406f97a5237c56c4",
             ],
-            "team" if team => &[
+            "team" if team || team_v4 => &[
                 "a6d06cdf863757298aed96cbda707515f0ee6a4b744afd8613fbc8f6dda65ee2",
                 "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7",
+                "eede3bceff14d3854536c45e0b6b24c1870442ec9c7f0789435fb0405fd31928",
             ],
             "luna" if luna => &["92ed6e5c7eabc5d0ec3bd52ee772e07809b253e0e025b8aa7814d89075e9426b"],
             _ => &[],
@@ -236,6 +239,7 @@ pub fn open_path(path: &str) -> Result<Connection> {
                 ("outbox", "claimed_until REAL"),
                 ("_wasm_artifacts", "precompiled BLOB"),
                 ("_wasm_artifacts", "precompiled_key TEXT"),
+                ("_wasm_branches", "diff_summary TEXT"),
             ] {
                 let name = column.split(' ').next().unwrap_or_default();
                 if !tx.scalar::<bool>(

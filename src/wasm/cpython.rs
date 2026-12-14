@@ -8,8 +8,12 @@ use std::{
     env,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
-    os::fd::{FromRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::fs::PermissionsExt,
+    os::unix::net::{UnixListener, UnixStream},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -97,7 +101,7 @@ def read(path, offset=0, size=None):
     return base64.b64decode(data[6:])
 "#;
 
-const WORKER_PY: &str = r#"import ast, base64, collections, csv, datetime, decimal, functools, hashlib, io, itertools, json, linecache, math, os, re, statistics, sys, traceback
+const WORKER_PY: &str = r#"import ast, io, json, linecache, math, os, sys, traceback
 import walnut
 _RAW_IN = sys.stdin
 _RAW_OUT = sys.stdout
@@ -822,11 +826,10 @@ fn return_worker(pool: &Mutex<Option<WarmWorker>>, worker: WarmWorker) {
     }
 }
 
-fn run_with_pool(
+fn run_with_pool_local(
     pool: &Mutex<Option<WarmWorker>>,
     db: Option<&Connection>,
     bundle: &Path,
-    module: &Module,
     code: &str,
     input_json: Option<&str>,
     rw_workspace: bool,
@@ -838,7 +841,8 @@ fn run_with_pool(
     if code.chars().count() > 32000 {
         return Err("Python code exceeds 32000 characters".into());
     }
-    let mut worker = take_worker(pool, bundle, module, mem_limit, rw_workspace)?;
+    let module = load_cpython_module(bundle)?;
+    let mut worker = take_worker(pool, bundle, &module, mem_limit, rw_workspace)?;
     let snap = if let Some(conn) = db {
         Some(vfs::populate_dir(conn, worker.workspace.path())?)
     } else {
@@ -868,6 +872,528 @@ fn run_with_pool(
     }
 }
 
+#[derive(deser::Deserialize)]
+struct DaemonReq {
+    op: String,
+    bundle: Option<String>,
+    mem_limit: Option<usize>,
+    rw: Option<bool>,
+    has_files: Option<bool>,
+    code: Option<String>,
+    input: Option<String>,
+    fuel_limit: Option<u64>,
+    timeout_ms: Option<u64>,
+}
+
+#[derive(deser::Deserialize)]
+struct DaemonMsg {
+    ws: Option<String>,
+    rpc: Option<String>,
+    resp: Option<String>,
+    fatal: Option<String>,
+    done: Option<bool>,
+    ok: Option<bool>,
+    stdout: Option<String>,
+    result: Option<String>,
+    error: Option<String>,
+    fuel_used: Option<u64>,
+}
+
+fn daemon_sock_path() -> Result<PathBuf> {
+    if let Ok(val) = env::var("WALNUT_CPYTHON_SOCK")
+        && !val.trim().is_empty()
+    {
+        return Ok(PathBuf::from(val.trim()));
+    }
+    let dir = cache_dir()?;
+    Ok(dir.join(format!("cpython-daemon-{}.sock", unsafe { libc::geteuid() })))
+}
+
+fn peer_uid_ok(stream: &UnixStream) -> bool {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut libc::ucred as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    rc == 0 && cred.uid == unsafe { libc::geteuid() }
+}
+
+fn daemon_ping(sock: &Path) -> bool {
+    let Ok(mut stream) = UnixStream::connect(sock) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    if stream.write_all(b"{\"op\":\"ping\"}\n").is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut r = BufReader::new(stream);
+    let mut line = String::new();
+    r.read_line(&mut line).is_ok()
+        && deser_json::from_str::<DaemonMsg>(line.trim())
+            .is_ok_and(|m| m.ok == Some(true))
+}
+
+fn spawn_daemon_detached(sock: &Path) -> Result<()> {
+    let exe = env::current_exe()?;
+    if let Some(parent) = sock.parent() {
+        fs::create_dir_all(parent)?;
+        let _ = fs::set_permissions(parent, PermissionsExt::from_mode(0o700));
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(["wasm", "daemon", "serve"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _ = cmd.spawn()?;
+    for _ in 0..50 {
+        if daemon_ping(sock) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err("CPython daemon did not become ready".into())
+}
+
+fn daemon_enabled(conn: Option<&Connection>, sock: &Path) -> bool {
+    if let Ok(val) = env::var("WALNUT_CPYTHON_DAEMON") {
+        let v = val.trim();
+        if v == "0" {
+            return false;
+        }
+        if v == "1" {
+            return true;
+        }
+    }
+    let cfg_val = conn
+        .and_then(|db| team::cfg(db, "cpython_daemon", 0).ok())
+        .unwrap_or(0);
+    if cfg_val != 0 {
+        return true;
+    }
+    sock.exists()
+}
+
+fn try_run_via_daemon(
+    db: Option<&Connection>,
+    bundle: &Path,
+    code: &str,
+    input_json: Option<&str>,
+    rw_workspace: bool,
+    fuel_limit: u64,
+    mem_limit: usize,
+    timeout: Duration,
+    mut on_rpc: impl FnMut(&str) -> Result<String>,
+) -> Option<Result<(CpythonOutcome, Option<vfs::VfsDiff>, u64)>> {
+    let Ok(sock) = daemon_sock_path() else {
+        return None;
+    };
+    if !daemon_enabled(db, &sock) {
+        return None;
+    }
+    let auto_start = env::var("WALNUT_CPYTHON_DAEMON").ok().as_deref() == Some("1")
+        || db.and_then(|c| team::cfg(c, "cpython_daemon", 0).ok()).unwrap_or(0) != 0;
+    let mut stream = match UnixStream::connect(&sock) {
+        Ok(s) => s,
+        Err(_) if auto_start => {
+            if spawn_daemon_detached(&sock).is_err() {
+                return None;
+            }
+            UnixStream::connect(&sock).ok()?
+        }
+        Err(_) => return None,
+    };
+    let _ = stream.set_read_timeout(Some(timeout + Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let has_files = db.is_some();
+    let req_line = {
+        let Ok(b) = deser_json::to_string(&bundle.to_string_lossy().into_owned()) else {
+            return None;
+        };
+        let Ok(c) = deser_json::to_string(code) else {
+            return None;
+        };
+        let inp = match input_json {
+            Some(s) => deser_json::to_string(s).ok()?,
+            None => "null".into(),
+        };
+        format!(
+            "{{\"op\":\"run\",\"bundle\":{b},\"mem_limit\":{mem_limit},\"rw\":{rw_workspace},\"has_files\":{has_files},\"code\":{c},\"input\":{inp},\"fuel_limit\":{fuel_limit},\"timeout_ms\":{}}}\n",
+            timeout.as_millis() as u64
+        )
+    };
+    if stream.write_all(req_line.as_bytes()).is_err() || stream.flush().is_err() {
+        return None;
+    }
+    let mut writer = match stream.try_clone() {
+        Ok(w) => w,
+        Err(_) => return None,
+    };
+    let mut reader = BufReader::new(stream);
+    let mut ws_path: Option<PathBuf> = None;
+    let mut snap = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return None,
+            Ok(_) => {
+                let Ok(msg) = deser_json::from_str::<DaemonMsg>(line.trim()) else {
+                    return Some(Err("invalid daemon message".into()));
+                };
+                if let Some(ws) = msg.ws {
+                    let wp = PathBuf::from(&ws);
+                    if let Some(conn) = db {
+                        match vfs::populate_dir(conn, &wp) {
+                            Ok(s) => snap = Some(s),
+                            Err(e) => {
+                                let _ = writer.write_all(b"{\"ack\":true}\n");
+                                let _ = writer.flush();
+                                return Some(Err(e));
+                            }
+                        }
+                    }
+                    ws_path = Some(wp);
+                    if writer.write_all(b"{\"ready\":true}\n").is_err() || writer.flush().is_err() {
+                        return Some(Err("daemon ready write failed".into()));
+                    }
+                } else if let Some(req_json) = msg.rpc {
+                    let reply = match on_rpc(&req_json) {
+                        Ok(r) => {
+                            let enc = deser_json::to_string(&r).unwrap_or_else(|_| "\"\"".into());
+                            format!("{{\"resp\":{enc}}}\n")
+                        }
+                        Err(e) => {
+                            let enc = deser_json::to_string(&e.to_string())
+                                .unwrap_or_else(|_| "\"error\"".into());
+                            format!("{{\"fatal\":{enc}}}\n")
+                        }
+                    };
+                    if writer.write_all(reply.as_bytes()).is_err() || writer.flush().is_err() {
+                        return Some(Err("daemon RPC reply failed".into()));
+                    }
+                } else if msg.done == Some(true) {
+                    if !msg.ok.unwrap_or(false) {
+                        if has_files {
+                            let _ = writer.write_all(b"{\"ack\":true}\n");
+                            let _ = writer.flush();
+                        }
+                        return Some(Err(msg
+                            .error
+                            .unwrap_or_else(|| "CPython daemon failed".into())
+                            .into()));
+                    }
+                    let diff = if let (Some(wp), Some((init_files, init_dirs))) =
+                        (ws_path.as_ref(), snap.as_ref())
+                    {
+                        Some(vfs::diff_dir(wp, init_files, init_dirs))
+                    } else {
+                        None
+                    };
+                    if has_files {
+                        let _ = writer.write_all(b"{\"ack\":true}\n");
+                        let _ = writer.flush();
+                    }
+                    let diff = match diff {
+                        Some(Ok(d)) => Some(d),
+                        Some(Err(e)) => return Some(Err(e)),
+                        None => None,
+                    };
+                    return Some(Ok((
+                        CpythonOutcome {
+                            stdout: msg.stdout.unwrap_or_default(),
+                            result_json: msg.result,
+                        },
+                        diff,
+                        msg.fuel_used.unwrap_or(0),
+                    )));
+                }
+            }
+            Err(e) => return Some(Err(format!("daemon read failed: {e}").into())),
+        }
+    }
+}
+
+fn handle_daemon_client(stream: UnixStream) -> bool {
+    if !peer_uid_ok(&stream) {
+        return true;
+    }
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let Ok(mut writer) = stream.try_clone() else {
+        return true;
+    };
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return true;
+    }
+    let Ok(req) = deser_json::from_str::<DaemonReq>(line.trim()) else {
+        let _ = writer.write_all(b"{\"done\":true,\"ok\":false,\"error\":\"invalid request\"}\n");
+        return true;
+    };
+    match req.op.as_str() {
+        "ping" => {
+            let _ = writer.write_all(b"{\"ok\":true}\n");
+            let _ = writer.flush();
+            true
+        }
+        "stop" => {
+            let _ = writer.write_all(b"{\"ok\":true}\n");
+            let _ = writer.flush();
+            false
+        }
+        "run" => {
+            let Some(bundle_s) = req.bundle else {
+                let _ = writer.write_all(b"{\"done\":true,\"ok\":false,\"error\":\"missing bundle\"}\n");
+                return true;
+            };
+            let bundle = PathBuf::from(bundle_s);
+            let module = match load_cpython_module(&bundle) {
+                Ok(m) => m,
+                Err(e) => {
+                    let msg = deser_json::to_string(&e.to_string()).unwrap_or_else(|_| "\"load error\"".into());
+                    let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{msg}}}");
+                    let _ = writer.flush();
+                    return true;
+                }
+            };
+            let rw = req.rw.unwrap_or(false);
+            let pool = if rw { &WORKSPACE_POOL } else { &REPLAY_POOL };
+            let mem_limit = req
+                .mem_limit
+                .unwrap_or(DEFAULT_CPYTHON_MEMORY)
+                .clamp(16 << 20, MAX_MEMORY);
+            let mut worker = match take_worker(pool, &bundle, &module, mem_limit, rw) {
+                Ok(w) => w,
+                Err(e) => {
+                    let msg = deser_json::to_string(&e.to_string()).unwrap_or_else(|_| "\"spawn error\"".into());
+                    let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{msg}}}");
+                    let _ = writer.flush();
+                    return true;
+                }
+            };
+            let _ = vfs::clear_dir(worker.workspace.path());
+            let has_files = req.has_files.unwrap_or(false);
+            if has_files {
+                let ws_s = deser_json::to_string(&worker.workspace.path().to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| "\"\"".into());
+                if writeln!(writer, "{{\"ws\":{ws_s}}}").is_err() || writer.flush().is_err() {
+                    let _ = vfs::clear_dir(worker.workspace.path());
+                    return_worker(pool, worker);
+                    return true;
+                }
+                let mut rline = String::new();
+                if reader.read_line(&mut rline).unwrap_or(0) == 0 {
+                    let _ = vfs::clear_dir(worker.workspace.path());
+                    return_worker(pool, worker);
+                    return true;
+                }
+            }
+            let code = req.code.unwrap_or_default();
+            let fuel_limit = req.fuel_limit.unwrap_or(DEFAULT_CPYTHON_FUEL).max(100_000);
+            let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(30_000).clamp(100, 120_000));
+            let res = worker.run_job(&code, req.input.as_deref(), fuel_limit, timeout, |rpc_json| {
+                let enc = deser_json::to_string(rpc_json)?;
+                writeln!(writer, "{{\"rpc\":{enc}}}")?;
+                writer.flush()?;
+                let mut rline = String::new();
+                if reader.read_line(&mut rline)? == 0 {
+                    return Err("daemon client closed during RPC".into());
+                }
+                let reply: DaemonMsg = deser_json::from_str(rline.trim())?;
+                if let Some(fatal) = reply.fatal {
+                    return Err(fatal.into());
+                }
+                Ok(reply.resp.unwrap_or_else(|| "null".into()))
+            });
+            match res {
+                Ok(outcome) => {
+                    let fuel_used = worker.last_spent.load(Ordering::Acquire);
+                    let so = deser_json::to_string(&outcome.stdout).unwrap_or_else(|_| "\"\"".into());
+                    let rj = match outcome.result_json {
+                        Some(s) => deser_json::to_string(&s).unwrap_or_else(|_| "null".into()),
+                        None => "null".into(),
+                    };
+                    let _ = writeln!(
+                        writer,
+                        "{{\"done\":true,\"ok\":true,\"stdout\":{so},\"result\":{rj},\"fuel_used\":{fuel_used}}}"
+                    );
+                    let _ = writer.flush();
+                    if has_files {
+                        let mut ack = String::new();
+                        let _ = reader.read_line(&mut ack);
+                    }
+                    let _ = vfs::clear_dir(worker.workspace.path());
+                    return_worker(pool, worker);
+                }
+                Err((err_msg, reusable)) => {
+                    let err_s = deser_json::to_string(&err_msg).unwrap_or_else(|_| "\"error\"".into());
+                    let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{err_s}}}");
+                    let _ = writer.flush();
+                    if has_files {
+                        let mut ack = String::new();
+                        let _ = reader.read_line(&mut ack);
+                    }
+                    if reusable {
+                        let _ = vfs::clear_dir(worker.workspace.path());
+                        return_worker(pool, worker);
+                    }
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn serve_daemon(db: &Connection) -> Result<()> {
+    let sock = daemon_sock_path()?;
+    if sock.exists() {
+        if daemon_ping(&sock) {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&sock);
+    }
+    if let Some(parent) = sock.parent() {
+        fs::create_dir_all(parent)?;
+        let _ = fs::set_permissions(parent, PermissionsExt::from_mode(0o700));
+    }
+    if let Some(bundle) = find_bundle(db)?
+        && let Ok(module) = load_cpython_module(&bundle)
+    {
+        let mem = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
+            .clamp(16 << 20, MAX_MEMORY);
+        if let Ok(w) = WarmWorker::spawn(&bundle, &module, mem, true) {
+            return_worker(&WORKSPACE_POOL, w);
+        }
+    }
+    let listener = UnixListener::bind(&sock)?;
+    let _ = fs::set_permissions(&sock, PermissionsExt::from_mode(0o600));
+    listener.set_nonblocking(true)?;
+    let idle_secs = env::var("WALNUT_CPYTHON_DAEMON_IDLE")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(120)
+        .clamp(5, 86400);
+    let idle_dur = Duration::from_secs(idle_secs);
+    let mut last_active = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                if !handle_daemon_client(stream) {
+                    break;
+                }
+                last_active = Instant::now();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if runtime::interrupted() || last_active.elapsed() >= idle_dur {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = fs::remove_file(&sock);
+    Ok(())
+}
+
+pub fn daemon_cli(db: &Connection, args: &[String]) -> Result<()> {
+    let sock = daemon_sock_path()?;
+    match args.first().map(String::as_str) {
+        Some("start") => {
+            if !daemon_ping(&sock) {
+                spawn_daemon_detached(&sock)?;
+            }
+            println!("cpython-daemon running at {}", sock.display());
+        }
+        Some("stop") => {
+            if let Ok(mut s) = UnixStream::connect(&sock) {
+                let _ = s.write_all(b"{\"op\":\"stop\"}\n");
+                let _ = s.flush();
+                for _ in 0..30 {
+                    if !sock.exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            let _ = fs::remove_file(&sock);
+            println!("cpython-daemon stopped");
+        }
+        Some("status") => {
+            if daemon_ping(&sock) {
+                println!("cpython-daemon running at {}", sock.display());
+            } else {
+                println!("cpython-daemon stopped ({})", sock.display());
+            }
+        }
+        Some("serve") => serve_daemon(db)?,
+        _ => return Err("usage: walnut wasm daemon <start|stop|status>".into()),
+    }
+    Ok(())
+}
+
+fn run_with_pool(
+    pool: &Mutex<Option<WarmWorker>>,
+    db: Option<&Connection>,
+    bundle: &Path,
+    code: &str,
+    input_json: Option<&str>,
+    rw_workspace: bool,
+    fuel_limit: u64,
+    mem_limit: usize,
+    timeout: Duration,
+    mut on_rpc: impl FnMut(&str) -> Result<String>,
+) -> Result<(CpythonOutcome, Option<vfs::VfsDiff>, u64)> {
+    if code.chars().count() > 32000 {
+        return Err("Python code exceeds 32000 characters".into());
+    }
+    if let Some(res) = try_run_via_daemon(
+        db,
+        bundle,
+        code,
+        input_json,
+        rw_workspace,
+        fuel_limit,
+        mem_limit,
+        timeout,
+        &mut on_rpc,
+    ) {
+        return res;
+    }
+    run_with_pool_local(
+        pool,
+        db,
+        bundle,
+        code,
+        input_json,
+        rw_workspace,
+        fuel_limit,
+        mem_limit,
+        timeout,
+        on_rpc,
+    )
+}
+
 pub fn run_python_outcome(
     db: &mut Connection,
     session: &str,
@@ -877,7 +1403,6 @@ pub fn run_python_outcome(
     code: &str,
 ) -> Result<(CpythonOutcome, bool)> {
     let bundle = ensure_bundle(db, session)?;
-    let module = load_cpython_module(&bundle)?;
     let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
         .max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
@@ -899,7 +1424,6 @@ pub fn run_python_outcome(
         &WORKSPACE_POOL,
         Some(db_conn),
         &bundle,
-        &module,
         code,
         None,
         true,
@@ -967,7 +1491,6 @@ pub fn replay_logged_call(
         return Ok(json);
     }
     let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
-    let module = load_cpython_module(&bundle)?;
     let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
         .max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
@@ -986,7 +1509,6 @@ pub fn replay_logged_call(
         &WORKSPACE_POOL,
         Some(db_conn),
         &bundle,
-        &module,
         code,
         None,
         true,
@@ -1007,7 +1529,6 @@ pub fn run_replay(
     mut read_fn: impl FnMut(&mut Connection, &str) -> Result<String>,
 ) -> Result<String> {
     let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
-    let module = load_cpython_module(&bundle)?;
     let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
         .max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
@@ -1018,7 +1539,6 @@ pub fn run_replay(
         &REPLAY_POOL,
         None,
         &bundle,
-        &module,
         code,
         input_json,
         false,

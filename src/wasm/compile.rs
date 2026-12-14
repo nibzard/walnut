@@ -1119,27 +1119,29 @@ pub fn build_rows_array_input(
     Ok(format!("[{}]", nums.join(",")))
 }
 
-pub fn save_artifact(
+pub fn save_entry(
     db: &Connection,
     skill: &str,
-    code: &str,
+    abi: &str,
+    source_lang: &str,
+    source_sha256: &str,
+    source: &str,
     schema_hash: &str,
-    compiled: &CompiledArtifact,
+    wasm: &[u8],
 ) -> Result<String> {
-    let digest = crate::sha256(&compiled.wasm);
-    let source_sha = crate::sha256(code);
-    let (pre_key, pre_bytes) = precompile_wasm(&compiled.wasm);
+    let digest = crate::sha256(wasm);
+    let (pre_key, pre_bytes) = precompile_wasm(wasm);
     db.execute(
         "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,precompiled,precompiled_key,fuel_limit,memory_bytes,schema_hash)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             digest,
             skill,
-            compiled.abi,
-            compiled.source_lang,
-            source_sha,
-            code,
-            compiled.wasm,
+            abi,
+            source_lang,
+            source_sha256,
+            source,
+            wasm,
             pre_bytes,
             pre_key,
             DEFAULT_FUEL as i64,
@@ -1149,6 +1151,26 @@ pub fn save_artifact(
     )?;
     sync_registry(db)?;
     Ok(digest)
+}
+
+pub fn save_artifact(
+    db: &Connection,
+    skill: &str,
+    code: &str,
+    schema_hash: &str,
+    compiled: &CompiledArtifact,
+) -> Result<String> {
+    let source_sha = crate::sha256(code);
+    save_entry(
+        db,
+        skill,
+        compiled.abi,
+        compiled.source_lang,
+        &source_sha,
+        code,
+        schema_hash,
+        &compiled.wasm,
+    )
 }
 
 pub fn try_promote(

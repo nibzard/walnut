@@ -644,3 +644,14 @@
     in [chat](src/chat.rs). Live dogfood (`22 s`, 5 calls, 12,924 tokens),
     targeted PTY/Tier-2/fuel checks, `wasm_os.py`, `longitudinal.py`, Lean,
     and TLC all passed after the final binary build.
+  - Added lazy stdlib imports in `WORKER_PY` (cutting cold single-shot CPython
+    WASI CLI turn from `0.1519–0.1911 s` back to `0.0938–0.1075 s` and
+    `squares` `proposal_check_seconds` to `0.1711 s`), model-synthesized
+    `accel-*` parity verification (`replay::accelerate_skill`) supporting both
+    scalar and `{"sql": ...}`-backed WAT/WASM/Rust accelerators with runtime
+    trap fallback, a `SO_PEERCRED`-guarded Unix socket sidecar (`walnut wasm daemon`,
+    cutting CLI round-trip avg from `0.0965 s` to `0.0375 s`), and 3-way
+    conflict-checked branch-per-worker isolated teams (`_team_branches` at
+    `SCHEMA_VERSION = 6`, [branch](src/wasm/branch.rs), [team](src/team.rs)).
+    Verified end-to-end on `target/release/walnut`, `wasm_os.py`, all 10 cases
+    of `longitudinal.py --repeats 6`, all 5 Lean proofs, and all 6 TLC models.

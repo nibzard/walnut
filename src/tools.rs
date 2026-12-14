@@ -191,14 +191,21 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
         }
         "wasm_compile"=>{
             let skill=crate::store::json_text(db,args,"$.skill")?.ok_or("missing skill")?;
-            let (lang,code):(String,String)=db.tuple(
-                "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",
-                [&skill],
-            )?;
-            let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;
-            match crate::wasm::compile::try_promote(db,&skill,&lang,&code,&schema_hash)? {
-                Some(digest)=>Ok(format!("compiled {skill} -> {digest}")),
-                None=>Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
+            let accel_lang=crate::store::json_text(db,args,"$.language")?;
+            let accel_code=crate::store::json_text(db,args,"$.code")?;
+            let accel_sql=crate::store::json_text(db,args,"$.sql")?;
+            if let (Some(lang),Some(code))=(accel_lang,accel_code) {
+                crate::replay::accelerate_skill(db,&skill,&lang,&code,accel_sql.as_deref())
+            } else {
+                let (lang,code):(String,String)=db.tuple(
+                    "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",
+                    [&skill],
+                )?;
+                let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;
+                match crate::wasm::compile::try_promote(db,&skill,&lang,&code,&schema_hash)? {
+                    Some(digest)=>Ok(format!("compiled {skill} -> {digest}")),
+                    None=>Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
+                }
             }
         }
         _=>Err(format!("unknown tool {op}").into())

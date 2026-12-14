@@ -4,7 +4,7 @@ use crate::store::{self, Query};
 use crate::{runtime, undo};
 use deser::Deserialize;
 use rusqlite::{
-    Connection,
+    Connection, OptionalExtension,
     backup::{Backup, StepResult},
     params,
     types::Value,
@@ -16,12 +16,51 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+#[derive(Clone, PartialEq)]
+struct TableSnap {
+    ddl: String,
+    cols: Vec<String>,
+    rows: BTreeMap<i64, Vec<Value>>,
+}
+
+type FsSnap = BTreeMap<String, (String, Option<String>, i64, i64)>;
+
 struct BranchState {
     temp: NamedTempFile,
     base_schema: String,
+    base_tables: BTreeMap<String, TableSnap>,
+    base_fs: FsSnap,
 }
 
 static BRANCHES: LazyLock<Mutex<HashMap<String, BranchState>>> = LazyLock::new(Default::default);
+
+fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
+    let mut map = BTreeMap::new();
+    for (name, ddl) in public_tables(db)? {
+        let (cols, rows) = table_rows(db, &name)?;
+        map.insert(name, TableSnap { ddl, cols, rows });
+    }
+    Ok(map)
+}
+
+fn snapshot_fs(db: &Connection) -> Result<FsSnap> {
+    Ok(db
+        .tuples::<(String, String, Option<String>, i64, i64)>(
+            "SELECT path, kind, blob_sha256, mode, size FROM fs_entries",
+            [],
+        )?
+        .into_iter()
+        .map(|(p, k, s, m, sz)| (p, (k, s, m, sz)))
+        .collect())
+}
+
+pub fn branch_path(branch_id: &str) -> Result<std::path::PathBuf> {
+    let guard = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .get(branch_id)
+        .map(|s| s.temp.path().to_path_buf())
+        .ok_or_else(|| "unknown or closed branch".into())
+}
 
 fn clone_db_to_temp(db: &Connection) -> Result<NamedTempFile> {
     let size: i64 = db.scalar(
@@ -41,6 +80,8 @@ fn clone_db_to_temp(db: &Connection) -> Result<NamedTempFile> {
 
 pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<String> {
     let base_schema: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
+    let base_tables = snapshot_tables(db)?;
+    let base_fs = snapshot_fs(db)?;
     let id: String = db.scalar("SELECT lower(hex(randomblob(8)))", [])?;
     let temp = clone_db_to_temp(db)?;
     db.execute(
@@ -52,6 +93,8 @@ pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<St
         BranchState {
             temp,
             base_schema,
+            base_tables,
+            base_fs,
         },
     );
     Ok(id)
@@ -321,15 +364,239 @@ pub fn commit(
         runtime::owned(main_db, session, owner)?
     };
     let (sql_ops, fs_ops) = apply_branch_changes(&tx, &branch_db, turn)?;
+    let summary = format!("sql:{sql_ops} fs:{fs_ops}");
     tx.execute(
-        "UPDATE _wasm_branches SET state='committed', finished=unixepoch() WHERE id=?",
-        [branch_id],
+        "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=?",
+        params![summary, branch_id],
     )?;
     tx.commit()?;
     Ok(format!(
         "{{\"branch\":{},\"committed\":true,\"sql_ops\":{sql_ops},\"fs_ops\":{fs_ops}}}",
         deser_json::to_string(branch_id)?
     ))
+}
+
+pub fn merge_isolated(
+    main_db: &mut Connection,
+    branch_id: &str,
+    turn: i64,
+) -> Result<(usize, usize)> {
+    let state = BRANCHES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(branch_id)
+        .ok_or("unknown or already closed branch")?;
+    let branch_db = store::connect(&state.temp.path().to_string_lossy())?;
+    let branch_tables = snapshot_tables(&branch_db)?;
+    let branch_fs = snapshot_fs(&branch_db)?;
+
+    let mut changed_tables: BTreeSet<String> = BTreeSet::new();
+    for name in state.base_tables.keys().chain(branch_tables.keys()) {
+        if state.base_tables.get(name) != branch_tables.get(name) {
+            changed_tables.insert(name.clone());
+        }
+    }
+    let mut changed_paths: BTreeSet<String> = BTreeSet::new();
+    for p in state.base_fs.keys().chain(branch_fs.keys()) {
+        if state.base_fs.get(p) != branch_fs.get(p) {
+            changed_paths.insert(p.clone());
+        }
+    }
+    if changed_tables.is_empty() && changed_paths.is_empty() {
+        main_db.execute(
+            "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary='sql:0 fs:0' WHERE id=?",
+            [branch_id],
+        )?;
+        return Ok((0, 0));
+    }
+
+    let tx = main_db.immediate()?;
+    let main_tables = snapshot_tables(&tx)?;
+    let main_fs = snapshot_fs(&tx)?;
+
+    for name in &changed_tables {
+        if main_tables.get(name) != state.base_tables.get(name) {
+            drop(tx);
+            let _ = main_db.execute(
+                "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
+                params![format!("conflict: table {name}"), branch_id],
+            );
+            return Err(format!("branch merge conflict on table {name}").into());
+        }
+    }
+    for p in &changed_paths {
+        if main_fs.get(p) != state.base_fs.get(p) {
+            drop(tx);
+            let _ = main_db.execute(
+                "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
+                params![format!("conflict: path {p}"), branch_id],
+            );
+            return Err(format!("branch merge conflict on {p}").into());
+        }
+    }
+
+    let mut u = undo::Undo::new(&tx, turn, true)?;
+    let mut cover_list: Vec<String> = changed_tables
+        .iter()
+        .filter(|n| main_tables.contains_key(*n))
+        .cloned()
+        .collect();
+    if !changed_paths.is_empty() {
+        cover_list.push("fs_blobs".into());
+        cover_list.push("fs_entries".into());
+    }
+    u.cover(&tx, &cover_list)?;
+
+    let mut sql_ops = 0usize;
+    for name in &changed_tables {
+        let ident = undo::ident(name);
+        match (main_tables.get(name), branch_tables.get(name)) {
+            (Some(_), None) => {
+                tx.execute_batch(&format!("DROP TABLE {ident}"))?;
+                sql_ops += 1;
+            }
+            (None, Some(bt)) => {
+                tx.execute_batch(&bt.ddl)?;
+                tx.execute(
+                    "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+                    params![turn, format!("DROP TABLE IF EXISTS {ident}")],
+                )?;
+                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
+                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
+                let ins = format!("INSERT INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
+                for (rowid, vals) in &bt.rows {
+                    let mut p = Vec::with_capacity(vals.len() + 1);
+                    p.push(Value::Integer(*rowid));
+                    p.extend(vals.iter().cloned());
+                    tx.execute(&ins, rusqlite::params_from_iter(p))?;
+                    sql_ops += 1;
+                }
+            }
+            (Some(mt), Some(bt)) if mt.ddl != bt.ddl => {
+                tx.execute_batch(&format!("DROP TABLE {ident}"))?;
+                tx.execute_batch(&bt.ddl)?;
+                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
+                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
+                let ins = format!("INSERT INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
+                for (rowid, vals) in &bt.rows {
+                    let mut p = Vec::with_capacity(vals.len() + 1);
+                    p.push(Value::Integer(*rowid));
+                    p.extend(vals.iter().cloned());
+                    tx.execute(&ins, rusqlite::params_from_iter(p))?;
+                    sql_ops += 1;
+                }
+            }
+            (Some(mt), Some(bt)) => {
+                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
+                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
+                let ins = format!("INSERT OR REPLACE INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
+                for rowid in mt.rows.keys() {
+                    if !bt.rows.contains_key(rowid) {
+                        tx.execute(&format!("DELETE FROM {ident} WHERE rowid=?"), [rowid])?;
+                        sql_ops += 1;
+                    }
+                }
+                for (rowid, vals) in &bt.rows {
+                    if mt.rows.get(rowid) != Some(vals) {
+                        let mut p = Vec::with_capacity(vals.len() + 1);
+                        p.push(Value::Integer(*rowid));
+                        p.extend(vals.iter().cloned());
+                        tx.execute(&ins, rusqlite::params_from_iter(p))?;
+                        sql_ops += 1;
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    let mut fs_ops = 0usize;
+    if !changed_paths.is_empty() {
+        let mut needed_shas: BTreeSet<String> = BTreeSet::new();
+        for p in &changed_paths {
+            if let Some((_, Some(sha), _, _)) = branch_fs.get(p) {
+                needed_shas.insert(sha.clone());
+            }
+        }
+        for sha in &needed_shas {
+            if let Some((size, data)) = branch_db
+                .prepare("SELECT size, data FROM fs_blobs WHERE sha256=?")?
+                .query_row([sha], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+                .optional()?
+            {
+                tx.execute(
+                    "INSERT OR IGNORE INTO fs_blobs(sha256,size,data) VALUES(?,?,?)",
+                    params![sha, size, data],
+                )?;
+            }
+        }
+        let mut del_paths = Vec::new();
+        for p in &changed_paths {
+            match branch_fs.get(p) {
+                Some((kind, sha, mode, size)) => {
+                    if main_fs.contains_key(p) {
+                        tx.execute(
+                            "UPDATE fs_entries SET kind=?,blob_sha256=?,mode=?,size=?,mtime=unixepoch() WHERE path=?",
+                            params![kind, sha, mode, size, p],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?,?,?,?,?,unixepoch(),NULL)",
+                            params![p, kind, sha, mode, size],
+                        )?;
+                    }
+                    fs_ops += 1;
+                }
+                None => del_paths.push(p.clone()),
+            }
+        }
+        del_paths.sort_by(|a, b| b.len().cmp(&a.len()));
+        for p in del_paths {
+            tx.execute("DELETE FROM fs_entries WHERE path=?", [p])?;
+            fs_ops += 1;
+        }
+    }
+    u.reset(&tx)?;
+    let summary = format!("sql:{sql_ops} fs:{fs_ops}");
+    tx.execute(
+        "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=?",
+        params![summary, branch_id],
+    )?;
+    tx.commit()?;
+    Ok((sql_ops, fs_ops))
+}
+
+pub fn verify_branch_sql(branch_db: &mut Connection, turn: i64, verify_sql: &str) -> Result<()> {
+    let v_out = sandbox::run(
+        branch_db,
+        turn,
+        verify_sql,
+        Policy {
+            replay: false,
+            destructive: false,
+            delivery: false,
+            reads: true,
+            max_rows: 10,
+            max_chars: 1000,
+            timeout: Duration::from_secs(2),
+        },
+        None,
+    )?;
+    let passed = v_out
+        .lines()
+        .last()
+        .map(|s| {
+            let t = s.trim();
+            t != "0"
+                && !t.eq_ignore_ascii_case("false")
+                && !t.eq_ignore_ascii_case("null")
+                && !t.eq_ignore_ascii_case("(no rows)")
+        })
+        .unwrap_or(false);
+    if !passed {
+        return Err(format!("verification returned false: {v_out}").into());
+    }
+    Ok(())
 }
 
 pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
@@ -448,32 +715,7 @@ pub fn race_candidates(
                         }
                         other => return Err(format!("unsupported race language {other}").into()),
                     }
-                    let v_out = sandbox::run(
-                        &mut bdb,
-                        turn,
-                        &cand.verify_sql,
-                        Policy {
-                            replay: false,
-                            destructive: false,
-                            delivery: false,
-                            reads: true,
-                            max_rows: 10,
-                            max_chars: 1000,
-                            timeout: Duration::from_secs(2),
-                        },
-                        None,
-                    )?;
-                    let lines: Vec<&str> = v_out.lines().collect();
-                    let passed = lines
-                        .last()
-                        .map(|s| {
-                            let t = s.trim();
-                            t != "0" && !t.eq_ignore_ascii_case("false") && !t.eq_ignore_ascii_case("null") && !t.eq_ignore_ascii_case("(no rows)")
-                        })
-                        .unwrap_or(false);
-                    if !passed {
-                        return Err(format!("verification returned false: {v_out}").into());
-                    }
+                    verify_branch_sql(&mut bdb, turn, &cand.verify_sql)?;
                     Ok(())
                 })();
                 match run {
