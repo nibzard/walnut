@@ -42,7 +42,7 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
 }
 
 fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
-    if matches!(mode, "route" | "review") || mode.starts_with("progress-") {
+    if matches!(mode, "route" | "review" | "recheck") || mode.starts_with("progress-") {
         return Ok(db.scalar("SELECT ?->'questions'", [args])?);
     }
     if mode != "luna" {
@@ -329,7 +329,16 @@ pub fn review(
     } else {
         include_str!("../sql/review.json").into()
     };
-    let choices = judge(db, session, turn, owner, "review", &draft, &questions)?;
+    let revised: bool = db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='revision')",
+        [turn],
+    )?;
+    let choices = if revised {
+        let check = r#"[{"name":"incomplete","type":"predicate","instructions":"Does the replacement depend on an unseen draft or omit the main answer to the request? A clarification alone is insufficient. Allow justified refusals and partial answers when evidence is unavailable. Ignore excerpt truncation."}]"#;
+        judge(db, session, turn, owner, "recheck", &draft, check)?
+    } else {
+        judge(db, session, turn, owner, "review", &draft, &questions)?
+    };
     let flags: String = db.scalar(
         "SELECT json_group_array(key) FROM json_each(?) WHERE value->>'probability'>=0.85",
         [choices],

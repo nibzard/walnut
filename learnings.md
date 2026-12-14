@@ -1,5 +1,25 @@
 # Walnut learnings
 
+- 2026-12-14. The [artifacts skill](sql/seeds.json) told the model to give
+  only the saved ID, so Walnut suggested `walnut export 3` without a path.
+  The command failed with "invalid artifact arguments". The skill now names
+  `walnut export ID PATH`, and [artifact.rs](src/artifact.rs) prints usage.
+  Schema version 10 replaces the unedited old skill body by its hash.
+  Seeds run only when `user_version` rises, so a seed edit without a bump
+  does not reach existing workspaces. Saving and exporting one report took
+  23 calls and about 250k tokens. That procedure is a candidate for a skill.
+- 2026-12-14. In turn 1599, Luna flagged the draft as unsupported.
+  The revision replaced the database inventory with a clarification.
+  [History](sql/history.sql) now keeps completed questions and answers.
+  Active turns retain evidence. The [runtime](src/runtime.rs#L225) allows
+  one further correction if Luna flags an incomplete replacement.
+  Replaying nine completed turns reduced serialized history from 193,737
+  bytes to 11,480 bytes. This measures history size only.
+  The [inventory skill](sql/seeds.json) avoids restricted tables. A denied
+  batch does not establish that each table in the batch is restricted.
+  Fresh workspaces have walnut_memory and _team_tasks. Treat memory and
+  tasks as optional tables. An isolated live run used one inventory call
+  across the capability and database questions.
 - 2026-12-11. SQLite can hold Walnut's work, helper definitions, and pending
   jobs. Use a host timer for wakeups and keep network calls outside write
   transactions. Add checked lease renewal and claim generations before

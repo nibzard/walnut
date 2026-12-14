@@ -222,7 +222,7 @@ fn step(
         if last == "model" {
             let answer:String=db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body])?;
             let review:bool=db.scalar("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
-            AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='revision')
+            AND (SELECT count(*) FROM _log WHERE turn=?1 AND kind='revision')<2
             AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?;
             if review {
                 return Ok(Next::Review(answer));

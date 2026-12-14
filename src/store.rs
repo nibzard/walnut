@@ -57,7 +57,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -120,6 +120,7 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     let luna = claim(db, "_luna_defaults_v2")?;
     let cpython_py = claim(db, "_cpython_python_v2")?;
     let team_v4 = claim(db, "_team_defaults_v4")?;
+    let artifacts = claim(db, "_artifacts_defaults_v1")?;
     for (skill, section, body) in &data.skills {
         let hashes: &[&str] = match skill.as_str() {
             "specialize" if replay || replay_mcp => &[
@@ -139,6 +140,9 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
                 "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7",
                 "eede3bceff14d3854536c45e0b6b24c1870442ec9c7f0789435fb0405fd31928",
             ],
+            "artifacts" if artifacts => {
+                &["a08abd563af4d6daea6e1e8159c8d966872cd9f3d0a663558480b02c95ec8019"]
+            }
             "luna" if luna => &["92ed6e5c7eabc5d0ec3bd52ee772e07809b253e0e025b8aa7814d89075e9426b"],
             _ => &[],
         };

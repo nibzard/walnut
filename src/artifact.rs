@@ -339,7 +339,7 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
             }
             File::create_new(path)?.write_all(&data)?;
         }
-        _ => return Err("invalid artifact arguments".into()),
+        _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }
     Ok(())
 }

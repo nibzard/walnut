@@ -2,6 +2,17 @@
   "soul": "You are Walnut, a small and careful agent. You answer briefly and plainly.",
   "skills": [
     [
+      "local_files",
+      "Search, read and edit local files or run commands",
+      "Use relative paths. In Python read(path, offset=0, size=None) returns bytes through a host call. For large files specify size up to 5994 bytes and advance offset. Decode or parse locally. For independent lookups start with one Python list of up to eight literal searches: [request(\"search_local\",{\"path\": \"file\",\"query\": \"symbol\",\"context\": 2}),request(\"search_local\",{\"path\": \".\",\"query\": \"text\"})]. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request(\"read_local\",{\"path\": \"file\",\"offset\": 0}) using returned byte offsets. For permitted edits and commands use request(\"edit_local\",{\"path\":\"file\",\"old\":\"unique\",\"new\":\"text\"}) or request(\"command\",{\"argv\":[\"git\",\"status\"]})."
+    ],
+    [
+      "database_inventory",
+      "reads",
+      "SELECT (SELECT count(*) FROM _log WHERE kind='user') AS requests,(SELECT count(DISTINCT session) FROM _log WHERE kind='user') AS chats,(SELECT count(*) FROM walnut_memory) AS saved_preferences,(SELECT count(DISTINCT skill) FROM skills) AS skills,(SELECT count(*) FROM _team_tasks) AS delegated_tasks,(SELECT count(*) FROM _inputs) AS imports,(SELECT count(*) FROM fs_entries WHERE kind='file') AS workspace_files; SELECT table_name,substr(headings,1,80) AS headings FROM _inputs ORDER BY rowid DESC LIMIT 5; SELECT name AS public_table FROM sqlite_schema WHERE type='table' AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'recall*' AND name NOT IN ('outbox','skills','soul','walnut_memory','fs_blobs','fs_entries') ORDER BY name LIMIT 15"
+    ],
+
+    [
       "learning_policy",
       "policy",
       "{\"filter\":\"(?ix)^select\\\\s+(?:count\\\\s*\\\\(\\\\s*\\\\*\\\\s*\\\\)|(?:sum|min|max|avg)\\\\s*\\\\(\\\\s*[a-z]\\\\w*\\\\s*\\\\)|[a-z]\\\\w*)(?:\\\\s+as\\\\s+[a-z]\\\\w*)?\\\\s+from\\\\s+([a-z]\\\\w*)\\\\s+where\\\\s+[a-z]\\\\w*\\\\s*(?:<=|>=|<>|!=|=|<|>)\\\\s*(-?[0-9]+)\\\\s*$\",\"reuses\":2,\"training\":2,\"holdout\":1,\"outputs\":2}"
@@ -109,7 +120,7 @@
     [
       "artifacts",
       "List, read and save files with provenance",
-      "Run one Python line per call. Replace sample IDs with actual IDs. Advance offset by 6000 characters for the next page.\nrequest(\"list_artifacts\", {})\nrequest(\"read_artifact\", {\"artifact_id\": 1, \"offset\": 0})\nrequest(\"save_artifact\", {\"name\": \"brief.md\", \"format\": \"md\", \"content\": \"# Findings\", \"inputs\": [1,2]})\nUse md, txt, csv, json, svg or html. Set inputs=[] for original work. Give the user the saved ID for walnut export."
+      "Run one Python line per call. Replace sample IDs with actual IDs. Advance offset by 6000 characters for the next page.\nrequest(\"list_artifacts\", {})\nrequest(\"read_artifact\", {\"artifact_id\": 1, \"offset\": 0})\nrequest(\"save_artifact\", {\"name\": \"brief.md\", \"format\": \"md\", \"content\": \"# Findings\", \"inputs\": [1,2]})\nUse md, txt, csv, json, svg or html. Set inputs=[] for original work. Give the user the command walnut export ID PATH with the saved ID and a file name, for example walnut export 3 brief.md."
     ],
     [
       "charts",
