@@ -674,6 +674,7 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
     )?;
     runtime::log(&tx, session, turn, "model", &model_call)?;
     tx.commit()?;
+    crate::tools::set_last_ok(true);
     let run_res = execute(db, session, turn, &owner, &call_id, language, code);
     let _ = db.execute(
         "UPDATE _runs SET until=0 WHERE session=? AND owner=?",
@@ -693,6 +694,9 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
     runtime::log(&tx, session, turn, "end", &end_body)?;
     tx.commit()?;
     run_res?;
+    if !crate::tools::last_ok() {
+        return Err(out.unwrap_or_else(|| "execution failed".into()).into());
+    }
     Ok(format!("turn={turn} call_id={call_id}\n{}", out.unwrap_or_default()))
 }
 

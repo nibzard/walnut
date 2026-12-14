@@ -5,7 +5,7 @@ use crate::wasm::{
     DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm, run_pure_json_cached,
     sync_registry, vfs,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     io::{self, Read},
     path::Path,
@@ -93,7 +93,7 @@ fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
 
 fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
     let [sub, rest @ ..] = args else {
-        return Err("usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython> ...".into());
+        return Err("usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ...".into());
     };
     match sub.as_str() {
         "list" if rest.is_empty() => {
@@ -178,10 +178,17 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
         "branch" => crate::wasm::branch::command(db, rest)?,
         "compile" if rest.len() == 1 => {
             let skill = &rest[0];
-            let (lang, code): (String, String) = db.tuple(
-                "SELECT section, body FROM skills WHERE skill=? AND section IN ('python','wat','reads') LIMIT 1",
-                [skill],
-            )?;
+            let (lang, code): (String, String) = db
+                .tuple(
+                    "SELECT section, body FROM skills WHERE skill=? AND section IN ('python','wat','reads') LIMIT 1",
+                    [skill],
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    format!(
+                        "unknown or ineligible skill {skill} (needs python, wat, or reads section)"
+                    )
+                })?;
             let schema_hash: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
             match crate::wasm::compile::try_promote(db, skill, &lang, &code, &schema_hash)? {
                 Some(digest) => println!("compiled {skill} -> {digest}"),

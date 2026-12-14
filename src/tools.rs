@@ -118,6 +118,18 @@ pub fn program(
     Ok(None)
 }
 
+thread_local! {
+    static LAST_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub fn set_last_ok(ok: bool) {
+    LAST_OK.with(|c| c.set(ok));
+}
+
+pub fn last_ok() -> bool {
+    LAST_OK.with(|c| c.get())
+}
+
 pub fn record(
     db: &Connection,
     session: &str,
@@ -127,6 +139,7 @@ pub fn record(
     started: Instant,
 ) -> Result<i64> {
     let ok = result.is_ok();
+    set_last_ok(ok);
     let output = result.unwrap_or_else(|e| format!("error: {e}"));
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
     let row = runtime::log(db, session, turn, "result", &body)?;

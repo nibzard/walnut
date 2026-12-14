@@ -252,7 +252,12 @@ def trace(state):
         return dict(
             calls=calls,
             executions=execution_trace(db),
-            host_calls=db.execute("SELECT count(*) FROM _log WHERE kind='host'").fetchone()[0],
+            host_calls=(
+                db.execute("SELECT count(*) FROM _log WHERE kind='host'").fetchone()[0]
+                + db.execute(
+                    "SELECT count(*) FROM _wasm_effects WHERE kind IN ('sql_read','sql_exec','luna_judge','host_call')"
+                ).fetchone()[0]
+            ),
             model_calls=sum(kind == "model" for _, kind, *_ in calls),
             tool_results=db.execute("SELECT count(*) FROM _log WHERE kind='result'").fetchone()[0],
             reads=reads,
