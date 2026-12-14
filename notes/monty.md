@@ -1,5 +1,11 @@
 # Monty sandbox evaluation
 
+**Superseded on 2026-12-14.** Commit `9e944fc` removed Monty. Walnut now
+runs Python on CPython 3.15 in a WebAssembly sandbox. See the
+[WebAssembly runtime](wasm-runtime.md) note and
+[Python in the sandbox](../README.md#python-in-the-sandbox). The text below
+is the historical record.
+
 Research date 2026-12-12. The Claude discussion proposed a Python sandbox
 with host calls and recovery at each suspension. The native Walnut executable now uses Monty for Python. The separate
 snapshot experiment below used the Python package.

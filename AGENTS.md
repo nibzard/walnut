@@ -16,7 +16,7 @@ Commit each SQLite effect with its journal result. Keep network calls outside
 write transactions. Enforce permissions in the runtime. Preserve existing data.
 
 Rust is the product. The executable `walnut` embeds files from `sql/`
-and runs Python snippets with Monty. Preserve existing SQLite workspaces.
+and runs Python snippets on CPython in WASM. Preserve existing SQLite workspaces.
 
 Start with `cargo run --release -- --help` and
 `knowledge/index.md`. Check current code against the records. Use `uv` for

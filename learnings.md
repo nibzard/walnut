@@ -678,3 +678,40 @@
 - 2026-12-14. SQLite can delete a different row when a replacement violates
   a unique constraint. Reserve row IDs before appending and fail on conflicts.
   [WebAssembly review](notes/wasm-runtime.md#review-of-0be5901-on-2026-12-14)
+- 2026-12-14. A documentation check of commit `0be5901` found open defects.
+  The checks used `target/release/walnut`, disposable workspaces, and a local
+  model stub. None of them is fixed.
+  - The CPython installer does not follow redirects. GitHub answers the
+    default address with `302`. So `walnut wasm install-cpython` and the
+    automatic install on first use fail with `invalid Zip archive: Could not
+    find EOCD`. The [HTTP agent](src/tls.rs) sets `max_redirects(0)`. A zip
+    file with `--path` installs.
+  - A `sql` candidate in `branch_race` runs with the destructive grant in its
+    copy, and `commit` applies the change without a permission check. Without
+    `--allow-destructive`, a direct `DELETE` is denied. The same `DELETE` in
+    a candidate deletes the rows. [Branch](src/wasm/branch.rs)
+  - A child agent gets the destructive grant when the process that starts its
+    turn has `--allow-destructive` or `--yolo`. This also holds in an
+    isolated copy. [Team](src/team.rs)
+  - Python `read()` and `host()` for other operations fail with
+    `missing host_call operation`. The [runtime](src/wasm/runtime.rs) reads
+    `operation` from the arguments. The prelude puts it in the request. The
+    [model instructions](src/model.rs) and `benchmark/learning.py` still tell
+    the model to use `read()`.
+  - The state of a forked branch lives in a static map of the process.
+    `diff`, `commit`, and `discard` fail in the next process with `unknown or
+    already closed branch`. Only `race` works from the shell.
+  - `run.py` and `local.py` count host calls in `_log` rows of kind `host`.
+    No code writes that kind, so the count is always 0. The `local` arm of
+    `local.py` expects 2. I read this in the code and did not run `local.py`.
+  - `fs_entries` and `fs_blobs` have no underscore. The model can read them
+    and can insert rows without the file store layer.
+  - `walnut wasm exec` exits with code 0 when the call fails. The usage line
+    of `walnut wasm` without arguments omits `install-pkg` and `daemon`.
+  - `walnut wasm compile` reports `Query returned no rows` for an unknown or
+    ineligible skill.
+  - Owner commands record no undo rows. `walnut fs write` and `walnut
+    import` change `/workspace` without a record in `_undo`.
+  - `src/PROMPT.md` still says "Python with Monty". `benchmark/wasm_os.py`
+    reports CPython timings as `monty_*`. `benchmark/learning.py` asks the
+    model for `read()`.

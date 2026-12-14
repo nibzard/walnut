@@ -31,8 +31,11 @@ access to it.
 ## Native Rust build
 
 On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the native
-executable from the repository root. It bundles SQLite and [Monty](https://github.com/pydantic/monty).
-The native command runs Python snippets without a system Python installation.
+executable from the repository root. It bundles SQLite and [Wasmtime](https://wasmtime.dev/),
+a WebAssembly runtime. The native command runs Python snippets without a
+system Python installation. It uses CPython 3.15 in a WebAssembly sandbox
+and downloads the interpreter on first use. See
+[Python in the sandbox](#python-in-the-sandbox) if the download fails.
 It converts simple Lua returns and literal requests to Python. It keeps
 the original saved bodies in `_legacy_skills`. Review unsupported Lua
 programs manually. The native build has no Lua interpreter. The examples for
@@ -125,9 +128,11 @@ Inside the chat, these commands are available:
 | `/clock` | Show local time, Coordinated Universal Time (UTC), and Unix time |
 | `/history` and `/skill NAME` | Review recent questions or read a skill |
 | `/permissions` and `/files [PATH]` | Check access and inspect files |
+| `/fs [PATH]` | List the files of `/workspace`, or read one file |
+| `/wasm [SUBCMD]` | Inspect WebAssembly modules, effects, replay, and branches |
 | `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
 | `/tasks`, `/result JOB`, `/cancel ID` | Review jobs, read an answer, or stop a schedule |
-| `/undo [TURN]` | Confirm a reversal of tracked SQLite changes |
+| `/undo [TURN]` | Confirm a reversal of tracked changes in SQLite and `/workspace` |
 | `/agents`, `/tree`, `/budget` | Inspect a team and its limits |
 | `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
@@ -236,7 +241,9 @@ walnut export ID chart.svg
 ```
 
 - `import` loads XLSX and CSV files into SQLite tables. It also accepts
-  Markdown, plain text, and JSON.
+  Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, and
+  SQL files. One command can import several files. Each file also goes to
+  `/workspace` as a copy for scripts. See [/workspace files](#workspace-files).
 - `artifacts` lists saved outputs. Add an ID to see where an output came
   from, for example `walnut artifacts 3`.
 - Replace `ID` with the chart ID from `artifacts`. Choose a new file name
@@ -260,7 +267,8 @@ walnut backup snapshot.db
 ```
 
 - `undo [turn]` reverses the tracked changes of the latest turn, or of the
-  turn that you give.
+  turn that you give. This includes the changes of `/workspace` that the
+  model made in that turn. Your own shell commands are not tracked.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
 
 ### Give extra permissions
@@ -275,7 +283,9 @@ walnut --allow-delivery "Post the weekly summary to our webhook."
 
 In interactive chat, these flags apply to each new turn. Both grants
 persist when Walnut recovers a turn. Delivery also permits messages to
-configured peers. Children do not inherit either grant.
+configured peers. Children do not inherit the delivery grant. A child can
+run destructive SQL only when the process that starts its turn has
+`--allow-destructive` or `--yolo`.
 
 ### Skip approvals for trusted work
 
@@ -362,8 +372,8 @@ original answers against independent evidence before you rely on them.
    inspect proposals, checks, training turns and reuse.
 
 For example, suppose results 35 and 52 sum claims by region above a
-threshold. Supply the actual result IDs from your workspace. In Monty,
-the final expression can be this request.
+threshold. Supply the actual result IDs from your workspace. The final
+expression of a Python script can be this request.
 
 ```python
 request("replay", {
@@ -502,7 +512,8 @@ queries in `_helpers`.
 
 ### Executable skills
 
-A skill with one section named `sql`, `reads`, or `python` is a program:
+A skill with one section named `sql`, `reads`, `python`, `wasm`, `wat`, or
+`wasi` is a program:
 
 ```sql
 INSERT INTO skills VALUES
@@ -618,7 +629,13 @@ Use `walnut team --help` for the shell commands. For background work,
 run `walnut worker` with the same database. Children share workspace
 data. Direct delegates and verifiers inherit approved local reads for the
 same directory. Background and nested assignments do not. Children receive
-no command, edit, destructive SQL or delivery grant.
+no command, edit, or delivery grant. A child can run destructive SQL only
+when the process that starts its turn has `--allow-destructive` or `--yolo`.
+
+Add `isolate: true` to a task to run that worker in a copy of the
+workspace. Walnut checks the copy with `verify_sql` and merges its changes
+into the workspace when the worker ends. See
+[Isolate a worker](knowledge/teams.md#isolate-a-worker).
 
 A worker sees the team objective, a short list of sibling tasks and
 recent evidence references. New direct messages arrive before the next
@@ -685,10 +702,11 @@ for `walnut deliver` or `walnut tick`.
 
 ### The `exec` tool
 
-The native model uses one tool, `exec`. It writes SQL for database work
-and Python for calculations. Set `language` to `python` for Monty.
-End the script with a JSON-compatible expression such as `sum(range(10))`.
-Walnut ignores printed output.
+The native model uses one tool, `exec`. It writes SQL for database work,
+Python for calculations, and WebAssembly for small modules. Set `language`
+to `sql`, `reads`, `python`, `wat`, `wasm`, `wasi`, or `skill`. End a
+Python script with a JSON-compatible expression such as `sum(range(10))`.
+The result holds the printed text and then the value of that expression.
 
 For a recurring task, save the procedure as a SQLite skill. For a one-time
 calculation, group and filter rows in SQL. Use a single Python script when
@@ -700,41 +718,96 @@ characters in completed turns. The preview includes a query for the
 original journal entry. This changes the model input only. Output limits
 still apply when Walnut first records a tool result.
 
-Monty runs a subset of Python in a separate process. It has no direct
-filesystem or network access. For dependent operations, call `host`.
-It returns the tool output as text. Check for an `error:` prefix.
-Each call uses the current permissions. For example, run this script
-with the Python language.
+#### Python in the sandbox
+
+Python runs on CPython 3.15 inside a WebAssembly sandbox. Walnut downloads
+the interpreter on first use and stores it in `~/.cache/walnut/cpython-wasi`.
+If the download fails, Walnut reports `invalid Zip archive`. In that case,
+download `python-3.15.2-wasi_sdk-33.zip` from the
+[release page](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2).
+Then install the file with `walnut wasm install-cpython --path PATH`.
+
+The interpreter has no direct access to your files or to the network. It
+reads and writes `/workspace`, a file store inside the workspace database.
+See [/workspace files](#workspace-files). A script calls the runtime with
+the functions below. Each call uses the current permissions.
+
+| Function | It does |
+| --- | --- |
+| `host("sql", {"code": query})` or `walnut.sql(query)` | Run SQL that can change data |
+| `host("reads", {"code": query})` or `walnut.reads(query)` | Run read-only SQL |
+| `walnut.luna(question, text)` | Ask Luna. See [Luna decisions](#luna-decisions) |
+| `walnut.outbox(payload)` | Queue a webhook. It needs `--allow-delivery` |
+| `walnut.clock_now()` | Read the clock |
+| `walnut.rand_u64()` | Get a random number |
+
+The SQL functions return text. Text that starts with `error:` is a failed
+query. A call that a permission denies raises `RuntimeError`. For example,
+run this script with the Python language.
 
 ```python
 rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
 rows if rows.startswith("error:") else int(rows.splitlines()[1])
 ```
 
-With local access, `read(path, offset=0, size=None)` returns bytes.
-Use a visible relative path to a regular file. Omit the size to read
-the remaining file. Walnut raises an error if it exceeds the limit.
-The default output budget permits 5,994 bytes per call. Specify the
-size to read a range. A read at the end returns empty bytes.
+Facts about a script:
 
-```python
-header = read("sample.bin", offset=0, size=8)
-list(header)
+- A script can have up to 32,000 characters and 30 seconds.
+- A script can make up to 64 calls to the runtime. Each call is an effect.
+  Each SQL change commits at once. A later error does not undo it.
+- Files that the script writes in `/workspace` are saved when the script
+  ends without an error. An error discards them.
+- The final expression must be JSON-compatible. If it is `None`, the result
+  is the printed text.
+- A script that made no call to the runtime can end with
+  `request(operation, arguments)`. Walnut checks permissions and runs the
+  operation after the script exits. Read the result in the next model step.
+  A script that is only a literal `request(...)` runs without Python.
+
+`walnut wasm daemon start` keeps Python workers warm in a background
+process, so that a script starts faster. The daemon stops after 120
+seconds without work. Set `cpython_daemon` to `1` to start it on first use.
+
+#### WebAssembly modules
+
+Set `language` to `wat` for a module in the text format of WebAssembly.
+`wasm` and `wasi` accept the same text. Each of the three also accepts
+`@NAME` for a module that is saved in the workspace. A module exports
+`run`. Its return value is the result of the call.
+
+```wat
+(module
+  (func (export "run") (result i64)
+    (i64.const 7)))
 ```
 
-Each read counts as a host call. The journal stores the bytes encoded
-as Base64. Treat the workspace and backups as sensitive.
+A module sees `/workspace` as its only folder. To call the runtime, it
+imports `effect` from the module `walnut` and passes a JSON request.
 
-Use up to 16 host calls per script. Each successful write commits
-independently. A later error does not undo a previous call. After a
-host call, the final expression is data. Walnut saves suspended scripts
-in SQLite. Back up `~/.walnut-snapshot.key` separately and keep it private.
-To resume a pending script, use the same key and Monty version.
+| Request `kind` | Arguments | It does |
+| --- | --- | --- |
+| `sql_read`, `sql_exec` | `query` | Run SQL |
+| `fs_read`, `fs_write`, `fs_list`, `fs_delete` | `path`, `content` | Read, write, list, and delete files of `/workspace` |
+| `outbox_emit` | `payload` | Queue a webhook. It needs `--allow-delivery` |
+| `clock_now`, `rand_u64` | none | Read the clock. Get a random number |
 
-For scripts without host calls, use `request(operation, arguments)` as the
-final expression. This builds a request. Walnut checks permissions and
-runs the operation after the script exits. Read the result in the next
-model step.
+The next module reads the clock. Save it as `clock.wat`:
+
+```wat
+(module
+  (import "walnut" "effect" (func $effect (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 1024) "{\"kind\":\"clock_now\"}")
+  (func (export "run") (result i64)
+    (drop (call $effect (i32.const 1024) (i32.const 20) (i32.const 4096) (i32.const 1024)))
+    (i64.const 7)))
+```
+
+`effect` takes the address and the length of the request, then the address
+and the size of a buffer for the response. It returns the length of the
+response. A module can use 50,000,000 fuel units, 32 MiB of memory, 30
+seconds, and 64 effects. Files that the module writes are saved when it
+ends without a trap.
 
 Use `reads` for several read-only SQL statements. Each result gets a
 number. The batch shares the output and time limits. It rejects writes
@@ -742,7 +815,8 @@ even with destructive access. For example, use
 `SELECT count(*) FROM skills; SELECT count(*) FROM walnut_memory;`.
 
 Python can return a list of up to eight independent file or artifact reads.
-Each uses the same permissions as a single read. See `/skill batch`.
+Each uses the same permissions as a single read. The results share the
+output limit. See `/skill batch`.
 
 ```python
 [
@@ -768,13 +842,142 @@ SELECT sum(total) FROM totals;
 
 The owner command `walnut sql` runs one statement outside the sandbox.
 
+### /workspace files
+
+`/workspace` is a file store inside the workspace database. Walnut saves
+each file in the tables `fs_entries` and `fs_blobs`, with a SHA-256 digest
+of its content. Scripts in the sandbox read and write this store. They
+cannot open your local files.
+
+- `walnut import PATH` also saves a copy of each imported file as
+  `/workspace/NAME`.
+- Python scripts and WebAssembly modules read and write `/workspace`.
+- The model can use the operations `fs_list`, `fs_read`, `fs_write`, and
+  `fs_delete`.
+- `walnut undo TURN` reverses the changes of `/workspace` that the turn
+  made. The `walnut fs` commands below are not tracked.
+
+Manage the store from the shell:
+
+```sh
+walnut fs ls [PATH]
+walnut fs cat /travel-policy.md
+walnut fs write /notes/plan.txt "First step"
+walnut fs rm /notes/plan.txt
+walnut fs import examples /examples
+walnut fs export /examples copies/example
+```
+
+`fs write` reads standard input when the text is `-` or when you give no
+text. `fs rm -r PATH` removes a folder. In chat, type `/fs` to list the
+files and `/fs PATH` to read one file.
+
+To add packages of pure Python for the scripts, run
+`walnut wasm install-pkg FILE...`. The files go to `/workspace/.pylib`.
+Walnut rejects a package with a native extension.
+
+### Try a change in a copy
+
+`branch_race` runs each candidate in an isolated copy of the tables and of
+`/workspace`. Walnut calls each copy a branch. It then runs the
+`verify_sql` of the candidate on that copy. Walnut commits the first
+candidate in the list that passes. It discards the other copies. If no
+candidate passes, Walnut commits nothing and reports each failure.
+
+```python
+request("branch_race", {"candidates": [
+  {"label": "by-category", "language": "sql",
+   "code": "CREATE TABLE totals AS SELECT category, count(*) AS n FROM expenses GROUP BY category",
+   "verify_sql": "SELECT count(*) > 0 FROM totals"},
+  {"label": "by-project", "language": "sql",
+   "code": "CREATE TABLE totals AS SELECT project, count(*) AS n FROM expenses GROUP BY project",
+   "verify_sql": "SELECT count(*) > 0 FROM totals"}
+]})
+```
+
+- A candidate has a `label`, a `language`, `code`, and a `verify_sql`. The
+  language can be `sql`, `reads`, `python`, `wat`, `wasm`, or `wasi`.
+- `verify_sql` is a read-only query. Its last output line must not be `0`,
+  `false`, `null`, or `(no rows)`.
+- The workspace can have up to 128 MiB.
+- The result names the committed branch and the outcome of each candidate.
+  `walnut undo TURN` reverses the commit.
+- From the shell, run `walnut wasm branch race FILE`. The file holds the
+  JSON list of candidates. Walnut records these changes under turn `0`.
+  `walnut undo 0` reverses them.
+- `/wasm branches` lists the branches with their state.
+- The `speculate` skill describes this procedure for the model.
+
+### Compiled skills
+
+After Walnut verifies a skill, it tries to compile the code of the skill to
+WebAssembly. The code must be `wat`, or Python of one of these forms: one
+aggregate over the rows of a read-only query, or an arithmetic expression.
+Walnut compares the output of the module with the saved output on each
+training example and each holdout example. It saves the module in
+`_wasm_artifacts` only when all outputs are equal. Later calls run the
+module without Python. If the module fails, Walnut runs the saved code.
+
+- Walnut uses the module only while the schema digest and the saved code
+  stay the same.
+- `walnut wasm list` shows the saved modules.
+- `walnut wasm compile SKILL` compiles the code of a skill and saves the
+  module. Walnut uses the module only for a skill that passed verification.
+- Set `wasm_rustc` to `1` to also compile Rust code. This needs `rustc`
+  with the target `wasm32-unknown-unknown`.
+- The model can write a module for a verified skill with
+  `request("wasm_compile", {"skill": NAME, "language": "wat", "code": "..."})`.
+  Walnut compares it with the saved output on every example before it
+  saves the module.
+- `/wasm` in chat lists the modules and the runs that failed.
+
+### The effect journal
+
+Each Python script and each WebAssembly module saves its effects in
+`_wasm_effects`. Walnut commits each effect with its row in that table.
+`walnut wasm replay TURN CALL_ID` runs the call again without a network and
+compares the output with the saved output. This example uses `clock.wat`
+from the previous section in a new workspace. Use the numbers that the
+first command prints.
+
+```sh
+walnut wasm exec wat clock.wat
+walnut wasm replay 2 cli-2
+```
+
+```text
+turn=2 call_id=cli-2
+7
+replayed: 7
+recorded: 7
+```
+
+- `walnut wasm exec LANG CODE_OR_FILE` runs one call from the shell. `LANG`
+  is `wat`, `wasm`, `wasi`, or `python`. The call has all grants. Walnut
+  prints the turn and the call ID, then the output.
+- In chat, `/wasm effects [TURN]` shows the turn and the call ID of each
+  effect.
+- `walnut wasm load NAME FILE [ABI]` saves a module.
+  `walnut wasm run NAME FUNC [INPUT]` calls a saved module, or a module
+  file, without effects.
+- In SQL, `wasm_wat(TEXT)`, `wasm_eval(MODULE, FUNC, INPUT)`, and
+  `wasm_call(NAME, FUNC, INPUT)` run a module without effects inside a
+  query.
+
+```sql
+SELECT wasm_eval(wasm_wat('(module (func (export "sq") (param i64) (result i64)
+  local.get 0 local.get 0 i64.mul))'), 'sq', '42');
+```
+
 ### Permissions
 
 The runtime enforces permissions. The model can read its
-own tables and some harness tables, such as `_log`, `_usage`, and
-`_decisions`. It cannot attach databases, open transactions, or create
-temporary objects. It can only add rows to `outbox`. Destructive SQL and
-webhook delivery need the flags in [Give extra permissions](#give-extra-permissions).
+own tables and some harness tables, such as `_log`, `_usage`,
+`_decisions`, `_wasm_artifacts`, and `_wasm_branches`. It cannot read
+`_wasm_effects` or `_secrets`. It cannot attach databases, open
+transactions, or create temporary objects. It can only add rows to
+`outbox`. Destructive SQL and webhook delivery need the flags in
+[Give extra permissions](#give-extra-permissions).
 
 ### Recovery
 
@@ -921,7 +1124,9 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut export ID PATH` | Write a saved output |
 | `walnut sql STATEMENT` | Run SQL as the owner outside the sandbox |
 | `walnut backup PATH` | Save a consistent SQLite snapshot |
-| `walnut undo [turn]` | Reverse tracked changes |
+| `walnut undo [turn]` | Reverse the tracked changes of a turn in tables and in `/workspace` |
+| `walnut fs ls`, `cat`, `write`, `rm`, `import`, `export` | Manage the files of `/workspace` |
+| `walnut wasm SUBCOMMAND` | Install CPython, run modules, replay effects, and compare candidates |
 | `walnut usage [session]` | Inspect tokens, cache hits, and time |
 | `walnut config [key [value]]` | Read or change settings |
 | `walnut schedule WHEN PROMPT` | Schedule work |
@@ -947,7 +1152,8 @@ Run `walnut config` to see the current values. Run
 | `luna_review` | `1` | Check substantive drafts and allow one reconsideration |
 | `effort_mode` | `auto` | Use routing settings or select `fixed` to override Luna for main replies |
 | `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |
-| `recall` | `1` | Include relevant prior chats, preferences, and skill names |
+| `recall` | `1` | Include relevant prior chats and preferences |
+| `skill_discovery` | `1` | Include the names of skills that match the request |
 | `luna_workers` | `12` | Concurrent Luna calls (1 to 32) |
 | `context_window` | `0` | Model capacity in tokens. Zero uses provider overflow signals |
 | `compact_at` | `0` | Optional explicit threshold in tokens |
@@ -963,15 +1169,28 @@ Run `walnut config` to see the current values. Run
 | `team_cents_per_million` | `0` | Estimated price per million child tokens. Zero disables estimates |
 | `team_max_cents` | `0` | Optional estimated cost limit. Requires a price |
 | `team_deadline_seconds` | `0` | Seconds from queue creation. Zero disables the deadline |
+| `team_isolate` | `0` | Set to `1` to run each worker in a copy of the workspace |
+| `webhook_private` | `0` | Set to `1` to send webhooks to private addresses |
+| `cpython_fuel` | `5000000000` | Fuel units for each Python script. Minimum is 100000 |
+| `cpython_memory` | `134217728` | Memory for each Python script in bytes, from 16 MiB to 256 MiB |
+| `cpython_auto_install` | `1` | Download CPython when a script runs for the first time |
+| `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
+| `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |
+| `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
 
 ### Environment variables
 
 | Variable | Meaning |
 | --- | --- |
 | `OPENAI_API_KEY` | Required. Key for planning, search, and Luna |
+| `OPENAI_BASE_URL` | Optional. Base address of the model API. Default is `https://api.openai.com/v1` |
 | `WALNUT_DB` | Database path. Default is `~/.walnut.db` |
 | `NO_COLOR` | Set to `1` to disable color |
 | `SSL_CERT_FILE` | Optional path to trusted certificates in PEM format. In Walnut RS this replaces the built-in roots for model calls, webhooks, and source downloads. |
+| `WALNUT_CPYTHON_WASM` | Optional. A `python.wasm` file or a folder with `python.wasm` and `lib/`. It replaces the setting `cpython_wasm_dir` |
+| `WALNUT_CPYTHON_DAEMON` | `1` starts the daemon on first use. `0` disables it. Both replace the setting `cpython_daemon` |
+| `WALNUT_CPYTHON_DAEMON_IDLE` | Seconds without work before the daemon stops. Default is 120. Range is 5 to 86400 |
+| `WALNUT_CPYTHON_SOCK` | Optional path of the socket of the daemon |
 
 ### Exit codes for `walnut run`
 
@@ -990,6 +1209,7 @@ Run `walnut config` to see the current values. Run
 - [Walnut in two pictures](knowledge/architecture.md)
 - [HTML spec](walnut-spec.html): the database and the run loop
 - [Knowledge index](knowledge/index.md): decisions, intent, and records
+- [WebAssembly runtime](notes/wasm-runtime.md): the Python sandbox, effects, branches, and measurements
 - [Implementation learnings](learnings.md)
 - [Systemd adapter](adapters/systemd/README.md)
 

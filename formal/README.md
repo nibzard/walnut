@@ -24,8 +24,8 @@ check_walnut_model WasmReplayStall WasmReplay &&
 check_walnut_model WasmBranchMerge WasmBranchMerge
 ```
 
-All four checks should finish without errors. Terminal states are intentional.
-The runtime and scheduler check progress with temporal properties.
+All seven checks should finish without errors. Terminal states are intentional.
+The runtime, scheduler, replay, and merge checks progress with temporal properties.
 
 Run the following commands separately to reproduce the three old failures.
 Each command should exit with an invariant violation.
@@ -43,6 +43,13 @@ live owner lose its lease and still checks atomic effects and progress.
 `Outbox` checks that one worker at a time holds a delivery claim.
 `Scheduler` checks that failed jobs stop after three attempts and that a
 broken schedule is disabled without blocking the others.
+`WasmReplay` assumes the lease heartbeat. It checks that a local effect
+commits with its journal row, that a saved effect runs again with the same
+output and the same key, and that no external call starts after its row is
+logged. `WasmReplayStall` lets a live owner lose its lease. The external
+call can then run a second time with the same key. `WasmBranchMerge`
+checks that only a verified branch commits, that a commit keeps its value,
+and that a conflicting branch is discarded.
 
 When a transaction boundary or retry rule changes, compare its source with
 the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions
@@ -51,7 +58,9 @@ and record the new [results](../notes/formal-verification.md).
 ## Check the Lean models
 
 Install Lean 4. The recorded run used Lean 4.36.0. Run each file from the
-repository root. Each command prints nothing on success.
+repository root. Each command prints nothing on success. The five models
+cover grants, interruption, the outbox queue, recovery, and the policy for
+effects, branch merges, and compiled skills.
 
 ```bash
 for f in formal/lean/*.lean; do lean "$f" || break; done

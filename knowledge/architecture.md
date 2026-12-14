@@ -7,7 +7,7 @@ The model chooses how to work. A skill is a short procedure stored in SQLite.
                 │
                exec
              ╱      ╲
-           SQL      Monty
+           SQL      Python
              ╲      ╱
               SQLite
                 │
@@ -15,7 +15,11 @@ The model chooses how to work. A skill is a short procedure stored in SQLite.
 ```
 
 The model can delegate repeated judgments to Luna. SQLite stores the inputs
-and results. The host calls Luna outside the write transaction.
+and results. The host calls Luna outside the write transaction. Python runs
+on CPython in a WebAssembly sandbox. Each call to the runtime is an effect
+that SQLite saves with its result. See
+[Python in the sandbox](../README.md#python-in-the-sandbox) and the
+[WebAssembly runtime](../notes/wasm-runtime.md).
 
 ```text
          Strong model
@@ -23,7 +27,7 @@ and results. The host calls Luna outside the write transaction.
                │
               exec
           ┌────┴────┐
-         SQL       Monty
+         SQL       Python
           │         │
           └────┬────┘
              SQLite

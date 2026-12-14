@@ -16,11 +16,11 @@ uv run python3 benchmark/run.py
 ```
 
 The Python runner starts Rust under the same restrictions.
-The native variant runs the model loop, Monty, tools, team workers and
+The native variant runs the model loop, Python in a WebAssembly sandbox, tools, team workers and
 SQLite transactions in Rust. It receives no provider key. Its only model
 connection is a socket inherited from the runner. The broker enforces the
-request limit for the entire trial. The native worker checks Monty with
-a calculation before starting the timer.
+request limit for the entire trial. The native worker checks the WebAssembly
+runtime with a module that returns 7 before starting the timer.
 The timer covers the parent turn and its assignments. The same Python
 code reads the journal and calculates usage after the timer stops.
 
@@ -99,8 +99,14 @@ The [parallel case](parallel.md) asks three questions about separate
 modules. Award one point per correctly explained answer with a relevant
 function. For this snapshot, `recall-period.sql` spans November 30 through
 December 6, 2026 in local time. `fetch` sets a 2,000,000-byte limit
-and handles `BodyExceedsLimit`. `script::evaluate` allows 32,000 characters
-and gives the subprocess four seconds.
+and handles `BodyExceedsLimit`. `run_with_pool` in `src/wasm/cpython.rs`
+allows 32,000 characters of Python. `run_python_outcome` gives the script
+30 seconds.
+
+Before December 14, 2026 the third question named `script::evaluate` in
+`src/script.rs`. The limit was 32,000 characters and four seconds. The
+commit `9e944fc` removed that file, so the question now names the two
+functions above. Compare old and new scores separately.
 
 The pooled arm uses the team prompt. Its broker gives main model calls
 one key per trial and moves the session identity from the instructions
@@ -252,8 +258,8 @@ calls a provider. The [native worker](../src/benchmark.rs) runs three turns.
 2. Find the category of claim 17 and sum that category in cents.
 3. Recover the exact reference of claim 24 from the first result.
 
-The second turn uses two separate SQL calls, one Monty program with
-two host calls or a single SQL query with a subquery. The third turn uses either full history or a preview.
+The second turn uses two separate SQL calls, one Python program with
+two calls to the runtime or a single SQL query with a subquery. The third turn uses either full history or a preview.
 With a preview, the broker executes the suggested journal query through
 Walnut. This deliberately measures the cost of retrieving missing evidence.
 
@@ -495,3 +501,30 @@ receives no holdout examples. The runner reports provider usage separately
 under `live_proposal`. Other responses remain scripted. A failed trial
 stops the run. The benchmark measures execution and transfer under a
 fixed call plan. It cannot establish routing quality or token savings.
+
+## Measure the WebAssembly runtime
+
+Run the [WebAssembly benchmark](wasm_os.py) from the repository root. It
+uses temporary workspaces and a local model stub. It makes no provider
+calls. It needs the CPython interpreter that Walnut downloads on first
+use.
+
+```sh
+cargo build --release --locked
+uv run --no-project python3 benchmark/wasm_os.py
+```
+
+Pass `--binary PATH` to test another executable. The script prints one
+JSON report with four suites. Each time includes the start of the
+command-line program.
+
+| Suite | It measures |
+| --- | --- |
+| `udf_vtab` | A SQL call of `wasm_eval`, and `wasm_vtab` over 1,000 rows |
+| `effects_branch` | A module with three effects, the replay of that call, and a race of three candidates |
+| `tier2_futamura` | A Python skill that Walnut compiles to WebAssembly. The script stops if the module and the Python code give different sums |
+| `cpython_wasi` | A Python script that reads a file and writes a table. It also measures the undo of that turn |
+
+The `cpython_wasi` suite reports an `error` when the interpreter is not
+installed. The [runtime note](../notes/wasm-runtime.md) holds recorded
+results.

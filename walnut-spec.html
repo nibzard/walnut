@@ -46,7 +46,7 @@
 <tbody>
 <tr><th scope="row">Model</th><td>OpenAI Responses API (application programming interface) drives the turn. Luna chooses reasoning effort and answers explicit decision requests. The runtime checks explicit permission for destructive changes.</td><td>Keep OpenAI as the model provider. Measure Luna’s effect on latency, cost, and quality. Enforce authorization in the runtime and run network requests outside write transactions.</td></tr>
 <tr><th scope="row">Workspace</th><td>SQLite stores the journal, skills, decisions, artifacts, and model-defined tables.</td><td>A turn represents the assignment. Artifact records link to the producing turn and its inputs.</td></tr>
-<tr><th scope="row">Capabilities</th><td>The model uses one exec tool. It writes restricted SQL (Structured Query Language) or Python with Monty. A Python program can return a workspace request for a source or artifact. An authorized outbox supports webhook delivery.</td><td>Use bounded SQL for analysis. Fetch sources outside write transactions. Import CSV and XLSX, and export Markdown, text, CSV, JSON, or charts.</td></tr>
+<tr><th scope="row">Capabilities</th><td>The model uses one exec tool. It writes restricted SQL (Structured Query Language), Python in a WebAssembly sandbox, or a small WebAssembly module. A Python program can return a workspace request for a source or artifact. An authorized outbox supports webhook delivery.</td><td>Use bounded SQL for analysis. Fetch sources outside write transactions. Import CSV and XLSX, and export Markdown, text, CSV, JSON, or charts.</td></tr>
 <tr><th scope="row">Interface</th><td>The command-line interface continues the latest interactive conversation across invocations. It can also schedule jobs and import and export artifacts.</td><td>Inspect a deliverable by ID to see its input IDs, content hash, and producing turn.</td></tr>
 </tbody>
 </table>
@@ -155,6 +155,6 @@ FROM expenses GROUP BY category;</code></pre>
 <p>Choose wake latency, the default policy for missed schedules, and how SQLite references large files. Decide how users review external actions and which export formats the first release supports.</p>
 </section>
 </main>
-<footer class="wrap">Runtime references · <code>src/runtime.rs</code> · <code>src/store.rs</code> · <code>src/specialize.rs</code><p>Design references · <a href="https://sqlite.org/appfunc.html">SQLite functions</a> · <a href="https://sqlite.org/lang_returning.html">SQLite RETURNING</a> · <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html">systemd timers</a></p></footer>
+<footer class="wrap">Runtime references · <code>src/runtime.rs</code> · <code>src/store.rs</code> · <code>src/replay.rs</code><p>Design references · <a href="https://sqlite.org/appfunc.html">SQLite functions</a> · <a href="https://sqlite.org/lang_returning.html">SQLite RETURNING</a> · <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html">systemd timers</a></p></footer>
 </body>
 </html>

@@ -110,13 +110,13 @@ export OPENAI_API_KEY="your-key"
                 │
                exec
              ╱      ╲
-           SQL      Monty
+           SQL      Python
              ╲      ╱
               SQLite
                 │
          Host capabilities
 </pre>
-<figcaption>The main model does its work with one tool, <code>exec</code>. It writes SQL (Structured Query Language) for data, or Python for calculations. Monty is the small Python interpreter inside Walnut. SQLite stores the result. Host capabilities are the extra services of the runtime, for example a file read or a command.</figcaption>
+<figcaption>The main model does its work with one tool, <code>exec</code>. It writes SQL (Structured Query Language) for data, or Python for calculations. Python runs in a sandbox inside Walnut. SQLite stores the result. Host capabilities are the extra services of the runtime, for example a file read or a command.</figcaption>
 </figure>
 <details>
 <summary>Why the name is Walnut</summary>
@@ -129,7 +129,7 @@ export OPENAI_API_KEY="your-key"
 <p>Each card links to the section with the details.</p>
 <ul class="cards">
 <li><h4>One workspace file</h4><p>Conversations, data, skills, and settings live in one SQLite file. Copy the file to back up your work. Point <code>WALNUT_DB</code> at another file to keep projects apart.</p><p><a href="#where-data-lives">Where your data lives</a></p></li>
-<li><h4>One tool</h4><p>The main model changes things only through <code>exec</code>. It writes SQL for data and Python for calculations. The runtime checks each call.</p><p><a href="#exec-tool">The exec tool</a></p></li>
+<li><h4>One tool</h4><p>The main model changes things only through <code>exec</code>. It writes SQL for data, Python for calculations, or a small WebAssembly module. The runtime checks each call.</p><p><a href="#exec-tool">The exec tool</a></p></li>
 <li><h4>Two models</h4><p>The main model does the work. Luna, a cheap decision model, answers small questions. Examples are how much effort to use and whether a draft fits the evidence.</p><p><a href="#luna">Luna's three jobs</a></p></li>
 <li><h4>Skills</h4><p>A skill is a short procedure that is saved in the workspace. Walnut ships with starter skills. You can write your own. Walnut can also learn skills from work that you repeat.</p><p><a href="#teach-walnut">Teach Walnut</a></p></li>
 <li><h4>A journal with recovery</h4><p>Walnut commits each step with its result. After a crash or an interrupt, it continues from the last committed step.</p><p><a href="#recovery">Recovery after an interruption</a></p></li>
@@ -148,7 +148,7 @@ export OPENAI_API_KEY="your-key"
  Walnut runtime ─ permissions · journal · recovery
   │       └──────► main model · Luna
   ▼
- exec ─────────── SQL · Python · skill by name
+ exec ─────────── SQL · Python · WebAssembly · skill
   │
   ├──► SQLite workspace   tables · skills · saved files
   └──► host capabilities  local files · commands · web
@@ -180,9 +180,9 @@ export OPENAI_API_KEY="your-key"
 <tr><th scope="row">Main model</th><td>Plans the work. Writes SQL or Python.</td><td>It cannot reach your files or the network by itself. It cannot grant permissions.</td></tr>
 <tr><th scope="row">Luna</th><td>Chooses effort and context. Judges drafts against evidence. Classifies rows.</td><td>It cannot change your data. It cannot grant permissions. It cannot prove that an answer is correct.</td></tr>
 <tr><th scope="row">Runtime</th><td>Enforces permissions. Runs each step. Writes the journal. Resumes work.</td><td>It cannot judge whether an answer is right.</td></tr>
-<tr><th scope="row">Monty</th><td>Runs Python calculations. Asks the runtime for data.</td><td>It cannot open files or network connections by itself.</td></tr>
+<tr><th scope="row">Python sandbox</th><td>Runs Python calculations. Asks the runtime for data.</td><td>It cannot open your local files or network connections by itself.</td></tr>
 <tr><th scope="row">Skills</th><td>Guide the model with a procedure, or run as a program.</td><td>A skill grants no permissions.</td></tr>
-<tr><th scope="row">Agents</th><td>Run one assignment each in a team, in their own conversation.</td><td>They do not inherit your approval for commands, edits, destructive SQL, or delivery.</td></tr>
+<tr><th scope="row">Agents</th><td>Run one assignment each in a team, in their own conversation.</td><td>They do not inherit your approval for commands, edits, or delivery. They can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -210,7 +210,7 @@ export OPENAI_API_KEY="your-key"
 <li>It runs on Linux only.</li>
 <li>It needs an OpenAI key and network access. Each turn uses tokens.</li>
 <li>It can be wrong. Check important results before you use them.</li>
-<li>Its undo reverses SQLite changes only. Commands, file edits, and sent webhooks stay.</li>
+<li>Its undo reverses changes in the workspace database, also in the files of <code>/workspace</code>. Commands, edits of your local files, and sent webhooks stay.</li>
 <li>Its sessions are not a security boundary. Use a separate workspace file for work that you do not trust.</li>
 <li>Its commands run with the permissions of your account.</li>
 </ul>
@@ -229,7 +229,7 @@ export OPENAI_API_KEY="your-key"
 <p>Walnut runs on Linux. You build it from the source code of the repository.</p>
 <ul>
 <li>Rust 1.98 or later, with Cargo. Cargo is the build tool of Rust.</li>
-<li>A C compiler. It builds the SQLite library that comes with Walnut. You do not need Python.</li>
+<li>A C compiler. It builds the SQLite library that comes with Walnut. You do not need to install Python.</li>
 <li>An OpenAI API key. API means application programming interface. The key lets Walnut call the models.</li>
 <li>Network access to the model provider.</li>
 </ul>
@@ -244,6 +244,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 walnut --help</code></pre>
 <p>The build writes <code>target/release/walnut</code>. The help page lists the commands in three groups: conversation, workspace, and automation.</p>
+<p>Walnut downloads the Python interpreter on the first Python script. It stores the interpreter in <code>~/.cache/walnut/cpython-wasi</code>. See <a href="#troubleshooting">Troubleshooting</a> if the download fails.</p>
 <p>Put each flag before the prompt. A flag after the prompt becomes part of your message.</p>
 <pre data-lang="sh"><code>walnut --allow-local "What files are in examples/?"</code></pre>
 </section>
@@ -311,7 +312,7 @@ walnut import data/expenses.csv</code></pre>
 <thead><tr><th scope="col">Path</th><th scope="col">Content</th><th scope="col">Advice</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>~/.walnut.db</code></th><td>The default workspace. It holds conversations, the journal, data, skills, schedules, and settings.</td><td>Back it up with <code>walnut backup PATH</code>. Treat it as private data.</td></tr>
-<tr><th scope="row"><code>~/.walnut-snapshot.key</code></th><td>A private key. Walnut creates it when a Python script pauses and needs a checkpoint.</td><td>Keep it private. Back it up separately. Walnut needs the same key and the same Monty version to resume a paused script.</td></tr>
+<tr><th scope="row"><code>~/.cache/walnut/cpython-wasi</code></th><td>The Python interpreter for the sandbox. Walnut downloads it on the first Python script.</td><td>You can delete the folder. Walnut installs the interpreter again on the next Python script.</td></tr>
 </tbody>
 </table>
 </div>
@@ -393,12 +394,14 @@ walnut import data/expenses.csv</code></pre>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>/files [PATH]</code></th><td>List saved files, or inspect a local path.</td></tr>
+<tr><th scope="row"><code>/fs [PATH]</code></th><td>List the files of <code>/workspace</code>, or read one file.</td></tr>
 <tr><th scope="row"><code>/artifacts</code></th><td>List saved files.</td></tr>
 <tr><th scope="row"><code>/skills</code></th><td>Browse saved skills.</td></tr>
 <tr><th scope="row"><code>/skill NAME</code></th><td>Read a saved skill.</td></tr>
 <tr><th scope="row"><code>/permissions</code></th><td>Show active permissions.</td></tr>
-<tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo SQLite changes.</td></tr>
+<tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo changes in the tables and in <code>/workspace</code>.</td></tr>
 <tr><th scope="row"><code>/usage</code></th><td>Show session usage.</td></tr>
+<tr><th scope="row"><code>/wasm [SUBCMD]</code></th><td>Inspect WebAssembly modules, effects, replay, and branches.</td></tr>
 </tbody>
 </table>
 </div>
@@ -464,8 +467,8 @@ walnut import data/expenses.csv</code></pre>
 <p>A command runs with the permissions of your account. Walnut cannot undo a command or a file edit. Check the result after you interrupt Walnut.</p>
 </aside>
 <details>
-<summary>Read raw bytes from a Python script</summary>
-<p>A script can call <code>read(path, offset=0, size=None)</code>. The function returns bytes. Each call returns at most 5,994 bytes. The read needs the same local permission as a normal read.</p>
+<summary>Read a local file from a Python script</summary>
+<p>A Python script cannot read your local files. It reads and writes <code>/workspace</code>, a file store inside the workspace database. To use a local file in a script, import it first. See <a href="#workspace-files">Files for scripts</a>.</p>
 </details>
 </section>
 
@@ -475,12 +478,13 @@ walnut import data/expenses.csv</code></pre>
 <pre data-lang="sh"><code>walnut import examples/expenses.csv
 walnut import examples/expenses.xlsx
 walnut "Compare the actual expenses with the budget in the expenses workbook."</code></pre>
-<p>An import accepts CSV, XLSX, Markdown, plain text, and JSON. CSV means comma-separated values. XLSX is the format of an Excel workbook. JSON means JavaScript Object Notation. Markdown, text, and JSON files are saved, but they do not create tables.</p>
+<p>An import accepts CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log files, Python, and SQL. CSV means comma-separated values. XLSX is the format of an Excel workbook. JSON means JavaScript Object Notation. Only CSV and XLSX files create tables. Walnut saves every file as an artifact.</p>
 <h4>What an import creates</h4>
 <ul>
 <li>One artifact. An artifact is a saved copy of a file. The import prints the artifact ID.</li>
 <li>One table for each sheet. The table name is <code>input_&lt;artifact ID&gt;_&lt;sheet number&gt;</code>. The first sheet of the import with ID 1 is <code>input_1_1</code>.</li>
 <li>Columns with the names <code>c1</code> to <code>cN</code>. The column headings are in the <code>_inputs</code> table.</li>
+<li>One copy for scripts in <code>/workspace</code>. See <a href="#workspace-files">Files for scripts</a>.</li>
 </ul>
 <pre class="plain" data-lang="Terminal"><code>$ walnut import examples/expenses.csv
 1	input_1_1
@@ -538,6 +542,40 @@ walnut export 1 expenses-copy.csv</code></pre>
 <li>The model can save files in the formats md, txt, csv, json, svg, and html. A file can have up to 8 MB.</li>
 <li><code>walnut export ID PATH</code> writes a new file. It does not replace a file that exists.</li>
 <li>Walnut warns before it exports an html or svg file. Such a file can contain scripts. Check it as text before you open it in a browser.</li>
+</ul>
+</section>
+
+<section class="chapter" aria-labelledby="workspace-files">
+<h3 id="workspace-files">Files for scripts</h3>
+<p><code>/workspace</code> is a file store inside the workspace database. Python scripts of the model read and write this store. They cannot open your local files. The tables <code>fs_entries</code> and <code>fs_blobs</code> hold the files.</p>
+<p>A file gets into the store in three ways:</p>
+<ul>
+<li>An import adds a copy of each file as <code>/workspace/NAME</code>.</li>
+<li>The model writes the file in a turn.</li>
+<li>You add the file with <code>walnut fs write</code> or <code>walnut fs import</code>.</li>
+</ul>
+<pre data-lang="sh"><code>walnut fs ls
+walnut fs cat /expenses.csv
+walnut fs write /notes/plan.txt "First step"
+walnut fs import examples /examples
+walnut fs export /examples copies/example</code></pre>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>walnut fs ls [PATH]</code></th><td>It lists the files.</td></tr>
+<tr><th scope="row"><code>walnut fs cat PATH</code></th><td>It prints a file.</td></tr>
+<tr><th scope="row"><code>walnut fs write PATH [TEXT]</code></th><td>It writes text to a file. Without text, or with <code>-</code>, it reads standard input.</td></tr>
+<tr><th scope="row"><code>walnut fs rm [-r] PATH</code></th><td>It removes a file. <code>-r</code> also removes a folder with its files.</td></tr>
+<tr><th scope="row"><code>walnut fs import HOST [DEST]</code></th><td>It copies a local file or folder into the store. Without <code>DEST</code>, the copy is <code>/NAME</code>.</td></tr>
+<tr><th scope="row"><code>walnut fs export SRC HOST</code></th><td>It copies a file or folder out of the store.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>In a conversation, type <code>/fs</code> to list the files and <code>/fs PATH</code> to read one file.</li>
+<li>Undo reverses the changes of a turn in <code>/workspace</code>. Your own <code>walnut fs</code> commands are not tracked.</li>
+<li>To add a package of pure Python, run <code>walnut wasm install-pkg FILE</code>. The package goes to <code>/workspace/.pylib</code>. Walnut rejects a package with a native extension.</li>
 </ul>
 </section>
 
@@ -612,15 +650,15 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 <table>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>walnut undo [turn]</code></th><td>It reverses the tracked SQLite changes of one turn. Without a turn number, it uses the latest turn with changes. It runs at once.</td></tr>
+<tr><th scope="row"><code>walnut undo [turn]</code></th><td>It reverses the tracked changes of one turn in the tables and in <code>/workspace</code>. Without a turn number, it uses the latest turn with changes. It runs at once.</td></tr>
 <tr><th scope="row"><code>/undo [TURN]</code></th><td>The same in a conversation. Walnut asks you to confirm. <code>--yolo</code> skips the question.</td></tr>
 <tr><th scope="row"><code>walnut backup PATH</code></th><td>It saves a consistent copy of the workspace, also while Walnut runs. It does not replace a file that exists.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It does not reverse these:</p>
+<p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. It does not reverse these:</p>
 <ul>
-<li>Commands and file edits.</li>
+<li>Commands, and edits of your local files.</li>
 <li>Webhooks that Walnut sent.</li>
 <li><code>DROP</code> and <code>ALTER</code>. Walnut reports them as not undoable.</li>
 </ul>
@@ -808,11 +846,11 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <thead><tr><th scope="col">Form</th><th scope="col">Content</th><th scope="col">How Walnut uses it</th></tr></thead>
 <tbody>
 <tr><th scope="row">Procedure</th><td>Prose in one or more sections.</td><td>Walnut adds the text to the instructions of the model. The model follows the steps and writes its own code.</td></tr>
-<tr><th scope="row">Program</th><td>One section with the name <code>sql</code>, <code>reads</code>, or <code>python</code>.</td><td>Walnut runs the saved code. The model passes only the skill name.</td></tr>
+<tr><th scope="row">Program</th><td>One section with the name <code>sql</code>, <code>reads</code>, <code>python</code>, <code>wat</code>, <code>wasm</code>, or <code>wasi</code>.</td><td>Walnut runs the saved code. The model passes only the skill name.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Walnut installs 28 starter skills in each new workspace. Examples are <code>sql</code>, <code>research</code>, <code>spreadsheets</code>, <code>charts</code>, <code>scheduling</code>, and <code>team</code>. Type <code>/skills</code> to see all of them. Your changes to a skill stay in the workspace.</p>
+<p>Walnut installs 29 starter skills in each new workspace. Examples are <code>sql</code>, <code>research</code>, <code>spreadsheets</code>, <code>charts</code>, <code>scheduling</code>, and <code>team</code>. Type <code>/skills</code> to see all of them. Your changes to a skill stay in the workspace.</p>
 </section>
 
 <section class="chapter" aria-labelledby="save-skills">
@@ -919,7 +957,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <li>On a later turn, solve one more example with a new input. After that turn ends, ask Walnut to check the proposal against it.</li>
 <li>Run the skill on current data. Run <code>replay_report</code> to see the proposals, the checks, and how often Walnut used the skill.</li>
 </ol>
-<p>For example, results 35 and 52 sum claims by region above a threshold. In Monty, the final expression of a script can be this request:</p>
+<p>For example, results 35 and 52 sum claims by region above a threshold. In Python, the final expression of a script can be this request:</p>
 <pre data-lang="python"><code>request("replay", {
     "skill": "regional-total",
     "language": "reads",
@@ -935,6 +973,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <li>The original code and the proposal must give the same output on current data. A batch accepts up to eight examples.</li>
 <li>A replay cannot write data, read the private journal, or call an external service.</li>
 <li><code>auto_skills 2</code> permits only proposals from the model. The default <code>1</code> also permits the learner for simple reads.</li>
+<li>After the checks, Walnut can also compile the skill to WebAssembly. It uses the compiled module while the tables and the saved code stay the same. Run <code>walnut wasm list</code> to see the modules.</li>
 </ul>
 <details>
 <summary>Adjust the learning policy</summary>
@@ -1242,8 +1281,10 @@ walnut team budget</code></pre>
 <ul>
 <li>Agents in one workspace share the tables, the skills, and the saved files. A name identifies a role. It does not isolate data.</li>
 <li>Children of a direct <code>delegate</code> call, and the verifier, can use the local reads that you approved for the same folder. Work in the background and nested delegation cannot use them.</li>
-<li>Children never inherit your approval for commands, file edits, destructive SQL, delivery, or <code>--yolo</code>.</li>
+<li>Children never inherit your approval for commands, file edits, delivery, or <code>--yolo</code>. A child can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>.</li>
 </ul>
+<h4>Run a child in a copy of the workspace</h4>
+<p>Ask for an isolated worker, or let the model add <code>isolate</code> and a <code>verify_sql</code> check to a task. The worker then changes a copy of the workspace. Walnut runs the check on the copy. It moves the changes into the workspace when the check passes and no other writer changed the same rows or files. Otherwise the task fails, and Walnut discards the copy. See <a href="https://github.com/nibzard/walnut/blob/main/knowledge/teams.md#isolate-a-worker">Isolate a worker</a> in the team guide.</p>
 </section>
 
 <section class="chapter" aria-labelledby="messages-events-facts">
@@ -1358,7 +1399,7 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <ol class="steps">
 <li>Walnut saves your request in the journal. It adds related preferences, skills, and earlier turns.</li>
 <li>Luna answers the routing questions in one call: how much effort, which context to keep, and whether to delegate.</li>
-<li>The main model plans the work. It calls <code>exec</code> with SQL, Python, or a skill name.</li>
+<li>The main model plans the work. It calls <code>exec</code> with SQL, Python, a WebAssembly module, or a skill name.</li>
 <li>The runtime checks the permissions, runs the call, and writes the result to the journal. The result goes back to the model. Steps 3 and 4 repeat until the model writes a draft.</li>
 <li>Luna compares the draft with your request and the latest results, when a review applies. A flagged draft goes back to the model for one revision.</li>
 <li>Walnut saves the answer and ends the turn.</li>
@@ -1380,7 +1421,6 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <tr><th scope="row"><code>route</code></th><td>The answers of Luna, and the context that Walnut kept.</td></tr>
 <tr><th scope="row"><code>model</code></th><td>One reply of the main model.</td></tr>
 <tr><th scope="row"><code>result</code></th><td>The output of one call of <code>exec</code>.</td></tr>
-<tr><th scope="row"><code>host</code></th><td>The output of one host call from a Python script.</td></tr>
 <tr><th scope="row"><code>approved</code></th><td>Your approval of one action.</td></tr>
 <tr><th scope="row"><code>decision</code></th><td>An answer of Luna to a direct question.</td></tr>
 <tr><th scope="row"><code>waiting</code></th><td>The turn waits for the results of delegated tasks.</td></tr>
@@ -1395,14 +1435,16 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 
 <section class="chapter" aria-labelledby="exec-tool">
 <h3 id="exec-tool">The exec tool</h3>
-<p>The main model has one tool: <code>exec</code>. It cannot reach your files or the network in another way. The tool has four languages.</p>
+<p>The main model has one tool: <code>exec</code>. It cannot reach your files or the network in another way. The tool has seven languages.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Language</th><th scope="col">The model sends</th><th scope="col">Walnut does</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>sql</code></th><td>Several SQL statements.</td><td>It runs them in order and returns the last result. An error rolls back the full batch.</td></tr>
 <tr><th scope="row"><code>reads</code></th><td>Several SQL statements that only read.</td><td>It runs them in one batch. Each result has a number. It rejects writes.</td></tr>
-<tr><th scope="row"><code>python</code></th><td>A Python script for Monty.</td><td>It runs the script in a separate process. The final expression is the result.</td></tr>
+<tr><th scope="row"><code>python</code></th><td>A Python script.</td><td>It runs the script in a sandbox. The result holds the printed text and then the value of the final expression.</td></tr>
+<tr><th scope="row"><code>wat</code></th><td>A small module in the text format of WebAssembly.</td><td>It runs the module in the sandbox. The return value of <code>run</code> is the result.</td></tr>
+<tr><th scope="row"><code>wasm</code>, <code>wasi</code></th><td>The same module text, or <code>@NAME</code> of a saved module.</td><td>The same as <code>wat</code>.</td></tr>
 <tr><th scope="row"><code>skill</code></th><td>The name of a skill, with optional arguments.</td><td>It runs the saved code of the skill.</td></tr>
 </tbody>
 </table>
@@ -1415,12 +1457,12 @@ SELECT sum(total) FROM totals;</code></pre>
 <ul>
 <li>The model can read the tables that it creates. It can also read some tables of Walnut, for example <code>_log</code>, <code>_usage</code>, <code>_config</code>, <code>_inputs</code>, and <code>_decisions</code>.</li>
 <li>It can create its own tables, views, and indexes. It can add rows only to its own tables, and to <code>outbox</code> with the delivery grant.</li>
-<li>It cannot read <code>_secrets</code> or <code>_monty</code>. It cannot attach a database, open a transaction, or create a trigger or a temporary object.</li>
+<li>It cannot read <code>_secrets</code> or <code>_wasm_effects</code>. It cannot attach a database, open a transaction, or create a trigger or a temporary object.</li>
 <li><code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>, and <code>ALTER</code> need <code>--allow-destructive</code>.</li>
 <li>The model does not write <code>BEGIN</code> or <code>COMMIT</code>. Walnut commits the changes together with the journal entry.</li>
 </ul>
 <p>Your command <code>walnut sql</code> is different. It runs outside the sandbox, with all permissions.</p>
-<h4>Python in Monty</h4>
+<h4>Python in the sandbox</h4>
 <figure class="diagram">
 <pre class="ascii">
          Strong model
@@ -1428,23 +1470,28 @@ SELECT sum(total) FROM totals;</code></pre>
                │
               exec
           ┌────┴────┐
-         SQL       Monty
+         SQL       Python
           │         │
           └────┬────┘
              SQLite
                │
        Cheap decision model
 </pre>
-<figcaption>The main model plans the work and learns from it. It calls <code>exec</code>. SQL and Monty store their inputs and their results in SQLite. The main model can also give repeated judgments to Luna, the cheap decision model.</figcaption>
+<figcaption>The main model plans the work and learns from it. It calls <code>exec</code>. SQL and Python store their inputs and their results in SQLite. The main model can also give repeated judgments to Luna, the cheap decision model.</figcaption>
 </figure>
+<p>Walnut runs a full Python interpreter, CPython, inside a WebAssembly sandbox. WebAssembly is a format that runs a compiled program with no access to your files. The script has no direct access to your local files or to the network. It reads and writes <code>/workspace</code>.</p>
 <pre data-lang="python"><code>rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
 rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <ul>
-<li>Monty runs a subset of Python. A script can have up to 32,000 characters and 4 seconds.</li>
-<li>Monty has no direct access to files or the network. The function <code>host(operation, arguments)</code> asks the runtime. A script can make up to 16 host calls. Each call uses the current permissions.</li>
-<li>A script without host calls can end with <code>request(operation, arguments)</code>. Walnut checks the permissions and runs the operation after the script ends.</li>
-<li>Walnut ignores printed text. The final expression is the result.</li>
+<li>A script can have up to 32,000 characters and 30 seconds.</li>
+<li>The function <code>host(operation, arguments)</code> asks the runtime, for example for a SQL run. Each call uses the current permissions. A script can make up to 64 calls. Walnut saves each call with its result in the table <code>_wasm_effects</code>.</li>
+<li>A script without a call to the runtime can end with <code>request(operation, arguments)</code>. Walnut checks the permissions and runs the operation after the script ends.</li>
+<li>The result holds the printed text and then the value of the final expression. If the final expression is <code>None</code>, the result is the printed text.</li>
 </ul>
+<details>
+<summary>Run a WebAssembly module</summary>
+<p>The model can send a small module in the text format of WebAssembly with the language <code>wat</code>. A module exports a function <code>run</code>. Its return value is the result. A module can ask the runtime with an <code>effect</code>, for example a SQL run or a file in <code>/workspace</code>. A module can use 50,000,000 fuel units, 32 MiB of memory, 30 seconds, and 64 effects.</p>
+</details>
 <pre data-lang="python"><code>[
   request("read_local", {"path": "examples/meeting-notes.txt"}),
   request("read_local", {"path": "examples/travel-policy.md"})
@@ -1564,7 +1611,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li>A skill, an answer of a model, and advice from Luna grant nothing.</li>
 <li>A new conversation, a switch to another conversation, or an exit clears the grant that you gave in the conversation.</li>
 <li>A resumed turn in a new process loses the local access and the automatic approval. It keeps the explicit grants for destructive SQL and delivery.</li>
-<li>Agents in a team never inherit the approval for commands, file edits, destructive SQL, delivery, or <code>--yolo</code>.</li>
+<li>Agents in a team never inherit the approval for commands, file edits, delivery, or <code>--yolo</code>. They can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>.</li>
 <li><code>--review</code> and <code>--yolo</code> cannot combine. <code>--yolo</code> does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, and <code>run --resume</code>.</li>
 </ul>
 </section>
@@ -1605,6 +1652,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li>Type <code>/resume</code> in the conversation, or run <code>walnut resume</code>, <code>walnut tick</code>, or <code>walnut run --session ID --resume</code>.</li>
 <li>One process at a time drives a session. Walnut records a lease for each session and renews it while the process runs. After a crash, another process must wait for the lease to expire. The setting <code>lease</code> sets the time: 120 seconds by default.</li>
 <li>Walnut rebuilds the conversation from the journal after a restart. Thus the journal is also the memory of Walnut.</li>
+<li>Each call of a script to the runtime is an effect. Walnut saves each effect with its result in <code>_wasm_effects</code>. Run <code>walnut wasm replay TURN CALL_ID</code> to run such a call again without a network. Walnut compares the two outputs.</li>
 </ul>
 </section>
 
@@ -1646,12 +1694,14 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row">Recall</th><td><code>_recall</code></td><td>The search index of completed turns.</td></tr>
 <tr><th scope="row">Usage and settings</th><td><code>_usage</code>, <code>_usage_turns</code>, <code>_config</code></td><td>Each call with tokens and time. The settings.</td></tr>
 <tr><th scope="row">Files</th><td><code>_artifacts</code>, <code>_provenance</code>, <code>_inputs</code></td><td>Saved files, their sources, and the headings of imported sheets.</td></tr>
+<tr><th scope="row">Files for scripts</th><td><code>fs_entries</code>, <code>fs_blobs</code></td><td>The files of <code>/workspace</code>. These two names have no underscore.</td></tr>
 <tr><th scope="row">Learning</th><td><code>_decisions</code>, <code>_proposals</code>, <code>_skill_runs</code></td><td>Answers of Luna, proposals of skills, and the runs of skills.</td></tr>
 <tr><th scope="row">Teams</th><td><code>_team_*</code></td><td>Agents, tasks, budgets, messages, events, facts, and evidence.</td></tr>
 <tr><th scope="row">Schedules</th><td><code>_schedules</code>, <code>_jobs</code></td><td>Schedules and their jobs.</td></tr>
 <tr><th scope="row">Delivery</th><td><code>outbox</code>, <code>_secrets</code></td><td>Queued webhooks and their secrets.</td></tr>
 <tr><th scope="row">Undo</th><td><code>_undo</code></td><td>The inverse statements of tracked changes.</td></tr>
-<tr><th scope="row">Private</th><td><code>_monty</code></td><td>Checkpoints of Python scripts that wait for the runtime.</td></tr>
+<tr><th scope="row">WebAssembly</th><td><code>_wasm_artifacts</code>, <code>_wasm_branches</code></td><td>Compiled modules and copies of the workspace for isolated work. The model can read these tables.</td></tr>
+<tr><th scope="row">Private</th><td><code>_wasm_effects</code></td><td>Each call of a script to the runtime, with its result.</td></tr>
 </tbody>
 </table>
 </div>
@@ -1666,7 +1716,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <thead><tr><th scope="col">Area</th><th scope="col">What Walnut does</th><th scope="col">What is not covered</th></tr></thead>
 <tbody>
 <tr><th scope="row">The record of a turn</th><td>The journal holds each request, each result, and each answer. <code>walnut log</code> and <code>_log</code> show them.</td><td>A recorded step can still contain a wrong conclusion.</td></tr>
-<tr><th scope="row">Recovery</th><td>Small models of the runtime, the scheduler, and the webhook queue pass checks with TLA+, a specification language and model checker. Four Lean models and four verified code paths support the same rules.</td><td>The models are small. They assume that each SQLite transaction is atomic. They exclude manual edits by the owner.</td></tr>
+<tr><th scope="row">Recovery</th><td>Small models of the runtime, the scheduler, and the webhook queue pass checks with TLA+, a specification language and model checker. Five Lean models and four verified code paths support the same rules.</td><td>The models are small. They assume that each SQLite transaction is atomic. They exclude manual edits by the owner.</td></tr>
 <tr><th scope="row">Permissions</th><td>The runtime enforces each grant. A model, a skill, or a web page cannot grant permissions.</td><td>A command that you approve runs with the permissions of your account.</td></tr>
 <tr><th scope="row">Review by Luna</th><td>Luna flags claims without support and missing deliverables.</td><td>Luna cannot prove that an answer is correct.</td></tr>
 <tr><th scope="row">Learned skills</th><td>Walnut compares a new skill with the original computations on old and current data.</td><td>The checks compare outputs. They do not check that the original answer was right.</td></tr>
@@ -1710,7 +1760,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>export ID PATH</code></th><td>Write a saved file.</td></tr>
 <tr><th scope="row"><code>sql STATEMENT</code></th><td>Run SQL as the owner, outside the sandbox.</td></tr>
 <tr><th scope="row"><code>backup PATH</code></th><td>Save a consistent copy of the workspace.</td></tr>
-<tr><th scope="row"><code>undo [turn]</code></th><td>Reverse tracked changes.</td></tr>
+<tr><th scope="row"><code>undo [turn]</code></th><td>Reverse the tracked changes of a turn.</td></tr>
+<tr><th scope="row"><code>fs ls</code>, <code>cat</code>, <code>write</code>, <code>rm</code>, <code>import</code>, <code>export</code></th><td>Manage the files of <code>/workspace</code>. See <a href="#workspace-files">Files for scripts</a>.</td></tr>
+<tr><th scope="row"><code>wasm SUBCOMMAND</code></th><td>Install the Python interpreter, run modules, replay effects, and compare candidates. The README has the details.</td></tr>
 <tr><th scope="row"><code>usage [session]</code></th><td>Inspect tokens, cache hits, and time.</td></tr>
 <tr><th scope="row"><code>config [key [value]]</code></th><td>Read or change settings.</td></tr>
 </tbody>
@@ -1778,6 +1830,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/facts</code></th><td>Read current attributed facts.</td></tr>
 <tr><th scope="row"><code>/files [PATH]</code></th><td>List saved files, or inspect a local path.</td></tr>
 <tr><th scope="row"><code>/forget ID</code></th><td>Remove a saved preference.</td></tr>
+<tr><th scope="row"><code>/fs [PATH]</code></th><td>List the files of <code>/workspace</code>, or read one file.</td></tr>
 <tr><th scope="row"><code>/help</code></th><td>List chat commands.</td></tr>
 <tr><th scope="row"><code>/history</code></th><td>Show recent turns.</td></tr>
 <tr><th scope="row"><code>/learn ID NAME</code></th><td>Save a reviewed draft as a skill.</td></tr>
@@ -1802,9 +1855,10 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/task PROMPT</code></th><td>Queue a background task.</td></tr>
 <tr><th scope="row"><code>/tasks</code></th><td>Show schedules and recent results.</td></tr>
 <tr><th scope="row"><code>/tree</code></th><td>Show tasks and dependencies.</td></tr>
-<tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo SQLite changes.</td></tr>
+<tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo the tracked changes of a turn.</td></tr>
 <tr><th scope="row"><code>/usage</code></th><td>Show session usage.</td></tr>
 <tr><th scope="row"><code>/wait ID</code></th><td>Process an assignment and show its result.</td></tr>
+<tr><th scope="row"><code>/wasm [SUBCMD]</code></th><td>Inspect WebAssembly modules, effects, replay, and branches.</td></tr>
 <tr><th scope="row"><code>/watch SECONDS PROMPT</code></th><td>Repeat a task.</td></tr>
 <tr><th scope="row"><code>/watch task ID</code></th><td>Follow a delegated task.</td></tr>
 </tbody>
@@ -1868,6 +1922,21 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>team_deadline_seconds</code></th><td><code>0</code></td><td>Seconds from the start of the team. <code>0</code> turns the deadline off.</td></tr>
 <tr><th scope="row"><code>team_cents_per_million</code></th><td><code>0</code></td><td>Estimated price for one million tokens of the children. <code>0</code> turns the estimate off.</td></tr>
 <tr><th scope="row"><code>team_max_cents</code></th><td><code>0</code></td><td>Limit for the estimated cost of one team. It needs a price.</td></tr>
+<tr><th scope="row"><code>team_isolate</code></th><td><code>0</code></td><td><code>1</code> runs each worker of a team in a copy of the workspace.</td></tr>
+</tbody>
+</table>
+</div>
+<div class="table-wrap">
+<table class="compact">
+<caption>Python sandbox</caption>
+<thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>cpython_auto_install</code></th><td><code>1</code></td><td>Walnut downloads the Python interpreter when a script runs for the first time. <code>0</code> turns the download off.</td></tr>
+<tr><th scope="row"><code>cpython_daemon</code></th><td><code>0</code></td><td><code>1</code> starts a background process that keeps Python ready, so that a script starts faster.</td></tr>
+<tr><th scope="row"><code>cpython_wasm_dir</code></th><td>empty</td><td>A folder with <code>python.wasm</code> and <code>lib/</code>. Walnut uses this interpreter instead of the downloaded one.</td></tr>
+<tr><th scope="row"><code>cpython_fuel</code></th><td><code>5000000000</code></td><td>The work that one script can do, in fuel units. The minimum is 100000.</td></tr>
+<tr><th scope="row"><code>cpython_memory</code></th><td><code>134217728</code></td><td>The memory for one script in bytes. From 16 MiB to 256 MiB.</td></tr>
+<tr><th scope="row"><code>wasm_rustc</code></th><td><code>0</code></td><td><code>1</code> also compiles Rust skills to WebAssembly. It needs <code>rustc</code> with the target <code>wasm32-unknown-unknown</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -1884,6 +1953,10 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>WALNUT_DB</code></th><td>The path of the workspace. The default is <code>~/.walnut.db</code>.</td></tr>
 <tr><th scope="row"><code>NO_COLOR</code></th><td>Set it to <code>1</code> to disable color.</td></tr>
 <tr><th scope="row"><code>SSL_CERT_FILE</code></th><td>Optional. A path to trusted certificates in PEM format, a text format for certificates. The file replaces the built-in trusted roots for model calls, webhooks, and page downloads.</td></tr>
+<tr><th scope="row"><code>WALNUT_CPYTHON_WASM</code></th><td>Optional. A <code>python.wasm</code> file, or a folder with <code>python.wasm</code> and <code>lib/</code>. It replaces the setting <code>cpython_wasm_dir</code>.</td></tr>
+<tr><th scope="row"><code>WALNUT_CPYTHON_DAEMON</code></th><td><code>1</code> starts the background process for Python on first use. <code>0</code> turns it off. Both replace the setting <code>cpython_daemon</code>.</td></tr>
+<tr><th scope="row"><code>WALNUT_CPYTHON_DAEMON_IDLE</code></th><td>Seconds without work before the background process stops. The default is 120. The range is 5 to 86400.</td></tr>
+<tr><th scope="row"><code>WALNUT_CPYTHON_SOCK</code></th><td>Optional. The path of the socket of the background process.</td></tr>
 </tbody>
 </table>
 </div>
@@ -1900,8 +1973,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row">Saved file</th><td>8 MB of content.</td></tr>
 <tr><th scope="row">SQL result</th><td>50 rows and 8,000 characters.</td></tr>
 <tr><th scope="row">SQL time</th><td>10 seconds for each batch.</td></tr>
-<tr><th scope="row">Python</th><td>32,000 characters of source, 4 seconds, 16 host calls for each script.</td></tr>
-<tr><th scope="row">Reads from Python</th><td>5,994 bytes for each read. Up to 8 reads in one list.</td></tr>
+<tr><th scope="row">Python</th><td>32,000 characters of source, 30 seconds, 64 calls to the runtime for each script.</td></tr>
+<tr><th scope="row">WebAssembly module</th><td>50,000,000 fuel units, 32 MiB of memory, 30 seconds, 64 effects for each module.</td></tr>
+<tr><th scope="row">List of reads</th><td>Up to 8 reads or searches in one list from Python. The results share the output limit.</td></tr>
 <tr><th scope="row">Local file</th><td>6,000 bytes for each page of text. 100 entries for each page of a folder.</td></tr>
 <tr><th scope="row">Local search</th><td>30 matches, 2,000 files, 512,000 bytes for each file, about 3 seconds.</td></tr>
 <tr><th scope="row">Local edit</th><td>A text file up to 1 MB.</td></tr>
@@ -1944,7 +2018,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>choose either --review or --yolo</code></th><td>You set both flags.</td><td>Use one of them.</td></tr>
 <tr><th scope="row"><code>--review requires interactive chat without a prompt</code></th><td>You combined <code>--review</code> with a prompt.</td><td>Run <code>walnut --review</code> and type in the conversation.</td></tr>
 <tr><th scope="row"><code>--yolo applies only to new requests</code></th><td>You used <code>--yolo</code> with <code>--resume</code>, <code>worker</code>, <code>tick</code>, or <code>resume</code>.</td><td>Remove the flag.</td></tr>
-<tr><th scope="row"><code>Monty checkpoint authentication failed</code></th><td>The snapshot key changed, or a checkpoint is corrupt.</td><td>Start a new turn. Keep the original key for paused scripts.</td></tr>
+<tr><th scope="row"><code>invalid Zip archive</code></th><td>The download of the Python interpreter failed, or the file is not a zip file.</td><td>Download <code>python-3.15.2-wasi_sdk-33.zip</code> from the <a href="https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2">release page</a>. Then run <code>walnut wasm install-cpython --path PATH</code>.</td></tr>
+<tr><th scope="row"><code>CPython-WASI is not installed</code></th><td>The interpreter is missing, and <code>cpython_auto_install</code> is <code>0</code>.</td><td>Run <code>walnut wasm install-cpython</code>. If the download fails, follow the row for <code>invalid Zip archive</code>. Or set <code>WALNUT_CPYTHON_WASM</code> to a folder with the interpreter.</td></tr>
 <tr><th scope="row"><code>Walnut · File exists</code></th><td>An export or a backup does not replace a file.</td><td>Use a new path.</td></tr>
 </tbody>
 </table>
@@ -1961,15 +2036,14 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row">Artifact</th><td>A file that Walnut keeps in the workspace: an import, an output, or a fetched page.</td></tr>
 <tr><th scope="row">Context</th><td>The text that Walnut sends to a model with each call.</td></tr>
 <tr><th scope="row">Effort</th><td>The amount of reasoning of the main model: low, medium, or high.</td></tr>
-<tr><th scope="row"><code>exec</code></th><td>The one tool of the main model. It runs SQL, Python, or a skill.</td></tr>
+<tr><th scope="row"><code>exec</code></th><td>The one tool of the main model. It runs SQL, Python, a WebAssembly module, or a skill.</td></tr>
+<tr><th scope="row">Effect</th><td>A call from a Python script or a WebAssembly module to the runtime, for example a SQL run or a file read. Walnut saves each effect with its result.</td></tr>
 <tr><th scope="row">Grant</th><td>A permission that you give with a flag or with <code>yes</code>.</td></tr>
-<tr><th scope="row">Host call</th><td>A request from a Python script to the runtime, for example a SQL run or a file read.</td></tr>
 <tr><th scope="row">Idempotency key</th><td>A label that is unique for one message. A receiver uses it to ignore a duplicate.</td></tr>
 <tr><th scope="row">Journal</th><td>The record of each step of each turn, in the table <code>_log</code>.</td></tr>
 <tr><th scope="row">Lease</th><td>The right of one process to drive a session for a set time.</td></tr>
 <tr><th scope="row">Luna</th><td>The cheap decision model. It routes, reviews, and answers questions.</td></tr>
 <tr><th scope="row">Main model</th><td>The strong model that plans the work and writes code.</td></tr>
-<tr><th scope="row">Monty</th><td>The small Python interpreter inside Walnut.</td></tr>
 <tr><th scope="row">Peer</th><td>Another Walnut workspace on the same computer that is linked to yours.</td></tr>
 <tr><th scope="row">Recall</th><td>The search for preferences, skills, and earlier turns at the start of a turn.</td></tr>
 <tr><th scope="row">Replay</th><td>A new run of an old computation to check a proposed skill.</td></tr>
@@ -1978,7 +2052,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row">Skill</th><td>A short procedure that is saved in the <code>skills</code> table.</td></tr>
 <tr><th scope="row">Token</th><td>A small piece of text, about four characters. The provider charges per token.</td></tr>
 <tr><th scope="row">Turn</th><td>Your message and all the work until the answer.</td></tr>
+<tr><th scope="row">WebAssembly</th><td>A portable format for a compiled program that runs in a sandbox. Walnut runs the Python interpreter and small modules of the model in this sandbox.</td></tr>
 <tr><th scope="row">Workspace</th><td>The one SQLite file that holds everything.</td></tr>
+<tr><th scope="row"><code>/workspace</code></th><td>The file store inside the workspace database. Scripts read and write it.</td></tr>
 </tbody>
 </table>
 </div>
@@ -1996,13 +2072,14 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li><a href="https://github.com/nibzard/walnut/blob/main/adapters/systemd/README.md">Wake Walnut on Linux</a>: a systemd timer that runs <code>walnut tick</code> once per minute.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/notes/luna-routing.md">Luna routing and batching</a>: the benchmark method and more runs.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/notes/runtime-guarantees.md">Runtime guarantees</a>: what the models of the runtime prove.</li>
+<li><a href="https://github.com/nibzard/walnut/blob/main/notes/wasm-runtime.md">WebAssembly runtime</a>: Python in the sandbox, effects, copies of the workspace, and measurements.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/formal/README.md">Check Walnut with TLA+</a>: how to run the TLA+ and Lean checks.</li>
 </ul>
 </section>
 </section>
 
 <footer class="footer">
-<p>Checked against Walnut 0.1.0 on 2026-12-13. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
+<p>Checked against Walnut 0.1.0 on 2026-12-14. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
 </footer>
 
 </main>

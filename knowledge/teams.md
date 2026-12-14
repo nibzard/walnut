@@ -73,7 +73,51 @@ assignment. A worker must run in that directory, including after a restart.
 A different root fails the assignment. File contents can change between
 reads. Background `spawn`, nested delegation and message subscriptions
 receive no such grant. Children never inherit command approval, local edits,
-destructive SQL, webhook delivery or `--yolo`.
+webhook delivery or `--yolo`. A child can run destructive SQL only when the
+process that starts its turn has `--allow-destructive` or `--yolo`. The same
+rule applies to a child in an isolated copy.
+
+## Isolate a worker
+
+Add `isolate` to a task to run that worker in a copy of the workspace. The
+worker sees the tables and the files of `/workspace` as they were at the
+start. Its changes stay in the copy until the worker ends.
+
+```python
+request("delegate", {"tasks": [
+  {"task": "Create table iso and insert one row",
+   "isolate": True, "verify_sql": "SELECT count(*) = 1 FROM iso"}
+]})
+```
+
+- A task is a table with `task`, `isolate`, and an optional `verify_sql`.
+  `isolate` can be `true`, `false`, or a number. Set `isolate` on the
+  `delegate` call to apply it to each task that has no own value. Without
+  `isolate`, Walnut uses the setting `team_isolate`.
+- `verify_sql` isolates the worker also when `isolate` is absent or `false`.
+  It must have 1 to 4,000 characters. Walnut runs it on the copy after the
+  worker ends. The query is read-only and has 2 seconds. Its last output
+  line must not be `0`, `false`, `null`, or `(no rows)`.
+- The workspace can have up to 128 MiB.
+- Walnut copies the usage of the worker to the main workspace and adds the
+  tokens to the budget of the team.
+- When the worker ends, Walnut compares the copy with the workspace. It
+  merges the changes of the worker into the workspace. The merge covers the
+  tables without a leading underscore, except `outbox`, and the files of
+  `/workspace`.
+- The merge stops with `branch merge conflict on ...` in one of these cases:
+  the workspace changed the definition of a table that the worker also
+  changed, both sides added the same table, both sides changed the same
+  row, both sides added a row with the same explicit primary key, or both
+  sides changed the same file.
+- The task fails when the verification fails or the merge has a conflict.
+  Walnut discards the copy. The result of the `delegate` call and
+  `walnut team results` name the cause.
+- A merge records its changes in `_undo`. `walnut undo TURN` reverses them.
+  `TURN` is the turn of the parent.
+- `_team_branches` links each task to its `verify_sql`. `_wasm_branches`
+  holds the state of each copy: `committed` or `discarded`. After a failed
+  merge, its summary names the cause.
 
 ## Inspect sources and learn from a team
 
