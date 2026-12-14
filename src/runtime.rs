@@ -288,8 +288,8 @@ fn step(
         return Ok(Next::Verified(id));
     }
     match language.as_str() {
-        "python" => return Ok(Next::Script(id, code)),
-        "wasm" | "wat" | "wasi" | "cpython" => return Ok(Next::Wasm(id, language, code)),
+        "python" | "cpython" => return Ok(Next::Script(id, code)),
+        "wasm" | "wat" | "wasi" => return Ok(Next::Wasm(id, language, code)),
         "lua" => {
             return match crate::migration::translate(&code) {
                 Some(script) => Ok(Next::Script(id, script)),

@@ -611,3 +611,19 @@
     to `51.5–74.5 ms` (`~0.13 ms` per extra `walnut.reads` RPC) and put
     Tier-2 Futamura WASM skills on par with Monty (`13.8 ms` vs `14.0 ms`
     CLI turn) while running warm in-SQLite UDFs at `~1.5 µs/call`.
+  - Removed Monty (`monty`, `monty-types`, `hmac`, `src/script.rs`,
+    `src/suspension.rs`) and unified `python` execution onto
+    [CPython-WASI](src/wasm/cpython.rs) plus an offline native parser
+    ([fast_req](src/wasm/fast_req.rs)) for literal `request(...)` /
+    `[request(...), ...]` dispatch. Smoke checks on `target/release/walnut`
+    verified `request(...)` dispatch offline (`WALNUT_CPYTHON_WASM=/nonexistent`,
+    `cpython_auto_install=0`), CPython stdlib + `ast.parse` final-expr JSON +
+    `host('reads', ...)` + `walnut.sql(...)` + `/workspace` mutations, VFS
+    discard on uncaught exceptions, and `walnut undo <turn>` cleanup.
+    Updated `SCHEMA_VERSION` to 5 with unified seeded `python` skill;
+    `wasm_os.py` (all 4 suites: 432 B Tier-2 WASM `0.0132 s` vs CPython-WASI
+    `0.078 s`, 6/6 parity reuses, CPython-WASI `0.0838 s` + `undo 0.0115 s`),
+    all 10 cases of `longitudinal.py --repeats 6`, all 5 Lean proofs
+    (`formal/lean/*.lean`), and all 6 TLA+ TLC checks (`WasmReplay`,
+    `WasmReplayStall`, `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler`)
+    passed cleanly.

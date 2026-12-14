@@ -436,7 +436,7 @@ pub fn race_candidates(
                             sandbox::run(&mut bdb, turn, &cand.code, policy, None)?;
                             bdb.execute_batch("COMMIT")?;
                         }
-                        "wat" | "wasm" | "wasi" | "cpython" => {
+                        "wat" | "wasm" | "wasi" | "python" | "cpython" => {
                             crate::wasm::runtime::run_in_branch(
                                 &mut bdb,
                                 &session_s,

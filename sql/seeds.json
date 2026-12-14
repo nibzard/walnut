@@ -88,18 +88,13 @@
     ],
     [
       "python",
-      "Calculate values and request host operations",
-      "Monty runs Python without direct file or network access. For dependent operations use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}). host returns text immediately, including error messages. Use up to 16 host calls and end with data. Without host calls, end with a json-compatible value or a request. The host executes the final request after the script finishes.\nExample: sum(x*x for x in range(5))\nFor a quick model judgment use request(\"decide\", {\"text\": \"Invoice due tomorrow\", \"question\": \"Is this urgent?\"})"
-    ],
-    [
-      "cpython",
       "Run full CPython 3.15 in WASM over /workspace and SQLite",
-      "Use exec with language cpython when you need standard library modules (csv, json, re, decimal, statistics, datetime, xml.etree, html, difflib) or multi-file work inside /workspace (fs_entries/fs_blobs) with zero host disk access. Walnut imports mirror into /workspace/<filename>. Import walnut inside cpython for atomic host RPC: walnut.sql(q), walnut.reads(q), walnut.luna(q, text=...), walnut.outbox(payload), walnut.clock_now(), walnut.rand_u64(). Files written under /workspace commit atomically on exit 0 (rolled back on exception/trap) and revert with /undo."
+      "Python runs CPython 3.15 in a sandboxed WASM environment over transactional /workspace (fs_entries/fs_blobs) with standard library modules (csv, json, re, decimal, statistics, datetime, xml.etree, html, difflib) and zero host disk/network access. Walnut imports mirror into /workspace/<filename>. Use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}) (or walnut.sql/walnut.reads/walnut.luna/walnut.outbox/walnut.clock_now). Pure request(...) expressions dispatch natively without booting Python. Files written under /workspace commit atomically on exit 0 (rolled back on error) and revert with /undo."
     ],
     [
       "speculate",
       "Test competing approaches in parallel SQLite branches",
-      "For uncertain multi-step mutations or competing hypotheses, call request(\"branch_race\", {\"candidates\": [{\"label\":\"try-a\",\"language\":\"sql\",\"code\":\"...\",\"verify_sql\":\"SELECT ...\"}, {\"label\":\"try-b\",\"language\":\"cpython\",\"code\":\"...\",\"verify_sql\":\"SELECT ...\"}]}). Each candidate runs in an isolated copy of tables and /workspace files; only the first verified branch commits and losers are discarded."
+      "For uncertain multi-step mutations or competing hypotheses, call request(\"branch_race\", {\"candidates\": [{\"label\":\"try-a\",\"language\":\"sql\",\"code\":\"...\",\"verify_sql\":\"SELECT ...\"}, {\"label\":\"try-b\",\"language\":\"python\",\"code\":\"...\",\"verify_sql\":\"SELECT ...\"}]}). Each candidate runs in an isolated copy of tables and /workspace files; only the first verified branch commits and losers are discarded."
     ],
     [
       "research",

@@ -2,7 +2,6 @@ use crate::store::Query;
 use crate::{
     Result, local,
     sandbox::{self, Binding, Policy},
-    script::{Step, Worker},
     team,
 };
 use rusqlite::{
@@ -104,52 +103,16 @@ fn compute(
         }
         return Ok(out);
     }
-    if lang != "python" {
+    if !matches!(lang, "python" | "cpython") {
         return Err("replay accepts only reads, python, wat and wasm".into());
     }
-    let program = match input {
-        Some(json) => format!("value = {}\n{code}", local::dumps(json, false, true)?),
-        None => code.to_owned(),
-    };
     if Instant::now() >= deadline {
         return Err("replay timeout".into());
     }
-    let (mut worker, mut step) = Worker::start(&program, false)?;
-    for calls in 0..=16 {
-        if Instant::now() >= deadline {
-            return Err("replay timeout".into());
-        }
-        match step {
-            Step::Finished(json) => {
-                if calls == 0 && db.scalar::<bool>("SELECT json_type(?1,'$.operation') IS NOT NULL OR
-                     (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
-                        WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
-                    [&json])? {
-                    return Err("replay cannot dispatch requests".into());
-                }
-                let output = local::dumps(&json, false, false)?;
-                if output.chars().count() > p.max_chars {
-                    return Err("replay output too large".into());
-                }
-                return Ok(output);
-            }
-            Step::Call(request, _) => {
-                if calls == 16 {
-                    break;
-                }
-                let sql: String = db
-                    .scalar(
-                        "SELECT ?1->>'$.arguments.code' WHERE ?1->>'operation'='reads'",
-                        [request],
-                    )
-                    .optional()?
-                    .ok_or("only host('reads', ...) is allowed in replay")?;
-                let result = read(db, &sql, None, p, deadline)?;
-                step = worker.resume(&result)?;
-            }
-        }
-    }
-    Err("too many replay reads".into())
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, sql| {
+        read(conn, sql, None, p, deadline)
+    })
 }
 
 fn original(db: &mut Connection, result: i64, deadline: Instant) -> Result<(i64, String, String)> {

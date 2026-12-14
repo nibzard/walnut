@@ -129,13 +129,6 @@ pub fn record(
     let ok = result.is_ok();
     let output = result.unwrap_or_else(|e| format!("error: {e}"));
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
-    if db.execute("UPDATE _monty SET result=substr(?1,1,min(64000,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='max_chars'),8000))) WHERE turn=?2 AND request_id=?3 AND result IS NULL",params![output,turn,id])?==1 {
-        return runtime::log(db,session,turn,"host",&body);
-    }
-    db.execute(
-        "DELETE FROM _monty WHERE turn=? AND call_id=?",
-        params![turn, id],
-    )?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(
         "UPDATE _skill_runs SET result_id=?,ok=?,seconds=? WHERE turn=? AND call_id=?",
@@ -295,7 +288,8 @@ pub fn run_subcall(
         return call.run(db, op, args, None);
     }
     match op {
-        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" => {
+        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
+        | "fs_read" | "fs_write" | "fs_delete" | "wasm_compile" => {
             let tx = runtime::owned(db, session, owner)?;
             let out = apply(&tx, session, turn, op, args)?;
             tx.commit()?;
@@ -308,6 +302,40 @@ pub fn run_subcall(
             crate::model::usage(&tx, session, turn, "search", &model, &response, seconds)?;
             tx.commit()?;
             Ok(text)
+        }
+        "fetch_source" => {
+            let url = crate::store::json_text(db, args, "$.url")?.ok_or("give a text URL")?;
+            let (url, content) = crate::sources::fetch(&url)?;
+            let tx = runtime::owned(db, session, owner)?;
+            let art_id = Artifact {
+                name: local::clip(&url, 200),
+                format: "txt",
+                content: content.as_bytes(),
+                source: Some(&url),
+                inputs: &[],
+            }
+            .save(&tx, Some(session), Some(turn))?;
+            tx.commit()?;
+            Ok(format!(
+                "Source artifact {art_id}\nURL: {url}\n{}",
+                local::clip(&content, 6000)
+            ))
+        }
+        "consult" => {
+            let (model, body) = consult(db, session, args)?;
+            let clock = Instant::now();
+            let response = crate::model::post("/responses", &body)?;
+            let seconds = clock.elapsed().as_secs_f64();
+            let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'", [&response])?;
+            let tx = runtime::owned(db, session, owner)?;
+            crate::model::usage(&tx, session, turn, "consult", &model, &response, seconds)?;
+            tx.commit()?;
+            Ok(text)
+        }
+        "branch_race" => {
+            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
+            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
+            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
         }
         _ => Err(format!("unsupported host_call operation {op}").into()),
     }
@@ -387,10 +415,6 @@ pub fn execute(
     id: &str,
     code: &str,
 ) -> Result<bool> {
-    use crate::{
-        script::{Step, Worker},
-        suspension::Checkpoint,
-    };
     let started = Instant::now();
     let outer = Local {
         session,
@@ -399,132 +423,26 @@ pub fn execute(
         id,
         excerpts: Default::default(),
     };
-    let sleeping = |db: &Connection| -> Result<bool> {
-        Ok(db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
-            [turn],
-        )?)
-    };
-    let assignment = team::delegated(session) && team::parent_task(db, session)?.is_some();
-    let checkpoint = Checkpoint::load(db, session, turn, id, code)?;
-    let mut step = checkpoint.as_ref().map_or(0, |c| c.step);
-    let mut had_host = checkpoint.is_some();
-    let started_worker = if let Some(state) = checkpoint {
-        let result = match state.result {
-            Some(result) => result,
-            None => {
-                let call = Local {
-                    session,
-                    turn,
-                    owner,
-                    id: &state.token,
-                    excerpts: Default::default(),
-                };
-                if dispatch(db, call, &state.request, started)? {
-                    return Ok(true);
-                }
-                if sleeping(db)? {
-                    return Ok(false);
-                }
-                if assignment {
-                    team::check(db, turn)?;
-                }
-                let Some(result) = db
-                    .scalar::<Option<String>>(
-                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
-                        params![turn, id],
-                    )
-                    .optional()?
-                    .flatten()
-                else {
-                    return Ok(false);
-                };
-                result
-            }
-        };
-        Worker::resume_snapshot(&state.bytes, &result)
-    } else {
-        Worker::start(code, true)
-    };
-    if runtime::interrupted() {
-        return Err("interrupted".into());
+    if let Some(json) = crate::wasm::fast_req::parse_request_expr(code) {
+        return dispatch(db, outer, &json, started);
     }
-    let (mut worker, mut evaluated) = match started_worker {
-        Ok((worker, first)) => (worker, Ok(first)),
-        Err(e) => return finish(db, &outer, Err(e), started, None),
-    };
-    loop {
-        if runtime::interrupted() {
-            return Err("interrupted".into());
+    match crate::wasm::cpython::run_python_outcome(db, session, turn, owner, id, code) {
+        Ok((outcome, had_effects)) => {
+            if !had_effects
+                && let Some(ref json) = outcome.result_json
+                && db.scalar::<bool>(
+                    "SELECT (json_type(?1)='object' AND json_type(?1,'$.operation')='text')
+                     OR (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
+                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END))",
+                    [json],
+                )?
+            {
+                return dispatch(db, outer, json, started);
+            }
+            let text = crate::wasm::cpython::format_outcome(db, outcome);
+            finish(db, &outer, text, started, None)
         }
-        match evaluated {
-            Ok(Step::Finished(json)) if had_host => {
-                drop(worker);
-                let value: String = db.scalar("SELECT py_json(?,0)", [json])?;
-                return finish(db, &outer, Ok(value), started, None);
-            }
-            Ok(Step::Finished(json)) => {
-                drop(worker);
-                return dispatch(db, outer, &json, started);
-            }
-            Ok(Step::Call(request, bytes)) => {
-                step += 1;
-                if step > 16 {
-                    drop(worker);
-                    return finish(
-                        db,
-                        &outer,
-                        Err("use at most 16 host calls per script".into()),
-                        started,
-                        None,
-                    );
-                }
-                had_host = true;
-                let token = format!("host-{}", uuid::Uuid::new_v4());
-                let next = Checkpoint {
-                    step,
-                    request: request.clone(),
-                    bytes,
-                    token: token.clone(),
-                    result: None,
-                };
-                next.save(db, session, turn, owner, id, code)?;
-                let call = Local {
-                    session,
-                    turn,
-                    owner,
-                    id: &token,
-                    excerpts: Default::default(),
-                };
-                if dispatch(db, call, &request, started)? {
-                    return Ok(true);
-                }
-                if sleeping(db)? {
-                    return Ok(false);
-                }
-                if runtime::interrupted() {
-                    return Err("interrupted".into());
-                }
-                if assignment {
-                    team::check(db, turn)?;
-                }
-                let Some(result) = db
-                    .scalar::<Option<String>>(
-                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
-                        params![turn, id],
-                    )
-                    .optional()?
-                    .flatten()
-                else {
-                    return Ok(false);
-                };
-                evaluated = worker.resume(&result);
-            }
-            Err(e) => {
-                drop(worker);
-                return finish(db, &outer, Err(e), started, None);
-            }
-        }
+        Err(e) => finish(db, &outer, Err(e), started, None),
     }
 }
 

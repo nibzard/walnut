@@ -1,7 +1,7 @@
 use crate::Result;
 use crate::store::Query;
 use crate::wasm::{MAX_MEMORY, MAX_OUTPUT, configure_deadline, engine, runtime::Kernel, vfs};
-use crate::{runtime, team, tools};
+use crate::{local, runtime, team};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     cell::RefCell,
@@ -11,7 +11,7 @@ use std::{
     os::fd::{FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, UNIX_EPOCH},
 };
 use wasmtime::{Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::cli::{InputFile, OutputFile};
@@ -25,8 +25,9 @@ const DEFAULT_CPYTHON_FUEL: u64 = 5_000_000_000;
 const COMPILEALL_FUEL: u64 = 50_000_000_000;
 const DEFAULT_CPYTHON_MEMORY: usize = 134_217_728;
 const RPC_MARKER: &str = "\x1eWALNUT_RPC:";
+const RESULT_MARKER: &str = "\x1eWALNUT_RESULT:";
 
-const WALNUT_PY: &str = r#"import json, sys
+const WALNUT_PY: &str = r#"import base64, json, sys
 _SEQ = 0
 def _call(kind, **kw):
     global _SEQ
@@ -42,10 +43,16 @@ def _call(kind, **kw):
     if isinstance(resp, dict) and "__walnut_fatal__" in resp:
         raise RuntimeError(resp["__walnut_fatal__"])
     return resp
+def _as_text(resp):
+    if isinstance(resp, dict) and "error" in resp:
+        return "error: " + str(resp["error"])
+    if isinstance(resp, str):
+        return resp
+    return json.dumps(resp)
 def sql(query):
-    return _call("sql_exec", query=query)
+    return _as_text(_call("sql_exec", query=query))
 def reads(query):
-    return _call("sql_read", query=query)
+    return _as_text(_call("sql_read", query=query))
 def luna(question, text="", **kw):
     return _call("luna_judge", question=question, text=text, **kw)
 def outbox(payload, key="", kind="webhook"):
@@ -54,6 +61,80 @@ def clock_now():
     return _call("clock_now")
 def rand_u64():
     return _call("rand_u64")
+def request(operation, arguments=None):
+    return {"operation": operation, "arguments": arguments}
+def host(operation, arguments=None):
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        raise TypeError("expected a dictionary of host arguments")
+    if operation == "reads":
+        return _as_text(_call("sql_read", query=arguments.get("code", "")))
+    if operation == "sql":
+        return _as_text(_call("sql_exec", query=arguments.get("code", "")))
+    if operation in ("luna", "decide", "choose", "decide_batch"):
+        kw = dict(arguments)
+        kw["mode"] = operation
+        return _as_text(_call("luna_judge", **kw))
+    return _as_text(_call("host_call", operation=operation, arguments=arguments))
+def read(path, offset=0, size=None):
+    args = {"path": path, "offset": offset}
+    if size is not None:
+        args["size"] = size
+    data = host("read_bytes", args)
+    if not data.startswith("bytes:"):
+        raise ValueError(data)
+    return base64.b64decode(data[6:])
+"#;
+
+const RUNNER_PY: &str = r#"import ast, json, math, os, sys
+import walnut
+def _norm(v, depth=0):
+    if depth > 12:
+        raise ValueError("Python result exceeds output limits")
+    if v is None or isinstance(v, (bool, int, str)):
+        return v
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            raise ValueError("expected a finite number")
+        return v
+    if isinstance(v, (list, tuple)):
+        if len(v) > 4000:
+            raise ValueError("sequence exceeds 4000 entries")
+        return [_norm(x, depth + 1) for x in v]
+    if isinstance(v, dict):
+        if len(v) > 4000:
+            raise ValueError("dictionary exceeds 4000 entries")
+        out = {}
+        for k, val in v.items():
+            if not isinstance(k, str):
+                raise TypeError("use string keys")
+            out[k] = _norm(val, depth + 1)
+        return out
+    raise TypeError("use a JSON-compatible final expression")
+ns = {"__name__": "__main__", "walnut": walnut, "host": walnut.host, "request": walnut.request, "read": walnut.read}
+if os.path.exists("/walnut_prelude/_input.json"):
+    with open("/walnut_prelude/_input.json", "r", encoding="utf-8") as _f:
+        ns["value"] = json.load(_f)
+with open("/walnut_prelude/_code.py", "r", encoding="utf-8") as _f:
+    _src = _f.read()
+_tree = ast.parse(_src, "walnut.py", "exec")
+_val = None
+_has_expr = False
+if _tree.body and isinstance(_tree.body[-1], ast.Expr):
+    _last = _tree.body.pop()
+    if _tree.body:
+        exec(compile(_tree, "walnut.py", "exec"), ns)
+    _val = eval(compile(ast.Expression(_last.value), "walnut.py", "eval"), ns)
+    _has_expr = _val is not None
+else:
+    exec(compile(_tree, "walnut.py", "exec"), ns)
+if _has_expr:
+    _encoded = json.dumps(_norm(_val), ensure_ascii=False, separators=(",", ":"))
+    if len(_encoded.encode("utf-8")) > 256000:
+        raise ValueError("Python result exceeds output limits")
+    sys.stdout.write("\x1eWALNUT_RESULT:" + _encoded + "\n")
+    sys.stdout.flush()
 "#;
 
 static CPYTHON_CACHE: LazyLock<Mutex<Option<(String, Module)>>> = LazyLock::new(Default::default);
@@ -61,6 +142,11 @@ static CPYTHON_CACHE: LazyLock<Mutex<Option<(String, Module)>>> = LazyLock::new(
 struct CpythonState {
     limits: StoreLimits,
     wasi: WasiP1Ctx,
+}
+
+pub struct CpythonOutcome {
+    pub stdout: String,
+    pub result_json: Option<String>,
 }
 
 fn cache_dir() -> Result<PathBuf> {
@@ -334,46 +420,44 @@ fn os_pipe() -> Result<(File, File)> {
     Ok((r, w))
 }
 
-pub fn run_direct(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    call_id: &str,
+fn run_wasm_pipe(
+    bundle: &Path,
+    module: &Module,
     code: &str,
-) -> Result<String> {
-    let bundle = ensure_bundle(db, session)?;
-    let module = load_cpython_module(&bundle)?;
-    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
-        .max(100_000) as u64;
-    let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
-        .clamp(16 << 20, MAX_MEMORY);
-    if runtime::interrupted() {
-        return Err("interrupted".into());
+    input_json: Option<&str>,
+    workspace: &Path,
+    rw_workspace: bool,
+    fuel_limit: u64,
+    mem_limit: usize,
+    timeout: Duration,
+    mut on_rpc: impl FnMut(&str) -> Result<String>,
+) -> Result<(CpythonOutcome, u64)> {
+    if code.chars().count() > 32000 {
+        return Err("Python code exceeds 32000 characters".into());
     }
-    let kernel = RefCell::new(Kernel::new(
-        db,
-        session,
-        turn,
-        owner,
-        call_id,
-        false,
-        fuel_limit,
-    )?);
     let prelude_dir = tempfile::TempDir::new()?;
     fs::write(prelude_dir.path().join("walnut.py"), WALNUT_PY)?;
-    let ws = vfs::WasiWorkspace::materialize(db)?;
+    fs::write(prelude_dir.path().join("_run.py"), RUNNER_PY)?;
+    fs::write(prelude_dir.path().join("_code.py"), code)?;
+    if let Some(input) = input_json {
+        fs::write(prelude_dir.path().join("_input.json"), input)?;
+    }
     let (host_read, guest_write) = os_pipe()?;
     let (guest_read, host_write) = os_pipe()?;
     let stderr_pipe = MemoryOutputPipe::new(64_000);
     let mut linker: Linker<CpythonState> = Linker::new(engine());
     p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi)?;
+    let ws_perms = if rw_workspace {
+        FsPerms::ReadWrite
+    } else {
+        FsPerms::ReadOnly
+    };
     let mut wasi_builder = WasiCtxBuilder::new();
     wasi_builder
         .stdin(InputFile::new(guest_read))
         .stdout(OutputFile::new(guest_write))
         .stderr(stderr_pipe.clone())
-        .args(&["python", "-c", code])
+        .args(&["python", "/walnut_prelude/_run.py"])
         .envs(&[
             ("PYTHONHOME", "/"),
             ("PYTHONPATH", "/walnut_prelude"),
@@ -382,8 +466,8 @@ pub fn run_direct(
         ])
         .preopened_dir(bundle.join("lib"), "/lib", FsPerms::ReadOnly)?
         .preopened_dir(prelude_dir.path(), "/walnut_prelude", FsPerms::ReadOnly)?
-        .preopened_dir(ws.path(), "/workspace", FsPerms::ReadWrite)?
-        .preopened_dir(ws.path(), ".", FsPerms::ReadWrite)?;
+        .preopened_dir(workspace, "/workspace", ws_perms)?
+        .preopened_dir(workspace, ".", ws_perms)?;
     let state = CpythonState {
         limits: StoreLimitsBuilder::new()
             .memory_size(mem_limit)
@@ -395,14 +479,15 @@ pub fn run_direct(
     let mut store = Store::new(engine(), state);
     store.limiter(|s| &mut s.limits);
     store.set_fuel(fuel_limit)?;
-    configure_deadline(&mut store, Duration::from_secs(30));
+    configure_deadline(&mut store, timeout);
 
     let mut user_stdout = String::new();
-    let mut rpc_error: Option<String> = None;
+    let mut result_json: Option<String> = None;
+    let mut pipe_error: Option<String> = None;
     let guest_outcome = std::thread::scope(|scope| {
         let handle = scope.spawn(move || -> (wasmtime::Result<()>, u64) {
             let res = (|| -> wasmtime::Result<()> {
-                let instance = linker.instantiate(&mut store, &module)?;
+                let instance = linker.instantiate(&mut store, module)?;
                 let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
                 start.call(&mut store, ())
             })();
@@ -424,12 +509,12 @@ pub fn run_direct(
                             user_stdout.push_str(prefix);
                         }
                         if user_stdout.len() > MAX_OUTPUT {
-                            rpc_error = Some("CPython-WASI output exceeds 256000 bytes".into());
+                            pipe_error = Some("Python output exceeds 256000 bytes".into());
                             writer.take();
                             continue;
                         }
                         let req_json = rest.trim();
-                        match Kernel::apply_effect_ref(&kernel, req_json, 0) {
+                        match on_rpc(req_json) {
                             Ok(resp) => {
                                 if let Some(w) = writer.as_mut()
                                     && (writeln!(w, "{resp}").is_err() || w.flush().is_err())
@@ -447,16 +532,21 @@ pub fn run_direct(
                                 writer.take();
                             }
                         }
+                    } else if let Some((prefix, rest)) = line.split_once(RESULT_MARKER) {
+                        if !prefix.is_empty() {
+                            user_stdout.push_str(prefix);
+                        }
+                        result_json = Some(rest.trim_end_matches(['\r', '\n']).to_string());
                     } else {
                         user_stdout.push_str(&line);
                         if user_stdout.len() > MAX_OUTPUT {
-                            rpc_error = Some("CPython-WASI output exceeds 256000 bytes".into());
+                            pipe_error = Some("Python output exceeds 256000 bytes".into());
                             writer.take();
                         }
                     }
                 }
                 Err(e) => {
-                    rpc_error = Some(format!("CPython-WASI pipe read failed: {e}"));
+                    pipe_error = Some(format!("Python pipe read failed: {e}"));
                     writer.take();
                     break;
                 }
@@ -466,7 +556,7 @@ pub fn run_direct(
         handle.join().unwrap()
     });
 
-    if let Some(err) = rpc_error {
+    if let Some(err) = pipe_error {
         return Err(err.into());
     }
     let (call_res, fuel_left) = guest_outcome;
@@ -478,9 +568,9 @@ pub fn run_direct(
             Some(I32Exit(code)) => *code,
             None => {
                 let msg = if stderr_text.trim().is_empty() {
-                    format!("CPython-WASI trap: {err}")
+                    format!("Python trap: {err}")
                 } else {
-                    format!("CPython-WASI trap: {err}\n{}", stderr_text.trim())
+                    format!("Python trap: {err}\n{}", stderr_text.trim())
                 };
                 return Err(msg.into());
             }
@@ -492,9 +582,57 @@ pub fn run_direct(
         } else {
             stderr_text.trim().to_string()
         };
-        return Err(format!("CPython-WASI exited with code {exit_code}: {detail}").into());
+        return Err(format!("Python exited with code {exit_code}: {detail}").into());
     }
+    Ok((
+        CpythonOutcome {
+            stdout: user_stdout.trim().to_string(),
+            result_json,
+        },
+        fuel_left,
+    ))
+}
 
+pub fn run_python_outcome(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    call_id: &str,
+    code: &str,
+) -> Result<(CpythonOutcome, bool)> {
+    let bundle = ensure_bundle(db, session)?;
+    let module = load_cpython_module(&bundle)?;
+    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
+        .max(100_000) as u64;
+    let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
+        .clamp(16 << 20, MAX_MEMORY);
+    if runtime::interrupted() {
+        return Err("interrupted".into());
+    }
+    let kernel = RefCell::new(Kernel::new(
+        db,
+        session,
+        turn,
+        owner,
+        call_id,
+        false,
+        fuel_limit,
+    )?);
+    let ws = vfs::WasiWorkspace::materialize(db)?;
+    let (outcome, fuel_left) = run_wasm_pipe(
+        &bundle,
+        &module,
+        code,
+        None,
+        ws.path(),
+        true,
+        fuel_limit,
+        mem_limit,
+        Duration::from_secs(30),
+        |req_json| Kernel::apply_effect_ref(&kernel, req_json, 0),
+    )?;
+    let had_effects = kernel.borrow().seq > 0;
     let diff = ws.diff()?;
     if !diff.writes.is_empty() || !diff.deletes.is_empty() {
         let next_seq = kernel.borrow().seq + 1;
@@ -509,30 +647,98 @@ pub fn run_direct(
         )?;
         tx.commit()?;
     }
-
-    let output = user_stdout.trim().to_string();
-    Ok(if output.is_empty() {
-        "ok".into()
-    } else {
-        output
-    })
+    Ok((outcome, had_effects))
 }
 
-pub fn execute(
+pub fn format_outcome(db: &Connection, outcome: CpythonOutcome) -> Result<String> {
+    match outcome.result_json {
+        Some(json) => {
+            let formatted: String = db.scalar("SELECT py_json(?,0)", [json])?;
+            if outcome.stdout.is_empty() {
+                Ok(formatted)
+            } else {
+                Ok(format!("{}\n{formatted}", outcome.stdout))
+            }
+        }
+        None => Ok(if outcome.stdout.is_empty() {
+            "ok".into()
+        } else {
+            outcome.stdout
+        }),
+    }
+}
+
+pub fn run_direct(
     db: &mut Connection,
     session: &str,
     turn: i64,
     owner: &str,
-    id: &str,
+    call_id: &str,
     code: &str,
-) -> Result<bool> {
-    let started = Instant::now();
-    let result = run_direct(db, session, turn, owner, id, code);
-    if runtime::interrupted() {
-        return Err("interrupted".into());
+) -> Result<String> {
+    let (outcome, _) = run_python_outcome(db, session, turn, owner, call_id, code)?;
+    format_outcome(db, outcome)
+}
+
+pub fn run_replay(
+    db: &mut Connection,
+    code: &str,
+    input_json: Option<&str>,
+    max_chars: usize,
+    timeout: Duration,
+    mut read_fn: impl FnMut(&mut Connection, &str) -> Result<String>,
+) -> Result<String> {
+    let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
+    let module = load_cpython_module(&bundle)?;
+    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
+        .max(100_000) as u64;
+    let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
+        .clamp(16 << 20, MAX_MEMORY);
+    let ws = vfs::WasiWorkspace::materialize(db)?;
+    let mut calls = 0usize;
+    let db_ptr: *mut Connection = db;
+    let (outcome, _) = run_wasm_pipe(
+        &bundle,
+        &module,
+        code,
+        input_json,
+        ws.path(),
+        false,
+        fuel_limit,
+        mem_limit,
+        timeout,
+        |req_json| {
+            calls += 1;
+            if calls > 16 {
+                return Err("too many replay reads".into());
+            }
+            let conn = unsafe { &mut *db_ptr };
+            let (kind, sql): (Option<String>, Option<String>) = conn.tuple(
+                "SELECT ?1->>'kind', coalesce(?1->>'query', ?1->>'$.arguments.code')",
+                [req_json],
+            )?;
+            if kind.as_deref() != Some("sql_read") {
+                return Err("only host('reads', ...) is allowed in replay".into());
+            }
+            let sql = sql.ok_or("only host('reads', ...) is allowed in replay")?;
+            let text = read_fn(conn, &sql)?;
+            Ok(deser_json::to_string(&text)?)
+        },
+    )?;
+    let json = outcome.result_json.unwrap_or_else(|| "null".into());
+    if calls == 0
+        && db.scalar::<bool>(
+            "SELECT json_type(?1,'$.operation') IS NOT NULL OR
+                 (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
+                    WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
+            [&json],
+        )?
+    {
+        return Err("replay cannot dispatch requests".into());
     }
-    let tx = runtime::owned(db, session, owner)?;
-    tools::record(&tx, session, turn, id, result, started)?;
-    tx.commit()?;
-    Ok(false)
+    let output = local::dumps(&json, false, false)?;
+    if output.chars().count() > max_chars {
+        return Err("replay output too large".into());
+    }
+    Ok(output)
 }

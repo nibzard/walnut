@@ -19,10 +19,8 @@ mod run;
 mod runtime;
 mod sandbox;
 mod schedule;
-mod script;
 mod sources;
 mod store;
-mod suspension;
 mod team;
 mod terminal;
 mod tls;
@@ -129,18 +127,6 @@ fn dispatch() -> Result<()> {
         && cmd == "--benchmark"
     {
         return benchmark::run(mode, prompt);
-    }
-    if matches!(
-        args.as_slice(),
-        [flag] if matches!(
-            flag.as_str(),
-            "--monty-resume" | "--monty-child" | "--monty-child-nosnap"
-        )
-    ) {
-        return script::child(
-            args[0] == "--monty-resume",
-            args[0] != "--monty-child-nosnap",
-        );
     }
     let mut grants = Vec::new();
     let mut args = args.as_slice();

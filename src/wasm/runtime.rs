@@ -614,8 +614,8 @@ pub fn execute(
     language: &str,
     code: &str,
 ) -> Result<bool> {
-    if language == "cpython" {
-        return crate::wasm::cpython::execute(db, session, turn, owner, id, code);
+    if matches!(language, "python" | "cpython") {
+        return tools::execute(db, session, turn, owner, id, code);
     }
     let started = Instant::now();
     let result = (|| -> Result<String> {
@@ -694,32 +694,34 @@ pub fn run_in_branch(
     language: &str,
     code: &str,
 ) -> Result<String> {
-    if language == "cpython" {
-        return crate::wasm::cpython::run_direct(db, session, turn, "branch", call_id, code);
-    }
     let owner = "branch";
     db.execute(
         "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+120)
          ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
         params![session, owner],
     )?;
-    let wasm = load_module_bytes(db, language, code)?;
-    let res = run_guest(
-        db,
-        session,
-        turn,
-        owner,
-        call_id,
-        &wasm,
-        false,
-        DEFAULT_FUEL,
-        DEFAULT_MEMORY,
-    );
+    let res = if matches!(language, "python" | "cpython") {
+        crate::wasm::cpython::run_direct(db, session, turn, owner, call_id, code)
+    } else {
+        let wasm = load_module_bytes(db, language, code)?;
+        run_guest(
+            db,
+            session,
+            turn,
+            owner,
+            call_id,
+            &wasm,
+            false,
+            DEFAULT_FUEL,
+            DEFAULT_MEMORY,
+        )
+        .map(|(out, _)| out)
+    };
     let _ = db.execute(
         "UPDATE _runs SET until=0 WHERE session=? AND owner=?",
         params![session, owner],
     );
-    Ok(res?.0)
+    res
 }
 
 pub fn replay_logged(db: &mut Connection, turn: i64, call_id: &str) -> Result<(String, Option<String>)> {

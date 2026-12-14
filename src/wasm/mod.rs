@@ -15,6 +15,7 @@ pub mod branch;
 pub mod cli;
 pub mod compile;
 pub mod cpython;
+pub mod fast_req;
 pub mod runtime;
 pub mod udf;
 pub mod vfs;
