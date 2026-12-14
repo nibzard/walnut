@@ -727,3 +727,8 @@
     declined local read as `blocked`. The child task records were not run.
   - `walnut chat --new` sends "chat --new" as a prompt. Run plain `walnut`
     for the REPL.
+  - `OSC 0` mirrors the state into the terminal tab title (`◐`/`◑ walnut`
+    alternating every ~560ms while working, `? walnut` blocked, `✓ walnut` done,
+    `× walnut` error, `walnut` idle), saving the prior title with `CSI 22;0 t`
+    and restoring it with `OSC 0` + `CSI 23;0 t` on exit, gated by TTY and
+    `WALNUT_NO_STATUS`.

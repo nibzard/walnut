@@ -993,6 +993,11 @@ impl Progress {
                 let mut guard = active();
                 let Some(s) = guard.as_mut() else { break };
                 if !s.paused {
+                    tab_title(if (frame / 7) % 2 == 0 {
+                        "◐ walnut"
+                    } else {
+                        "◑ walnut"
+                    });
                     program("working", None, Some(&s.label));
                     let room = width().saturating_sub(3).max(10);
                     let mut lines = vec![format!(
@@ -1049,6 +1054,50 @@ impl Drop for Progress {
 }
 
 static REPORTED: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
+static TITLE: Mutex<(bool, Option<String>)> = Mutex::new((false, None));
+
+fn tab_title(text: &str) {
+    if !enabled() {
+        return;
+    }
+    let mut last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    if last.1.as_deref() == Some(text) {
+        return;
+    }
+    let push = !last.0;
+    last.0 = true;
+    last.1 = Some(text.to_string());
+    let mut out = io::stdout().lock();
+    if push {
+        let _ = out.write_all(b"\x1b[22;0t");
+    }
+    let _ = write!(out, "\x1b]0;{text}\x07");
+    let _ = out.flush();
+}
+
+fn tab_clear() {
+    if !enabled() {
+        return;
+    }
+    let mut last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    if !last.0 {
+        return;
+    }
+    *last = (false, None);
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(b"\x1b]0;\x07\x1b[23;0t");
+    let _ = out.flush();
+}
+
+fn state_title(state: &str) -> &'static str {
+    match state {
+        "working" => "◐ walnut",
+        "blocked" => "? walnut",
+        "done" => "✓ walnut",
+        "error" => "× walnut",
+        _ => "walnut",
+    }
+}
 
 fn enabled() -> bool {
     static ON: LazyLock<bool> = LazyLock::new(|| {
@@ -1116,6 +1165,17 @@ fn emit_program(state: &str, kind: Option<&str>, msg: Option<&str>, sticky: bool
         pairs.push(("kind", kind));
     }
     report(&pairs, None, msg);
+    if state == "working" {
+        let active_moon = {
+            let last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+            matches!(last.1.as_deref(), Some("◐ walnut" | "◑ walnut"))
+        };
+        if !active_moon {
+            tab_title("◐ walnut");
+        }
+    } else {
+        tab_title(state_title(state));
+    }
 }
 
 pub fn program(state: &str, kind: Option<&str>, msg: Option<&str>) {
@@ -1159,4 +1219,5 @@ fn tasks_report(
 pub fn program_clear() {
     *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = (None, false);
     report(&[("state", "clear")], None, None);
+    tab_clear();
 }
