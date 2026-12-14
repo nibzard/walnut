@@ -1,0 +1,24 @@
+# Todo
+
+Open defects from the documentation check of 0be5901 on
+2026-12-14. The same list is in learnings.md.
+
+- [ ] The installer of CPython does not follow redirects
+      (src/tls.rs, max_redirects(0)). GitHub answers with 302, so
+      walnut wasm install-cpython fails with "invalid Zip
+      archive". A zip file with --path installs.
+- [ ] A SQL candidate in branch_race runs with the destructive
+      grant (src/wasm/branch.rs, branch_race, "destructive: true").
+- [ ] A child agent gets the destructive grant when the process
+      that starts its turn has --allow-destructive or --yolo
+      (src/team.rs).
+- [ ] Python read() and most host() calls fail with "missing
+      host_call operation" (src/wasm/runtime.rs). src/model.rs and
+      benchmark/learning.py still tell the model to use read().
+- [ ] branch fork, diff, commit, and discard work only in one
+      process (static map in src/wasm/branch.rs).
+- [ ] walnut wasm exec exits with code 0 when a call fails.
+- [ ] benchmark/run.py and benchmark/local.py count a journal kind
+      that no code writes.
+- [ ] src/PROMPT.md still says "Python with Monty".
+      benchmark/wasm_os.py reports monty_* timings.
