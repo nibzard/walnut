@@ -787,3 +787,8 @@
     FastMCP test servers.
   - `pkill -f PATTERN` matches the shell that runs it when the pattern
     appears in the same command line. Use `pgrep -f "name[.]py" | xargs kill`.
+- 2026-12-14. Chat input. A bare word that names a command, such as `exit`,
+  does not go to the model. The chat prints a hint and prefills `/exit`.
+  The same word on the next line goes to the model.
+  - `pgrep -f 'cargo build'` in a wait loop matches its own shell, so the
+    loop never ends. Use `pgrep -f "cargo[ ]build"`.

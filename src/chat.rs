@@ -1003,6 +1003,8 @@ impl Chat<'_> {
             db: Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok(),
         }));
         let mut interrupted: Option<Instant> = None;
+        let mut prefill = String::new();
+        let mut hinted = String::new();
         loop {
             let completed: Option<(i64, i64)> = self
                 .db
@@ -1017,7 +1019,8 @@ impl Chat<'_> {
                 );
             }
             terminal::program("idle", None, None);
-            let read = reader.readline("  › ").and_then(|first| {
+            let initial = std::mem::take(&mut prefill);
+            let read = reader.readline_with_initial("  › ", (&initial, "")).and_then(|first| {
                 let mut line = first.trim().to_string();
                 while line.ends_with('\\') {
                     line.pop();
@@ -1031,6 +1034,16 @@ impl Chat<'_> {
                 Ok(mut line) => {
                     interrupted = None;
                     terminal::seen();
+                    let bare = format!("/{}", line.to_lowercase());
+                    let hint = std::mem::replace(&mut hinted, bare.clone());
+                    if hint != bare
+                        && !line.contains(char::is_whitespace)
+                        && (NAMES.contains(&bare.as_str()) || bare == "/quit")
+                    {
+                        say(MUTED, &format!("  Did you mean {bare}? · Enter runs it · delete the slash to send text"));
+                        prefill = bare;
+                        continue;
+                    }
                     let (command, _) = line.split_once(' ').unwrap_or((&line, ""));
                     if command.starts_with('/') && !NAMES.contains(&command) {
                         let mut matches: Vec<&str> = NAMES
