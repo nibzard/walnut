@@ -26,7 +26,7 @@ access to it.
 [Quick start](#quick-start) · [Everyday use](#everyday-use) ·
 [Skills](#teach-walnut) · [Automation](#automate) ·
 [Teams](#work-with-other-walnuts) · [Agent mode](#call-walnut-from-another-agent) · [Luna](#luna-decisions) ·
-[Benchmarks](#benchmark-results) · [Reference](#reference)
+[Benchmarks](#benchmark-results) · [Reference](#reference) · [HTML guide](https://nibzard.github.io/walnut/)
 
 ## Native Rust build
 
@@ -268,7 +268,9 @@ walnut backup snapshot.db
 
 - `undo [turn]` reverses the tracked changes of the latest turn, or of the
   turn that you give. This includes the changes of `/workspace` that the
-  model made in that turn. Your own shell commands are not tracked.
+  model made in that turn. It also reverses `walnut import`, `walnut fs
+  write`, `walnut fs rm`, and `walnut fs import`. Each of these owner
+  commands gets its own turn number. Other shell commands are not tracked.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
 
 ### Give extra permissions
@@ -285,7 +287,8 @@ In interactive chat, these flags apply to each new turn. Both grants
 persist when Walnut recovers a turn. Delivery also permits messages to
 configured peers. Children do not inherit the delivery grant. A child can
 run destructive SQL only when the process that starts its turn has
-`--allow-destructive` or `--yolo`.
+`--allow-destructive` or `--yolo`. A task from a model turn also needs that
+grant in the delegating turn.
 
 ### Skip approvals for trusted work
 
@@ -631,6 +634,7 @@ data. Direct delegates and verifiers inherit approved local reads for the
 same directory. Background and nested assignments do not. Children receive
 no command, edit, or delivery grant. A child can run destructive SQL only
 when the process that starts its turn has `--allow-destructive` or `--yolo`.
+A task from a model turn also needs that grant in the delegating turn.
 
 Add `isolate: true` to a task to run that worker in a copy of the
 workspace. Walnut checks the copy with `verify_sql` and merges its changes
@@ -855,7 +859,8 @@ cannot open your local files.
 - The model can use the operations `fs_list`, `fs_read`, `fs_write`, and
   `fs_delete`.
 - `walnut undo TURN` reverses the changes of `/workspace` that the turn
-  made. The `walnut fs` commands below are not tracked.
+  made. `walnut fs write`, `walnut fs rm`, and `walnut fs import` record
+  their changes under a turn of their own. `walnut undo` reverses them.
 
 Manage the store from the shell:
 

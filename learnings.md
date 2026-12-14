@@ -836,10 +836,17 @@
   `v0.2.0` tag. `benchmark/wasm_os.py` and 33 checks in disposable
   workspaces passed on the release binary.
   [Release checks](notes/wasm-runtime.md#checks-before-v020).
-  Open: `docs/index.html` is still the 0.1.0 guide. It has no `walnut mcp`,
-  `/mcp`, `mcp_timeout`, `mcp_spill_bytes`, or `mcp_pool`. The README lists
-  the command and the three settings. Only `walnut mcp --help` and the
-  [MCP client note](notes/mcp-client.md) describe the MCP commands.
+- 2026-12-14. The HTML guide describes 0.2.0. Run guide checks on the
+  binary from the release archive. Another session rebuilt
+  `target/release/walnut` from `main` during the checks. `curl -O URL1
+  URL2` prints the second file to stdout, so write `-O` for each address.
+  - `walnut undo TURN` fails with "FOREIGN KEY constraint failed" when a
+    later turn saved a file with the same content. Two files with one
+    digest share one `fs_blobs` row, and the undo deletes it. Undo the
+    later turn first. Open: keep a blob that another entry uses.
+  - `main` (`a0e8d19`) changed the reopen banner after the tag. The guide
+    keeps the 0.2.0 text, which both revisions print.
+  [Guide checks](notes/mcp-client.md#guide-checks-on-the-release-binary)
 
 ## 2026-12-14 · Chat reopen looked broken
 

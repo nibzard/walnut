@@ -270,6 +270,94 @@ content) and `poke` (not read-only). A stub Responses API server sent the
 - A version 7 workspace moved to version 8. The seeded `specialize`
   skill got the MCP sentence. `PRAGMA integrity_check` returned `ok`.
 
+## Guide checks on the release binary
+
+Research date: 2026-12-14. Binary: `walnut` from the release archive
+`walnut-v0.2.0-x86_64-unknown-linux-gnu.tar.gz` (binary SHA-256
+`25aa0782…4c3041`), not `target/release`, because another session rebuilt
+that file from `main` after the tag. The checks support the chapter
+[Connect tool servers with MCP](../docs/index.html#mcp) in the HTML guide.
+The method was the same as above: a stub Responses API server that sends
+scripted `exec` calls, a pseudo-terminal with `pyte`, and mock servers on
+loopback.
+
+Verified findings:
+
+- Shell: `walnut mcp add` prints `NAME: N tools, N resources, N prompts as
+  skills`. `list` shows the columns `Name Command Policy Auto Tools Prompts
+  Refreshed`. `tools` shows the kind `read`, `write`, or `destructive`. A
+  tool without annotations is `destructive`.
+- A conversation: the banner shows `MCP · none attached · /mcp to choose`
+  and `MCP · calculator` after `/mcp calculator`. Policy `ask` shows the
+  question with `Walnut asks to use MCP server NAME: call TOOL with …`.
+- Without a person: policy `ask` refuses a read-only tool with
+  `MCP server NAME needs approval … walnut mcp policy NAME reads`, and
+  another tool with `… policy NAME allow`. Policy `reads` runs read-only
+  tools. `--yolo` skips the question, but it does not attach a server.
+- `mcp_timeout 2` with a 6 s tool returns `MCP checks timed out. Raise
+  walnut config mcp_timeout`. `mcp_timeout 0` is accepted and acts as 1 s.
+- `mcp_pool 1`: one script with three `mcp()` calls starts one server
+  process in 0.69 s. The default starts three in 2.31 s. Any value above
+  `0` turns the pool on.
+- A result of 9,013 characters returns 8,000 characters and saves the file
+  under `/workspace/mcp/checks/`. `walnut undo` removes it. With
+  `mcp_spill_bytes 1000`, the result is only cut.
+- Recovery: a kill during a call of a tool that is not read-only leaves one
+  `approved` row and no result. The resume refuses each such tool with
+  `interrupted during an MCP call`. The server got one call. A read-only
+  tool runs again (7 of 7 checks).
+- A branch (`branch_race`) does not run a tool that is not read-only.
+- HTTP on loopback: `walnut secret NAME mcp:SERVER` stores a key for one
+  server. A secret of another server fails with `secret NAME is not allowed
+  for mcp:SERVER`. `--env KEY=SECRET` passes a stored secret to the server
+  command. A secret off loopback fails with `MCP credentials require HTTPS`.
+- OAuth 2.1 against the mock authorization server: 27 of 27 checks, as
+  before the release. A sign-in at a real provider was not exercised.
+- A failed `add` keeps the row. A second `add` then fails with
+  `NAME exists. Run walnut mcp remove NAME first`. `walnut mcp refresh`
+  retries every failed server, so do not register a test server at a public
+  address.
+- Learned skill: two computations that call `mcp()` become replay examples.
+  The proposal and its check make no server call. A run of the skill calls
+  the server once and writes an `approved` row.
+- Formal checks on `main` at `a0e8d19`: all eight TLA+ configurations pass
+  (McpCall: 4,557 distinct states) and all five Lean files check cleanly.
+
+Defects that the checks found:
+
+- `walnut undo TURN` fails with `FOREIGN KEY constraint failed` when a
+  later turn saved a file with the same content. `fs_entries.blob_sha256`
+  references `fs_blobs(sha256)`, and two files with one digest share one
+  blob. The undo runs the statements of the turn from the last to the
+  first. It deletes the blob while the later entry still uses it, so the
+  transaction stops and changes nothing. To reproduce: `walnut fs write
+  /a.txt same`, `walnut fs write /b.txt same`, `walnut undo 1`. The exit
+  code is 1. The result was the same in 46 runs. The same failure occurs
+  after `walnut fs import FILE /src/a.csv` and `walnut import FILE`. The
+  undo of the later turn first works in each case. When the later turn
+  only updates the entry, the undo works in each order.
+
+Verified after the first draft of this section:
+
+- `walnut import`, `walnut fs write`, `walnut fs rm` and `walnut fs
+  import` record their changes under the id of their row in `_log`
+  (`undo::owner_turn`). A later command gets a later id. `walnut undo`
+  without an argument undoes the turn with the highest id that still has
+  changes. An undo that fails changes no row of `_undo`.
+
+Open questions:
+
+- Should the undo keep a blob that another entry uses?
+- One run printed `undid turn 3: 3 changes` for `walnut undo 1` after
+  `walnut fs import FILE /y.csv` and `walnut import FILE`. The code in
+  `owner::undo` prints the number that the command receives, so the
+  output does not agree with the code. 44 later runs of the same steps
+  printed `undid turn 1: 3 changes`. The cause is not known.
+- `main` (`a0e8d19`) changed the reopen banner after the tag. The guide
+  keeps the 0.2.0 text. With an open turn, `main` prints
+  `Unfinished turn · /resume to continue` and then
+  `Unfinished work · /resume to continue`. Is one line enough?
+
 ## Open questions
 
 - HTTP calls cannot be interrupted mid-socket-read with Ctrl+C; only

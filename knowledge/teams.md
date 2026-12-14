@@ -74,8 +74,9 @@ A different root fails the assignment. File contents can change between
 reads. Background `spawn`, nested delegation and message subscriptions
 receive no such grant. Children never inherit command approval, local edits,
 webhook delivery or `--yolo`. A child can run destructive SQL only when the
-process that starts its turn has `--allow-destructive` or `--yolo`. The same
-rule applies to a child in an isolated copy.
+process that starts its turn has `--allow-destructive` or `--yolo`. A task
+from a model turn also needs that grant in the delegating turn. The same
+rules apply to a child in an isolated copy.
 
 ## Isolate a worker
 
