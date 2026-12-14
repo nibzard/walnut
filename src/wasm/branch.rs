@@ -26,7 +26,8 @@ struct TableSnap {
 
 enum RowAction {
     Delete(i64),
-    Upsert(i64, Vec<Value>),
+    Update(i64, Vec<Value>),
+    Insert(i64, Vec<Value>),
     Append(Vec<Value>),
 }
 
@@ -405,6 +406,22 @@ pub fn merge_isolated(
         .unwrap_or_else(|e| e.into_inner())
         .remove(branch_id)
         .ok_or("unknown or already closed branch")?;
+    let result = apply_isolated(main_db, branch_id, turn, &state);
+    if let Err(err) = &result {
+        let _ = main_db.execute(
+            "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
+            params![format!("merge failed: {err}"), branch_id],
+        );
+    }
+    result
+}
+
+fn apply_isolated(
+    main_db: &mut Connection,
+    branch_id: &str,
+    turn: i64,
+    state: &BranchState,
+) -> Result<(usize, usize)> {
     let branch_db = store::connect(&state.temp.path().to_string_lossy())?;
     let branch_tables = snapshot_tables(&branch_db)?;
     let branch_fs = snapshot_fs(&branch_db)?;
@@ -458,6 +475,9 @@ pub fn merge_isolated(
                     }
                 }
                 let mut actions = Vec::new();
+                let reassign = !base_t.explicit_pk && branch_changed.iter().any(|id| {
+                    !base_t.rows.contains_key(id) && main_changed.contains(id)
+                });
                 for rowid in branch_changed {
                     let in_base = base_t.rows.contains_key(&rowid);
                     if in_base && main_changed.contains(&rowid) {
@@ -466,19 +486,23 @@ pub fn merge_isolated(
                     }
                     match branch_t.rows.get(&rowid) {
                         None => actions.push(RowAction::Delete(rowid)),
-                        Some(vals) if !in_base && main_changed.contains(&rowid) => {
-                            if base_t.explicit_pk {
-                                table_conflict = Some(format!("table {name} pk {rowid}"));
-                                break;
-                            }
-                            actions.push(RowAction::Append(vals.clone()));
+                        Some(vals) if in_base => actions.push(RowAction::Update(rowid, vals.clone())),
+                        Some(vals) if reassign => actions.push(RowAction::Append(vals.clone())),
+                        Some(_) if main_changed.contains(&rowid) => {
+                            table_conflict = Some(format!("table {name} pk {rowid}"));
+                            break;
                         }
-                        Some(vals) => actions.push(RowAction::Upsert(rowid, vals.clone())),
+                        Some(vals) => actions.push(RowAction::Insert(rowid, vals.clone())),
                     }
                 }
                 if table_conflict.is_some() {
                     break;
                 }
+                actions.sort_by_key(|action| match action {
+                    RowAction::Delete(_) => 0,
+                    RowAction::Update(..) => 1,
+                    RowAction::Insert(..) | RowAction::Append(_) => 2,
+                });
                 table_row_plans.insert(name.clone(), actions);
             }
             _ => {
@@ -500,10 +524,6 @@ pub fn merge_isolated(
     if !crate::wasm_policy::may_merge_branch(true, table_conflict.is_some(), file_conflict.is_some()) {
         drop(tx);
         let msg = table_conflict.or(file_conflict).unwrap_or_else(|| "denied".into());
-        let _ = main_db.execute(
-            "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
-            params![format!("conflict: {msg}"), branch_id],
-        );
         return Err(format!("branch merge conflict on {msg}").into());
     }
 
@@ -525,22 +545,28 @@ pub fn merge_isolated(
         if let Some(actions) = table_row_plans.get(name) {
             let bt = branch_tables.get(name).unwrap();
             let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
-            let upsert_ph = vec!["?"; bt.cols.len() + 1].join(",");
+            let insert_ph = vec!["?"; bt.cols.len() + 1].join(",");
             let append_ph = vec!["?"; bt.cols.len()].join(",");
-            let upsert_sql =
-                format!("INSERT OR REPLACE INTO {ident}(rowid,{col_sql}) VALUES({upsert_ph})");
-            let append_sql = format!("INSERT INTO {ident}({col_sql}) VALUES({append_ph})");
+            let insert_sql =
+                format!("INSERT OR ABORT INTO {ident}(rowid,{col_sql}) VALUES({insert_ph})");
+            let update_sql = format!("UPDATE OR ABORT {ident} SET ({col_sql})=({append_ph}) WHERE rowid=?");
+            let append_sql = format!("INSERT OR ABORT INTO {ident}({col_sql}) VALUES({append_ph})");
             let del_sql = format!("DELETE FROM {ident} WHERE rowid=?");
             for act in actions {
                 match act {
                     RowAction::Delete(rowid) => {
                         tx.execute(&del_sql, [rowid])?;
                     }
-                    RowAction::Upsert(rowid, vals) => {
+                    RowAction::Update(rowid, vals) => {
+                        let id = Value::Integer(*rowid);
+                        let params = vals.iter().chain(std::iter::once(&id));
+                        tx.execute(&update_sql, rusqlite::params_from_iter(params))?;
+                    }
+                    RowAction::Insert(rowid, vals) => {
                         let mut p = Vec::with_capacity(vals.len() + 1);
                         p.push(Value::Integer(*rowid));
                         p.extend(vals.iter().cloned());
-                        tx.execute(&upsert_sql, rusqlite::params_from_iter(p))?;
+                        tx.execute(&insert_sql, rusqlite::params_from_iter(p))?;
                     }
                     RowAction::Append(vals) => {
                         tx.execute(&append_sql, rusqlite::params_from_iter(vals.iter().cloned()))?;

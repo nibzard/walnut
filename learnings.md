@@ -675,3 +675,6 @@
     of `longitudinal.py --repeats 6`, all 5 Lean proofs, and all 7 TLC configs
     (`WasmReplay`, `WasmReplayStall`, `WasmBranchMerge`, `Outbox`, `Runtime`,
     `RuntimeStall`, `Scheduler`) passed on the final release binary.
+- 2026-12-14. SQLite can delete a different row when a replacement violates
+  a unique constraint. Reserve row IDs before appending and fail on conflicts.
+  [WebAssembly review](notes/wasm-runtime.md#review-of-0be5901-on-2026-12-14)

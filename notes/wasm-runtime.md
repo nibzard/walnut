@@ -148,3 +148,26 @@ across 24 calls (`44,109` tokens, `10,077` cached, `3,469` output).
   live `/workspace` listings in `developer(...)` ([`src/model.rs`](../src/model.rs)),
   and `/fs` + `/wasm [effects|replay|branches]` slash commands ([`src/chat.rs`](../src/chat.rs)).
 
+
+## Review of 0be5901 on 2026-12-14
+
+I replayed the [merge statements](../src/wasm/branch.rs#L545) in a temporary
+Walnut database. An append took row 2 after main inserted row 1. The next
+replacement at row 2 erased the append. In a separate table, replacing row 2
+with row 1's unique value deleted row 1. Both statements succeeded.
+The [installer](../src/wasm/cpython.rs#L521) previously read each complete
+entry before checking the cumulative size.
+
+The isolated merge now appends all new rows in branch order if an implicit
+row ID collides. It deletes rows first, updates existing rows, then inserts
+new rows. SQLite aborts on a unique constraint violation, even if the table
+specifies replacement. The merge rolls back and the worker reports failure.
+The installer reads at most the remaining budget plus one byte per entry.
+An open question is whether to support a swap of two unique values in a
+single merge. SQLite can reject the first update before the second runs.
+
+On 2026-12-14, seven isolated worker checks passed with a local model stub.
+They covered concurrent appends, unique conflicts on update and append,
+disjoint updates on two table layouts, and distinct and conflicting primary
+keys. A 32 MiB package installed. An oversized package left no files.
+All four [WebAssembly suites](../benchmark/wasm_os.py) passed.

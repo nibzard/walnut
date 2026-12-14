@@ -518,9 +518,10 @@ pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
                 return Err(format!("native extension binary is not permitted in WASI sandbox: {rel_s}").into());
             }
             let mut data = Vec::new();
-            entry.read_to_end(&mut data)?;
+            let remaining = 32 * 1024 * 1024 - total_bytes;
+            entry.by_ref().take(remaining as u64 + 1).read_to_end(&mut data)?;
             total_bytes += data.len();
-            if total_bytes > 32 * 1024 * 1024 {
+            if data.len() > remaining {
                 return Err("pure-Python package install exceeds 32 MiB limit".into());
             }
             let vpath = format!("/.pylib/{rel_s}");
