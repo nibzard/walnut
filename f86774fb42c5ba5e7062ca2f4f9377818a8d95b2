@@ -1,0 +1,17 @@
+# Context
+
+## Background
+Second release after v0.1.0 (27eadcf). Since then Walnut gained the WebAssembly runtime with CPython-WASI, speculative branches, and the MCP client with OAuth 2.1, and it lost Monty. The owner chose a minor bump.
+
+## Why This Way
+- Only Cargo.toml, Cargo.lock, learnings.md, and notes/wasm-runtime.md change. The binary sends `CARGO_PKG_VERSION` in the MCP `initialize` request, so the bump comes before the build and the tag.
+- Commit 493fc06 lands the branch merge, verification, and file journal fixes first, so that the tag, the binary, and the source agree.
+- `docs/index.html` stays unchanged. It is still the 0.1.0 guide. It does not cover `walnut mcp`, `/mcp`, or the `mcp_timeout`, `mcp_spill_bytes`, and `mcp_pool` settings.
+
+## Gotchas
+- A turn number is the `_log` row id of its `user` row. Each `walnut wasm exec` run moves the next turn by six. To reproduce a retried file commit, plant the journal row at `max(_log.id) + 1`.
+- Check `git status` before a tag. A finished review can leave verified fixes uncommitted.
+- In shell, a single quote inside a double-quoted SQL string needs no escape. The `'"'"'` idiom belongs inside single-quoted strings only.
+
+## Related
+- notes/wasm-runtime.md, section "Checks before v0.2.0"
