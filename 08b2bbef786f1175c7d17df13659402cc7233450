@@ -1,0 +1,9 @@
+# Context
+
+## Background
+Review of commit 9497eeb noted that `mcp::shown` reserved a fixed 240-char footer while interpolating a path up to ~153 chars twice (~410 chars), allowing long server/tool/URI slugs to push spilled output over `max_chars`, and spilled outputs between `max_chars - 59` and `max_chars` unnecessarily.
+
+## Why This Way
+- Formats the spill footer first and clips the preview to `limit.saturating_sub(footer.chars().count())` only when `total > limit`.
+- Uses `used.max(0) as usize` with `saturating_add(raw.len())` for the 48 MiB workspace check.
+- Documents in `notes/mcp-client.md` that interactive approval prompts under policy `ask` also share the 10 s verified-skill timeout.
