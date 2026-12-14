@@ -190,14 +190,14 @@ def bench_tier2_squares(binary, root):
                 return dt, row[0], row[1]
 
             src = "host('reads', {'code':'SELECT cents FROM claims ORDER BY rowid'}).splitlines()[1:]"
-            monty_times = []
+            python_times = []
             examples = []
             for n in (10, 55):
                 dt, rid, out = turn(
                     "python", f"sum(int(x)**2 for x in {src} if int(x)>{n})"
                 )
                 assert out == str(sum(c * c for _, c in rows if c > n))
-                monty_times.append(dt)
+                python_times.append(dt)
                 examples.append([rid, n])
             cand = dict(
                 skill="claims-squares",
@@ -234,7 +234,7 @@ def bench_tier2_squares(binary, root):
             con.close()
             return dict(
                 tier2_compiled_bytes=art[1],
-                monty_avg_turn_seconds=round(sum(monty_times) / len(monty_times), 4),
+                python_avg_turn_seconds=round(sum(python_times) / len(python_times), 4),
                 tier2_wasm_avg_turn_seconds=round(sum(wasm_times) / len(wasm_times), 4),
                 parity_reuses=f"{len(wasm_times)}/{len(wasm_times)}",
             )

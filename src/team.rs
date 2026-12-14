@@ -904,7 +904,16 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             };
             if local::with(|a| {
                 a.permissions.contains("destructive") || a.permissions.contains("yolo")
-            }) {
+            }) && tx.scalar::<bool>(
+                "SELECT coalesce((SELECT CASE
+                   WHEN t.parent IS NULL AND b.scope NOT LIKE 'turn:%' AND b.scope NOT LIKE 'event:%' THEN 1
+                   ELSE EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE kind='permissions' AND turn=coalesce(p.turn,
+                     CASE WHEN t.parent IS NULL AND b.scope LIKE 'turn:%' THEN CAST(substr(b.scope,6) AS INTEGER) END)
+                     ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo')) END
+                 FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget LEFT JOIN _team_tasks p ON p.id=t.parent
+                 WHERE t.id=?),0)",
+                [task],
+            )? {
                 permissions.push("destructive".into());
             }
             let turn = runtime::start_in(&tx, &session, &prompt, &permissions)?;

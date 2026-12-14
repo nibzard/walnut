@@ -715,6 +715,30 @@
   - `src/PROMPT.md` still says "Python with Monty". `benchmark/wasm_os.py`
     reports CPython timings as `monty_*`. `benchmark/learning.py` asks the
     model for `read()`.
+- 2026-12-14. Fixed four of the open defects above. A local model stub and
+  disposable workspaces checked each fix on `target/release/walnut`.
+  - The CPython download uses a separate [HTTP agent](src/tls.rs). It
+    follows up to 5 redirects over HTTPS only. Model, MCP, and outbox calls
+    still follow no redirects. A status other than `200` now fails with the
+    HTTP code. The default address installs into a fresh `HOME`.
+    `--url http://...` now fails. Use `--path` for a local zip file.
+  - A `sql` candidate in `branch_race` uses the destructive grant of the
+    turn. `commit` reads the same grant. Without it, `commit` rejects
+    dropped tables, schema changes, and changed or removed rows, and the
+    delete guards stay on. The owner CLI (`walnut wasm branch`) keeps full
+    rights. [Branch](src/wasm/branch.rs)
+  - A child agent gets the destructive grant only when the process allows it
+    and the delegating turn has `destructive` or `yolo` in its journaled
+    permissions. The delegating turn is the parent task's turn, or the root
+    turn from a `turn:` budget scope. Tasks from `walnut team spawn` keep the
+    process flag. Event tasks get no grant. [Team](src/team.rs)
+  - `src/PROMPT.md` names CPython in WASM. `benchmark/wasm_os.py` reports
+    `python_avg_turn_seconds`. The `_monty_v1` migration key in
+    [store](src/store.rs) stays, so that old workspaces migrate once.
+  - Still open: `read()`, branch state across processes, the `_log` host
+    count, `fs_*` table names, `wasm exec` exit code, `wasm compile` errors,
+    and owner undo rows. `merge_isolated` still applies merges with full
+    rights. Child turns without the grant limit what reaches it.
 - 2026-12-14. Interactive chat reports its state with OSC 7501 (the
   Program Status Protocol, spec revision 0.4 at
   https://www.superlogical.com/rex/docs/build/program-status). The

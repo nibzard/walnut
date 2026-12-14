@@ -229,16 +229,28 @@ pub fn diff_json(main_db: &Connection, branch_id: &str) -> Result<String> {
     )?)
 }
 
+fn may_destroy(db: &Connection, session: &str, turn: i64, owner: &str) -> Result<bool> {
+    Ok(owner == "cli" || crate::local::grants(db, session, turn)?.contains("destructive"))
+}
+
 fn apply_branch_changes(
     tx: &Connection,
     branch_db: &Connection,
     turn: i64,
+    destructive: bool,
 ) -> Result<(usize, usize)> {
     let main_tabs: BTreeMap<String, String> = public_tables(tx)?.into_iter().collect();
     let branch_tabs: BTreeMap<String, String> = public_tables(branch_db)?.into_iter().collect();
     let mut table_names: BTreeSet<String> = main_tabs.keys().cloned().collect();
     table_names.extend(branch_tabs.keys().cloned());
-    let mut u = undo::Undo::new(tx, turn, true)?;
+    let denied = |name: &str| -> Result<()> {
+        if destructive {
+            Ok(())
+        } else {
+            Err(format!("branch commit changes or removes data in {name}; this turn needs --allow-destructive permission").into())
+        }
+    };
+    let mut u = undo::Undo::new(tx, turn, destructive)?;
     let cover_list: Vec<String> = main_tabs
         .keys()
         .cloned()
@@ -251,6 +263,7 @@ fn apply_branch_changes(
         let ident = undo::ident(name);
         match (main_tabs.get(name), branch_tabs.get(name)) {
             (Some(_), None) => {
+                denied(name)?;
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
                 sql_ops += 1;
             }
@@ -273,6 +286,7 @@ fn apply_branch_changes(
                 }
             }
             (Some(m_ddl), Some(b_ddl)) if m_ddl != b_ddl => {
+                denied(name)?;
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
                 tx.execute_batch(b_ddl)?;
                 let (cols, b_rows) = table_rows(branch_db, name)?;
@@ -292,6 +306,9 @@ fn apply_branch_changes(
                 let (_, b_rows) = table_rows(branch_db, name)?;
                 if m_rows == b_rows {
                     continue;
+                }
+                if m_rows.iter().any(|(rowid, vals)| b_rows.get(rowid) != Some(vals)) {
+                    denied(name)?;
                 }
                 let col_sql = cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
                 let placeholders = vec!["?"; cols.len() + 1].join(",");
@@ -393,7 +410,8 @@ pub fn commit(
     } else {
         runtime::owned(main_db, session, owner)?
     };
-    let (sql_ops, fs_ops) = apply_branch_changes(&tx, &branch_db, turn)?;
+    let destructive = may_destroy(&tx, session, turn, owner)?;
+    let (sql_ops, fs_ops) = apply_branch_changes(&tx, &branch_db, turn, destructive)?;
     let summary = format!("sql:{sql_ops} fs:{fs_ops}");
     tx.execute(
         "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=?",
@@ -787,6 +805,7 @@ pub fn race_candidates(
     if candidates.is_empty() {
         return Err("provide at least one branch candidate".into());
     }
+    let destructive = may_destroy(main_db, session, turn, owner)?;
     let mut handles = Vec::with_capacity(candidates.len());
     for (idx, c) in candidates.iter().enumerate() {
         let id = fork(main_db, session, turn, &c.label)?;
@@ -808,7 +827,7 @@ pub fn race_candidates(
                         "sql" | "reads" => {
                             let policy = Policy {
                                 replay: false,
-                                destructive: true,
+                                destructive,
                                 delivery: false,
                                 reads: cand.language == "reads",
                                 max_rows: 100,
