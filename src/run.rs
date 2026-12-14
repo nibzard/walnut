@@ -108,7 +108,7 @@ fn execute(
         }
     }
     *code = 1;
-    let (mut db, _) = match path {
+    let mut db = match path {
         Some(p) => store::open_path(p)?,
         None => store::open()?,
     };

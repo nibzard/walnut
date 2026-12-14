@@ -743,16 +743,17 @@ pub fn ready(db: &mut Connection, budget: Option<i64>) -> Result<Vec<i64>> {
     )? {
         return Ok(Vec::new());
     }
-    let tx = db.immediate()?;
-    let failed = tx
-        .tuples::<(i64, String)>("SELECT t.id,CASE WHEN b.deadline<=unixepoch() THEN 'deadline reached' WHEN b.tokens>=b.max_tokens THEN 'token budget exhausted' ELSE 'dependency failed' END
-            FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.state IN ('queued','running')
-            AND (b.tokens>=b.max_tokens OR b.deadline<=unixepoch() OR EXISTS (
-                SELECT 1 FROM _team_dependencies d JOIN _team_tasks p ON p.id=d.needs WHERE d.task=t.id AND p.state IN ('cancelled','failed')))",[])?;
-    for (task, reason) in failed {
-        cancel(&tx, task, &reason)?;
+    const FAILED: &str = "SELECT t.id,CASE WHEN b.deadline<=unixepoch() THEN 'deadline reached' WHEN b.tokens>=b.max_tokens THEN 'token budget exhausted' ELSE 'dependency failed' END
+        FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.state IN ('queued','running')
+        AND (b.tokens>=b.max_tokens OR b.deadline<=unixepoch() OR EXISTS (
+            SELECT 1 FROM _team_dependencies d JOIN _team_tasks p ON p.id=d.needs WHERE d.task=t.id AND p.state IN ('cancelled','failed')))";
+    if !db.tuples::<(i64, String)>(FAILED, [])?.is_empty() {
+        let tx = db.immediate()?;
+        for (task, reason) in tx.tuples::<(i64, String)>(FAILED, [])? {
+            cancel(&tx, task, &reason)?;
+        }
+        tx.commit()?;
     }
-    tx.commit()?;
     Ok(db
         .column::<i64>("SELECT t.id FROM _team_tasks t WHERE t.state IN ('queued','running') AND (?1 IS NULL OR t.budget=?1)
             AND NOT EXISTS (SELECT 1 FROM _runs r WHERE r.session=t.session AND r.until>unixepoch('subsec'))
@@ -926,6 +927,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
 }
 
 pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
+    use std::{collections::HashSet, sync::mpsc};
     let path = db
         .path()
         .filter(|p| !p.is_empty())
@@ -933,52 +935,91 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
         .to_string();
     let workers = cfg(db, "team_workers", 4)?.clamp(1, 16) as usize;
     let mut count = 0;
-    for _ in 0..64 {
-        let mut batch = ready(db, budget)?;
-        batch.truncate(workers);
-        if batch.is_empty() {
-            let busy = match budget {
-                Some(b) => db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _runs r ON r.session=t.session WHERE t.budget=? AND t.state='running' AND r.until>unixepoch('subsec'))",
-                    [b])?,
-                None => false,
-            };
-            if busy {
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            break;
-        }
-        let progress = std::thread::scope(|s| {
-            let handles: Vec<_> = batch
-                .iter()
-                .map(|&task| {
+    let mut launched = 0usize;
+    let max_launches = 64 * workers;
+    let mut waits = 0usize;
+    let mut interrupted = false;
+    std::thread::scope(|s| -> Result<()> {
+        let (tx, rx) = mpsc::channel::<(i64, std::result::Result<bool, String>)>();
+        let mut in_flight: HashSet<i64> = HashSet::new();
+        let mut stalled: HashSet<i64> = HashSet::new();
+        loop {
+            if !interrupted && in_flight.len() < workers && launched < max_launches {
+                let candidates = ready(db, budget)?;
+                for task in candidates {
+                    if in_flight.len() >= workers || launched >= max_launches {
+                        break;
+                    }
+                    if in_flight.contains(&task) || stalled.contains(&task) {
+                        continue;
+                    }
+                    in_flight.insert(task);
+                    launched += 1;
+                    let tx = tx.clone();
                     let path = &path;
-                    s.spawn(move || execute(path, task).map_err(|e| e.to_string()))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| match h.join() {
-                    Ok(Ok(done)) => usize::from(done),
-                    Ok(Err(e)) => {
-                        if e != "interrupted" {
+                    s.spawn(move || {
+                        let outcome = execute(path, task).map_err(|e| e.to_string());
+                        let _ = tx.send((task, outcome));
+                    });
+                }
+            }
+            if in_flight.is_empty() {
+                if interrupted {
+                    return Err("interrupted".into());
+                }
+                if !stalled.is_empty() {
+                    ready(db, budget)?;
+                    break;
+                }
+                let busy = match budget {
+                    Some(b) if waits < 256 => db.scalar::<bool>(
+                        "SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _runs r ON r.session=t.session WHERE t.budget=? AND t.state='running' AND r.until>unixepoch('subsec'))",
+                        [b],
+                    )?,
+                    _ => false,
+                };
+                if busy {
+                    waits += 1;
+                    std::thread::sleep(Duration::from_millis(25));
+                    continue;
+                }
+                break;
+            }
+            let first = match rx.recv() {
+                Ok(item) => item,
+                Err(_) => break,
+            };
+            let mut handle = |(task, outcome): (i64, std::result::Result<bool, String>)| {
+                in_flight.remove(&task);
+                match outcome {
+                    Ok(true) => {
+                        count += 1;
+                        stalled.clear();
+                        waits = 0;
+                    }
+                    Ok(false) => {
+                        stalled.insert(task);
+                    }
+                    Err(e) => {
+                        if e == "interrupted" {
+                            interrupted = true;
+                        } else {
                             eprintln!("  team task: {e}");
                         }
-                        0
+                        stalled.insert(task);
                     }
-                    Err(_) => 0,
-                })
-                .sum::<usize>()
-        });
-        if runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err("interrupted".into());
+                }
+            };
+            handle(first);
+            while let Ok(more) = rx.try_recv() {
+                handle(more);
+            }
+            if runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+                interrupted = true;
+            }
         }
-        if progress == 0 {
-            ready(db, budget)?;
-            break;
-        }
-        count += progress;
-    }
+        Ok(())
+    })?;
     Ok(count)
 }
 
@@ -995,6 +1036,17 @@ pub fn run_due(db: &mut Connection) -> Result<usize> {
         }
     }
     Ok(count)
+}
+
+pub fn has_updates(db: &Connection, session: &str, turn: i64) -> Result<bool> {
+    let name = address(db, session)?;
+    if db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM _team_messages WHERE recipient=? AND seen IS NULL AND kind='message')",
+        [name],
+    )? {
+        return Ok(true);
+    }
+    Ok(sources(db, session, turn)?.is_some())
 }
 
 pub fn inbox(db: &Connection, session: &str, direct: bool) -> Result<Option<String>> {
@@ -1040,8 +1092,10 @@ pub fn capture(
 }
 
 pub fn experience(db: &Connection, prompt: &str) -> Result<Option<String>> {
+    static WORD: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[a-z0-9_]{5,}").unwrap());
     let mut terms: Vec<String> = Vec::new();
-    for m in regex::Regex::new(r"[a-z0-9_]{5,}")?.find_iter(&prompt.to_lowercase()) {
+    for m in WORD.find_iter(&prompt.to_lowercase()) {
         if !terms.iter().any(|t| t == m.as_str()) {
             terms.push(m.as_str().into());
         }
@@ -1279,7 +1333,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
 }
 
 pub fn command(args: &[String]) -> Result<()> {
-    let (mut db, _) = store::open()?;
+    let mut db = store::open()?;
     println!("{}", invoke(&mut db, args, "owner")?);
     Ok(())
 }
@@ -1316,7 +1370,6 @@ pub fn is_report(name: &str) -> bool {
 
 pub fn install(db: &mut Connection) -> Result<()> {
     crate::schedule::install(db)?;
-    db.execute_batch(include_str!("../sql/workspace.sql"))?;
     Ok(())
 }
 

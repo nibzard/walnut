@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS _artifacts (
     source_url TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) STRICT;
+CREATE INDEX IF NOT EXISTS _artifacts_turn ON _artifacts (turn_id);
 CREATE TABLE IF NOT EXISTS _provenance (
     artifact_id INTEGER REFERENCES _artifacts(id),
     input_id INTEGER REFERENCES _artifacts(id),

@@ -65,3 +65,36 @@ receipt matched the source digest and reported no taint reasons. The
 a bound for each input. A smaller bound of 12 did not cover all paths.
 The checks cover the compiled Boolean decisions in isolation. How can
 we connect the SQLite query results to the inputs of these proofs?
+
+## Claims, heartbeats and job limits on 2026-12-13
+
+I ran the [bounded checks](../formal/README.md) again with TLA+ tools
+1.7.4 and Java 21 after a code review of the Rust runtime.
+
+| Configuration | Distinct states | Result |
+|---|---:|---|
+| Outbox | 44 | Passed SentFinal, StableKey and OneSender |
+| Runtime | 39 | Passed Atomic, Once, NoWaste, progress and ownership |
+| RuntimeStall | 175 | Passed Atomic, Once, progress and ownership |
+| Scheduler | 1372 | Passed Unique, NoLateStart, Bounded and Drained |
+| Legacy | 68 before stopping | Found a violation of SentFinal |
+| LegacyRetry | 67 before stopping | Found a violation of RetryLimit |
+| RuntimeWaste | 45 before stopping | Found a violation of NoWaste |
+
+- The [outbox](../src/outbox.rs) claims one row for 60 seconds before it
+  sends the row. The model lets a crashed worker's claim expire. With
+  the claim, two workers never send at the same time.
+
+- The [runtime](../src/runtime.rs) renews the session lease from a
+  second connection every lease/3 seconds. `Runtime` forbids lease loss
+  for a live owner, so no worker discards a finished model call.
+  `RuntimeStall` permits that loss and keeps the safety properties.
+  `RuntimeWaste` shows the discarded call without the heartbeat.
+
+- The [scheduler](../src/schedule.rs) stops a job after three failures
+  and disables a schedule whose next time fails. Drained now requires
+  both, so neither can block other work.
+
+The models do not cover a heartbeat that stalls longer than the lease,
+for example during a long SQLite lock. Should the heartbeat report a
+lost lease to the driver at once?

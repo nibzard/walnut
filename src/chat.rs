@@ -795,8 +795,6 @@ impl Chat<'_> {
 
     fn repl(&mut self) -> Result<()> {
         crate::schedule::install(&mut self.db)?;
-        self.db
-            .execute_batch(include_str!("../sql/workspace.sql"))?;
         let mut last_job: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],
@@ -903,7 +901,7 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         return Ok(());
     }
     let path = store::location()?;
-    let (mut db, seeds) = store::open()?;
+    let mut db = store::open()?;
     let last = if new { None } else { last_session(&db)? };
     if tty {
         let flag = runtime::INTERRUPT.clone();
@@ -915,7 +913,10 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
         let mut chat = Chat {
             db,
-            defaults: seeds.defaults.into_iter().map(|(k, v, _)| (k, v)).collect(),
+            defaults: store::defaults()?
+                .iter()
+                .map(|(k, v, _)| (k.clone(), v.clone()))
+                .collect(),
             path,
             session: String::new(),
             grants,
@@ -983,14 +984,10 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     static RECENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b").unwrap()
     });
-    static PERIOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap()
-    });
+    static PERIOD: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap());
     for term in words.split(|c: char| !c.is_alphanumeric()) {
-        if (3..=48).contains(&term.chars().count())
-            && !STOP.contains(term)
-            && seen.insert(term)
-        {
+        if (3..=48).contains(&term.chars().count()) && !STOP.contains(term) && seen.insert(term) {
             terms.push(term)
         }
     }
@@ -1016,9 +1013,7 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         return Ok(());
     }
     let recent = RECENT.is_match(&words);
-    let period = PERIOD
-        .find(&words)
-        .map(|m| m.as_str());
+    let period = PERIOD.find(&words).map(|m| m.as_str());
     let search = terms
         .iter()
         .take(earlier_terms)

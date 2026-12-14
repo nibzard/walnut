@@ -314,7 +314,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
         );
         return Ok(());
     }
-    let (mut db, _) = store::open()?;
+    let mut db = store::open()?;
     install(&mut db)?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
     match cmd {

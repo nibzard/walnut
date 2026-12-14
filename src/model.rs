@@ -138,7 +138,8 @@ pub fn prompt(db: &Connection, session: &str) -> Result<String> {
 }
 
 pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<()> {
-    {
+    crate::runtime::check_owner(db, session, owner)?;
+    if crate::team::has_updates(db, session, turn)? {
         let tx = crate::runtime::owned(db, session, owner)?;
         if let Some(mail) = crate::team::inbox(&tx, session, true)? {
             crate::runtime::log(&tx, session, turn, "mail", &mail)?;
@@ -316,10 +317,13 @@ pub fn stamp(at: jiff::Timestamp) -> Result<String> {
 }
 
 pub fn clock() -> Result<String> {
+    static ZONE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+$").unwrap()
+    });
     let now = jiff::ZonedDateTime::now();
     let zone = now.time_zone().iana_name().unwrap_or("");
     let short = now.strftime("%Z").to_string();
-    let label = if regex::Regex::new(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+$")?.is_match(zone) {
+    let label = if ZONE.is_match(zone) {
         format!("{zone} ({short})")
     } else {
         short

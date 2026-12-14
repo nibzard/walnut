@@ -19,6 +19,25 @@ fn check_skill(db: &Connection, name: &str, language: &str, code: &str) -> Resul
     Ok(())
 }
 
+pub fn saved_program(
+    db: &Connection,
+    turn: i64,
+    id: &str,
+) -> Result<Option<Result<(String, String)>>> {
+    let saved: Option<(String, String, String)> = db
+        .tuple(
+            "SELECT skill,language,code FROM _skill_runs WHERE turn=? AND call_id=?",
+            params![turn, id],
+        )
+        .optional()?;
+    let Some((name, language, code)) = saved else {
+        return Ok(None);
+    };
+    Ok(Some(
+        check_skill(db, &name, &language, &code).map(|()| (language, code)),
+    ))
+}
+
 pub fn program(
     db: &Connection,
     session: &str,
@@ -293,7 +312,7 @@ pub fn execute(
     code: &str,
 ) -> Result<bool> {
     use crate::{
-        script::{self, Step},
+        script::{Step, Worker},
         suspension::Checkpoint,
     };
     let started = Instant::now();
@@ -304,51 +323,132 @@ pub fn execute(
         id,
         excerpts: Default::default(),
     };
-    let checkpoint = Checkpoint::load(db, session, turn, id, code)?;
-    let resume = if let Some(ref state) = checkpoint {
-        let Some(result) = state.result.as_deref() else {
-            let call = Local {
-                id: &state.token,
-                ..outer
-            };
-            return dispatch(db, call, &state.request, started);
-        };
-        Some((state.bytes.as_slice(), result))
-    } else {
-        None
+    let sleeping = |db: &Connection| -> Result<bool> {
+        Ok(db.scalar(
+            "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
+            [turn],
+        )?)
     };
-    let evaluated = script::evaluate(code, resume);
+    let assignment = team::delegated(session) && team::parent_task(db, session)?.is_some();
+    let checkpoint = Checkpoint::load(db, session, turn, id, code)?;
+    let mut step = checkpoint.as_ref().map_or(0, |c| c.step);
+    let mut had_host = checkpoint.is_some();
+    let started_worker = if let Some(state) = checkpoint {
+        let result = match state.result {
+            Some(result) => result,
+            None => {
+                let call = Local {
+                    session,
+                    turn,
+                    owner,
+                    id: &state.token,
+                    excerpts: Default::default(),
+                };
+                if dispatch(db, call, &state.request, started)? {
+                    return Ok(true);
+                }
+                if sleeping(db)? {
+                    return Ok(false);
+                }
+                if assignment {
+                    team::check(db, turn)?;
+                }
+                let Some(result) = db
+                    .scalar::<Option<String>>(
+                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
+                        params![turn, id],
+                    )
+                    .optional()?
+                    .flatten()
+                else {
+                    return Ok(false);
+                };
+                result
+            }
+        };
+        Worker::resume_snapshot(&state.bytes, &result)
+    } else {
+        Worker::start(code, true)
+    };
     if runtime::interrupted() {
         return Err("interrupted".into());
     }
-    match evaluated {
-        Ok(Step::Finished(json)) if checkpoint.is_some() => {
-            let value: String = db.scalar("SELECT py_json(?,0)", [json])?;
-            finish(db, &outer, Ok(value), started, None)
+    let (mut worker, mut evaluated) = match started_worker {
+        Ok((worker, first)) => (worker, Ok(first)),
+        Err(e) => return finish(db, &outer, Err(e), started, None),
+    };
+    loop {
+        if runtime::interrupted() {
+            return Err("interrupted".into());
         }
-        Ok(Step::Finished(json)) => dispatch(db, outer, &json, started),
-        Ok(Step::Call(request, bytes)) => {
-            let step = checkpoint.map_or(1, |c| c.step + 1);
-            if step > 16 {
-                return finish(
-                    db,
-                    &outer,
-                    Err("use at most 16 host calls per script".into()),
-                    started,
-                    None,
-                );
+        match evaluated {
+            Ok(Step::Finished(json)) if had_host => {
+                drop(worker);
+                let value: String = db.scalar("SELECT py_json(?,0)", [json])?;
+                return finish(db, &outer, Ok(value), started, None);
             }
-            let next = Checkpoint {
-                step,
-                request,
-                bytes,
-                token: format!("host-{}", uuid::Uuid::new_v4()),
-                result: None,
-            };
-            next.save(db, session, turn, owner, id, code)?;
-            Ok(false)
+            Ok(Step::Finished(json)) => {
+                drop(worker);
+                return dispatch(db, outer, &json, started);
+            }
+            Ok(Step::Call(request, bytes)) => {
+                step += 1;
+                if step > 16 {
+                    drop(worker);
+                    return finish(
+                        db,
+                        &outer,
+                        Err("use at most 16 host calls per script".into()),
+                        started,
+                        None,
+                    );
+                }
+                had_host = true;
+                let token = format!("host-{}", uuid::Uuid::new_v4());
+                let next = Checkpoint {
+                    step,
+                    request: request.clone(),
+                    bytes,
+                    token: token.clone(),
+                    result: None,
+                };
+                next.save(db, session, turn, owner, id, code)?;
+                let call = Local {
+                    session,
+                    turn,
+                    owner,
+                    id: &token,
+                    excerpts: Default::default(),
+                };
+                if dispatch(db, call, &request, started)? {
+                    return Ok(true);
+                }
+                if sleeping(db)? {
+                    return Ok(false);
+                }
+                if runtime::interrupted() {
+                    return Err("interrupted".into());
+                }
+                if assignment {
+                    team::check(db, turn)?;
+                }
+                let Some(result) = db
+                    .scalar::<Option<String>>(
+                        "SELECT result FROM _monty WHERE turn=? AND call_id=?",
+                        params![turn, id],
+                    )
+                    .optional()?
+                    .flatten()
+                else {
+                    return Ok(false);
+                };
+                evaluated = worker.resume(&result);
+            }
+            Err(e) => {
+                drop(worker);
+                return finish(db, &outer, Err(e), started, None);
+            }
         }
-        Err(e) => finish(db, &outer, Err(e), started, None),
     }
 }
 

@@ -8,18 +8,18 @@ pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(r
         FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
         GROUP BY session ORDER BY max(id) DESC LIMIT 12";
 
-fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<()> {
+fn config(db: &Connection, args: &[String]) -> Result<()> {
+    let defaults = store::defaults()?;
     let key = args.first();
     if key.is_some_and(|s| matches!(s.as_str(), "reflect" | "learn_after")) {
         return Err("automatic reflection has been removed".into());
     }
     if let [k, v] = args {
-        if !seeds.defaults.iter().any(|(name, _, _)| name == k) {
-            let known: Vec<&str> = seeds.defaults.iter().map(|(n, _, _)| n.as_str()).collect();
+        if !defaults.iter().any(|(name, _, _)| name == k) {
+            let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
             return Err(format!("unknown setting {k}; use one of {}", known.join(", ")).into());
         }
-        let value = if seeds
-            .defaults
+        let value = if defaults
             .iter()
             .any(|(name, _, numeric)| name == k && *numeric)
         {
@@ -48,16 +48,16 @@ fn config(db: &Connection, mut seeds: store::Seeds, args: &[String]) -> Result<(
         db.execute("INSERT OR REPLACE INTO _config VALUES(?,?)", [k, &value])?;
     }
     let mut settings = db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config WHERE k NOT IN ('reflect','learn_after') ORDER BY rowid",[])?;
-    for (name, default, _) in seeds.defaults.drain(..) {
+    for (name, default, _) in defaults {
         let value = settings
             .iter()
-            .position(|(k, _)| k == &name)
+            .position(|(k, _)| k == name)
             .map(|i| settings.remove(i).1)
             .unwrap_or_else(|| default.clone());
-        if key.is_none_or(|k| k == &name) {
+        if key.is_none_or(|k| k == name) {
             println!(
                 "{name} = {value}{}",
-                if value == default { "" } else { "  (set)" }
+                if &value == default { "" } else { "  (set)" }
             )
         }
     }
@@ -85,7 +85,7 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
-    let (mut db, seeds) = store::open()?;
+    let mut db = store::open()?;
     match cmd {
         "log" if args.len() <= 1 => transcript(&db, args.first())?,
         "sql" if !args.is_empty() => {
@@ -114,7 +114,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
             )?;
             snapshot.persist_noclobber(path).map_err(|e| e.error)?;
         }
-        "config" if args.len() <= 2 => config(&db, seeds, args)?,
+        "config" if args.len() <= 2 => config(&db, args)?,
         "undo" if args.len() <= 1 => {
             match undo(&mut db, args.first().map(|s| s.parse()).transpose()?)? {
                 (Some(id), n) if n > 0 => println!("undid turn {id}: {n} changes"),

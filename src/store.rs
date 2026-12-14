@@ -57,6 +57,8 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
+const SCHEMA_VERSION: i64 = 1;
+
 #[derive(Deserialize)]
 pub struct Seeds {
     soul: String,
@@ -64,6 +66,20 @@ pub struct Seeds {
     before_monty: std::collections::BTreeMap<String, (String, String)>,
     previous: Vec<(String, String, String)>,
     pub defaults: Vec<(String, String, bool)>,
+}
+
+static SEEDS: std::sync::OnceLock<Seeds> = std::sync::OnceLock::new();
+
+fn seeds() -> Result<&'static Seeds> {
+    if let Some(data) = SEEDS.get() {
+        return Ok(data);
+    }
+    let parsed: Seeds = deser_json::from_str(include_str!("../sql/seeds.json"))?;
+    Ok(SEEDS.get_or_init(|| parsed))
+}
+
+pub fn defaults() -> Result<&'static [(String, String, bool)]> {
+    Ok(&seeds()?.defaults)
 }
 
 fn claim(db: &Connection, key: &str) -> Result<bool> {
@@ -162,45 +178,72 @@ pub fn location() -> Result<std::path::PathBuf> {
     expand(&env::var("WALNUT_DB").unwrap_or_else(|_| "~/.walnut.db".into()))
 }
 
-pub fn open() -> Result<(Connection, Seeds)> {
+pub fn open() -> Result<Connection> {
     open_path(&location()?.to_string_lossy())
 }
 
 pub fn connect(path: &str) -> Result<Connection> {
-    let db = Connection::open(expand(path)?)?;
+    let mut db = Connection::open(expand(path)?)?;
     functions(&db)?;
-    db.busy_timeout(Duration::from_secs(30))?;
-    db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    let mut started = std::time::Instant::now();
+    db.busy_handler(Some(move |retries: i32| {
+        if retries == 0 {
+            started = std::time::Instant::now();
+        }
+        if started.elapsed() >= Duration::from_secs(30) {
+            return false;
+        }
+        let micros = match retries {
+            0..=3 => 50,
+            4..=7 => 100,
+            8..=15 => 250,
+            16..=31 => 500,
+            32..=63 => 1_000,
+            _ => 5_000,
+        };
+        std::thread::sleep(Duration::from_micros(micros));
+        true
+    }))?;
+    let mode: String = db.scalar("PRAGMA journal_mode", [])?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    }
     db.execute_batch(
-        "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;",
+        "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;",
     )?;
     Ok(db)
 }
 
-pub fn open_path(path: &str) -> Result<(Connection, Seeds)> {
+pub fn open_path(path: &str) -> Result<Connection> {
     let mut db = connect(path)?;
-    let data = deser_json::from_str(include_str!("../sql/seeds.json"))?;
-    let tx = db.immediate()?;
-    tx.execute_batch(include_str!("../sql/schema.sql"))?;
-    if !tx.table_exists(None, "_recall")? {
-        tx.execute_batch("CREATE VIRTUAL TABLE _recall USING fts5(question, answer, tokenize='porter unicode61');
-        INSERT INTO _recall(rowid,question,answer)
-        SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
-        FROM _log e JOIN _log u ON u.id=e.turn
-        WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
-    }
-    for column in ["claim TEXT", "claimed_until REAL"] {
-        let name = column.split(' ').next().unwrap_or_default();
-        if !tx.scalar::<bool>(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('outbox') WHERE name=?)",
-            [name],
-        )? {
-            tx.execute_batch(&format!("ALTER TABLE outbox ADD COLUMN {column}"))?;
+    if db.scalar::<i64>("PRAGMA user_version", [])? < SCHEMA_VERSION {
+        let data = seeds()?;
+        let tx = db.immediate()?;
+        if tx.scalar::<i64>("PRAGMA user_version", [])? < SCHEMA_VERSION {
+            tx.execute_batch(include_str!("../sql/schema.sql"))?;
+            tx.execute_batch(include_str!("../sql/workspace.sql"))?;
+            if !tx.table_exists(None, "_recall")? {
+                tx.execute_batch("CREATE VIRTUAL TABLE _recall USING fts5(question, answer, tokenize='porter unicode61');
+                INSERT INTO _recall(rowid,question,answer)
+                SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
+                FROM _log e JOIN _log u ON u.id=e.turn
+                WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
+            }
+            for column in ["claim TEXT", "claimed_until REAL"] {
+                let name = column.split(' ').next().unwrap_or_default();
+                if !tx.scalar::<bool>(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('outbox') WHERE name=?)",
+                    [name],
+                )? {
+                    tx.execute_batch(&format!("ALTER TABLE outbox ADD COLUMN {column}"))?;
+                }
+            }
+            seed(&tx, data)?;
+            tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         }
+        tx.commit()?;
     }
-    seed(&tx, &data)?;
-    tx.commit()?;
-    Ok((db, data))
+    Ok(db)
 }
 
 pub fn functions(db: &Connection) -> Result<()> {

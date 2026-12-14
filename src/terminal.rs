@@ -73,7 +73,10 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
 ];
 
 pub fn clean(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
         text.chars()
             .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
             .collect::<String>()

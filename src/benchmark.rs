@@ -66,12 +66,12 @@ impl Broker {
 pub fn run(mode: &str, prompt: &str) -> Result<()> {
     Broker::connect()?;
     if std::env::var_os("OPENAI_API_KEY").is_some()
-        || !matches!(crate::script::evaluate("3+4", None)?, crate::script::Step::Finished(v) if v=="7")
+        || !matches!(crate::script::Worker::start("3+4", false)?, (_, crate::script::Step::Finished(v)) if v=="7")
     {
         return Err("invalid benchmark environment".into());
     }
     std::fs::File::create_new(store::location()?)?;
-    let (mut db, _) = store::open()?;
+    let mut db = store::open()?;
     db.execute(
         "INSERT INTO _config VALUES ('recall',0),('team_max_agents',?)",
         [

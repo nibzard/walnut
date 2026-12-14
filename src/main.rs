@@ -128,8 +128,17 @@ fn dispatch() -> Result<()> {
     {
         return benchmark::run(mode, prompt);
     }
-    if args == ["--monty-resume"] || args == ["--monty-child"] {
-        return script::child(args[0] == "--monty-resume");
+    if matches!(
+        args.as_slice(),
+        [flag] if matches!(
+            flag.as_str(),
+            "--monty-resume" | "--monty-child" | "--monty-child-nosnap"
+        )
+    ) {
+        return script::child(
+            args[0] == "--monty-resume",
+            args[0] != "--monty-child-nosnap",
+        );
     }
     let mut grants = Vec::new();
     let mut args = args.as_slice();
@@ -171,7 +180,7 @@ fn dispatch() -> Result<()> {
         return chat::chat(args, &grants);
     }
     if args == ["deliver"] {
-        let (db, _) = store::open()?;
+        let db = store::open()?;
         println!("sent {}", outbox::deliver(&db)?);
         return Ok(());
     }

@@ -13,6 +13,7 @@ enum Next {
     Respond,
     Route,
     Review(String),
+    Finish(String),
     Script(String, String),
     Verified(String),
     Done(String),
@@ -81,6 +82,16 @@ pub fn owned<'a>(
     Ok(tx)
 }
 
+pub fn check_owner(db: &Connection, session: &str, owner: &str) -> Result<()> {
+    if !db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=? AND owner=?)",
+        [session, owner],
+    )? {
+        return Err("session busy".into());
+    }
+    Ok(())
+}
+
 pub fn renew(db: &Connection, session: &str, owner: &str) -> Result<()> {
     if db.execute("UPDATE _runs SET until=unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120) WHERE session=? AND owner=?",[session,owner])?!=1{return Err("session busy".into())}
     Ok(())
@@ -125,7 +136,6 @@ pub fn start_in(
     }
     let turn = log(tx, session, 0, "user", &deser_json::to_string(text)?)?;
     tx.execute("UPDATE _log SET turn=id WHERE id=?", [turn])?;
-    tx.execute_batch(include_str!("../sql/workspace.sql"))?;
     crate::chat::recall(tx, session, turn, text)?;
     let mut extra = Vec::new();
     if !crate::team::delegated(session)
@@ -183,7 +193,13 @@ fn parse_call(name: &str, args: &str) -> Result<ExecArgs> {
     }
 }
 
-fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Next> {
+fn step(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    assignment: bool,
+) -> Result<Next> {
     let sleeping: bool = db.scalar(
         "SELECT EXISTS(SELECT 1 FROM _wakeups WHERE turn_id=? AND due_at>unixepoch('subsec'))",
         [turn],
@@ -210,8 +226,7 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
             if review {
                 return Ok(Next::Review(answer));
             }
-            finish(db, session, turn, &answer)?;
-            return Ok(Next::Done(answer));
+            return Ok(Next::Finish(answer));
         }
         let routed: bool = db.scalar(
             "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='route')",
@@ -223,20 +238,42 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         return Ok(Next::Respond);
     };
     let started = std::time::Instant::now();
-    let fail = |error| {
-        crate::tools::record(db, session, turn, &id, Err(error), started)?;
+    let fail = |db: &mut Connection, error| -> Result<Next> {
+        let tx = owned(db, session, owner)?;
+        crate::tools::record(&tx, session, turn, &id, Err(error), started)?;
+        tx.commit()?;
         Ok(Next::Continue)
     };
     let ExecArgs { language, code } = match parse_call(&name, &args) {
         Ok(parsed) => parsed,
-        Err(e) => return fail(e),
+        Err(e) => return fail(db, e),
     };
     let skill = language == "skill";
     let (language, code) = if skill {
-        match crate::tools::program(db, session, turn, &id, &code) {
-            Ok(None) => return Ok(Next::Continue),
-            Ok(Some(program)) => program,
-            Err(e) => return fail(e),
+        match crate::tools::saved_program(db, turn, &id)? {
+            Some(program) => match program {
+                Ok(program) => program,
+                Err(e) => return fail(db, e),
+            },
+            None => {
+                let tx = owned(db, session, owner)?;
+                let outcome = crate::tools::program(&tx, session, turn, &id, &code);
+                match outcome {
+                    Ok(None) => {
+                        tx.commit()?;
+                        return Ok(Next::Continue);
+                    }
+                    Ok(Some(program)) => {
+                        tx.commit()?;
+                        program
+                    }
+                    Err(e) => {
+                        crate::tools::record(&tx, session, turn, &id, Err(e), started)?;
+                        tx.commit()?;
+                        return Ok(Next::Continue);
+                    }
+                }
+            }
         }
     } else {
         (language, code)
@@ -254,11 +291,16 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
         "lua" => {
             return match crate::migration::translate(&code) {
                 Some(script) => Ok(Next::Script(id, script)),
-                None => fail("legacy Lua needs review and conversion to Python".into()),
+                None => fail(db, "legacy Lua needs review and conversion to Python".into()),
             };
         }
         "sql" | "reads" => (),
-        _ => return fail("unknown language".into()),
+        _ => return fail(db, "unknown language".into()),
+    }
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    renew(db, session, owner)?;
+    if assignment {
+        crate::team::check(db, turn)?;
     }
     let input = if skill {
         db.scalar(
@@ -275,6 +317,7 @@ fn step(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<Ne
     if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? == 1 {
         crate::replay::observe(db, turn, result, &code)?;
     }
+    db.execute_batch("COMMIT")?;
     Ok(Next::Continue)
 }
 
@@ -376,7 +419,6 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
 }
 
 pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
-    db.execute_batch(include_str!("../sql/workspace.sql"))?;
     let owner: String = db.scalar("SELECT hex(randomblob(16))", [])?;
     if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
     ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",[session,&owner])?!=1{return Err("session busy".into())}
@@ -387,13 +429,11 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
         if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("interrupted".into());
         }
-        db.execute_batch("BEGIN IMMEDIATE")?;
-        renew(db, session, &owner)?;
+        check_owner(db, session, &owner)?;
         if assignment {
             crate::team::check(db, turn)?;
         }
-        let action = step(db, session, turn, &owner)?;
-        db.execute_batch("COMMIT")?;
+        let action = step(db, session, turn, &owner, assignment)?;
         match action {
             Next::Continue => (),
             Next::Route => crate::decisions::route(db, session, turn, &owner)?,
@@ -405,6 +445,13 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     db.execute_batch("COMMIT")?;
                     return Ok(Some(answer));
                 }
+            }
+            Next::Finish(answer) => {
+                db.execute_batch("BEGIN IMMEDIATE")?;
+                renew(db, session, &owner)?;
+                finish(db, session, turn, &answer)?;
+                db.execute_batch("COMMIT")?;
+                return Ok(Some(answer));
             }
             Next::Verified(id) => {
                 let started = std::time::Instant::now();
@@ -421,10 +468,8 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             Next::Respond => {
                 if assignment {
                     crate::team::progress(db, session, turn, &owner)?;
-                    db.execute_batch("BEGIN IMMEDIATE")?;
-                    renew(db, session, &owner)?;
+                    check_owner(db, session, &owner)?;
                     crate::team::check(db, turn)?;
-                    db.execute_batch("COMMIT")?;
                 }
                 crate::model::respond(db, session, turn, &owner)?
             }
@@ -458,17 +503,26 @@ impl Heartbeat {
         let every = std::time::Duration::from_secs((lease as u64 / 3).max(1));
         let (session, owner, flag) = (session.to_string(), owner.to_string(), stop.clone());
         let thread = std::thread::spawn(move || {
-            let Ok(db) = Connection::open(&path) else {
-                return;
-            };
-            let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+            let mut conn: Option<Connection> = None;
             let mut last = std::time::Instant::now();
             while !flag.load(std::sync::atomic::Ordering::SeqCst) {
-                std::thread::park_timeout(std::time::Duration::from_millis(200));
-                if last.elapsed() < every {
+                let wait = every.saturating_sub(last.elapsed());
+                if !wait.is_zero() {
+                    std::thread::park_timeout(wait);
                     continue;
                 }
                 last = std::time::Instant::now();
+                let db = match conn.as_mut() {
+                    Some(db) => db,
+                    None => {
+                        let Ok(db) = Connection::open(&path) else {
+                            return;
+                        };
+                        let _ = db.busy_timeout(std::time::Duration::from_secs(5));
+                        let _ = db.execute_batch("PRAGMA synchronous=NORMAL;");
+                        conn.insert(db)
+                    }
+                };
                 if let Ok(0) = db.execute(
                     "UPDATE _runs SET until=unixepoch('subsec')+?3 WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')",
                     params![session, owner, lease],
@@ -520,7 +574,7 @@ pub fn run(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Strin
 }
 
 pub fn resume() -> Result<()> {
-    let (mut db, _) = store::open()?;
+    let mut db = store::open()?;
     crate::team::run_due(&mut db)?;
     let turns = db.tuples::<(String, i64)>(OPEN, [])?;
     let result = resume_turns(

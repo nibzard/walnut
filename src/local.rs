@@ -483,10 +483,53 @@ impl Hit {
     }
 }
 
+fn contains_icase(line: &str, term: &str, ascii_term: bool) -> bool {
+    if ascii_term && line.is_ascii() {
+        let hay = line.as_bytes();
+        let needle = term.as_bytes();
+        if needle.is_empty() {
+            return true;
+        }
+        if needle.len() > hay.len() {
+            return false;
+        }
+        let first = needle[0];
+        let limit = hay.len() - needle.len();
+        for i in 0..=limit {
+            if hay[i].to_ascii_lowercase() == first
+                && hay[i + 1..i + needle.len()]
+                    .iter()
+                    .zip(&needle[1..])
+                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    line.to_lowercase().contains(term)
+}
+
+fn read_into(file: &File, offset: u64, size: usize, buf: &mut Vec<u8>) -> Result<()> {
+    buf.resize(size, 0);
+    let mut filled = 0;
+    while filled < size {
+        let n = file.read_at(&mut buf[filled..], offset + filled as u64)?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    buf.truncate(filled);
+    Ok(())
+}
+
 struct Search<'a> {
     term: String,
+    ascii: bool,
     base: Vec<&'a str>,
     hits: Vec<Hit>,
+    buf: Vec<u8>,
     scanned: usize,
     skipped: usize,
     deadline: Instant,
@@ -497,15 +540,22 @@ impl Search<'_> {
         self.hits.len() >= 30 || Instant::now() > self.deadline
     }
 
-    fn scan(&mut self, relative: &str) -> Result<()> {
-        let fd = opened(relative)?;
-        let data = read_upto(&File::from(fd), 0, 512_001)?;
-        if data.contains(&0) {
+    fn scan_at(&mut self, dir: &OwnedFd, name: &str, relative: &str, size: usize) -> Result<()> {
+        let flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let fd = fs::openat(dir, name, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
+            return Err("not a regular file".into());
+        }
+        let cap = size.saturating_add(1).min(512_001);
+        read_into(&File::from(fd), 0, cap, &mut self.buf)?;
+        if self.buf.len() > 512_000 || self.buf.contains(&0) {
             self.skipped += 1;
             return Ok(());
         }
-        for (number, line) in lines(std::str::from_utf8(&data)?).iter().enumerate() {
-            if line.to_lowercase().contains(&self.term) {
+        let text = std::str::from_utf8(&self.buf)?;
+        for (number, line) in lines(text).iter().enumerate() {
+            if contains_icase(line, &self.term, self.ascii) {
                 self.hits.push(Hit::Line(
                     relative.into(),
                     number + 1,
@@ -541,14 +591,13 @@ impl Search<'_> {
                 files.push(name)
             }
         }
-        let base = self.base.clone();
-        let path = |folder: &Vec<String>, name: &str| {
+        let make_path = |base: &[&str], folder: &[String], name: &str| {
             let rest: Vec<&str> = folder.iter().map(String::as_str).chain([name]).collect();
-            joined(&base, &rest)
+            joined(base, &rest)
         };
         for name in &dirs {
-            if name.to_lowercase().contains(&self.term) && self.hits.len() < 30 {
-                self.hits.push(Hit::Name(path(folder, name) + "/"));
+            if contains_icase(name, &self.term, self.ascii) && self.hits.len() < 30 {
+                self.hits.push(Hit::Name(make_path(&self.base, folder, name) + "/"));
             }
         }
         for name in &files {
@@ -556,19 +605,23 @@ impl Search<'_> {
                 return Ok(true);
             }
             self.scanned += 1;
-            let relative = path(folder, name);
-            if name.to_lowercase().contains(&self.term) {
+            let relative = make_path(&self.base, folder, name);
+            if contains_icase(name, &self.term, self.ascii) {
                 self.hits.push(Hit::Name(relative.clone()));
             }
-            let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
-                .map(|s| kind(s.st_mode) == FileType::RegularFile && s.st_size <= 512_000);
+            let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW).ok().and_then(
+                |s| {
+                    (kind(s.st_mode) == FileType::RegularFile && s.st_size <= 512_000)
+                        .then_some(s.st_size.max(0) as usize)
+                },
+            );
             match regular {
-                Ok(true) => {
-                    if self.scan(&relative).is_err() {
+                Some(size) => {
+                    if self.scan_at(fd, name, &relative, size).is_err() {
                         self.skipped += 1
                     }
                 }
-                _ => self.skipped += 1,
+                None => self.skipped += 1,
             }
         }
         for name in dirs {
@@ -607,10 +660,14 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
     if !(0..=5).contains(&context) {
         return Err("use zero to five lines of context".into());
     }
+    let term = query.to_lowercase();
+    let ascii = term.is_ascii();
     let mut search = Search {
-        term: query.to_lowercase(),
+        term,
+        ascii,
         base: parts(path)?,
         hits: Vec::new(),
+        buf: Vec::new(),
         scanned: 0,
         skipped: 0,
         deadline: Instant::now() + Duration::from_secs(3),
@@ -622,7 +679,8 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             if info.st_size > 512_000 {
                 return Err("use read_local for files over 512000 bytes".into());
             }
-            let data = read_upto(&File::from(root), 0, 512_001)?;
+            let cap = (info.st_size.max(0) as usize).saturating_add(1).min(512_001);
+            let data = read_upto(&File::from(root), 0, cap)?;
             if data.contains(&0) {
                 return Err("use a UTF-8 text file".into());
             }
@@ -631,7 +689,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             let context = context as usize;
             let mut limited = false;
             'outer: for (index, line) in lines.iter().enumerate() {
-                if line.to_lowercase().contains(&search.term) {
+                if contains_icase(line, &search.term, search.ascii) {
                     let last = match search.hits.last() {
                         Some(Hit::Line(_, n, _)) => *n,
                         _ => 0,

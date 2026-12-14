@@ -19,10 +19,11 @@ fn destination(url: &str) -> Result<Uri> {
 fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
     let url: String = db.scalar("SELECT ?->>'url'", [payload])?;
     let uri = destination(&url)?;
-    let re = Regex::new(r"\{\{secret:(\w+)\}\}")?;
+    static SECRET: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
     let mut filled = String::new();
     let mut pos = 0;
-    for cap in re.captures_iter(payload) {
+    for cap in SECRET.captures_iter(payload) {
         if uri.scheme_str() != Some("https") {
             return Err("webhook credentials require HTTPS".into());
         }

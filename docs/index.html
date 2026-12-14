@@ -1041,7 +1041,7 @@ walnut cancel-schedule 2</code></pre>
 <table>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>walnut worker</code></th><td>It checks due jobs and paused turns every ten seconds. It runs until you press <kbd>Ctrl</kbd>+<kbd>C</kbd>.</td></tr>
+<tr><th scope="row"><code>walnut worker</code></th><td>It checks due jobs and paused turns every ten seconds, and sends queued webhooks. It runs until you press <kbd>Ctrl</kbd>+<kbd>C</kbd>.</td></tr>
 <tr><th scope="row"><code>walnut tick</code></th><td>It runs one pass. It starts due jobs, wakes paused turns, and sends queued webhooks.</td></tr>
 <tr><th scope="row"><code>walnut resume</code></th><td>It recovers open turns, and sends queued webhooks.</td></tr>
 </tbody>
@@ -1071,6 +1071,7 @@ walnut cancel-schedule 2</code></pre>
 <li>The worker prints the results. A conversation shows a notice at the next prompt.</li>
 <li>The worker has no local access by default. <code>walnut --allow-local worker</code> gives all new jobs read access to that folder.</li>
 <li>Each job runs independently of your conversations. A repeating job gets up to 2,000 characters of its previous result for a comparison.</li>
+<li>A job stops after three failed attempts. <code>/tasks</code> shows it as failed. A schedule that cannot compute its next time stops, and <code>walnut schedules</code> shows the error.</li>
 </ul>
 <details>
 <summary>Run tick every minute with systemd</summary>
@@ -1124,6 +1125,8 @@ walnut deliver</code></pre>
 <ul>
 <li>Walnut fills in the secret only when it sends the row.</li>
 <li>Walnut sends the secret only to its bound hosts, and only over HTTPS.</li>
+<li>Walnut sends webhooks only to public addresses. <code>walnut config webhook_private 1</code> permits a receiver on your own computer or network.</li>
+<li>Two processes that send at the same time do not send one row twice. Each process claims a row before it sends it.</li>
 <li>Error messages do not show the value of a secret.</li>
 <li><code>walnut run</code> leaves webhooks in the queue. <code>walnut deliver</code> or <code>walnut tick</code> sends them.</li>
 </ul>
@@ -1600,7 +1603,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </div>
 <ul>
 <li>Type <code>/resume</code> in the conversation, or run <code>walnut resume</code>, <code>walnut tick</code>, or <code>walnut run --session ID --resume</code>.</li>
-<li>One process at a time drives a session. Walnut records a lease for each session. After a crash, another process must wait for the lease to expire. The setting <code>lease</code> sets the time: 120 seconds by default.</li>
+<li>One process at a time drives a session. Walnut records a lease for each session and renews it while the process runs. After a crash, another process must wait for the lease to expire. The setting <code>lease</code> sets the time: 120 seconds by default.</li>
 <li>Walnut rebuilds the conversation from the journal after a restart. Thus the journal is also the memory of Walnut.</li>
 </ul>
 </section>
@@ -1811,7 +1814,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 
 <section class="chapter" aria-labelledby="ref-settings">
 <h3 id="ref-settings">Settings</h3>
-<p>Run <code>walnut config</code> to see the values of your workspace. Run <code>walnut config KEY VALUE</code> to change one. Settings stay in the workspace.</p>
+<p>Run <code>walnut config</code> to see the values of your workspace. Run <code>walnut config KEY VALUE</code> to change one. Settings stay in the workspace. Walnut refuses a key that is not in these tables.</p>
 <div class="table-wrap">
 <table class="compact">
 <caption>Models and effort</caption>
@@ -1856,7 +1859,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>sql_timeout</code></th><td><code>10</code></td><td>Seconds for each SQL batch. A fractional value is permitted. <code>0</code> stops each call.</td></tr>
-<tr><th scope="row"><code>lease</code></th><td><code>120</code></td><td>Seconds that a process holds a session.</td></tr>
+<tr><th scope="row"><code>lease</code></th><td><code>120</code></td><td>Seconds that a process holds a session. At least 10. A running process renews its lease, also during a long model call.</td></tr>
+<tr><th scope="row"><code>webhook_private</code></th><td><code>0</code></td><td><code>1</code> permits webhooks to private and loopback addresses, for example <code>localhost</code>.</td></tr>
 <tr><th scope="row"><code>team_workers</code></th><td><code>4</code></td><td>Tasks that run at the same time in one worker. From 1 to 16.</td></tr>
 <tr><th scope="row"><code>team_max_agents</code></th><td><code>5</code></td><td>Assignments for one team, including verifiers. <code>0</code> also turns consultations off.</td></tr>
 <tr><th scope="row"><code>team_max_depth</code></th><td><code>2</code></td><td>Maximum levels of delegation.</td></tr>
@@ -1906,6 +1910,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row">Luna</th><td>400 named questions in one request. 100 rows in one batch. 12 calls at the same time.</td></tr>
 <tr><th scope="row">Replay</th><td>8 examples in one batch. A copy up to 128 MiB.</td></tr>
 <tr><th scope="row">Webhook</th><td>5 attempts.</td></tr>
+<tr><th scope="row">Scheduled job</th><td>3 attempts.</td></tr>
 <tr><th scope="row">Repeating job</th><td>2,000 characters of the previous result.</td></tr>
 <tr><th scope="row">Session ID for <code>walnut run</code></th><td>1 to 56 letters, digits, dots, underscores, or hyphens.</td></tr>
 </tbody>

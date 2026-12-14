@@ -2,7 +2,7 @@ use crate::store::Query;
 use crate::{
     Result, local,
     sandbox::{self, Binding, Policy},
-    script::{self, Step},
+    script::{Step, Worker},
     team,
 };
 use rusqlite::{
@@ -16,6 +16,19 @@ use std::{
 };
 
 fn snapshot(db: &Connection) -> Result<Connection> {
+    if let Some(path) = db.path().filter(|p| !p.is_empty()) {
+        let copy = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        crate::store::functions(&copy)?;
+        copy.busy_timeout(Duration::from_secs(5))?;
+        copy.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN DEFERRED")?;
+        let _: Option<i64> = copy
+            .scalar("SELECT 1 FROM sqlite_schema LIMIT 1", [])
+            .optional()?;
+        return Ok(copy);
+    }
     let source = db.unchecked_transaction()?;
     let size: i64 = source.scalar(
         "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
@@ -84,19 +97,17 @@ fn compute(
         Some(json) => format!("value = {}\n{code}", local::dumps(json, false, true)?),
         None => code.to_owned(),
     };
-    let mut resume: Option<(Vec<u8>, String)> = None;
-    for _ in 0..=16 {
+    if Instant::now() >= deadline {
+        return Err("replay timeout".into());
+    }
+    let (mut worker, mut step) = Worker::start(&program, false)?;
+    for calls in 0..=16 {
         if Instant::now() >= deadline {
             return Err("replay timeout".into());
         }
-        match script::evaluate(
-            &program,
-            resume
-                .as_ref()
-                .map(|(bytes, text)| (bytes.as_slice(), text.as_str())),
-        )? {
+        match step {
             Step::Finished(json) => {
-                if resume.is_none() && db.scalar::<bool>("SELECT json_type(?1,'$.operation') IS NOT NULL OR
+                if calls == 0 && db.scalar::<bool>("SELECT json_type(?1,'$.operation') IS NOT NULL OR
                      (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL END))",
                     [&json])? {
@@ -108,7 +119,10 @@ fn compute(
                 }
                 return Ok(output);
             }
-            Step::Call(request, bytes) => {
+            Step::Call(request, _) => {
+                if calls == 16 {
+                    break;
+                }
                 let sql: String = db
                     .scalar(
                         "SELECT ?1->>'$.arguments.code' WHERE ?1->>'operation'='reads'",
@@ -116,7 +130,8 @@ fn compute(
                     )
                     .optional()?
                     .ok_or("only host('reads', ...) is allowed in replay")?;
-                resume = Some((bytes, read(db, &sql, None, p, deadline)?));
+                let result = read(db, &sql, None, p, deadline)?;
+                step = worker.resume(&result)?;
             }
         }
     }
@@ -343,11 +358,24 @@ pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<(
         "INSERT OR IGNORE INTO _team_reuse VALUES (?,?)",
         [draft, turn],
     )?;
+    static POLICY_REGEX: std::sync::Mutex<Option<(String, Option<regex::Regex>)>> =
+        std::sync::Mutex::new(None);
     let pattern: Option<String> = db.scalar("SELECT pattern FROM _learning_policy", [])?;
-    if let Some(pattern) = pattern
-        && let Ok(rule) = regex::RegexBuilder::new(&pattern)
+    let rule = pattern.and_then(|pattern| {
+        let mut cache = POLICY_REGEX.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached, compiled)) = cache.as_ref()
+            && *cached == pattern
+        {
+            return compiled.clone();
+        }
+        let compiled = regex::RegexBuilder::new(&pattern)
             .size_limit(1 << 20)
             .build()
+            .ok();
+        *cache = Some((pattern, compiled.clone()));
+        compiled
+    });
+    if let Some(rule) = rule
         && let Some(c) = rule.captures(sql)
         && let (Some(table), Some(number)) = (c.get(1), c.get(2))
         && sql[number.end()..].trim().is_empty()

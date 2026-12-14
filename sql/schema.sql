@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS _wakeups (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _wakeups_due ON _wakeups(due_at,turn_id);
 CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL);
+CREATE INDEX IF NOT EXISTS _usage_session_kind ON _usage (session, kind, id);
 CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS _undo_turn ON _undo (turn, id);
 CREATE TABLE IF NOT EXISTS _runs (session TEXT PRIMARY KEY, owner TEXT, until REAL);
 CREATE TABLE IF NOT EXISTS _config (k TEXT PRIMARY KEY, v);
 CREATE TABLE IF NOT EXISTS _secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, hosts TEXT NOT NULL);

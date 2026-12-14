@@ -285,8 +285,7 @@ pub fn read(db: &Connection, id: i64) -> Result<Vec<u8>> {
 }
 
 pub fn command(cmd: &str, args: &[String]) -> Result<()> {
-    let (mut db, _) = store::open()?;
-    db.execute_batch(include_str!("../sql/workspace.sql"))?;
+    let mut db = store::open()?;
     match (cmd, args) {
         ("import", [path]) => ingest(&mut db, Path::new(path))?,
         ("artifacts", []) => Output::Raw.show(&db, LIST, [])?,

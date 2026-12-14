@@ -248,11 +248,15 @@ fn query(
         chars += out[before..].chars().count();
         count += 1;
         if chars > p.max_chars {
-            out = out.chars().take(p.max_chars).collect();
-            out.push_str(&format!(
+            let note = format!(
                 "\n… cut at {} characters: fewer columns, or substr()",
                 p.max_chars
-            ));
+            );
+            out = out
+                .chars()
+                .take(p.max_chars.saturating_sub(note.chars().count()))
+                .collect();
+            out.push_str(&note);
             break;
         }
     }

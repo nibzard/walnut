@@ -522,3 +522,52 @@
   container, start the browser with `agent-browser --args "--no-sandbox"`.
   A heading anchor inside `.jump` takes the link-row style unless the
   rule targets `.jump ol a` only.
+- 2026-12-13. A [code review](notes/formal-verification.md#claims-heartbeats-and-job-limits-on-2026-12-13)
+  of the Rust runtime found that a lease of 120 seconds expired during
+  a model call of up to 600 seconds. A second process then repeated the
+  call. A heartbeat thread in [drive](src/runtime.rs) now renews the
+  lease, and `config` refuses a lease under 10 seconds. A fake provider
+  that waited 25 seconds with `lease 10` showed one call and
+  `session busy` for the second process.
+- 2026-12-13. [Delivery](src/outbox.rs) now claims each row before the
+  network call. Two concurrent `walnut deliver` processes sent three rows
+  three times in total. Webhooks to private addresses need
+  `config webhook_private 1`. The check pins the resolved address.
+- 2026-12-13. A scheduled job that failed stayed pending and retried
+  every ten seconds. [Jobs](src/schedule.rs) now stop after three
+  attempts and close the turn. A schedule whose next time fails is
+  disabled with an error, so other schedules still run.
+- 2026-12-13. [Undo](src/undo.rs) installed triggers on every public
+  table for each SQL call. The [sandbox](src/sandbox.rs) now prepares
+  each statement once with an authorizer that lists written tables,
+  including trigger bodies, and covers only those. Ten calls with 150
+  tables took 0.22 s instead of 0.63 s. Undo and the delete guard,
+  also for `INSERT OR REPLACE`, gave the same results.
+- 2026-12-13. Queries on `_log` by turn and kind scanned the table.
+  The index `_log_turn_kind` fixes the plan. The [Python helpers](src/script.rs)
+  add 11 lines, so errors now subtract them. Terminal output removes
+  control characters. Piped output keeps the exact bytes.
+- 2026-12-13. Rust is the only runtime, so two Python parity rules no
+  longer apply. [Page text](src/sources.rs) breaks lines at `<br>` and
+  block tags, and separates table cells. `search_local` keeps one
+  encoding when it trims results. CSV blank rows stay for row positions.
+- 2026-12-13. A second session committed the shared working tree while
+  this work was in progress. Check `git log` before a commit, and
+  compare the diff with the intended change.
+- 2026-12-13. WAL `PRAGMA synchronous=FULL`, read-only `BEGIN IMMEDIATE`
+  dispatches, and per-host-call Monty subprocess respawns dominated local
+  runtime latency. Switching [store](src/store.rs) to `PRAGMA synchronous=NORMAL`
+  with `user_version`-gated schema setup and a sub-millisecond busy handler,
+  removing read-only write transactions in [runtime](src/runtime.rs),
+  [model](src/model.rs), and [team](src/team.rs), keeping one persistent
+  [Monty worker](src/script.rs) over a Unix socket pair per script with a
+  cached HMAC key in [suspension](src/suspension.rs), pooling HTTP/TLS agents
+  in [tls](src/tls.rs), using a continuous worker pool in `team::drain`,
+  using read-only MVCC snapshots in [replay](src/replay.rs), and scanning
+  directory entries in place in [local](src/local.rs) cut local benchmark
+  medians on disk by 2.7×–9.3× (15-host-call Monty 253.8 ms to 27.4 ms,
+  3-worker team 320.4 ms to 52.4 ms, 6-repeat `benchmark/longitudinal.py`
+  5.55 s to 1.22 s with identical outputs and usage). Live provider latency
+  is unaffected where model calls dominate, and `synchronous=NORMAL` remains
+  process-crash durable and corruption-safe while allowing uncheckpointed
+  WAL commits to roll back on sudden OS power loss.

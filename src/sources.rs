@@ -348,11 +348,17 @@ pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
         .trim_end_matches(']');
     let port = uri
         .port_u16()
-        .unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
+        .unwrap_or(if uri.scheme_str() == Some("https") {
+            443
+        } else {
+            80
+        });
     let address = (host, port)
         .to_socket_addrs()?
         .find(|a| public(a.ip()))
-        .ok_or("webhook host has no public address; set webhook_private 1 to allow private hosts")?;
+        .ok_or(
+            "webhook host has no public address; set webhook_private 1 to allow private hosts",
+        )?;
     let config = Config::builder()
         .tls_config(crate::tls::config()?)
         .proxy(None)

@@ -6,6 +6,8 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
+    sync::Mutex,
 };
 
 pub struct Checkpoint {
@@ -16,9 +18,16 @@ pub struct Checkpoint {
     pub result: Option<String>,
 }
 
+static KEY_CACHE: Mutex<Option<(PathBuf, [u8; 32])>> = Mutex::new(None);
+
 fn key(create: bool) -> Result<[u8; 32]> {
     let home = std::env::home_dir().ok_or("missing home directory")?;
     let path = home.join(".walnut-snapshot.key");
+    if let Some((cached_path, cached_key)) = KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *cached_path == path
+    {
+        return Ok(*cached_key);
+    }
     if create && !path.try_exists()? {
         let mut temp = tempfile::NamedTempFile::new_in(&home)?;
         let mut key = [0u8; 32];
@@ -35,13 +44,14 @@ fn key(create: bool) -> Result<[u8; 32]> {
     let mut file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+        .open(&path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 || meta.len() != 32 {
         return Err("expected a private 32-byte snapshot key".into());
     }
     let mut key = [0; 32];
     file.read_exact(&mut key)?;
+    *KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, key));
     Ok(key)
 }
 
