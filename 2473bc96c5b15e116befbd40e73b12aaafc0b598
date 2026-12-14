@@ -1,0 +1,12 @@
+# Context
+
+## Background
+Review of PR #2 (commit 3438b51) caught three bugs in the OSC 7501 integration:
+1. Double `chat.interrupted()` call in one-shot `chat()` cleared `runtime::INTERRUPT` before the `match status` interrupt arm could run.
+2. `Drop for Progress` emitted `state=clear:id=task` before stopping and joining the progress monitor thread.
+3. Paused/waiting states from `Chat::work` were immediately overwritten by the bare `idle` emitted at the top of the REPL loop.
+
+## Why This Way
+- Moved `state=clear:id=task` into the progress thread right after its loop exits (and only when task records were actually sent), so no `tasks_report` can race after clear.
+- Added `terminal::hold` with a sticky flag in `REPORTED` so held states (`done`, `error`, waiting, paused) survive bare `idle` until `terminal::seen()` resets it on the next user submission.
+- Consolidated exit status reporting inside `match status` in `chat()` so `chat.interrupted()` is invoked at most once.
