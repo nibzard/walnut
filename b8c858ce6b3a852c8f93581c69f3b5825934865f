@@ -1,0 +1,15 @@
+# Context
+
+## Why This Way
+seed() replaces a shipped body only when its hash is in
+sql/previous-defaults.json. The list had 8 entries from the two tags
+and 498e50f. Workspaces of six development commits kept 12, 2, 1, 1,
+1, and 1 old bodies after the upgrade.
+
+## Gotchas
+- Build the list from each commit of sql/seeds.json, not from the tags.
+- The binary that was installed on this machine wrote version 13 with
+  the incomplete list, so the fix needs version 14.
+- A workspace of a development build keeps a retired lua or cpython
+  row. The upgrade removes no data. See the Decisions section in
+  notes/remediation.md.
