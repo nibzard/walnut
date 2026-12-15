@@ -217,6 +217,47 @@ reference values again if the source or fixture changes.
 | Multiple files | Cite `team.rs` for `LIMITS` (5), `seeds.json` for `max_chars` (8,000), `artifact.rs` for sheet limits (20,000 rows and 100 columns), and `outbox.rs` for delivery attempts (5). |
 | Continuation | KESTREL-42 and 15,675 cents |
 
+## Compare three agents on everyday tasks
+
+Run `python3 benchmark/agents.py --agents walnut,pi --runs 3` from the
+repository root for 36 paid trials. Use `--tasks research,expenses,files`
+for the original set or `--tasks ledger,parcel,retention` for the new set.
+Run `python3 benchmark/reference.py` to calculate reference values.
+Each agent gets a fresh copy of the relevant files. The runner alternates
+order and limits each trial to ten minutes. With no options, all three
+agents run once per task. They use `gpt-6.2-sol` through `OPENAI_API_KEY`.
+
+To compare two Walnut builds, use `--agents walnut --binary BASELINE
+--candidate CANDIDATE --fixtures PREVIOUS/fixtures --runs 3`. Use the
+printed run folder for `PREVIOUS`. Keep the same prompt option. Check
+the file and prompt hashes in `manifest.json`. Read `summary.json` for
+minimum, median, maximum, and paired differences. Failed runs count
+separately. Search and skill counters recognize output and query patterns.
+Verify those counts against the journal before drawing conclusions.
+
+Walnut runs with `--allow-local` in a new workspace and imports the
+expenses file before its turn. Pi runs in print mode with `--offline`,
+without a session, extensions, MCP servers, skills and context files.
+`mini` runs with `uvx` in yolo mode and its default prompt. The
+[runner](agents.py) sets `MSWEA_CONFIGURED`, or `mini` starts a setup
+dialog. It sets `MSWEA_COST_TRACKING` to `ignore_errors`, or `mini`
+stops when it cannot price the model.
+
+The script looks for each value next to its name in the answer. Read the
+answers before you compare agents. The printed folder holds the answers,
+the raw output, the usage and `results.json`.
+
+Pass `--final-answer` to add one sentence to each prompt. The sentence
+asks for the complete answer in the final message. `mini` states almost
+no answer with and without the sentence, because its default prompt
+frames each task as an issue to fix.
+
+The table prints the cost of each run. Pi and `mini` report their own
+cost. Walnut stores no cost and no cache writes. The script estimates
+its cost from its tokens with the prices in `PRICES` in the runner. It
+prices the uncached input of the main model at the cache write price. At
+the plain input price, the estimate is up to 16 percent lower.
+
 ## Compare tool output
 
 Pass a third directory to [everyday.sh](everyday.sh) to compare three
@@ -514,3 +555,39 @@ command-line program.
 The `cpython_wasi` suite reports an `error` when the interpreter is not
 installed. The [runtime note](../notes/wasm-runtime.md) holds recorded
 results.
+
+## Checks before a release
+
+Use a clean checkout and disposable workspaces. Record the date, revision,
+archive checksum, extracted binary checksum, host, command, and result in
+[the guide record](../notes/guide-checks.md). Use the packaged executable
+for each guide step. Keep benchmark builds separate. Record the executable
+digest with each result. A dash means no verified candidate result yet.
+Check the [backlog](../notes/improvement-plan.md#15-close-the-check-backlog-and-add-a-release-checklist)
+for the original evidence. Never tag a candidate with a missing required result.
+
+| Path | Command or procedure and expected result | Candidate |
+| --- | --- | --- |
+| Source and archive | Check `git status --porcelain`, build with `cargo build --release --locked`, unpack and compare `sha256sum` | — |
+| Upgrade | Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | — |
+| Invalid old data | Upgrade an unconstrained outbox with a bad row. Check the error and original data. | — |
+| Backup and recovery | Exercise `backup`, `restore`, and `--fresh`. Check cancellation, concurrent access, pending work, and invalid input. | — |
+| Folder, permission, and lease recovery | Run `python3 benchmark/recovery.py PATH`. Check journal results and contention. | — |
+| Parent and child completion | Fail, cancel, and exhaust child budgets. Check one parent end and terminal records. | — |
+| Team lease and retries | Stop a branch worker and retry. Check one task owner and one result. | — |
+| Merge cancellation | Cancel before merge. Check no partial write or delivery. | — |
+| Model errors | Return an incomplete response. Interrupt a retry. Check error reporting and prompt cancellation. | — |
+| Compaction | Force compaction with unread mail. Verify delivery once and retained history limits. | — |
+| WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. | — |
+| Tool servers | Follow [the protocol notes](../notes/mcp-client.md). Check ordered replay, error results, interrupted calls and grant changes after detach. | — |
+| Authorization | Check real provider sign-in with a dedicated account and agent-mediated approval separately. | — |
+| Skills | Run a learned tool call with new inputs. Check routing, verification, and review thresholds. | — |
+| SQL limits | Trigger a query timeout. Check rollback and the next query. | — |
+| Search and imports | Verify a web result independently. Import an invalid workbook and inspect the error. | — |
+| Permissions | Check delivery refusal under `--yolo`, local delegation approval, and Git in Bubblewrap. | — |
+| Schedules | Force a retry and suspension. Check job state and wake time. | — |
+| Redirects and artifacts | Check redirect resolution and compare exported bytes to the saved file. | — |
+| Command input | Redirect input to fresh, continued, paused, and nested calls. Check exit status and structured output. | — |
+| Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | — |
+| Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | — |
+| Review | Verify each finding against the candidate. Record remaining limitations. | — |

@@ -15,6 +15,7 @@ from itertools import cycle, product
 from pathlib import Path
 
 import run
+from agents import PROMPTS
 from discovery import TASK
 from learning import QUESTION
 
@@ -89,6 +90,7 @@ RANKINGS = {
         "DESC,skill,section LIMIT 5"
     ),
 }
+RANKINGS["eight"] = RANKINGS["matched"].replace("LIMIT 5", "LIMIT 8")
 RANKED = """
   SELECT skill,section,description FROM (
     SELECT c.skill,c.section,c.description,bm25(_skill_fts) AS score FROM catalog c
@@ -425,6 +427,15 @@ def main():
     with tempfile.TemporaryDirectory() as root:
         workspace = Workspace(args.native, Path(root) / "ranking.db", build)
         trials = {}
+        workspace.load([], workspace.starters)
+        everyday = [dict(kind="everyday", prompt=PROMPTS[task], skill=target)
+                    for task, target in [("research", "local_files"), ("expenses", "spreadsheets"), ("files", "local_files")]]
+        everyday = replay(workspace, statements, CONFIGS, everyday, stop, cap)
+        check(workspace, statements, CONFIGS, everyday, cap)
+        (out / "everyday.json").write_text(json.dumps(everyday, indent=2))
+        summary["everyday"] = summarize(everyday)
+        for case in everyday:
+            print(case["prompt"][:30], {k: v["rank"] for k, v in case["measures"].items() if k.endswith("-all")})
         summary["catalog_rows"] = {}
         for size in args.distractors:
             workspace.load(catalog(size), workspace.starters)
