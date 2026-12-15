@@ -1,10 +1,10 @@
 # Guide checks for 0.3.0
 
 Research date: 2026-12-15. The checks support the statements that changed
-in the [HTML guide](../docs/index.html) for 0.3.0. They ran on the
-installed binary, which has the source files of `b925434` and writes
-schema version 14. The release steps repeat them on the binary from the
-archive before the tag.
+in the [HTML guide](../docs/index.html) for 0.3.0. They first ran on the
+build of `b925434` that was installed at the time. It writes schema
+version 14. The release steps repeated them on the binary from the
+archive before the tag. See [Checks on the archive](#checks-on-the-archive).
 
 ## Method
 
@@ -203,3 +203,32 @@ cover the first four.
 
 How many of these messages does a reader meet in practice? Measure them
 on fresh tasks before you change a message.
+
+## Checks on the archive
+
+The archive `walnut-v0.3.0-x86_64-unknown-linux-gnu.tar.gz` has the
+SHA-256
+`183c173fd4c5b489c98bf089709117283715c45fb85534a82df1cb81d7b54a8e`.
+The binary in it has the SHA-256
+`9973b33074a1575c0353ba521fd84171e5c0d80595ed5ed2c1c4a05035d393a0`.
+It needs symbols up to `GLIBC_2.39`. The tag `v0.3.0` is on `f8e26ce`.
+The build came from an export of that commit with
+`cargo build --release --locked`. A build of `d441838`, which differs
+only in the guide, gave the same bytes.
+
+The checks ran on the binary that `tar -xzf` took from the archive,
+after `sha256sum -c` passed:
+
+- The seven scripts pass: 64, 43, 37, 22, 14, 25, and 25 checks.
+- The three offline suites exit with code 0.
+- The upgrade check passes in three cases. A fresh workspace is at
+  version 14. A workspace at version 99 is rejected. A private copy of
+  the local workspace moved from version 10 to version 14. Only the
+  tables `skills` and `soul` changed. The upgrade replaced four shipped
+  skill bodies and the default soul, and it kept 30 skills. A second run
+  changed nothing. The copy is gone.
+
+After the publication, the four commands of the guide passed in a new
+folder. The downloaded archive has the same digest. The same binary is
+now the installed program on this machine. The local workspace is still
+at version 10. Its next open starts the upgrade.
