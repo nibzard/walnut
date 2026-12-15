@@ -89,7 +89,7 @@ show no cost, latency, or quality of a live model.
   input`.
 - Workspace file. `WALNUT_DB` with a folder that does not exist gives
   `unable to open database file`. Walnut creates a file, but not a
-  folder.
+  folder. See [Setup of a workspace](#setup-of-a-workspace).
 - Owner commands. `walnut import` prints the ID and the names of the
   tables. The column `headings` of `_inputs` holds JSON. `walnut sql`
   prints each row on one line, without the column names.
@@ -252,3 +252,82 @@ After the publication, the four commands of the guide passed in a new
 folder. The downloaded archive has the same digest. The same binary is
 now the installed program on this machine. The local workspace is still
 at version 10. Its next open starts the upgrade.
+
+## Setup of a workspace
+
+Research date: 2026-12-15, on the binary of v0.3.0. The code is in
+`src/store.rs` (`connect`, `open_path`) and in `src/main.rs`. Walnut has
+no command that creates, resets, or upgrades a workspace file on
+request.
+
+- New file. The first command that opens the workspace creates the
+  file. `walnut sql "select 1"` took 85 ms on a new file and 3 ms on the
+  next run. The file has 598,016 bytes, 67 tables, 6 views, 31 skills,
+  and one row in `soul`. The tables `_log` and `_runs` are empty. Walnut
+  prints the result of the statement and nothing about the new file.
+- Old file. A file at version 10 moved to version 14 at the first
+  command. Walnut printed nothing, wrote no row in `_log`, and saved no
+  copy. One transaction creates a new file and upgrades an old one:
+  `open_path` runs the schema and the seeds when `PRAGMA user_version`
+  is below 14, and a new file is at version 0.
+- The commands that create the file are each command that opens the
+  workspace, and `walnut run --db PATH` at the path of `--db`.
+  `walnut --help` creates no file.
+- An empty file is a new workspace. A file with other content gives
+  `file is not a database`. A path that is a folder, and a folder
+  without write permission, give `unable to open database file: PATH`.
+- `walnut --new` and `-c` start a new conversation in the same file.
+- After a Walnut command, only one file is at the path. The commands
+  created no file in the home folder. A read-only open with `sqlite3`
+  left the files `NAME-shm` and `NAME-wal` next to it.
+
+Open question: should Walnut have a command for the setup? A wrong path
+in `WALNUT_DB` gives a new empty workspace and exit code 0. Only the
+banner of a conversation shows the path. No command shows the schema
+version, because each command upgrades the file before it runs. Three
+changes keep the automatic setup: one line when Walnut creates or
+upgrades a workspace, a copy of the old file before an upgrade, and a
+read-only command that shows the path and the version. An explicit
+`walnut init` prevents the empty workspace from a wrong path. It adds a
+step to the first run, and it breaks the scripts, the worker service,
+and the guide that rely on the automatic setup. No change is made.
+
+### Boundaries of a clean slate
+
+On 2026-12-15, I checked [chat](../src/chat.rs), the
+[store](../src/store.rs), and the [model client](../src/model.rs).
+A new chat uses the current database connection. A new workspace still
+uses the key and endpoint from the environment. The usual connection
+can create a file, reject a newer schema, and change the journal mode.
+A command that reports the version before an upgrade needs a separate
+read-only connection.
+
+### Workspace changes after v0.3.0
+
+On 2026-12-15, I checked the [workspace commands](../src/workspace.rs),
+[database setup](../src/store.rs), and [chat](../src/chat.rs) against
+the [guide](../docs/index.html#where-data-lives). The setup notes above
+describe the released binary. The current source keeps automatic setup.
+The global `--db` option applies to one invocation. A reset keeps the
+selected path. An explicit path requires confirmation before creation
+in an interactive terminal. Declining left the file absent.
+
+- The read-only connection reported schema 9 on a copy of the v0.2.0
+  fixture and schema 15 on a file with a changed version number. SQLite
+  can leave `-shm` and `-wal` files after a read.
+- Four concurrent opens of the schema 9 fixture produced one snapshot
+  and one upgrade notice. All four commands reported schema 14.
+  The automatic snapshot matched the manual snapshot byte for byte.
+  Restoring by identifier returned the database to schema 9. Restoring
+  by path also worked with a missing destination.
+- A file at the backup directory path blocked the upgrade. The database
+  kept its old version. An open SQLite reader blocked replacement.
+  The old workspace stayed available.
+- In a terminal, `--fresh` removed a saved memory from the active
+  workspace. Restore brought it back. Declining `/fresh` kept the
+  memory. Confirming it opened a chat with zero saved memories.
+  A noninteractive reset failed before replacing the workspace.
+
+Open question: Should Walnut eventually offer a retention period for
+managed snapshots? For now it keeps each snapshot until the owner
+removes it.

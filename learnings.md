@@ -1,5 +1,13 @@
 # Walnut learnings
 
+- 2026-12-15. A [new chat](notes/guide-checks.md#boundaries-of-a-clean-slate)
+  keeps the current workspace. A new workspace still uses the model
+  credentials from the environment. For [workspace recovery](notes/guide-checks.md#workspace-changes-after-v030),
+  take the snapshot through a separate reader while the upgrade holds
+  the write transaction. Four concurrent opens produced one backup.
+  Close chat and completion connections before taking an exclusive lock
+  for replacement.
+
 - 2026-12-15. The [state machine review](notes/state-machines.md) found
   that isolated tasks counted their own lease as contention. The
   [worker](src/team.rs) now checks the owner, task, turn, and branch
@@ -443,3 +451,120 @@
   `lease` setting has a 10-second minimum.
 - `walnut run --resume` and chat skip `local::begin`. A resumed turn
   loses the local grant, so `host_call` is denied.
+
+## 2026-12-15 — Binary portability
+
+- The release binary needs `GLIBC_2.38` and `GLIBC_2.39`. In an
+  `ubuntu:22.04` container with glibc 2.35, `walnut --help` stops with
+  exit code 1 and two "version not found" errors. SWE-bench images use
+  Ubuntu 22.04, so Walnut cannot run in them with this binary.
+- Build for an older glibc before you run the binary in such a
+  container. The `x86_64-unknown-linux-musl` target and `musl-gcc` are
+  present on this machine. A static build is not yet tested.
+
+## 2026-12-15 — Three agents on everyday tasks
+
+- The [three-agent comparison](benchmark/README.md#compare-three-agents-on-everyday-tasks)
+  ran Walnut at `b925434`, Pi 1.10.0 and mini-SWE-agent 2.4.6 on the
+  research, expenses and multiple files tasks with `gpt-6.2-sol`. Each
+  pass has one run per cell. Pass 1 used the base prompts. Pass 2 added
+  one sentence that asks for the answer in the final message.
+- Walnut and Pi gave correct answers in all six runs each. Walnut needed
+  8.8 to 22.6 seconds and 6 to 12 calls. Pi needed 6.1 to 18.9 seconds
+  and 4 to 9 calls. Walnut was slower than Pi in each pair of runs, by
+  0.4 to 7.4 seconds. Two runs per cell cannot show the variance. The
+  cost of a cell changed by up to 100 percent between the passes, and
+  the tasks are Walnut fixtures.
+- One pass of three tasks cost about 0.07 USD (pass 1) and 0.12 USD
+  (pass 2) for Walnut. These are estimates from its tokens. Pi reported
+  0.05 and 0.06 USD. `mini` reported 0.07 and 0.08 USD.
+- Walnut read 0 to 43 percent of its input tokens from the prompt cache,
+  and Pi read 63 to 81 percent. Two causes are in the code.
+  `src/model.rs` appends a developer message to the end of each request,
+  and the message starts with the current time. So each model call reads
+  about 620 tokens fewer than the full previous prompt. This gap is in
+  15 calls of five runs. The sixth run (pass 1, expenses) stayed below
+  the cache minimum. `sql/history.sql` replaces a long result with an
+  excerpt when it is older than the six most recent results. The next
+  call then reads no cached tokens (pass 2, files, last call). With the
+  cache use of Pi, the cost of these six runs would be 37 to 52 percent
+  lower.
+- `mini` stated no complete answer in six runs, with and without the
+  added sentence. Its default prompt frames each task as "Please solve
+  this issue" and ends with a submit command. Its command output held
+  the correct expense values. With the sentence it named `opened` and
+  `NOFOLLOW` for research. For files it wrote "I found all four limits"
+  and named only the five-attempt cap.
+- The Responses API path of `mini` 2.4.6 with litellm 1.113.5 fails on
+  the second request with `Unknown parameter: 'input[3].async_'`. The
+  default chat completions path works.
+- In the research task of pass 1, Walnut first searched for two names
+  that are not in the files (`O_NOFOLLOW` and `open_local_read`). This
+  cost one of its seven calls.
+- A read of the six journals shows the same pattern. Walnut spent 9 of 38
+  model calls on work that gave no new fact. Three calls searched for
+  invented names. Two calls read the body of `local_files`, because the
+  shortlist did not offer it. Two calls failed in `request()`. Two calls
+  repaired a number check that rejected a negative amount. Pi spent 3 of
+  31 calls.
+- `request()` returns a descriptor. The host runs it only when it is part
+  of the final value of the code. In pass 2 of files, the model used the
+  descriptor as a result in Python (`json.loads(request(...))` and
+  `request(...)['matches']`). Each failure returned a traceback of about
+  400 to 640 characters. No skill states the rule for this case.
+- In both runs of the files task, `local_files` was the sixth candidate
+  of the shortlist, and the list keeps five. `sql` and `team` came first
+  as exact names. Luna chose `artifacts`. An offline replay with the
+  shipped catalog of 31 skills shows two repairs. Eight slots offer
+  `local_files` sixth, and the other two lists stay the same. The bm25
+  order with all terms offers it fourth and drops `artifacts`. Whether
+  Luna then selects it is an open question.
+- In pass 2 of research, the review flagged a correct draft as
+  unsupported at 0.99. `decisions::review` gives the reviewer the first
+  800 characters of the last four results. The reviewer saw 2,514 of
+  7,897 characters, and two excerpts ended before the lines that the
+  draft cited. The revision stated the same facts. It cost one model
+  call, one Luna call and about 2.6 seconds.
+- The [improvement plan](notes/improvement-plan.md) orders the work from
+  these lessons and from the open items of the notes.
+
+## 2026-12-15 — Improvement plan review
+
+- The six saved Walnut runs contain 32 consecutive main model call
+  pairs. The 15 gaps of 618 to 637 tokens total 9,331 tokens.
+  Recovering just those tokens would save an estimated 11.7% at the
+  [runner prices](benchmark/agents.py). The effect of moving the
+  developer message remains open. See the [calculation](notes/improvement-plan.md#cache-calculation).
+- [Local grants](src/local.rs) can retain a recorded read grant when
+  a turn regains process ownership. [File tools](src/tools.rs) skip
+  the prompt for that grant. The [plan](notes/improvement-plan.md)
+  puts folder identity before renewed access. These changes are pending.
+
+## 2026-12-15 — Implementation measurements
+
+- [Repeated trials](notes/implementation.md) now separate fixed prompts,
+  fixtures, and paired builds. The 36-trial baseline completed.
+- The larger review payload increased flags on original drafts from
+  3 to 5 of 20. The full history experiment increased input tokens from
+  123,984 to 200,254. Keep the current review and history rules.
+- The [recovery checks](benchmark/recovery.py) passed for live contention,
+  crash recovery, folder changes, and missing grants on release and static
+  builds. The static executable also started in Ubuntu 22.04.
+- The implementation session stopped on a usage limit before it read
+  its last results. A second session recorded them in
+  [implementation.md](notes/implementation.md#results-after-the-session-stopped).
+- Instructions before the history raised the cached share of the input
+  from 29.6 to 40.1 percent in 18 pairs. The total cost fell by 0.5
+  percent, inside the spread of the trials. Keep or revert is open.
+- Eight skill slots made Luna select `local_files` in 3 of 3 file trials.
+  With five slots it selected `artifacts` in 3 of 3. The cost did not
+  change.
+- The search guidance did not stop the guessed name `O_NOFOLLOW`. Each
+  of 3 research trials still searched for it first and found nothing.
+- The `report` skill gave 11 calls at the median on two tasks, against
+  16 and 9 without it. All 12 answers were correct. The target of eight
+  calls was not met. Keep or revert is open.
+- Four scripted team cases each wrote one end for the parent of failed
+  children. The missing end of turn 133 is not reproduced.
+- A workspace that learns a skill then executed it in 9 of 9 trials. Two
+  changes to the route text gave 8 of 9 and 9 of 9. No change is kept.
