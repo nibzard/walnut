@@ -1,0 +1,13 @@
+# Context
+
+## Why This Way
+An isolated task runs runtime::drive on a branch copy. A Stop before a
+required review pointed to a draft in the journal. The error arm then
+discarded the branch, so the main journal held no draft.
+
+## Gotchas
+- Read the draft from the branch connection before discard removes the
+  file.
+- Take the newest model row only, and skip it when it holds a tool call.
+- A stop at the deadline uses the same path. Four checks on 2026-12-15
+  showed the draft in the journal in each case.
