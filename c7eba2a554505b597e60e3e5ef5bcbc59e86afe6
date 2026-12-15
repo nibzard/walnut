@@ -1,0 +1,14 @@
+# Context
+
+## Background
+The tag `v0.3.0` is on `f8e26ce`. This commit records the checks that
+ran on the binary from the published archive, so the evidence is in
+the repository next to the method.
+
+## Why This Way
+A commit cannot hold the digest of a binary that is built from it.
+The record follows the release, as it did for 0.2.0.
+
+## Related
+- `notes/guide-checks.md`, section "Checks on the archive"
+- https://github.com/nibzard/walnut/releases/tag/v0.3.0
