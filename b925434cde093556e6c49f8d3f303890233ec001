@@ -1,0 +1,14 @@
+# Todo: release steps
+
+The tree is clean at this commit. The next release needs:
+
+- Set the package version in Cargo.toml and in Cargo.lock.
+- Update the version and the download URLs in docs/index.html, and run
+  the guide checks on the release binary.
+- Build with cargo build --release --locked, and install that binary.
+- Tag vX.Y.Z from a clean tree.
+- Publish the GitHub release with
+  walnut-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz and its .sha256 file.
+
+The next walnut command on this machine upgrades the local workspace
+from schema version 10 to 14.
