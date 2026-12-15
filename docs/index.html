@@ -25,7 +25,7 @@
 <header class="topbar">
 <button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open the contents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
 <a class="brand" href="#top"><svg aria-hidden="true"><use href="#walnut-icon"/></svg>Walnut</a>
-<span class="version">v0.2.0</span>
+<span class="version">v0.3.0</span>
 <nav class="topnav" aria-label="Site">
 <a href="#get-started">Guide</a>
 <a href="#reference">Reference</a>
@@ -229,7 +229,7 @@ export OPENAI_API_KEY="your-key"
 
 <section class="chapter" aria-labelledby="requirements">
 <h3 id="requirements">What you need</h3>
-<p>Walnut runs on Linux. The release v0.2.0 on GitHub has a prebuilt program for computers with an x86-64 processor. You can also build Walnut from the source code of the repository.</p>
+<p>Walnut runs on Linux. The release v0.3.0 on GitHub has a prebuilt program for computers with an x86-64 processor. You can also build Walnut from the source code of the repository.</p>
 <ul>
 <li>For the prebuilt program: glibc 2.39 or later. glibc is the C library of Linux. Run <code>ldd --version</code> to see its version.</li>
 <li>To build Walnut: Rust 1.98 or later, with Cargo. Cargo is the build tool of Rust.</li>
@@ -242,9 +242,9 @@ export OPENAI_API_KEY="your-key"
 
 <section class="chapter" aria-labelledby="build">
 <h3 id="build">Download or build Walnut</h3>
-<p>The release v0.2.0 on GitHub has a prebuilt program. Download it, check the download, and unpack it:</p>
-<pre data-lang="sh"><code>release=https://github.com/nibzard/walnut/releases/download/v0.2.0
-archive=walnut-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+<p>The release v0.3.0 on GitHub has a prebuilt program. Download it, check the download, and unpack it:</p>
+<pre data-lang="sh"><code>release=https://github.com/nibzard/walnut/releases/download/v0.3.0
+archive=walnut-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSLO "$release/$archive" -O "$release/$archive.sha256"
 sha256sum -c "$archive.sha256"
 tar -xzf "$archive"</code></pre>
@@ -254,7 +254,7 @@ tar -xzf "$archive"</code></pre>
 cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 walnut --help</code></pre>
-<p>The build writes <code>target/release/walnut</code>. The help page lists the commands in three groups: conversation, workspace, and automation.</p>
+<p>The build writes <code>target/release/walnut</code>. <code>walnut --help</code> shows the commands for a conversation and for <code>walnut run</code>. <code>walnut --help-all</code> lists all the commands in three groups: conversation, workspace, and automation.</p>
 <p>Walnut downloads the Python interpreter on the first Python script. It stores the interpreter in <code>~/.cache/walnut/cpython-wasi</code>. See <a href="#troubleshooting">Troubleshooting</a> if the download fails.</p>
 <p>Put each flag before the prompt. A flag after the prompt becomes part of your message.</p>
 <pre data-lang="sh"><code>walnut --allow-local "What files are in examples/?"</code></pre>
@@ -266,7 +266,7 @@ walnut --help</code></pre>
 <ol>
 <li>Run <code>walnut</code> to open a conversation.</li>
 <li>Type <code>What files are in examples/</code> and press <kbd>Enter</kbd>.</li>
-<li>Walnut asks for permission to read local files. Read the question, then type <code>yes</code>.</li>
+<li>Walnut asks for permission to read local files. Read the question, then type <code>y</code>.</li>
 <li>Ask: <code>Read examples/meeting-notes.txt and examples/travel-policy.md. Which receipts are missing?</code></li>
 <li>Type <code>/usage</code> to see the calls and tokens of this conversation.</li>
 <li>Type <code>/exit</code> to return to the shell.</li>
@@ -274,24 +274,29 @@ walnut --help</code></pre>
 <pre class="plain" data-lang="Terminal"><code>$ walnut
   ◐  Walnut   gpt-6.2-sol · effort auto
   20261213-203136-b4ec  ·  /home/you/.walnut.db
-  Local files and commands · ask before use
+  Local access · ask first · /permissions read for read-only access
   /  commands   /new  fresh chat   Tab  complete   Ctrl+D  exit
 
   › What files are in examples/
-  Allow reads under '/home/you/wal' for this chat and its directly delegated researchers? File excerpts go to the model and journal.
-  Type yes to approve this action &gt; yes
+  Read files in "/home/you/wal"?
+    r  Read only · block edits and commands
+    y  Allow reads · ask for edits and commands
+    g  Read only with Git status, history and diffs, including hidden tracked files
+  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Enter a choice or press Enter to deny &gt; y
   ⠸ Working in SQLite · 4s
   Walnut   5.2s
   examples/ contains five files: expenses.csv, expenses.xlsx, invoices.json, meeting-notes.txt, and travel-policy.md.
-  0 agents · 3 calls · 4,062 tokens · 0 cached</code></pre>
-<p>This is an example. Your times and token counts are different.</p>
+  0 agents · 3 calls · 4,062 tokens · 0 cached · 4,062 uncached</code></pre>
+<p>This is an example. Your times and token counts are different. The line with <code>g</code> appears when you start Walnut in a Git repository on a computer that has Bubblewrap and Git.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Line at the start</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>◐ Walnut · gpt-6.2-sol · effort auto</code></th><td>The main model and the effort setting.</td></tr>
 <tr><th scope="row"><code>20261213-203136-b4ec · …/.walnut.db</code></th><td>The session ID and the path of the workspace.</td></tr>
-<tr><th scope="row"><code>Local files and commands · ask before use</code></th><td>Your level of local access.</td></tr>
+<tr><th scope="row"><code>Continuing chat · you asked … · Last reply …</code></th><td>Walnut continues the latest conversation. The two lines show the start of your last message and of the last reply. They appear when you start Walnut again in the same workspace.</td></tr>
+<tr><th scope="row"><code>Local access · ask first · …</code></th><td>Your level of local access. Type <code>/permissions</code> to see the details.</td></tr>
 <tr><th scope="row"><code>/ commands · /new fresh chat · …</code></th><td>A reminder of four keys and commands.</td></tr>
 <tr><th scope="row"><code>MCP · none attached · /mcp to choose</code></th><td>The MCP servers of this conversation. The line appears when MCP servers are registered. See <a href="#mcp">Connect tool servers with MCP</a>.</td></tr>
 </tbody>
@@ -312,7 +317,7 @@ walnut --help</code></pre>
 <p>Walnut stores everything in one file. The default is <code>~/.walnut.db</code>. Set <code>WALNUT_DB</code> to use a different file.</p>
 <pre data-lang="sh"><code>export WALNUT_DB="$HOME/projects/alpha/walnut.db"
 walnut import data/expenses.csv</code></pre>
-<p>Each workspace file has its own conversations, skills, and schedules. Set the variable before you import data or start a conversation.</p>
+<p>The folder must exist. Walnut creates the file, but not the folder. Each workspace file has its own conversations, skills, and schedules. Set the variable before you import data or start a conversation.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Path</th><th scope="col">Content</th><th scope="col">Advice</th></tr></thead>
@@ -372,9 +377,10 @@ walnut import data/expenses.csv</code></pre>
 </ul>
 <details>
 <summary>Continue unfinished work</summary>
-<p>An interrupt or a crash can leave a turn open. At the next start, Walnut shows <code>Unfinished work · /resume to continue</code>. Type <code>/resume</code> to continue the turn.</p>
+<p>An interrupt or a crash can leave a turn open. After an interrupt, Walnut shows <code>Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work</code>. At the next start, it shows <code>Unfinished turn · /resume to continue</code> and <code>Unfinished work · /resume to continue</code>. Type <code>/resume</code> to continue the turn.</p>
 <p>If you type a new message while a turn is open, Walnut does not run it. It shows <code>Use /resume for unfinished work or /new for a fresh chat</code>.</p>
-<p>After a restart, a resumed turn asks you again before it reads a local file or runs a command.</p>
+<p>In the same chat, a resumed turn asks before its first read of a local file. After a restart, a resumed turn has no access to local files. Walnut asks nothing, and each read, edit, and command fails. The model gets the error <code>start chat with walnut --allow-local</code>, also when you start Walnut with that flag. Wait for the end of the turn, then send a new message. The new turn asks before the first read.</p>
+<p>After a crash, <code>/resume</code> can answer <code>session busy</code>, because the lease of the stopped process is active. By default, the lease ends 120 seconds after the last step of the stopped process. Type <code>/resume</code> again after that time.</p>
 </details>
 </section>
 
@@ -403,9 +409,10 @@ walnut import data/expenses.csv</code></pre>
 <tr><th scope="row"><code>/files [PATH]</code></th><td>List saved files, or inspect a local path.</td></tr>
 <tr><th scope="row"><code>/fs [PATH]</code></th><td>List the files of <code>/workspace</code>, or read one file.</td></tr>
 <tr><th scope="row"><code>/artifacts</code></th><td>List saved files.</td></tr>
+<tr><th scope="row"><code>/attach PATH</code></th><td>Save a file in the workspace. A spreadsheet also loads its sheets.</td></tr>
 <tr><th scope="row"><code>/skills</code></th><td>Browse saved skills.</td></tr>
 <tr><th scope="row"><code>/skill NAME</code></th><td>Read a saved skill.</td></tr>
-<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions.</td></tr>
+<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access.</td></tr>
 <tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo changes in the tables and in <code>/workspace</code>.</td></tr>
 <tr><th scope="row"><code>/usage</code></th><td>Show session usage.</td></tr>
 <tr><th scope="row"><code>/wasm [SUBCMD]</code></th><td>Inspect WebAssembly modules, effects, replay, and branches.</td></tr>
@@ -433,9 +440,22 @@ walnut import data/expenses.csv</code></pre>
 <h3 id="local-files">Work with local files</h3>
 <p>By default, Walnut asks before it reads a local file for the first time in a conversation. After your approval, it can read files in that conversation. Each file edit and each command needs a separate approval.</p>
 <pre class="plain" data-lang="Terminal"><code>  › Which receipts are missing?
-  Allow reads under '/home/you/wal' for this chat and its directly delegated researchers? File excerpts go to the model and journal.
-  Type yes to approve this action &gt; yes</code></pre>
-<p>Read the folder path in the question before you type <code>yes</code>.</p>
+  Read files in "/home/you/wal"?
+    r  Read only · block edits and commands
+    y  Allow reads · ask for edits and commands
+  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Enter a choice or press Enter to deny &gt; y</code></pre>
+<p>Read the folder path in the question before you type <code>y</code>. With <code>r</code>, Walnut reads files, but it does not edit files or run commands in this conversation.</p>
+<p>Each command and each file edit has its own question. This is the question for a command:</p>
+<pre class="plain" data-lang="Terminal"><code>  › Run git status
+  Run in "/home/you/wal"
+    git status
+  Full account access, including other folders and the network. Output goes to the model.
+    y  Approve once
+    r  Skip · allow folder reads only for this chat
+  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Enter a choice or press Enter to deny &gt; y</code></pre>
+<p>Type <code>y</code> or <code>yes</code> to approve the command once. Type <code>r</code> to skip the command and to make this conversation read only. Press <kbd>Enter</kbd> to deny the command. For a file edit, the question shows the file, the old text, and the new text. With <code>walnut --review</code>, the question ends with <code>Type yes to approve this action &gt;</code>, and only <code>yes</code> approves.</p>
 <div class="table-wrap wide">
 <table>
 <caption>Access for each starting flag</caption>
@@ -502,15 +522,19 @@ $ walnut import examples/expenses.xlsx
 <p>Your commands run outside the sandbox. Use them to confirm an important number.</p>
 <pre data-lang="sh"><code>walnut sql "SELECT table_name, headings FROM _inputs"
 walnut sql "SELECT count(*), sum(c7) FROM input_1_1"</code></pre>
-<div class="table-wrap">
+<div class="table-wrap wide">
 <table>
-<caption>Output</caption>
+<caption>Output of the first command</caption>
 <thead><tr><th scope="col">table_name</th><th scope="col">headings</th></tr></thead>
 <tbody>
-<tr><td><code>input_1_1</code></td><td>ID, Date, Project, Category, Vendor, Description, Amount (EUR), Paid by, Receipt, Status</td></tr>
+<tr><td><code>input_1_1</code></td><td><code>["ID","Date","Project","Category","Vendor","Description","Amount (EUR)","Paid by","Receipt","Status"]</code></td></tr>
+<tr><td><code>input_2_1</code></td><td><code>["ID","Date","Project","Category","Vendor","Description","Amount (EUR)","Paid by","Receipt","Status"]</code></td></tr>
+<tr><td><code>input_2_2</code></td><td><code>["Category","Budget (EUR)","Actual (EUR)","Remaining (EUR)","Used","Status"]</code></td></tr>
+<tr><td><code>input_2_3</code></td><td><code>["Code","Name","Client","Lead","Start","End","Status"]</code></td></tr>
 </tbody>
 </table>
 </div>
+<p>The command prints each row on one line, without the column names. The second command prints:</p>
 <pre class="plain" data-lang="Output"><code>47	10195.15</code></pre>
 <p>The first number is the count of the rows. The second number is the sum of <code>c7</code>. CSV values are imported as text. The model converts them with <code>CAST</code> when it needs a number.</p>
 <p>To get a file back, ask Walnut to save a table or a chart. Then use <code>walnut artifacts</code> and <code>walnut export ID PATH</code>.</p>
@@ -577,12 +601,15 @@ walnut fs export /examples copies/example</code></pre>
 <tr><th scope="row"><code>walnut fs rm [-r] PATH</code></th><td>It removes a file. <code>-r</code> also removes a folder with its files.</td></tr>
 <tr><th scope="row"><code>walnut fs import HOST [DEST]</code></th><td>It copies a local file or folder into the store. Without <code>DEST</code>, the copy is <code>/NAME</code>.</td></tr>
 <tr><th scope="row"><code>walnut fs export SRC HOST</code></th><td>It copies a file or folder out of the store.</td></tr>
+<tr><th scope="row"><code>walnut fs usage</code></th><td>It shows the content in bytes for the live files, for the undo records, and for content that is not used.</td></tr>
+<tr><th scope="row"><code>walnut fs gc</code></th><td>It removes the content that no file and no undo record needs. The workspace file does not get smaller. Walnut can reuse the space.</td></tr>
 </tbody>
 </table>
 </div>
 <ul>
 <li>In a conversation, type <code>/fs</code> to list the files and <code>/fs PATH</code> to read one file.</li>
 <li>Undo reverses the changes of a turn in <code>/workspace</code>. It also reverses the changes of your own <code>walnut fs write</code>, <code>walnut fs rm</code>, and <code>walnut fs import</code>. See <a href="#undo-and-backup">Undo and backup</a>.</li>
+<li>An undo record can keep an old content of a file. <code>walnut fs usage</code> shows the bytes of each state. <code>walnut fs gc</code> removes the content that nothing needs. The space stays in the workspace file, and Walnut can reuse it.</li>
 <li>To add a package of pure Python, run <code>walnut wasm install-pkg FILE</code>. The package goes to <code>/workspace/.pylib</code>. Walnut rejects a package with a native extension.</li>
 </ul>
 </section>
@@ -717,7 +744,7 @@ walnut mcp call calculator add '{"a": 2, "b": 3}'</code></pre>
 <li>The kind of a tool comes from the server. Walnut does not check it. A tool without <code>readOnlyHint</code> is not read-only. Read the server before you set its policy to <code>allow</code>.</li>
 <li>A resource is a text or a file that a server offers for reading, for example a guide. The model reads it with <code>mcp_read(SERVER, URI)</code>.</li>
 <li>Each prompt of a server becomes a skill with the name <code>mcp-SERVER-PROMPT</code>. <code>walnut mcp prompts</code> lists them.</li>
-<li>The model gets at most 8,000 characters of a result. Walnut saves a longer result under <code>/workspace/mcp/SERVER/</code> and gives the model the path. <code>walnut undo</code> removes the file with the turn.</li>
+<li>The model gets at most 8,000 characters of a result. Walnut saves a longer result under <code>/workspace/mcp/SERVER/</code> and gives the model the path. <code>walnut undo</code> removes the file with the turn. The function <code>mcp()</code> in Python returns the full result to the script, so Walnut saves no file.</li>
 <li>A call has 60 seconds, from the start of the server to the answer. Change the time with <code>walnut config mcp_timeout</code>.</li>
 <li>If Walnut stops during a call of a tool that is not read-only, it does not run the same call again. See <a href="#recovery">Recovery after an interruption</a>.</li>
 </ul>
@@ -734,9 +761,10 @@ walnut mcp call calculator add '{"a": 2, "b": 3}'</code></pre>
 <summary>Call a tool from a Python script</summary>
 <p>A Python script calls a tool with <code>mcp(SERVER, TOOL, INPUT)</code>. Each call needs an attached server and follows the policy. The function returns the full answer of the server:</p>
 <pre data-lang="python"><code>mcp("calculator", "add", {"a": 2, "b": 3})</code></pre>
-<pre class="plain" data-lang="Output"><code>{"content": [{"text": "5", "type": "text"}], "isError": False, "structuredContent": {"result": 5}}</code></pre>
-<p>A script without a call to the runtime can end with this expression. The model gets at most 8,000 characters of the result:</p>
+<pre class="plain" data-lang="Output"><code>{"content": [{"text": "5", "type": "text"}], "isError": false, "structuredContent": {"result": 5}}</code></pre>
+<p>A script without a call to the runtime can end with this expression. The model gets the result of the tool, with at most 8,000 characters:</p>
 <pre data-lang="python"><code>request("mcp_call", {"server": "calculator", "tool": "add", "arguments": {"a": 2, "b": 3}})</code></pre>
+<pre class="plain" data-lang="Output"><code>{"result":5}</code></pre>
 <p>The model reads the tools in the table <code>_mcp_tools</code> and the resources in the table <code>_mcp_resources</code>. It cannot change these tables.</p>
 </details>
 <details>
@@ -846,7 +874,8 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 <h3 id="usage">Usage, tokens, and cost</h3>
 <p>Each turn makes several model calls. A token is a small piece of text, about four characters. The provider charges for input tokens and for output tokens.</p>
 <p>After each answer in a conversation, Walnut shows the calls and tokens of the turn:</p>
-<pre class="plain" data-lang="In a conversation"><code>  0 agents · 5 calls · 6,155 tokens · 0 cached</code></pre>
+<pre class="plain" data-lang="In a conversation"><code>  0 agents · 5 calls · 6,155 tokens · 0 cached · 6,155 uncached</code></pre>
+<p>When the turn waited for your answer to a question, the status line also shows the waiting time: <code>Walnut   0.0s active · 3.4s waiting for input</code>.</p>
 <p>Type <code>/usage</code> in a conversation for the totals of that conversation. Run <code>walnut usage [session]</code> in a shell for all sessions or for one session.</p>
 <div class="table-wrap wide">
 <table class="compact">
@@ -1229,19 +1258,20 @@ walnut schedule 2027-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb "Summ
 <h4>Manage schedules</h4>
 <pre data-lang="sh"><code>walnut schedule list
 walnut schedule cancel 2</code></pre>
-<div class="table-wrap">
+<div class="table-wrap wide">
 <table>
-<caption>Output of walnut schedule list</caption>
-<thead><tr><th scope="col">id</th><th scope="col">next UTC</th><th scope="col">interval seconds</th><th scope="col">cadence</th><th scope="col">zone</th><th scope="col">prompt</th></tr></thead>
+<caption>Output of walnut schedule list, before the cancel command</caption>
+<thead><tr><th scope="col">id</th><th scope="col">state</th><th scope="col">next UTC</th><th scope="col">interval seconds</th><th scope="col">cadence</th><th scope="col">zone</th><th scope="col">prompt</th><th scope="col">last error</th><th scope="col">retry UTC</th></tr></thead>
 <tbody>
-<tr><td>1</td><td>2027-01-15 08:00:00</td><td>NULL</td><td>NULL</td><td>NULL</td><td>Summarize my open tasks</td></tr>
-<tr><td>3</td><td>NULL</td><td>86400</td><td>NULL</td><td>NULL</td><td>Check the inbox</td></tr>
+<tr><td>3</td><td>waiting</td><td>2027-01-11 08:00:00</td><td>NULL</td><td>weekly</td><td>Europe/Zagreb</td><td>Summarize open tasks</td><td>NULL</td><td>NULL</td></tr>
+<tr><td>1</td><td>waiting</td><td>2027-01-15 08:00:00</td><td>NULL</td><td>NULL</td><td>NULL</td><td>Summarize my open tasks</td><td>NULL</td><td>NULL</td></tr>
+<tr><td>2</td><td>waiting</td><td>2027-01-15 08:00:00</td><td>86400</td><td>NULL</td><td>NULL</td><td>Check the inbox</td><td>NULL</td><td>NULL</td></tr>
 </tbody>
 </table>
 </div>
 <ul>
-<li><code>walnut schedule list</code> lists the schedules with the next due time in UTC.</li>
-<li><code>walnut schedule cancel ID</code> stops a schedule and its jobs that did not start.</li>
+<li><code>walnut schedule list</code> lists the schedules with the next due time in UTC. The schedule with the earliest time comes first.</li>
+<li><code>walnut schedule cancel ID</code> stops a schedule and its jobs that did not start. The schedule stays in the list with the state <code>cancelled</code>.</li>
 <li>Write a prompt that works on its own. Name the tables and the skills that the job needs. A job does not see your conversations.</li>
 <li>Each run uses tokens. A repeating job costs tokens at each run.</li>
 </ul>
@@ -1399,6 +1429,12 @@ walnut team budget</code></pre>
 <tr><th scope="row"><code>team cancel ID</code></th><td><code>/cancel task ID</code></td><td>Cancels an assignment and the work that depends on it.</td></tr>
 <tr><th scope="row"><code>team send NAME "text"</code></th><td><code>/send NAME text</code></td><td>Sends a message to an agent.</td></tr>
 <tr><th scope="row"><code>team messages</code></th><td><code>/messages</code></td><td>Reads the messages of the workspace.</td></tr>
+<tr><th scope="row"><code>team subscribe NAME TOPIC</code></th><td><code>/subscribe NAME TOPIC</code></td><td>Wakes an agent when an event arrives on the topic. The topic <code>message</code> wakes it for each message.</td></tr>
+<tr><th scope="row"><code>team unsubscribe NAME TOPIC</code></th><td></td><td>Removes the link of an agent to a topic.</td></tr>
+<tr><th scope="row"><code>team publish TOPIC "text"</code></th><td></td><td>Publishes an event on a topic.</td></tr>
+<tr><th scope="row"><code>team events</code></th><td><code>/events</code></td><td>Shows the events of the workspace.</td></tr>
+<tr><th scope="row"><code>team subscriptions</code></th><td></td><td>Shows the links between the agents and the topics.</td></tr>
+<tr><th scope="row"><code>team schedule NAME SECONDS PROMPT</code></th><td></td><td>Schedules a repeating assignment for an agent. It starts at the next pass of the worker. Stop it with <code>walnut cancel-schedule ID</code>.</td></tr>
 <tr><th scope="row"><code>team evidence</code></th><td><code>/evidence [ID]</code></td><td>Shows the source excerpts that the agents shared.</td></tr>
 <tr><th scope="row"><code>team facts</code></th><td><code>/facts</code></td><td>Shows the facts and their reviews.</td></tr>
 <tr><th scope="row"><code>team lessons</code></th><td><code>/lessons</code></td><td>Shows past assignments, their tokens, and your feedback.</td></tr>
@@ -1525,11 +1561,12 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <tr><th scope="row"><code>peers</code>, <code>unlink ALIAS</code></th><td>Shows the links. Revokes one link.</td></tr>
 <tr><th scope="row"><code>send desk:owner "text"</code></th><td>Sends a message to a peer.</td></tr>
 <tr><th scope="row"><code>request office:reviewer "PROMPT"</code></th><td>Sends a task to a peer.</td></tr>
-<tr><th scope="row"><code>share desk:owner skill planning</code></th><td>Shares a skill, a fact, or an artifact.</td></tr>
+<tr><th scope="row"><code>share desk:owner skill scheduling</code></th><td>Shares a skill, a fact, or an artifact.</td></tr>
 <tr><th scope="row"><code>sync</code>, <code>inbox</code>, <code>outbox</code>, <code>accept ORIGIN</code></th><td>Exchanges the pending items. Lists them. Imports one item.</td></tr>
 </tbody>
 </table>
 </div>
+<p><code>KINDS</code> is a list with commas, for example <code>message,skill</code>. A receiver needs a link to your workspace that accepts the kind of each item that you send.</p>
 <p>This walk-through sends one task from the desk workspace to the office workspace:</p>
 <ol>
 <li>Register an agent in the office workspace: <code>WALNUT_DB=office.db walnut team add reviewer "Answer questions about saved reports."</code></li>
@@ -1926,7 +1963,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>sql STATEMENT</code></th><td>Run SQL as the owner, outside the sandbox.</td></tr>
 <tr><th scope="row"><code>backup PATH</code></th><td>Save a consistent copy of the workspace.</td></tr>
 <tr><th scope="row"><code>undo [turn]</code></th><td>Reverse the tracked changes of a turn.</td></tr>
-<tr><th scope="row"><code>fs ls</code>, <code>cat</code>, <code>write</code>, <code>rm</code>, <code>import</code>, <code>export</code></th><td>Manage the files of <code>/workspace</code>. See <a href="#workspace-files">Files for scripts</a>.</td></tr>
+<tr><th scope="row"><code>fs ls</code>, <code>cat</code>, <code>write</code>, <code>rm</code>, <code>import</code>, <code>export</code>, <code>usage</code>, <code>gc</code></th><td>Manage the files of <code>/workspace</code>. See <a href="#workspace-files">Files for scripts</a>.</td></tr>
 <tr><th scope="row"><code>wasm SUBCOMMAND</code></th><td>Install the Python interpreter, run modules, replay effects, and compare candidates. The README has the details.</td></tr>
 <tr><th scope="row"><code>mcp SUBCOMMAND</code></th><td>Register MCP servers and call their tools. See <a href="#mcp">Connect tool servers with MCP</a>.</td></tr>
 <tr><th scope="row"><code>usage [session]</code></th><td>Inspect tokens, cache hits, and time.</td></tr>
@@ -1985,6 +2022,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/agents</code></th><td>Show agent identities and roles.</td></tr>
 <tr><th scope="row"><code>/artifacts</code></th><td>List saved files.</td></tr>
 <tr><th scope="row"><code>/assign NAME PROMPT</code></th><td>Queue work for a registered agent.</td></tr>
+<tr><th scope="row"><code>/attach PATH</code></th><td>Save a file in the workspace. A spreadsheet also loads its sheets.</td></tr>
 <tr><th scope="row"><code>/budget</code></th><td>Show shared token and time limits.</td></tr>
 <tr><th scope="row"><code>/cancel ID</code></th><td>Stop a schedule.</td></tr>
 <tr><th scope="row"><code>/cancel task ID</code></th><td>Stop a task tree.</td></tr>
@@ -2006,7 +2044,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/messages</code></th><td>Read workspace messages.</td></tr>
 <tr><th scope="row"><code>/model</code></th><td>Choose the workspace model and reasoning effort.</td></tr>
 <tr><th scope="row"><code>/new</code></th><td>Start a conversation.</td></tr>
-<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions.</td></tr>
+<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access.</td></tr>
 <tr><th scope="row"><code>/rate ID good|bad LESSON</code></th><td>Rate a team budget.</td></tr>
 <tr><th scope="row"><code>/remember TEXT</code></th><td>Save a preference.</td></tr>
 <tr><th scope="row"><code>/result JOB</code></th><td>Read a job result.</td></tr>
@@ -2180,13 +2218,14 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <thead><tr><th scope="col">Message</th><th scope="col">Cause</th><th scope="col">Do this</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>OPENAI_API_KEY is not set</code></th><td>The key is missing.</td><td>Run <code>export OPENAI_API_KEY="your-key"</code> before you start Walnut.</td></tr>
-<tr><th scope="row"><code>session busy</code></th><td>Another process holds the session.</td><td>Stop the other process, or wait for the lease to expire. The default is 120 seconds.</td></tr>
-<tr><th scope="row"><code>Unfinished work · /resume to continue</code></th><td>An interrupt or a crash left a turn open.</td><td>Type <code>/resume</code>, or run <code>walnut resume</code>.</td></tr>
+<tr><th scope="row"><code>session busy</code></th><td>Another process holds the session, or a stopped process left an active lease.</td><td>Stop the other process, or wait for the lease to expire. The default is 120 seconds.</td></tr>
+<tr><th scope="row"><code>Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work</code></th><td>You pressed <kbd>Ctrl</kbd>+<kbd>C</kbd> during a turn.</td><td>Type <code>/resume</code> to continue the turn. Or type <code>/new</code> for a fresh chat.</td></tr>
+<tr><th scope="row"><code>Unfinished turn · /resume to continue</code>, <code>Unfinished work · /resume to continue</code></th><td>An interrupt or a crash left a turn open.</td><td>Type <code>/resume</code>, or run <code>walnut resume</code>. After a restart, a resumed turn has no access to local files. See <a href="#chat">Conversations</a>.</td></tr>
 <tr><th scope="row"><code>Paused · run walnut worker --once when due</code></th><td>The turn waits for a due time.</td><td>Start <code>walnut worker</code>, or run <code>walnut worker --once</code> after the due time.</td></tr>
 <tr><th scope="row"><code>no open turn for this session</code></th><td>You used <code>--resume</code> for a session without an open turn.</td><td>Send a new prompt without <code>--resume</code>.</td></tr>
-<tr><th scope="row"><code>No local access. Start interactive walnut or use --allow-local.</code></th><td>The turn has no grant to read files.</td><td>Add <code>--allow-local</code>, or approve the read in a conversation.</td></tr>
+<tr><th scope="row"><code>start chat with walnut --allow-local</code></th><td>The model tried to read a local file. The turn has no grant to read files, or it resumed after a restart.</td><td>Add <code>--allow-local</code>, or approve the read in a conversation. A resumed turn cannot read local files. Wait for its end, then send a new message.</td></tr>
 <tr><th scope="row"><code>use interactive walnut --review and approve each action</code></th><td>The model wants to edit a file or to run a command without a grant.</td><td>Start with <code>walnut --review</code> and approve the action.</td></tr>
-<tr><th scope="row"><code>Read only. Use --review for commands and edits.</code></th><td>You started with <code>--allow-local</code>.</td><td>Start with <code>walnut --review</code> if you want edits and commands.</td></tr>
+<tr><th scope="row"><code>Local files are read only. Use read_local and search_local.</code></th><td>The model tried to edit a file or to run a command. You started with <code>--allow-local</code>, or you chose <code>r</code> in a conversation.</td><td>Start with <code>walnut --review</code> if you want edits and commands. In a conversation, type <code>/permissions ask</code>.</td></tr>
 <tr><th scope="row"><code>this turn needs --allow-destructive permission</code></th><td>The model wants to change or delete data.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>.</td></tr>
 <tr><th scope="row"><code>use a relative path without hidden names or parent traversal</code></th><td>The path is absolute, hidden, or uses <code>..</code>.</td><td>Start Walnut in the folder of the file. Use a relative path.</td></tr>
 <tr><th scope="row"><code>SQL timeout</code></th><td>The query ran longer than <code>sql_timeout</code>.</td><td>Narrow the query. Or increase <code>sql_timeout</code>. The value <code>0</code> stops each call.</td></tr>
@@ -2200,7 +2239,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>--yolo applies only to new requests</code></th><td>You used <code>--yolo</code> with <code>--resume</code>, <code>worker</code>, <code>tick</code>, or <code>resume</code>.</td><td>Remove the flag.</td></tr>
 <tr><th scope="row"><code>invalid Zip archive</code></th><td>The download of the Python interpreter failed, or the file is not a zip file.</td><td>Download <code>python-3.15.2-wasi_sdk-33.zip</code> from the <a href="https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2">release page</a>. Then run <code>walnut wasm install-cpython --path PATH</code>.</td></tr>
 <tr><th scope="row"><code>CPython-WASI is not installed</code></th><td>The interpreter is missing, and <code>cpython_auto_install</code> is <code>0</code>.</td><td>Run <code>walnut wasm install-cpython</code>. If the download fails, follow the row for <code>invalid Zip archive</code>. Or set <code>WALNUT_CPYTHON_WASM</code> to a folder with the interpreter.</td></tr>
-<tr><th scope="row"><code>Walnut · File exists</code></th><td>An export or a backup does not replace a file.</td><td>Use a new path.</td></tr>
+<tr><th scope="row"><code>Walnut · File exists</code>, <code>failed to persist temporary file: File exists</code></th><td>A backup or an export does not replace a file.</td><td>Use a new path.</td></tr>
 <tr><th scope="row"><code>MCP server NAME is not attached to this chat. Ask the user to run /mcp NAME</code></th><td>The model called a server that is not attached to this conversation.</td><td>Type <code>/mcp NAME</code>. Or run <code>walnut mcp auto NAME on</code> for each new conversation.</td></tr>
 <tr><th scope="row"><code>MCP server NAME needs approval</code></th><td>No person can answer the question, for example in <code>walnut run</code>.</td><td>Set the policy of the server: <code>walnut mcp policy NAME reads</code> for read-only tools, or <code>allow</code> for all tools.</td></tr>
 <tr><th scope="row"><code>MCP server NAME needs the user's permission for agents</code></th><td>An agent called a server, and no person can answer.</td><td>Run the task in a conversation. Answer the question of Walnut.</td></tr>
@@ -2267,7 +2306,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </section>
 
 <footer class="footer">
-<p>Checked against Walnut 0.2.0 on 2026-12-14. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
+<p>Checked against Walnut 0.3.0 on 2026-12-15. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
 </footer>
 
 </main>

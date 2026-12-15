@@ -344,6 +344,20 @@
   - `main` (`a0e8d19`) changed the reopen banner after the tag. The guide
     keeps the 0.2.0 text, which both revisions print.
   [Guide checks](notes/mcp-client.md#guide-checks-on-the-release-binary)
+- 2026-12-15. The HTML guide describes 0.3.0. 230 checks in seven
+  temporary scripts passed on the build of `b925434`. Run each script on
+  the binary from the release archive before you tag.
+  - The first question for a local read has the choices `r`, `y`, and
+    `g`. `mcp()` in Python returns the full answer. Only a final
+    `mcp_call` request saves a long result as a file.
+  - A turn that resumes after a restart has no access to local files.
+    It asks nothing, and each read, edit, and command fails. The guide
+    said that it asks again. After a crash, `/resume` answers `session
+    busy` until the lease ends.
+  - In a test with `pty.openpty` and a child in a new session, byte
+    `0x03` on the terminal did not stop a turn. Send `SIGINT` to the
+    child process to test Ctrl+C.
+  [Guide checks](notes/guide-checks.md)
 
 ## 2026-12-14 · Chat reopen looked broken
 
