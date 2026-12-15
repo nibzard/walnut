@@ -275,7 +275,7 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
 }
 
 pub fn help_page() {
-    heading("A SQLite workspace that remembers your work");
+    heading("A durable agent that turns repeated work into code");
     for (title, entries) in HELP {
         println!("\n{}", paint("1", &format!("  {title}")));
         listing(entries);

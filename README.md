@@ -6,12 +6,15 @@
 
 **Every recurring task is an opportunity to turn inference into computation.**
 
-Walnut learns procedures from your work. The Rust runtime stays general.
-Your SQLite workspace stores the skills that make Walnut specific to you.
+Walnut is an agent with a durable environment. It extends its own
+capabilities with verified skills, coordinates teams of agents, and
+inspects their histories. It compiles repeated work into SQL and
+WebAssembly, so what the model works out once runs again as code.
 
-Walnut is a command-line assistant for working with files, spreadsheets,
-and recurring tasks. It saves conversations, imported data, reusable skills,
-and a journal of each step in one SQLite database.
+You use Walnut from the command line for files, spreadsheets, research,
+and recurring tasks. The Rust runtime stays general. One SQLite database
+holds your conversations, imported data, skills, and a journal of each
+step. That database makes Walnut specific to you.
 
 The main model plans the work and runs tools. Luna helps it choose relevant
 context, decide how much reasoning to use, and check answers. Walnut
@@ -46,7 +49,7 @@ cargo build --release --locked
 target/release/walnut --help
 ```
 
-Set `OPENAI_API_KEY` for model calls. To try a separate workspace, run
+To try a separate workspace, run
 `target/release/walnut run --db ./trial.db --session demo "Hello"`.
 Rust opens the same default workspace as the retired Python runtime.
 Back up your database before switching. See the [parity notes](notes/rust-parity.md)
@@ -507,11 +510,9 @@ Facts about skills:
 - The model needs `--allow-destructive` to update or delete a section.
 - Skills give instructions. They grant no permissions.
 
-### Saved knowledge
-
-The model saves knowledge during a turn. It creates its own tables, views,
-and indexes as needed. Older databases keep their tables and the saved
-queries in `_helpers`.
+The model also saves knowledge during a turn. It creates its own tables,
+views, and indexes as needed. Older databases keep their tables and the
+saved queries in `_helpers`.
 
 ### Executable skills
 
@@ -1163,6 +1164,7 @@ Run `walnut config` to see the current values. Run
 | `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |
 | `recall` | `1` | Include relevant prior chats and preferences |
 | `skill_discovery` | `1` | Include the names of skills that match the request |
+| `auto_skills` | `1` | Use `0` to stop learning, `1` for both learners, or `2` for model proposals only |
 | `luna_workers` | `12` | Concurrent Luna calls (1 to 32) |
 | `context_window` | `0` | Model capacity in tokens. Zero uses provider overflow signals |
 | `compact_at` | `0` | Optional explicit threshold in tokens |
@@ -1172,7 +1174,6 @@ Run `walnut config` to see the current values. Run
 | `lease` | `120` | Seconds that a worker holds a session |
 | `team_workers` | `4` | Concurrent tasks per process |
 | `team_max_agents` | `5` | Assignments per budget, including verifiers |
-| `auto_skills` | `1` | Use `0` to stop learning, `1` for both learners, or `2` for model proposals only |
 | `team_max_depth` | `2` | Maximum delegation depth |
 | `team_max_tokens` | `0` | Shared child token limit. Zero disables it |
 | `team_cents_per_million` | `0` | Estimated price per million child tokens. Zero disables estimates |
