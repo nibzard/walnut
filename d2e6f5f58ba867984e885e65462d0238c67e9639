@@ -1,10 +1,13 @@
 # Todo
 
-- notes/remediation.md says schema version 13. src/store.rs:59 says
-  12. Align one of them.
-- The remediation checks come from the session that made the changes.
-  Run them independently, with a build in a separate target directory
-  and the upgrade test on a copy of a workspace.
+- Commit the fixes from the independent check when the owner asks: the
+  complete list in sql/previous-defaults.json, version 14, and the draft
+  copy for isolated tasks. Rebuild the installed binary after that. It
+  still writes version 13.
+- Decide whether a finished answer survives a passed deadline as it
+  survives a passed token budget (src/team/lifecycle.rs).
+- Decide whether the upgrade removes an unedited retired skill such as
+  lua or cpython.
 - The review left two angles unfinished: the cross-file trace and the
   AGENTS.md conventions check. Its verify pass did not run.
 - Measure the history excerpts on fresh tasks before changing the
