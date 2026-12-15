@@ -161,6 +161,9 @@ show no cost, latency, or quality of a live model.
 - The troubleshooting table lacked the message for a missing folder, the
   message for a command after `r`, and the second message of an export
   to a file that exists.
+- The guide did not say that `walnut backup` with a newer Walnut
+  upgrades the workspace before it saves the copy. See
+  [Checks on the archive](#checks-on-the-archive).
 
 ## Open questions
 
@@ -227,6 +230,23 @@ after `sha256sum -c` passed:
   tables `skills` and `soul` changed. The upgrade replaced four shipped
   skill bodies and the default soul, and it kept 30 skills. A second run
   changed nothing. The copy is gone.
+
+A later check compared the command `walnut backup` in the two release
+binaries on one new workspace:
+
+- The binary of v0.2.0 saved a copy at version 9. The workspace stayed
+  at version 9.
+- The binary of v0.3.0 moved that workspace to version 14. The copy has
+  version 14. The command opens the workspace with `store::open()` in
+  `src/owner.rs`, and that function does the upgrade.
+- The binary of v0.2.0 then read the upgraded workspace with `backup`,
+  `sessions`, and `usage`. A dump of the workspace was the same before
+  and after.
+
+The description of the release told a reader to run `walnut backup`
+"before you start the new version". That text was true only for the old
+binary. The guide did not mention the order. Both now say to run the
+command with the old Walnut.
 
 After the publication, the four commands of the guide passed in a new
 folder. The downloaded archive has the same digest. The same binary is

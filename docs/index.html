@@ -852,7 +852,7 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 <tbody>
 <tr><th scope="row"><code>walnut undo [turn]</code></th><td>It reverses the tracked changes of one turn in the tables and in <code>/workspace</code>. Without a turn number, it uses the latest turn with changes. It runs at once.</td></tr>
 <tr><th scope="row"><code>/undo [TURN]</code></th><td>The same in a conversation. Walnut asks you to confirm. <code>--yolo</code> skips the question.</td></tr>
-<tr><th scope="row"><code>walnut backup PATH</code></th><td>It saves a consistent copy of the workspace, also while Walnut runs. It does not replace a file that exists.</td></tr>
+<tr><th scope="row"><code>walnut backup PATH</code></th><td>It saves a consistent copy of the workspace, also while Walnut runs. It does not replace a file that exists. A newer Walnut upgrades an old workspace before it saves the copy. The copy is then a copy of the upgraded workspace. To keep a copy of the old workspace, run the command with the old Walnut before you install the new one.</td></tr>
 </tbody>
 </table>
 </div>

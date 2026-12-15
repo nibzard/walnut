@@ -357,6 +357,9 @@
   - In a test with `pty.openpty` and a child in a new session, byte
     `0x03` on the terminal did not stop a turn. Send `SIGINT` to the
     child process to test Ctrl+C.
+  - `walnut backup` in 0.3.0 upgrades an old workspace before it saves
+    the copy. In the notes of a release, say that the reader runs the
+    command with the old Walnut.
   [Guide checks](notes/guide-checks.md)
 
 ## 2026-12-14 · Chat reopen looked broken
