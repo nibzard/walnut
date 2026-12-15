@@ -1,0 +1,18 @@
+# Context
+
+## Background
+Commit f9dcc1a came after the tag v0.3.0. It changes the guide, the
+notes, and one line of learnings.md. The archive and the tag do not
+change.
+
+## Why This Way
+The description of the release told readers to run `walnut backup`
+"before you start the new version". A check with the two release
+binaries showed that the command in 0.3.0 upgrades an old workspace
+before it saves the copy. The text was true only for the old binary.
+
+## Gotchas
+- `owner::run` opens the workspace with `store::open()`, which does the
+  upgrade. Every owner command has this order.
+- `learnings.md` held uncommitted edits of another session at its end.
+  Only the hunk of this commit was staged.
