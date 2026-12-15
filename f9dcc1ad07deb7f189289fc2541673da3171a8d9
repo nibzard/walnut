@@ -1,0 +1,6 @@
+# Todo
+
+- The guide has no text on the upgrade of a workspace file at the first
+  start of a newer Walnut. Decide if a chapter or a row is necessary.
+- Add a check for the order of `walnut backup` and the upgrade to the
+  steps of the next release.
