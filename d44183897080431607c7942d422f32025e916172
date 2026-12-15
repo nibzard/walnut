@@ -1,0 +1,11 @@
+# Todo after 0.3.0
+
+- Decide whether a resumed turn gets the local access of the chat
+  again. See the open questions in `notes/guide-checks.md`. A change
+  touches permissions and needs checks on `/resume`, `walnut resume`,
+  `walnut run --resume`, the worker, and a child.
+- `walnut resume` during an active lease prints nothing and exits with
+  code 0.
+- A static build for computers with a glibc older than 2.39. The musl
+  target is on this machine. A static build has no check yet.
+- The messages in "Open questions" of `notes/guide-checks.md`.
