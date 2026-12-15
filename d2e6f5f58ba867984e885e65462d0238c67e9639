@@ -24,3 +24,10 @@ their content matches a recorded hash, so user edits survive.
 - notes/codebase-review.md
 - notes/remediation.md
 - notes/state-machines.md
+
+## Lessons from the independent check
+- Build the prior hash list from each commit of sql/seeds.json. The
+  tagged releases alone miss bodies from development commits.
+- An isolated task runs on a branch copy. Walnut discards the branch
+  when the task stops, so the main journal loses that data unless the
+  code copies it first.
