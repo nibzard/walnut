@@ -1059,6 +1059,16 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                 }
             }
             Err(e) => {
+                let draft = if e.is::<Stop>() {
+                    branch_db
+                        .scalar::<String>(
+                            "SELECT body FROM (SELECT body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1) WHERE NOT EXISTS(SELECT 1 FROM json_each(body) WHERE value->>'type'='function_call')",
+                            params![&session, turn],
+                        )
+                        .optional()?
+                } else {
+                    None
+                };
                 drop(branch_db);
                 let _ = crate::wasm::branch::discard(&db, &branch_id);
                 if e.to_string() == "session busy" {
@@ -1077,6 +1087,9 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                         params![message, task])
                     .optional()?;
                 if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
+                    if let Some(draft) = draft {
+                        runtime::log(&tx, &session, turn, "model", &draft)?;
+                    }
                     terminal(&tx, task, "failed", &message)?;
                 }
                 tx.commit()?;
