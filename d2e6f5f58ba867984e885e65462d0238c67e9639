@@ -1,0 +1,26 @@
+# Context
+
+## Background
+Commit 498e50f reframed Walnut. The uncommitted tree that followed
+removed the workspace upgrade path: SCHEMA_VERSION went from 11 to 1,
+and the column and view upgrade code was deleted. A max /code-review
+on 2026-12-15 found this and seven more defects. Two of its finder
+agents stopped on API rate limits, and its verify pass did not run.
+Another session fixed the defects and recorded its checks.
+
+## Why This Way
+One immediate transaction holds the whole upgrade, so a failure leaves
+the workspace unchanged. A workspace from a newer Walnut gets a clear
+error instead of silent damage. Shipped defaults are replaced only when
+their content matches a recorded hash, so user edits survive.
+
+## Gotchas
+- Each schema change needs a version increase.
+- Changed shipped text needs a new entry in sql/previous-defaults.json.
+- Two review claims were false. Databases assembled from schema files
+  never ran the upgrade loops of the releases.
+
+## Related
+- notes/codebase-review.md
+- notes/remediation.md
+- notes/state-machines.md
