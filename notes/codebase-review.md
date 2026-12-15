@@ -7,19 +7,26 @@ and `v0.2.0`. No product code changed.
 ## Status after remediation
 
 Another session fixed the items below later on 2026-12-15 and recorded
-its checks in [remediation.md](remediation.md). A read of the code on
-the same day confirms each fix:
+its checks in [remediation.md](remediation.md). An
+[independent run](remediation.md#independent-check-on-2026-12-15) on the
+same day confirms each of the eight fixed items with the executable. It
+found two defects in the fixes, and both are now corrected:
 
-- Item 1: `SCHEMA_VERSION` is 12. [store.rs:186](../src/store.rs#L186)
+- Item 1: `SCHEMA_VERSION` is 14. Version 12 restored the upgrade, and
+  version 13 added the constraint checks. [store.rs:186](../src/store.rs#L186)
   upgrades an older database in one transaction and rejects a newer
   version with a clear message.
 - Item 2: the upgrade drops the two views before `schema.sql` creates
   them again.
-- Item 3: `seed()` reads the hashes in `sql/previous-defaults.json`.
+- Item 3: `seed()` reads the hashes in `sql/previous-defaults.json`. The
+  list held 8 entries and missed 16 old bodies from six development
+  commits. It now holds 24 entries, and version 14 applies it.
 - Item 4: [lifecycle.rs:125](../src/team/lifecycle.rs#L125) replaces the
   boolean with a `Phase`. A finished answer survives above the limit and
   records a `budget.overrun` event. A missing review stops the task with
-  a pointer to the draft in the journal.
+  a pointer to the draft in the journal. An isolated task discarded the
+  branch with the draft. The [task worker](../src/team.rs) now keeps the
+  draft in the main journal.
 - Item 5: `compile_rustc` waits 30 seconds through `runtime::wait_child`.
   `wasm_compile` is no longer in the plain `apply()` list.
 - Item 6: a cleanup command in [wasm/cli.rs:30](../src/wasm/cli.rs#L30)
@@ -28,9 +35,6 @@ the same day confirms each fix:
   that is too large.
 - Item 8: `ranking.py` reads the term rules from `sql/terms.txt`.
 - Item 9: unchanged, by design.
-
-One mismatch: `remediation.md` says version 13, and `src/store.rs:59`
-says 12.
 
 ## How the review ran
 
@@ -301,10 +305,21 @@ no code writes `kind='host'` now. No such filter remains in `src/` or
 - The review left three decisions open: upgrade support for older
   databases (item 1), a finished answer above the budget limit (item 4),
   and the seed updates (item 3). The remediation resolved all three.
-- The checks in `remediation.md` come from the session that made the
-  changes. An independent run of them is still open.
+- The checks in `remediation.md` came from the session that made the
+  changes. An [independent run](remediation.md#independent-check-on-2026-12-15)
+  then repeated the workspace, budget, compilation, cost limit, blob
+  cleanup, formal, and offline checks. It did not repeat the permission,
+  Git, job, and export checks.
+- Two questions from that run are now decisions. See
+  [Decisions](remediation.md#decisions). A deadline still ends the task in
+  every phase, and the draft stays in the journal. The upgrade keeps a
+  retired skill row.
 
 ## Test files
 
 `/tmp/walreview` held assembled test databases and a copy of
 `~/.walnut.db`. The directory was deleted on 2026-12-15.
+
+`/tmp/walcheck` held the private builds and the disposable copies of the
+independent run. The session deleted each copy after its check and removed
+the builds on the same day. Only the check scripts and logs remain there.

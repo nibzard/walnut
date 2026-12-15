@@ -6,9 +6,11 @@ Reviewed on 2026-12-15. The baseline was the working tree on top of
 
 ## Workspace compatibility
 
-The [store](../src/store.rs) upgrades older layouts to version 13 in one
-transaction. Version 13 adds the outbox and effect journal checks from the
-[state machine fixes](state-machines.md). It checks column names, replaces the two replay views, and
+The [store](../src/store.rs) upgrades older layouts to version 14 in one
+transaction. Version 13 added the outbox and effect journal checks from the
+[state machine fixes](state-machines.md). Version 14 completes the list of
+prior hashes. See the [independent check](#independent-check-on-2026-12-15).
+The upgrade checks column names, replaces the two replay views, and
 backfills missing recall data. [Prior hashes](../sql/previous-defaults.json)
 identify shipped text by skill, section, and content. Keep that list current
 when changing shipped defaults. Each change also needs a version increase.
@@ -137,3 +139,120 @@ backoff time or the repository sandbox.
 How often does a live model request the local grant before delegation?
 How often does it need the omitted part of a preview? Measure these on
 fresh tasks before changing the preview size or claiming cost savings.
+
+## Independent check on 2026-12-15
+
+A second session ran the checks again. It started on `d2e6f5f` and ended on
+the tree with the two fixes below. It used `cargo build --release --locked`
+in a private directory. It used new workspaces, disposable copies, and a
+local provider with scripted replies. No Walnut executable opened the local
+workspace. The backup API made each copy from a read-only connection, and
+the session deleted each copy after the check.
+
+### Results that agree with the record above
+
+- Workspace upgrade. A fresh workspace is at the current version with both
+  constraint checks. A workspace at version 99 is rejected with a clear
+  message, and its rows do not change. The builds of `v0.1.0`, `v0.2.0`,
+  and `498e50f` created workspaces at version 1, 9, and 9. Each
+  held one pending `outbox` row, a user row and an `end` row in the
+  journal, one edited skill, and no `_recall` table. The upgrade kept each
+  row. It rebuilt and backfilled `_recall`, kept the edit, and replaced the
+  old views.
+- Local data. A copy of the local workspace (version 10, 2,426 journal
+  rows) reached the current version. A digest of each table shows a change
+  in `skills` and in `soul` only. The upgrade replaced four shipped skill
+  bodies and the default soul. It rebuilt `outbox` and `_wasm_effects` with
+  the checks. A second run changed nothing.
+- Budget phases. A scripted reply used 110 tokens, and a review used 10.
+  At a limit of 109 without review, the answer survived, and the journal
+  holds a `budget.overrun` event. At 110 with review, the task stopped with
+  "budget exhausted before required review; unverified draft in journal
+  turn 2", and the draft was in the journal. At 119 the reviewed answer
+  survived with an overrun event. At 120 it survived with no event.
+- Compilation. A Rust compilation without approval failed with "host Rust
+  compilation requires command approval". With `--yolo` and `wasm_rustc=0`,
+  it failed with "Rust compilation requires wasm_rustc and a standalone
+  request". With `wasm_rustc=1`, a false `rustc` that did not return
+  stopped after 30.0 seconds with "rustc timed out after 30 seconds". No
+  process remained.
+- Cost limit. `max_cents` at the largest 64-bit value gave "max_cents
+  exceeds the representable token budget". One cent at 100 cents per
+  million tokens gave a limit of 10,000 tokens.
+- Blob cleanup. `walnut fs gc` kept each blob that an entry or an undo row
+  needs. Two undo operations restored both contents of a rewritten file.
+  An owner statement then removed the undo rows. `walnut fs gc` removed the
+  two blobs that no row needed.
+- Formal checks. The eight TLA+ models and the four Lean files pass. The
+  tool archive matched the recorded SHA-256.
+- Offline suites. [wasm_os.py](../benchmark/wasm_os.py),
+  [longitudinal.py](../benchmark/longitudinal.py), and
+  [ranking.py](../benchmark/ranking.py) exit with code 0. The replay
+  matched, and the race selected a winner. Parity held on 6 of 6 reuses.
+  Learning published three skills and rejected one proposal. Discovery
+  offered all ten named cases at each catalog size. With 90 distractors it
+  offered 8 of 10 natural requests.
+
+### Defects found and fixed
+
+- The [prior hashes](../sql/previous-defaults.json) were not complete. The
+  list held 8 entries. It covered both releases and `498e50f`. It missed 16
+  bodies from six development commits from 2026-12-12 to 2026-12-14:
+  `fc47fb4`, `27eab16`, `d3f0fa1`, `b8cb802`, `e4962db`, and `9e944fc`. In
+  a workspace with the shipped defaults of these commits, the upgrade left
+  12, 2, 1, 1, 1, and 1 old bodies in place. The list now holds one entry
+  for each old body of a skill that still exists. The same workspaces then
+  kept no old body. To repeat the check, compare each commit of
+  `sql/seeds.json` with the list.
+- [Version 14](../src/store.rs) applies the complete list to a workspace at
+  version 13. The binary that was installed on this machine still wrote
+  version 13. In a check, it left 12 old bodies in such a workspace. The
+  final binary then replaced all 12 on the next open.
+- An isolated task lost its draft. An isolated task runs in a branch. When
+  the budget was exhausted before a required review, the task stopped with
+  the message above, but Walnut discarded the branch with the draft. The
+  main journal held no draft. The [task worker](../src/team.rs) now copies
+  the newest final reply of the turn into the main journal before it
+  discards the branch. `walnut log` shows the draft. A stop during tool
+  work copies nothing, because the newest reply is a tool call.
+
+### Not repeated
+
+These checks got a read of the code only: the approval prompt for local
+delegation, the Git operation in Bubblewrap, job retries and suspension,
+the task merge and cancel paths, redirect resolution, artifact export, and
+the history preview sizes.
+
+### Decisions
+
+- The deadline keeps its hard stop in every phase. The token budget keeps
+  a finished answer, because the tokens are spent. A deadline is
+  different. The `ready` function in [lifecycle.rs](../src/team/lifecycle.rs)
+  cancels each task at its deadline, even when a lease is live. If the
+  check accepted
+  a finished answer, the result would depend on which of the two ran
+  first. The task fails with "deadline reached", and the draft stays in
+  the journal.
+- The upgrade keeps a retired skill row. No release ships `lua` or
+  `cpython`. Only development builds from 2026-12-12 to 2026-12-14 wrote
+  these rows, and the local workspace has no such row. A removal in the
+  upgrade would be a new path that deletes data, and
+  [AGENTS.md](../AGENTS.md) says "Preserve existing data". An owner can
+  remove the row with `walnut sql`.
+
+### Checks on the installed binary
+
+The last build came from the repository with the two fixes above. It is
+the installed binary, and it writes version 14.
+
+- Deadline. The deadline was two seconds, and the scripted reply came
+  after three seconds. The task failed with "deadline reached" in four
+  cases: with and without a review, and with and without isolation. The
+  journal held the draft in each case, and `walnut log` showed it. Each
+  isolated branch was discarded, and its file was gone.
+- Upgrade. A fresh workspace is at version 14, and version 99 is
+  rejected. A copy of the local workspace moved from version 10 to
+  version 14. Only `skills` and `soul` changed, and a second run changed
+  nothing.
+- Offline suites. The three suites exit with code 0. Their results are
+  equal to the results above, apart from the times.

@@ -9,7 +9,8 @@
 
 - 2026-12-15. A [full codebase review](notes/codebase-review.md) found
   that resetting the version to 1 skipped upgrades. Version 12 restores
-  upgrades and checks the content of shipped defaults before replacing them.
+  upgrades and checks the content of shipped defaults before replacing
+  them. Version 13 adds the outbox and effect journal checks.
   [Remediation checks](notes/remediation.md) cover release workspaces,
   read permissions, retries, compilation, and history size.
   - Two of six finder agents stopped on API rate limits, and the verify
@@ -17,6 +18,17 @@
   - Two reported defects came from databases assembled from schema
     files. Those never ran the upgrade loops of a release. Check the
     upgrade path of each release before you trust that reproduction.
+  - An [independent run](notes/remediation.md#independent-check-on-2026-12-15)
+    found that the list of prior hashes covered the releases but missed 16
+    bodies from development commits. Version 14 completes the list. Build
+    such a list from each commit of `sql/seeds.json`, not from the tags.
+  - The same run found that an isolated task discarded its draft when the
+    budget stopped a required review. The journal pointer in the error
+    message was wrong. Check each message that points to data in the
+    isolated path, because that path runs on a branch copy.
+  - A deadline stops a task in every phase, because `ready` cancels a
+    task at its deadline too. Before you relax a limit in one function,
+    find each other place that enforces it.
 - 2026-12-15. Recheck local grants after the first read prompt. An edit
   can trigger that prompt, and the user can block edits there. Record
   the grant before delegation so direct agents can read the same folder.
