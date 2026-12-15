@@ -1,0 +1,11 @@
+# Todo
+
+- notes/remediation.md says schema version 13. src/store.rs:59 says
+  12. Align one of them.
+- The remediation checks come from the session that made the changes.
+  Run them independently, with a build in a separate target directory
+  and the upgrade test on a copy of a workspace.
+- The review left two angles unfinished: the cross-file trace and the
+  AGENTS.md conventions check. Its verify pass did not run.
+- Measure the history excerpts on fresh tasks before changing the
+  excerpt size or claiming token savings.
