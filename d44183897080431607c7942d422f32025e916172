@@ -1,0 +1,26 @@
+# Context
+
+## Background
+Release 0.3.0 after the code review and the remediation that ends at
+`b925434`. The guide still had the text of 0.2.0. Seven temporary
+scripts with 230 checks ran on the build of `b925434`, and the release
+steps repeat them on the binary from the archive.
+
+## Why This Way
+- One commit holds the version, the guide, the note, and the lesson.
+  The build and the checks run on an export of this commit before the
+  tag, so the footer of the guide is true at the publication.
+- The lesson sits in the middle of `learnings.md`, because another
+  session edits the end of that file. Only this hunk was staged.
+- The resume path gives a resumed turn no access to local files. This
+  is an open question in `notes/state-machines.md`. The release changes
+  the guide, not the code of the permissions.
+
+## Gotchas
+- A child in a new session gets no signal from byte `0x03` of a
+  pseudo-terminal. Send `SIGINT` to the process to test Ctrl+C.
+- A slow provider must take the reply from the plan before it waits.
+  Else it takes an item from the plan of a later turn.
+
+## Related
+- `notes/guide-checks.md`, `notes/remediation.md`
