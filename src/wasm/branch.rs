@@ -87,14 +87,17 @@ pub fn is_branch(db: &Connection) -> bool {
 }
 
 fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String)> {
-    let (path, base_schema): (Option<String>, String) = main_db
+    let (path, base_schema, state): (Option<String>, String, String) = main_db
         .query_row(
-            "SELECT path, base_schema_hash FROM _wasm_branches WHERE id=? AND state='active'",
+            "SELECT path, base_schema_hash, state FROM _wasm_branches WHERE id=?",
             [branch_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
-        .ok_or("unknown or already closed branch")?;
+        .ok_or_else(|| format!("unknown branch {branch_id}"))?;
+    if state != "active" {
+        return Err(format!("branch {branch_id} is already {state}").into());
+    }
     let path = PathBuf::from(path.ok_or("branch has no workspace file")?);
     if !path.exists() {
         return Err("branch workspace file is missing".into());
@@ -153,28 +156,109 @@ fn clone_db_to_path(db: &Connection, dst_path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<String> {
+pub struct Prepared {
+    pub id: String,
+    path: PathBuf,
+    base_schema: String,
+}
+
+fn sweep(db: &Connection, dir: &Path) -> Result<()> {
+    for path in db.column::<String>(
+        "SELECT path FROM _wasm_branches WHERE state<>'active' AND path IS NOT NULL",
+        [],
+    )? {
+        let path = PathBuf::from(path);
+        if path.exists() || base_path(&path).exists() {
+            remove_files(&path);
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let Some(id) = name.strip_suffix(".db").filter(|id| !id.contains('.')) else {
+            continue;
+        };
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 600);
+        if old
+            && !db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _wasm_branches WHERE id=?)", [id])?
+        {
+            remove_files(&path);
+        }
+    }
+    Ok(())
+}
+
+pub fn prepare(db: &Connection) -> Result<Prepared> {
+    sweep(db, &branch_dir(db)?)?;
     let base_schema: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
     let id: String = db.scalar("SELECT lower(hex(randomblob(8)))", [])?;
-    let dir = branch_dir(db)?;
-    let path = dir.join(format!("{id}.db"));
+    let path = branch_dir(db)?.join(format!("{id}.db"));
     clone_db_to_path(db, &path)?;
     if let Err(e) = std::fs::copy(&path, base_path(&path)) {
         remove_files(&path);
         return Err(e.into());
     }
-    if let Err(e) = db.execute(
+    Ok(Prepared {
+        id,
+        path,
+        base_schema,
+    })
+}
+
+pub fn register(tx: &Connection, prepared: &Prepared, session: &str, turn: i64, label: &str) -> Result<()> {
+    tx.execute(
         "INSERT INTO _wasm_branches(id,parent_turn,session,label,state,base_schema_hash,path) VALUES(?,?,?,?,'active',?,?)",
-        params![id, turn, session, label, base_schema, path.to_string_lossy().as_ref()],
-    ) {
-        remove_files(&path);
-        return Err(e.into());
-    }
+        params![prepared.id, turn, session, label, prepared.base_schema, prepared.path.to_string_lossy().as_ref()],
+    )?;
     ACTIVE_PATHS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(path);
-    Ok(id)
+        .insert(prepared.path.clone());
+    Ok(())
+}
+
+pub fn abandon(prepared: Prepared) {
+    remove_files(&prepared.path);
+}
+
+pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<String> {
+    let prepared = prepare(db)?;
+    if let Err(e) = register(db, &prepared, session, turn, label) {
+        abandon(prepared);
+        return Err(e);
+    }
+    Ok(prepared.id)
+}
+
+pub fn tidy(db: &Connection, branch_id: &str) -> Result<()> {
+    if let Some((Some(path), state)) = db
+        .tuple::<(Option<String>, String)>("SELECT path,state FROM _wasm_branches WHERE id=?", [branch_id])
+        .optional()?
+        && state != "active"
+    {
+        remove_files(Path::new(&path));
+    }
+    Ok(())
+}
+
+fn close(db: &Connection, branch_id: &str, summary: Option<&str>) -> Result<(usize, Option<(Option<String>, String)>)> {
+    let changed = db.execute(
+        "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=coalesce(?2,diff_summary) WHERE id=?1 AND state='active'",
+        params![branch_id, summary],
+    )?;
+    tidy(db, branch_id)?;
+    let row = db
+        .tuple::<(Option<String>, String)>("SELECT path,state FROM _wasm_branches WHERE id=?", [branch_id])
+        .optional()?;
+    Ok((changed, row))
 }
 
 fn public_tables(db: &Connection) -> Result<Vec<(String, String)>> {
@@ -306,13 +390,12 @@ pub fn merge_isolated(
 ) -> Result<(usize, usize)> {
     let (path, _) = load_active(main_db, branch_id)?;
     let result = merge_changes(main_db, branch_id, turn, &path, MergeAccess::Team(destructive, finish));
-    if let Err(err) = &result {
-        let _ = main_db.execute(
-            "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=? WHERE id=?",
-            params![format!("merge failed: {err}"), branch_id],
-        );
+    match &result {
+        Ok(_) => remove_files(&path),
+        Err(err) => {
+            close(main_db, branch_id, Some(&format!("merge failed: {err}")))?;
+        }
     }
-    remove_files(&path);
     result
 }
 
@@ -671,10 +754,13 @@ fn merge_changes(
     }
     u.reset(&tx)?;
     let summary = format!("sql:{sql_ops} fs:{fs_ops}");
-    tx.execute(
-        "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=?",
+    if tx.execute(
+        "UPDATE _wasm_branches SET state='committed', finished=unixepoch(), diff_summary=? WHERE id=? AND state='active'",
         params![summary, branch_id],
-    )?;
+    )? != 1
+    {
+        return Err("branch closed during the merge".into());
+    }
     if let MergeAccess::Team(_, finish) = access {
         finish(&tx)?;
     }
@@ -687,21 +773,14 @@ pub fn verify_branch_sql(branch_db: &mut Connection, turn: i64, verify_sql: &str
 }
 
 pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
-    let path: Option<String> = main_db
-        .scalar("SELECT path FROM _wasm_branches WHERE id=?", [branch_id])
-        .optional()?
-        .flatten();
-    main_db.execute(
-        "UPDATE _wasm_branches SET state='discarded', finished=unixepoch() WHERE id=? AND state='active'",
-        [branch_id],
-    )?;
-    if let Some(p) = path {
-        remove_files(Path::new(&p));
+    match close(main_db, branch_id, None)? {
+        (_, None) => Err(format!("unknown branch {branch_id}").into()),
+        (0, Some((_, state))) => Err(format!("branch {branch_id} is already {state}").into()),
+        _ => Ok(format!(
+            "{{\"branch\":{},\"discarded\":true}}",
+            deser_json::to_string(branch_id)?
+        )),
     }
-    Ok(format!(
-        "{{\"branch\":{},\"discarded\":true}}",
-        deser_json::to_string(branch_id)?
-    ))
 }
 
 pub fn handle_effect(
@@ -791,7 +870,7 @@ pub fn race_candidates(
                             sandbox::run(&mut bdb, turn, &cand.code, policy, None)?;
                             bdb.execute_batch("COMMIT")?;
                         }
-                        "wat" | "wasm" | "wasi" | "python" | "cpython" => {
+                        "wat" | "wasm" | "wasi" | "python" => {
                             crate::wasm::runtime::run_in_branch(
                                 &mut bdb,
                                 &session_s,

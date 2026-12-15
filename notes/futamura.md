@@ -8,14 +8,6 @@ resolve a recurring request into a query once. SQLite can then run that query
 on current data. This analogy gives no guarantee that the model chose the
 correct query.
 
-## Verified behavior
-
-[Legacy Python](https://github.com/nibzard/walnut/blob/c677280/walnut/insights.py) and [Rust](../src/team.rs) track eligible
-queries by text and promote a draft after two qualifying turns.
-In an isolated Python check, three completed turns used
-`SELECT count(*) FROM invoices WHERE days > N` with 30, 60, then 30.
-Only the third turn created a skill. It fixed the threshold at 30.
-
 ## Rust implementation
 
 [The learner](../src/replay.rs) recognizes a single integer comparison.
@@ -133,8 +125,7 @@ fewer calls on the single filter, so it remains enabled by default.
 The rejection trial withheld a third input. A candidate that fit both
 training examples failed on that input and stayed unpublished. Separate
 checks rejected writes, journal reads, external requests and a repeated
-computation under a different input label. The upgrade retained a custom
-`specialize` body and refreshed the unedited default.
+computation under a different input label.
 
 ## Live proposals on 2026-12-13
 
@@ -168,8 +159,7 @@ model path. Single runs gave mixed timings.
 
 Replaying the three saved live proposals locally passed all 36 reuses.
 A separate weighted join passed four new inputs after a data change.
-An upgraded workspace kept its custom skill. Changing the
-[policy](../sql/seeds.json) raised the evidence thresholds and enabled
+Changing the [policy](../sql/seeds.json) raised the evidence thresholds and enabled
 a new filter expression. An invalid expression left existing skills
 usable. SQLite clients could change the schema after the hash check
 moved from the shared view to the [lookup query](../sql/program.sql).

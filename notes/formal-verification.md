@@ -9,18 +9,10 @@ for assumptions and links to the implementation.
 | Outbox | 118 | Passed G6, G7 and the retry limit |
 | Runtime | 119 | Passed G1–G3 and turn progress |
 | Scheduler | 114 | Passed G4, G5 and job progress |
-| Legacy | 68 before stopping | Found a violation of SentFinal |
-| LegacyRetry | 67 before stopping | Found a violation of RetryLimit |
 
-Both failures take six steps. Two workers read the same pending row
-and send it. One records success and the other records a timeout,
-or both record a timeout. The old update leaves the row pending in
-both cases. I reproduced both outcomes with fake handlers in SQLite.
-
-The [updated statement](../walnut/outbox.py#L53) uses the current row
+The [outbox update](../src/outbox.rs) uses the current row
 to preserve success and calculate the retry limit. It counts every
-completed attempt. A later success clears the error. This needs no
-schema change or lock during the request.
+completed attempt. A later success clears the error.
 
 With two connections to a temporary database, six overlapping delivery
 checks passed. They covered two failures, success followed by failure
@@ -28,7 +20,7 @@ and two successes with both key types. I also checked stale ownership,
 transaction rollback, repeated ticks, reuse of an existing turn,
 cancellation after polling and recovery between end and finish.
 
-TLC checks abstract transitions. It cannot establish that every Python
+TLC checks abstract transitions. It cannot establish that every runtime
 path implements them. In particular, transaction atomicity and serial
 writes are assumptions. The checks exclude manual owner edits.
 
@@ -77,8 +69,6 @@ I ran the [bounded checks](../formal/README.md) again with TLA+ tools
 | Runtime | 39 | Passed Atomic, Once, NoWaste, progress and ownership |
 | RuntimeStall | 175 | Passed Atomic, Once, progress and ownership |
 | Scheduler | 1372 | Passed Unique, NoLateStart, Bounded and Drained |
-| Legacy | 68 before stopping | Found a violation of SentFinal |
-| LegacyRetry | 67 before stopping | Found a violation of RetryLimit |
 | RuntimeWaste | 45 before stopping | Found a violation of NoWaste |
 
 - The [outbox](../src/outbox.rs) claims one row for 60 seconds before it
@@ -112,7 +102,7 @@ capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
 | `WasmReplayStall` (`Heartbeat = FALSE`) | 397 | Passed `AtomicLocal`, `OnceCommitted`, `NoStartAfterLog`, `StableKey`, `ExactReplay`, `Progress` |
 | `WasmBranchMerge` | 138 | Passed `VerifiedOnlyCommits`, `NoLostUpdate`, `ConflictDiscards`, `Progress` |
 | `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools |
-| All 5 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output), covering `may_merge_branch` and `use_accel` fallback |
+| All 4 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output), covering `may_merge_branch` and `use_accel` fallback |
 
 ## MCP client, 2026-12-14
 

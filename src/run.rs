@@ -29,6 +29,7 @@ fn execute(
     code: &mut i32,
 ) -> Result<()> {
     let (mut name, mut path, mut prompt) = (None, None, None);
+    let mut attachments = Vec::new();
     let mut resume = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -36,12 +37,14 @@ fn execute(
             continue;
         }
         match arg.as_str() {
-            "--db" | "--session" => {
+            "--db" | "--session" | "--attach" => {
                 let value = iter
                     .next()
                     .filter(|v| !v.starts_with('-') || v.as_str() == "-")
                     .ok_or_else(|| format!("argument {arg}: expected one argument"))?;
-                if arg == "--db" {
+                if arg == "--attach" {
+                    attachments.push(value);
+                } else if arg == "--db" {
                     path = Some(value.as_str())
                 } else {
                     name = Some(value.clone())
@@ -91,6 +94,9 @@ fn execute(
         return Err("--yolo applies only to new requests".into());
     }
     crate::local::configure(&grants, None);
+    if resume && !attachments.is_empty() {
+        return Err("--resume cannot attach files".into());
+    }
     if resume && (!named || prompt.is_some()) {
         return Err("--resume requires --session ID and no prompt".into());
     }
@@ -114,7 +120,20 @@ fn execute(
     };
     let session = format!("agent-{id}");
     let turn = match prompt {
-        Some(text) => runtime::start(&mut db, &session, &text, &grants)?,
+        Some(mut text) => {
+            let files = attachments
+                .into_iter()
+                .map(|p| crate::artifact::Attachment::load(p))
+                .collect::<Result<Vec<_>>>()?;
+            let tx = db.immediate()?;
+            for file in files {
+                text.push_str("\nAttached artifact ID and any table names: ");
+                text.push_str(&file.save(&tx)?);
+            }
+            let turn = runtime::start_in(&tx, &session, &text, &grants)?;
+            tx.commit()?;
+            turn
+        }
         None => runtime::open_turn(&db, &session)?.ok_or_else(|| {
             *code = 2;
             "no open turn for this session"
@@ -123,7 +142,11 @@ fn execute(
     reply.turn = Some(turn);
     reply.answer = runtime::run(&mut db, &session, turn)?;
     reply.artifacts = db
-        .prepare("SELECT id,name,format FROM _artifacts WHERE turn_id=? ORDER BY id")?
+        .prepare("SELECT id,name,format FROM _artifacts WHERE turn_id IN (
+            SELECT ?1 UNION SELECT t.turn FROM _team_tasks t
+            JOIN _team_budgets b ON b.id=t.budget
+            WHERE b.scope='turn:'||?1 AND t.state='done'
+        ) ORDER BY id")?
         .query_map([turn], |r| {
             Ok(Artifact {
                 id: r.get(0)?,
@@ -136,8 +159,8 @@ fn execute(
     turns AS (SELECT ?1 AS turn UNION SELECT turn FROM tasks)
     SELECT json_object('calls',count(*),'tokens',coalesce(sum(tok_in+tok_out),0),'cached',coalesce(sum(cached),0),'output',coalesce(sum(tok_out),0),
     'parent_tokens',coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),'luna_calls',coalesce(sum(kind LIKE 'luna:%'),0),
-    'agents',(SELECT count(*) FROM tasks),'completed',(SELECT count(*) FROM tasks WHERE state='done'),'artifacts',(SELECT count(*) FROM _artifacts WHERE turn_id IN turns))
-    FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn])?;
+    'agents',(SELECT count(*) FROM tasks),'completed',(SELECT count(*) FROM tasks WHERE state='done'),'artifacts',?2)
+    FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn, reply.artifacts.len() as i64])?;
     reply.usage = Some(deser_json::from_str(&usage)?);
     if reply.answer.is_some() {
         reply.status = "ok";
@@ -153,7 +176,7 @@ pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
     let flags = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
     if flags.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
         println!(
-            "walnut run [--db PATH] [--session ID] [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]"
+            "walnut run [--db PATH] [--session ID] [--attach PATH]... [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]\nOmit PROMPT to read standard input. Each task starts fresh unless you supply --session.\nAttachments persist in the workspace. Use --db for a separate workspace."
         );
         return Ok(());
     }

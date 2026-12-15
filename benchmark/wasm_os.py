@@ -255,7 +255,7 @@ def bench_cpython_wasi(binary, root):
         "  json.dump({'total': total}, f)\n"
         "print(total)\n"
     )
-    dt, out = run_cmd(binary, env, "wasm", "exec", "cpython", code)
+    dt, out = run_cmd(binary, env, "wasm", "exec", "python", code)
     turn = out.splitlines()[0].split()[0].split("=")[1]
     _, cat_out = run_cmd(binary, env, "fs", "cat", "/out.json")
     t_undo, _ = run_cmd(binary, env, "undo", turn)

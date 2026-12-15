@@ -28,12 +28,10 @@ check_walnut_model McpCall McpCall
 All eight checks should finish without errors. Terminal states are intentional.
 The runtime, scheduler, replay, and merge checks progress with temporal properties.
 
-Run the following commands separately to reproduce the four old failures.
+Run the following commands separately to reproduce the two old failures.
 Each command should exit with an invariant violation.
 
 ```bash
-check_walnut_model Legacy Outbox
-check_walnut_model LegacyRetry Outbox
 check_walnut_model RuntimeWaste Runtime
 check_walnut_model McpCallRetry McpCall
 ```
@@ -42,7 +40,9 @@ check_walnut_model McpCallRetry McpCall
 lease, so no worker discards a finished model call. `RuntimeStall` lets a
 live owner lose its lease and still checks atomic effects and progress.
 `RuntimeWaste` shows the wasted call without the heartbeat.
-`Outbox` checks that one worker at a time holds a delivery claim.
+`Outbox` checks that one worker at a time holds a delivery claim. Each
+claim counts an attempt, so a crash during a send still uses one. At most
+`Max` sends happen, and an expired last claim ends as `unknown`.
 `Scheduler` checks that failed jobs stop after three attempts and that a
 broken schedule is disabled without blocking the others.
 `WasmReplay` assumes the lease heartbeat. It checks that a local effect
@@ -69,8 +69,8 @@ and record the new [results](../notes/formal-verification.md).
 ## Check the Lean models
 
 Install Lean 4. The recorded run used Lean 4.36.0. Run each file from the
-repository root. Each command prints nothing on success. The five models
-cover grants, interruption, the outbox queue, recovery, and the policy for
+repository root. Each command prints nothing on success. The four models
+cover grants, interruption, the outbox queue, and the policy for
 effects, branch merges, and compiled skills.
 
 ```bash

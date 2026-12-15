@@ -1053,18 +1053,26 @@ pub fn attached(db: &Connection, session: &str) -> Result<Vec<String>> {
 }
 
 pub fn attach(db: &Connection, session: &str, server: &str, on: bool) -> Result<()> {
-    db.execute(
-        "INSERT INTO _mcp_chats(session,server,attached) VALUES(?,?,?)
-         ON CONFLICT(session,server) DO UPDATE SET attached=excluded.attached",
-        params![session, server, on],
-    )?;
-    if !on {
+    db.execute_batch("SAVEPOINT mcp_attach")?;
+    let result = (|| -> Result<()> {
         db.execute(
-            "DELETE FROM _mcp_delegates WHERE session=? AND server=?",
-            [session, server],
+            "INSERT INTO _mcp_chats(session,server,attached) VALUES(?,?,?)
+             ON CONFLICT(session,server) DO UPDATE SET attached=excluded.attached",
+            params![session, server, on],
         )?;
+        if !on {
+            db.execute(
+                "DELETE FROM _mcp_delegates WHERE session=? AND server=? AND allowed=1",
+                [session, server],
+            )?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => db.execute_batch("RELEASE mcp_attach")?,
+        Err(_) => db.execute_batch("ROLLBACK TO mcp_attach; RELEASE mcp_attach")?,
     }
-    Ok(())
+    result
 }
 
 pub fn root(db: &Connection, session: &str) -> Result<Option<(String, i64)>> {
@@ -1088,11 +1096,16 @@ pub fn delegate(db: &Connection, root: &str, server: &str, agent: &str) -> Resul
 }
 
 pub fn grant(db: &Connection, root: &str, server: &str, agent: &str, allowed: bool) -> Result<()> {
-    db.execute(
-        "INSERT INTO _mcp_delegates(session,server,agent,allowed) VALUES(?,?,?,?)
+    if db.execute(
+        "INSERT INTO _mcp_delegates(session,server,agent,allowed)
+         SELECT ?1,?2,?3,?4 WHERE NOT ?4 OR EXISTS(SELECT 1 FROM _mcp_servers s LEFT JOIN _mcp_chats c ON c.server=s.name AND c.session=?1
+           WHERE s.name=?2 AND coalesce(c.attached,s.auto))
          ON CONFLICT(session,server,agent) DO UPDATE SET allowed=excluded.allowed,at=excluded.at",
         params![root, server, agent, allowed],
-    )?;
+    )? == 0
+    {
+        return Err(format!("MCP server {server} is no longer attached to this chat").into());
+    }
     Ok(())
 }
 
@@ -1639,11 +1652,25 @@ pub fn command(args: &[String]) -> Result<()> {
         }
         ["auto", name, state @ ("on" | "off")] => {
             exists(&db, name)?;
-            db.execute(
+            let tx = db.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE _mcp_servers SET auto=? WHERE name=?",
                 params![*state == "on", name],
             )?;
+            let revoked = if *state == "off" {
+                tx.execute(
+                    "DELETE FROM _mcp_delegates WHERE server=?1 AND allowed=1 AND NOT EXISTS(
+                       SELECT 1 FROM _mcp_chats c WHERE c.session=_mcp_delegates.session AND c.server=?1 AND c.attached=1)",
+                    [name],
+                )?
+            } else {
+                0
+            };
+            tx.commit()?;
             println!("{name} auto {state}");
+            if revoked > 0 {
+                println!("revoked {revoked} agent grants in chats that inherited {name}");
+            }
         }
         ["call", name, tool, rest @ ..] if rest.len() <= 1 => {
             exists(&db, name)?;

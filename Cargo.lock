@@ -2383,6 +2383,7 @@ dependencies = [
  "tempfile",
  "unicode-width",
  "ureq",
+ "url",
  "uuid",
  "wait-timeout",
  "wasm-encoder 0.264.0",
@@ -2557,7 +2558,6 @@ dependencies = [
  "wasmtime-internal-jit-icache-coherence",
  "wasmtime-internal-unwinder",
  "wasmtime-internal-versioned-export-macros",
- "wat",
  "windows-sys 0.61.2",
 ]
 

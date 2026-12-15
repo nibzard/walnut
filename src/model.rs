@@ -437,7 +437,12 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
                 crate::local::repr(&root.to_string_lossy())
             ));
         }
-        info.push("Read and search relative paths (local_files skill).".into());
+        info.push("Read and search relative paths (local_files skill). For read-only reviews use read_local and search_local instead of commands, including Git. For local research set local=True in delegate arguments to obtain directory access before starting researchers. Assign distinct files. Return concise findings with paths, line numbers and evidence IDs. Report access gaps.".into());
+        if granted.contains("repository")
+            || (granted.contains("ask") && crate::local::repository_available())
+        {
+            info.push(r#"For Git use request("repository",{"view":"status"}) or history or diff, with optional path. Requires the g choice."#.into());
+        }
         if auto || (approve && (granted.contains("review") || granted.contains("ask"))) {
             info.push("Edits and commands available (local_files).".into());
             if !auto {
@@ -446,7 +451,7 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
                 );
             }
         } else {
-            info.push("Read only. Use --review for commands and edits.".into());
+            info.push("Local files are read only. Commands and edits are blocked.".into());
         }
     }
     let files: i64 = db.scalar("SELECT count(*) FROM fs_entries WHERE kind='file'", [])?;

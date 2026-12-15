@@ -13,6 +13,33 @@ use std::{
 
 fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
     match args {
+        [cmd] if cmd == "usage" || cmd == "gc" => {
+            let tx = db.immediate()?;
+            tx.execute_batch("CREATE TEMP TABLE blob_usage AS
+                SELECT b.rowid AS id, b.size, CASE
+                WHEN EXISTS(SELECT 1 FROM fs_entries WHERE blob_sha256=b.sha256) THEN 'live'
+                WHEN EXISTS(SELECT 1 FROM _undo WHERE instr(sql,'fs_entries') AND instr(sql,b.sha256)) THEN 'undo'
+                ELSE 'reclaimable' END AS state FROM fs_blobs b")?;
+            Output::Table.show(
+                &tx,
+                "SELECT state,count(*) AS blobs,sum(size) AS bytes FROM blob_usage GROUP BY state",
+                [],
+            )?;
+            if cmd == "gc" {
+                let turn = crate::undo::owner_turn(&tx, "fs gc")?;
+                let count = tx.execute("DELETE FROM fs_blobs WHERE rowid IN (SELECT id FROM blob_usage WHERE state='reclaimable')", [])?;
+                tx.execute(r#"DELETE FROM _undo WHERE sql IN (SELECT 'DELETE FROM "fs_blobs" WHERE rowid = '||id FROM blob_usage WHERE state='reclaimable')"#, [])?;
+                crate::runtime::log(
+                    &tx,
+                    "owner",
+                    turn,
+                    "end",
+                    &format!(r#"{{"answer":"reclaimed {count} blobs"}}"#),
+                )?;
+            }
+            tx.execute_batch("DROP TABLE temp.blob_usage")?;
+            tx.commit()?;
+        }
         [cmd] if cmd == "ls" => {
             Output::Table.show(
                 db,
@@ -101,7 +128,7 @@ fn fs_command(db: &mut Connection, args: &[String]) -> Result<()> {
             println!("exported {n} files to {host}");
         }
         _ => {
-            return Err("usage: walnut fs <ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>".into());
+            return Err("usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>".into());
         }
     }
     Ok(())
@@ -124,7 +151,11 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             let file = &rest[1];
             let abi = rest.get(2).map(String::as_str).unwrap_or("udf-json-v1");
             let raw = std::fs::read(file)?;
-            let source_lang = if raw.starts_with(b"\0asm") { "wasm" } else { "wat" };
+            let source_lang = if raw.starts_with(b"\0asm") {
+                "wasm"
+            } else {
+                "wat"
+            };
             let wasm = compile_wat_or_wasm(&raw)?;
             let digest = crate::sha256(&wasm);
             let source_sha = crate::sha256(&raw);
@@ -208,7 +239,12 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             let schema_hash: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
             match crate::wasm::compile::try_promote(db, skill, &lang, &code, &schema_hash)? {
                 Some(digest) => println!("compiled {skill} -> {digest}"),
-                None => return Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
+                None => {
+                    return Err(format!(
+                        "skill {skill} is not eligible for Tier-2 WASM compilation"
+                    )
+                    .into());
+                }
             }
         }
         "install-cpython" => crate::wasm::cpython::install_cli(db, rest)?,

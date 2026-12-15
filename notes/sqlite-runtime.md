@@ -44,17 +44,14 @@ Give Walnut three ways to reuse work.
    to network requests. Keep native extensions and unrestricted execution
    outside the agent's SQL permissions.
 
-Walnut already registers fetch and Luna decision callbacks in its host. The
-agent runs its statement inside a write transaction. A callback can therefore
-hold the writer lock while it waits on the network. A SQL progress handler
-cannot preempt a callback while host code is blocked. Move those operations
-behind durable requests and keep SQL callbacks local. Use an authorizer and
-limits for untrusted queries. Verify FTS trigger compatibility before enabling
-`trusted_schema=OFF` on the existing database.
+Keep network fetches and Luna decision calls outside write transactions so
+waiting on the network leaves the writer free. A SQL progress handler cannot
+preempt a callback while host code is blocked. Move those operations behind
+durable requests and keep SQL callbacks local. Use an authorizer and limits
+for untrusted queries, and keep `trusted_schema=OFF`.
 
 Sources: [Application-defined functions](https://sqlite.org/appfunc.html),
-[SQLite security guidance](https://sqlite.org/security.html),
-[Python SQLite interface](https://docs.python.org/3/library/sqlite3.html).
+[SQLite security guidance](https://sqlite.org/security.html).
 
 ## Scheduling and recovery
 
@@ -111,10 +108,9 @@ short transaction or as part of the same claim transaction. Apply backoff and
 an attempt limit to repeated failures. The query assumes a host-owned queue
 table and a separate completion check for the owner and generation.
 
-Walnut already has a turn journal, session leases, and a manual resume command.
-The run loop currently ignores the return value on lease renewal. Check it
-and add a generation check to result commits before introducing competing
-workers. Crash recovery and scheduled wakeups can then use the same path.
+Walnut uses a turn journal, session leases, checked lease renewal, and a
+manual resume command so crash recovery and scheduled wakeups share the same
+path.
 
 Examples and sources: [SQLite RETURNING](https://sqlite.org/lang_returning.html),
 [Partial indexes](https://sqlite.org/partialindex.html),
@@ -124,11 +120,11 @@ Examples and sources: [SQLite RETURNING](https://sqlite.org/lang_returning.html)
 
 ## Operating practices
 
-Walnut already enables write-ahead logging (WAL), full synchronization,
-foreign keys, and immediate write transactions. Keep the database on local
-storage. SQLite still has one writer at a time in WAL mode. Keep transactions
-short and monitor checkpoint progress and write contention. Keep full
-synchronization when an acknowledged commit must survive power loss.
+Walnut enables write-ahead logging (WAL), `synchronous=NORMAL`, foreign keys,
+and immediate write transactions. Keep the database on local storage. SQLite
+still has one writer at a time in WAL mode. Keep transactions short and monitor
+checkpoint progress and write contention. Use full synchronization if an
+acknowledged commit must survive sudden OS power loss.
 Use the online backup API and test restores. Check the linked SQLite version
 and vendor patch status for the documented WAL-reset fix before expanding to
 multiple connections that can write or checkpoint concurrently.
@@ -159,95 +155,3 @@ offset change, and a backup integrity check. Open question: measure routing
 on a varied set of comparable assignments before changing the default.
 
 Source: [OpenAI web search documentation](https://developers.openai.com/api/docs/guides/tools-web-search#sources).
-
-## Luna and SQLite on 2026-12-12
-
-The [decision adapter](../walnut/decisions.py) stores a batch before the
-first network call. The [agent](../walnut/agent.py) keeps routing optional.
-The [skills](../walnut/skills.py) now use SQLite views and ordinary
-artifacts in place of the earlier helper registry and chart generator.
-
-On temporary databases with the configured OpenAI models, the following
-checks used synthetic data.
-
-- One live agent discovered the batch skill and classified a team meeting
-  as work and a family picnic as personal. Two Luna decisions took 0.38
-  seconds total and used 256 input tokens. The six main model calls used
-  3,231 input and 279 output tokens and took 7.21 seconds. Routing added
-  0.25 seconds and 182 input tokens.
-- Two identical rows and a subsequent identical single predicate used one
-  Luna request. A simulated interruption after the first answer preserved
-  the remaining original inputs even when the source table changed.
-- Both runs of “Compute 27 times 14. Reply with the integer alone.”
-  returned 378. Routing chose low effort and took 3.26 seconds overall,
-  including 1.29 seconds for the router. Main model usage was 421 input
-  and 31 output tokens. Luna used 171 input tokens. Fixed medium took
-  1.98 seconds and used 427 input and 32 output tokens.
-
-Open question for a larger comparison: when do token savings offset the
-extra request without reducing answer quality? One pair cannot establish
-a latency or price advantage. No billing data was collected.
-
-## Parallel decisions, skills, and caching on 2026-12-12
-
-- The [decision runner](../walnut/decisions.py) processed 100 distinct
-  simulated 25 ms requests in 2.55 seconds with one worker and 0.24 seconds
-  with 12 workers. Both runs included in-memory SQLite writes. Actual
-  throughput depends on provider limits, request variance and disk speed.
-  The first implementation overlapped writes with outstanding requests.
-  Waiting for the group before saving fixed the interruption check.
-- The [agent](../walnut/agent.py) compacted two successive groups of 50
-  large results in one simulated turn. In a separate live run, a synthetic
-  completed query and repeated filler occupied 12,928 characters in the
-  Python representation of model history. After compaction the history
-  occupied 466 characters. The model returned the expected total of 9381.
-- The [provider adapter](../walnut/openai.py) already supplied a session
-  cache key. The live model reported 0 of 2,533 input tokens cached on
-  the first numbered-list request, then 2,433 of 2,554 and 2,454 of 2,575
-  on follow-ups. A short skill conversation reported zero cached tokens.
-  These observations describe reuse, not a measured cost reduction.
-- A live agent ran a saved inventory query twice and correctly read the
-  run count from [skill_report](../walnut/skills.py). A separate simulated
-  recovery used the pinned SQL after the program was edited. A denied
-  delete recorded a failed execution. A Lua result passed an independent
-  SQL comparison against 144.
-
-Open questions include how the choice of concurrency affects provider
-throttling, how much context real tasks retain after repeated summaries,
-and whether execution reuse reduces total billed tokens on repeated tasks.
-
-## Decisions review on 2026-12-12
-
-The [Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
-supports independent questions on shared input. A live request through
-[Walnut](../walnut/openai.py) returned a choice and a predicate together
-with 312 input tokens and zero output tokens. A simulated refusal in
-[answer handling](../walnut/decisions.py) raised `KeyError` for
-`probability`. Internal routing catches that error and loses sibling
-answers. Which labeled examples justify the current review, progress,
-and compaction thresholds?
-
-### Follow-up checks on 2026-12-12
-
-I used synthetic inputs with the live [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
-The first 16 binary judgments included two misses. For a request to
-continue with prior exclusions, Luna gave early compaction 0.90. For a
-draft with a wrong count and missing cost, Luna gave the missing part
-0.36. The other cases included schema, recall and stalled work.
-
-I revised the [questions](../walnut/decisions.py) to check dependence on
-prior details and separate omissions from incorrect claims. I kept the
-thresholds. Six drafts covered correct and incorrect counts with or
-without totals, a total alone and a paraphrase. At 0.85 the two review
-questions matched all 12 labels. Six standalone requests and three with
-the prior reply matched all nine compaction labels at 0.80. One dependent
-request scored 0.78. These examples include the original misses. They
-are too few to establish calibration on real conversations.
-
-A repeated 190-row input with different questions wrote 1,523 cache
-tokens and then read 1,523. One live request returned a predicate,
-a choice and a score. Simulated refusals preserved valid sibling answers.
-A local check accepted 400 questions and rejected 401.
-
-Open question: How often do false positives and false negatives occur
-on representative, independently labeled conversations?

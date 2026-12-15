@@ -1,6 +1,6 @@
 # Compare a solo Walnut with a team
 
-Run from the repository root on Linux with Landlock and libseccomp. Use `uv run --with openpyxl python3` for `--budget-sheet`. The default uses synthetic model replies in solo, natural and team modes.
+Run from the repository root on Linux with Landlock and libseccomp. The default uses synthetic model replies in solo, natural and team modes.
 It exercises delegation, concurrent readers, independent verification,
 usage accounting and isolation without sending data to a provider.
 
@@ -11,8 +11,8 @@ Build a separate benchmark executable. The regular release excludes the
 cargo build --locked --release --features benchmark
 cp target/release/walnut target/walnut-bench
 cargo build --locked --release
-uv run python3 benchmark/run.py --native target/walnut-bench --case finance
-uv run python3 benchmark/run.py
+python3 benchmark/run.py --native target/walnut-bench --case finance
+python3 benchmark/run.py
 ```
 
 The Python runner starts Rust under the same restrictions.
@@ -38,9 +38,9 @@ provider. The broker reads `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
 Each repetition runs every selected mode and can incur substantial charges.
 
 ```sh
-uv run python3 benchmark/run.py --live --case coordination --repeat 2 --calls 50 --timeout 180
-uv run python3 benchmark/run.py --live --case roadmap --modes solo shared independent
-uv run python3 benchmark/run.py --live --case parallel --modes solo team pooled --repeat 2 --calls 50 --timeout 180
+python3 benchmark/run.py --live --case coordination --repeat 2 --calls 50 --timeout 180
+python3 benchmark/run.py --live --case roadmap --modes solo shared independent
+python3 benchmark/run.py --live --case parallel --modes solo team pooled --repeat 2 --calls 50 --timeout 180
 ```
 
 1. The runner snapshots the listed working files once, including local
@@ -103,11 +103,6 @@ and handles `BodyExceedsLimit`. `run_with_pool` in `src/wasm/cpython.rs`
 allows 32,000 characters of Python. `run_python_outcome` gives the script
 30 seconds.
 
-Before December 14, 2026 the third question named `script::evaluate` in
-`src/script.rs`. The limit was 32,000 characters and four seconds. The
-commit `9e944fc` removed that file, so the question now names the two
-functions above. Compare old and new scores separately.
-
 The pooled arm uses the team prompt. Its broker gives main model calls
 one key per trial and moves the session identity from the instructions
 to the end of each request. This is a joint experiment. It cannot isolate
@@ -131,7 +126,7 @@ amounts and IDs, not reasoning. Read each `review-*.md` before you trust
 a score.
 
 ```sh
-uv run python3 benchmark/run.py --live --case finance --modes solo team --repeat 3 --calls 60 --timeout 300
+python3 benchmark/run.py --live --case finance --modes solo team --repeat 3 --calls 60 --timeout 300
 ```
 
 The reference answer has these facts. Approved claims total €9,106.35,
@@ -188,10 +183,6 @@ can contain sensitive text. Keep secrets out of those files and treat
 saved reports as private. Use separate virtual machines for untrusted
 runtime changes.
 
-See the [first live coordination comparison](../notes/coordination-benchmark.md) for scores and limits.
-
-See [team research](../notes/team-research.md) for the updated coordination and parallel results.
-
 ## Compare everyday tasks
 
 Run `bash benchmark/everyday.sh /path/to/baseline /path/to/candidate`
@@ -201,9 +192,6 @@ SQLite command-line program and Linux. This live comparison makes paid
 provider calls. It runs the normal read-only local tools in a directory
 with eight copied source files. It does not use the isolation broker
 described above. Only use source files approved for the provider.
-
-For an older baseline, copy the executable in its checkout with
-`cp -n target/release/walnut-rs target/release/walnut`.
 
 The [runner](everyday.sh) repeats five prompts three times per version.
 It reverses version order in round two. A third arm asks the candidate
@@ -245,7 +233,7 @@ six repetitions to balance the position of each configuration.
 ```sh
 cargo build --release --locked --features benchmark
 cp target/release/walnut target/walnut-local-bench
-uv run python3 benchmark/local.py --native target/walnut-local-bench --repeat 12
+python3 benchmark/local.py --native target/walnut-local-bench --repeat 12
 cargo build --release --locked
 ```
 
@@ -288,7 +276,7 @@ provider and incurs model charges.
 ```sh
 for binary in target/walnut-bench target/walnut-local-bench target/walnut-local-bench target/walnut-bench
 do
-  uv run python3 benchmark/run.py --live --case finance --modes solo --calls 50 --timeout 300 --native "$binary"
+  python3 benchmark/run.py --live --case finance --modes solo --calls 50 --timeout 300 --native "$binary"
 done
 ```
 
@@ -297,7 +285,7 @@ baseline first in each pair, even when it ran second. For example, with
 the directory names stored in shell variables, run this command.
 
 ```sh
-uv run python3 benchmark/compare.py --pair "$first" "$second" --pair "$fourth" "$third"
+python3 benchmark/compare.py --pair "$first" "$second" --pair "$fourth" "$third"
 ```
 
 The [comparison](compare.py) checks matching manifests and consistent
@@ -316,10 +304,7 @@ finance trial cannot measure previews of earlier turns.
 
 The default finance case leaves the workbook unimported. The local
 reader handles text files, so the category limits in the binary workbook
-can be inaccessible. Add `--budget-sheet` to both runs to include only
-category names and limits from the workbook in the prompt. The model
-still calculates actual spending and differences. The manifest includes
-the exact prompt. Keep these trials separate from the default case.
+can be inaccessible.
 
 The comparison recalculates both scores with the current amount matching
 rules and keeps the original scores for reference. Exact numeric boundaries
@@ -335,7 +320,7 @@ provider. Two repetitions run one training task and four evaluation tasks.
 ```sh
 cargo build --release --locked --features benchmark
 cp target/release/walnut target/walnut-learn-bench
-uv run python3 benchmark/learning.py --live --native target/walnut-learn-bench --repeat 2
+python3 benchmark/learning.py --live --native target/walnut-learn-bench --repeat 2
 cargo build --release --locked
 ```
 
@@ -362,7 +347,7 @@ Two repetitions make eleven live turns including training.
 ```sh
 cargo build --release --locked --features benchmark
 cp target/release/walnut target/walnut-discovery-bench
-uv run python3 benchmark/discovery.py --live --native target/walnut-discovery-bench --repeat 2
+python3 benchmark/discovery.py --live --native target/walnut-discovery-bench --repeat 2
 cargo build --release --locked
 ```
 
@@ -393,14 +378,15 @@ model calls and uses disposable workspaces.
 
 ```sh
 cargo build --release --locked
-uv run --no-project python3 benchmark/ranking.py
-uv run --no-project python3 benchmark/ranking.py --journal ~/.walnut.db
+python3 benchmark/ranking.py
+python3 benchmark/ranking.py --journal ~/.walnut.db
 ```
 
 [Skill discovery](../sql/skills.sql) offers five candidates for each
 request. The replay compares three rankings. Each runs with the first 12
 request terms and with all terms. It reads the stop list and the
-leading-term bound from `src/chat.rs`.
+leading-term bound from [the shared rules](../sql/terms.txt). Both variants
+keep complete names with hyphens or underscores for exact matching.
 
 - `alphabetical` fills free slots in name order after exact names. The
   runtime used it before December 13, 2026.
@@ -449,7 +435,7 @@ skill matched the same number of terms. Per query, `alphabetical` took
 a 0.5 ms index build.
 
 The runtime adopted `matched` with all terms on December 13, 2026. A
-rerun reproduced the table above. The [runtime](../src/chat.rs) keeps the
+rerun reproduced the table above. The [runtime](../src/chat/recall.rs) keeps the
 first 12 terms for two lookups: the past-chat search and the rule that
 offers `specialize`. With a scripted model reply and 130 catalog rows, a
 turn with four terms took 44 ms before and after the change. A paste of
@@ -475,7 +461,7 @@ It runs without provider credentials by default.
 
 ```sh
 cargo build --release --locked
-uv run --no-project python3 benchmark/longitudinal.py --repeats 12
+python3 benchmark/longitudinal.py --repeats 12
 ```
 
 Pass `--baseline PATH` to run the original learner with a saved Walnut
@@ -511,7 +497,7 @@ use.
 
 ```sh
 cargo build --release --locked
-uv run --no-project python3 benchmark/wasm_os.py
+python3 benchmark/wasm_os.py
 ```
 
 Pass `--binary PATH` to test another executable. The script prints one

@@ -23,7 +23,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
         "Conversation",
         &[
             ("walnut", "Continue chat · ask before local access"),
-            ("walnut \"prompt\"", "Ask once and return to the shell"),
+            ("walnut \"prompt\"", "Ask once in the latest chat"),
             ("walnut --new [prompt]", "Start a fresh conversation"),
             ("walnut -c [prompt]", "Continue the latest conversation"),
             (
@@ -43,7 +43,10 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("sql STATEMENT", "Run SQL as the owner outside the sandbox"),
             ("backup PATH", "Save a consistent SQLite snapshot"),
             ("fs ...", "Inspect or sync transactional SQLite WASI-FS"),
-            ("wasm ...", "Manage, execute, replay, or branch WASM modules"),
+            (
+                "wasm ...",
+                "Manage, execute, replay, or branch WASM modules",
+            ),
             ("undo [turn]", "Reverse tracked changes"),
             ("usage [session]", "Inspect tokens, cache hits and time"),
             ("config [key [value]]", "Read or change settings"),
@@ -57,14 +60,14 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
                 "schedule WHEN PROMPT",
                 "Schedule work · see schedule --help",
             ),
-            ("schedules", "List upcoming work"),
-            ("cancel-schedule ID", "Cancel a schedule and unstarted jobs"),
+            ("schedule list", "List upcoming work"),
+            ("schedule cancel ID", "Cancel a schedule and unstarted jobs"),
             (
                 "team --help",
                 "Delegate tasks, send messages and manage peers",
             ),
             ("worker", "Run scheduled and paused work every 10 seconds"),
-            ("tick", "Run due jobs and send queued webhooks"),
+            ("worker --once", "Run due jobs and send queued webhooks"),
             ("resume", "Recover open turns and send queued webhooks"),
             (
                 "secret NAME HOSTS",
@@ -274,11 +277,29 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
     }
 }
 
-pub fn help_page() {
+pub fn help_page(all: bool) {
     heading("A durable agent that turns repeated work into code");
-    for (title, entries) in HELP {
-        println!("\n{}", paint("1", &format!("  {title}")));
-        listing(entries);
+    listing(&[
+        ("walnut", "Continue chat · use --new to start fresh"),
+        (
+            "walnut run [prompt]",
+            "Run one task from an argument or standard input",
+        ),
+        ("  --text", "Print the answer only · default output is JSON"),
+        (
+            "  --session ID",
+            "Continue a named run · default is a fresh session",
+        ),
+        (
+            "  --attach PATH",
+            "Save a file for this task · in chat use /attach PATH",
+        ),
+    ]);
+    if all {
+        for (title, entries) in HELP {
+            println!("\n{}", paint("1", &format!("  {title}")));
+            listing(entries);
+        }
     }
     println!("\n  Permissions   --allow-destructive   --allow-delivery   --allow-local");
     println!("  Review        --review   Read locally and approve edits and commands");
@@ -286,7 +307,10 @@ pub fn help_page() {
         GOLD,
         "  YOLO          --yolo   Skip approval for commands, edits, schedules and SQL",
     );
-    say(MUTED, "  Agent mode    walnut run --help");
+    say(
+        MUTED,
+        "  Help          walnut run --help · walnut --help-all",
+    );
     say(MUTED, "  Workspace     $WALNUT_DB or ~/.walnut.db\n");
 }
 
@@ -883,6 +907,7 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
             if n == 1 { "" } else { "s" }
         )
     };
+    let uncached = tokens.saturating_sub(cached);
     let mut tokens = count(tokens, "token");
     if !tasks.is_empty() {
         tokens.push_str(&format!(
@@ -894,7 +919,11 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
         count(tasks.len() as i64, "agent"),
         count(calls, "call"),
         tokens,
-        format!("{} cached", grouped(&Value::Integer(cached))),
+        format!(
+            "{} cached · {} uncached",
+            grouped(&Value::Integer(cached)),
+            grouped(&Value::Integer(uncached))
+        ),
     ];
     if artifacts != 0 {
         parts.push(count(artifacts, "artifact"))
@@ -909,6 +938,7 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
 struct State {
     label: String,
     paused: bool,
+    waiting: Duration,
     drawn: usize,
 }
 
@@ -954,11 +984,17 @@ pub fn pause<T>(f: impl FnOnce() -> T) -> T {
         s.drawn = 0;
         s.paused = true;
     }
+    let started = Instant::now();
     let value = f();
     if let Some(s) = active().as_mut() {
+        s.waiting += started.elapsed();
         s.paused = false;
     }
     value
+}
+
+pub fn waiting() -> Duration {
+    active().as_ref().map_or(Duration::ZERO, |s| s.waiting)
 }
 
 impl Progress {
@@ -966,6 +1002,7 @@ impl Progress {
         *active() = Some(State {
             label: "Thinking".into(),
             paused: false,
+            waiting: Duration::ZERO,
             drawn: 0,
         });
         let path = path.to_path_buf();
@@ -1007,7 +1044,11 @@ impl Progress {
                         paint(
                             MUTED,
                             &fit(
-                                &format!("{} · {}s", s.label, started.elapsed().as_secs()),
+                                &format!(
+                                    "{} · {}s",
+                                    s.label,
+                                    started.elapsed().saturating_sub(s.waiting).as_secs()
+                                ),
                                 room
                             )
                         )

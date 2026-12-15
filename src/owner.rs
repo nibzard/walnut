@@ -13,9 +13,6 @@ pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(r
 fn config(db: &Connection, args: &[String]) -> Result<()> {
     let defaults = store::defaults()?;
     let key = args.first();
-    if key.is_some_and(|s| matches!(s.as_str(), "reflect" | "learn_after")) {
-        return Err("automatic reflection has been removed".into());
-    }
     if let [k, v] = args {
         if !defaults.iter().any(|(name, _, _)| name == k) {
             let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
@@ -49,7 +46,7 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
         };
         db.execute("INSERT OR REPLACE INTO _config VALUES(?,?)", [k, &value])?;
     }
-    let mut settings = db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config WHERE k NOT IN ('reflect','learn_after') ORDER BY rowid",[])?;
+    let mut settings = db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config ORDER BY rowid", [])?;
     for (name, default, _) in defaults {
         let value = settings
             .iter()
@@ -172,8 +169,33 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
             }
         }
     }
+    let mut blobs = Vec::new();
     for sql in &statements {
-        tx.execute(sql, [])?;
+        match target(sql) {
+            Some((table, row)) if table == "fs_blobs" && sql.starts_with("DELETE") => blobs.push(row),
+            Some((table, row))
+                if table == "outbox"
+                    && sql.starts_with("DELETE")
+                    && tx.scalar::<bool>(
+                        "SELECT EXISTS(SELECT 1 FROM outbox WHERE rowid=? AND NOT (status='pending' AND attempts=0 AND claim IS NULL))",
+                        [row],
+                    )? =>
+            {
+                return Err(format!(
+                    "outbox row {row} was already claimed or sent; undo cannot withdraw it"
+                )
+                .into());
+            }
+            _ => {
+                tx.execute(sql, [])?;
+            }
+        }
+    }
+    for row in blobs {
+        tx.execute(
+            "DELETE FROM fs_blobs WHERE rowid=?1 AND NOT EXISTS(SELECT 1 FROM fs_entries WHERE blob_sha256=fs_blobs.sha256)",
+            [row],
+        )?;
     }
     tx.execute("DELETE FROM _undo WHERE turn=?", [turn])?;
     tx.commit()?;
@@ -236,7 +258,7 @@ fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
         "SELECT turn,kind,body FROM _log
         WHERE session=coalesce(?,(SELECT session FROM _log WHERE kind='user'
         AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*' ORDER BY id DESC LIMIT 1))
-        AND kind IN ('user','reflect','model','result','route','summary') ORDER BY id",
+        AND kind IN ('user','model','result','route','summary') ORDER BY id",
     )?;
     let mut rows = stmt.query([session])?;
     while let Some(row) = rows.next()? {
@@ -244,14 +266,14 @@ fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
         let kind: String = row.get(1)?;
         let body: String = row.get(2)?;
         match kind.as_str() {
-            "user" | "reflect" => {
+            "user" => {
                 println!("\n[{turn}] › {}", deser_json::from_str::<String>(&body)?)
             }
             "model" => {
                 let mut messages=db.prepare("SELECT CASE item.value->>'type'
                 WHEN 'message' THEN coalesce((SELECT group_concat(value->>'text','') FROM json_each(item.value,'$.content')),'')
-                WHEN 'function_call' THEN '  ' || coalesce(item.value->>'name','sql') ||
-                  coalesce(': ' || coalesce(json_extract(item.value->>'arguments','$.code'),json_extract(item.value->>'arguments','$.query')),'')
+                WHEN 'function_call' THEN '  ' || coalesce(item.value->>'name','exec') ||
+                  coalesce(': ' || json_extract(item.value->>'arguments','$.code'),'')
                 END FROM json_each(?) item ORDER BY item.key")?;
                 for msg in messages.query_map([body], |r| r.get::<_, Option<String>>(0))? {
                     if let Some(line) = msg? {

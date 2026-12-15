@@ -100,15 +100,12 @@ RANKED = """
 """
 CONFIGS = [(variant, capped) for variant in (*RANKINGS, "bm25") for capped in (True, False)]
 SKILLS = (run.ROOT / "sql/skills.sql").read_text()
-CHAT = (run.ROOT / "src/chat.rs").read_text()
+CHAT = (run.ROOT / "src/chat/recall.rs").read_text()
 
 
-def rules(chat):
-    stop = re.search(r'let stop = "([^"]+)"', chat)
-    cap = re.search(r"let earlier_terms = (\d+);", chat)
-    if not (stop and cap) or re.search(r"terms\.len\(\) == \d+", chat):
-        raise RuntimeError("could not read the term rule from src/chat.rs")
-    return stop.group(1).split(), int(cap.group(1))
+def rules():
+    cap, stop = (run.ROOT / "sql/terms.txt").read_text().splitlines()
+    return stop.split(), int(cap)
 
 
 def terms(text, stop, cap=None):
@@ -118,7 +115,9 @@ def terms(text, stop, cap=None):
             out.append(term)
         if len(out) == cap:
             break
-    return out
+    names = [name for name in re.findall(r"[\w-]+", text.lower())
+             if ("-" in name or "_" in name) and len(name.encode()) <= 160]
+    return list(dict.fromkeys(names + out))
 
 
 def queries():
@@ -186,7 +185,7 @@ class Workspace:
                 builds.append((time.perf_counter() - start) * 1e6)
         self.index_us = statistics.median(builds)
         self.rows = self.db.execute(
-            "SELECT count(*) FROM skills WHERE section NOT IN ('description','lua')"
+            "SELECT count(*) FROM skills WHERE section <> 'description'"
         ).fetchone()[0]
 
     def candidates(self, query, params):
@@ -402,7 +401,7 @@ def main():
         print(
             "The binary does not embed the current sql/skills.sql. Rebuild before comparing results.", file=sys.stderr
         )
-    stop, cap = rules(CHAT)
+    stop, cap = rules()
     statements, build, variant = queries()
     labels = [label(config, cap) for config in CONFIGS]
     current = f"{variant}-all"

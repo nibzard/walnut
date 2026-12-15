@@ -107,9 +107,7 @@ fn array(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
 pub fn share(db: &Connection, target: &str, kind: &str, key: &str) -> Result<String> {
     let id = || {
         key.parse::<i64>()
-            .map_err(|_| -> Box<dyn std::error::Error> {
-                format!("invalid literal for int() with base 10: {key:?}").into()
-            })
+            .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })
     };
     let body = match kind {
         "skill" => {
@@ -247,11 +245,28 @@ fn deliver(
         .tuples::<(String, String, String, String, String)>("SELECT id,sender,recipient,kind,body FROM _team_outbox WHERE peer=? AND delivered IS NULL ORDER BY rowid",[&mine])?;
     let mut received = 0;
     for (key, sender, recipient, kind, body) in items {
-        if !allowed.split(',').any(|k| k == kind) || !recipients.split(',').any(|r| r == recipient)
-        {
+        let origin = format!("{peer}/{key}");
+        let refusal = if !allowed.split(',').any(|k| k == kind) {
+            Some("kind")
+        } else if !recipients.split(',').any(|r| r == recipient) {
+            Some("recipient")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            let tx = db.immediate()?;
+            let current: bool = tx.scalar("SELECT EXISTS(SELECT 1 FROM _team_peers JOIN _team_policy USING(peer) WHERE peer=? AND accepts=? AND recipients=?)
+                AND NOT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)",
+                params![peer, allowed, recipients, origin])?;
+            if current {
+                tx.execute(
+                    "INSERT INTO _team_refusals(origin,reason) VALUES(?,?) ON CONFLICT(origin) DO UPDATE SET reason=excluded.reason WHERE reason<>excluded.reason",
+                    params![origin, reason],
+                )?;
+            }
+            tx.commit()?;
             continue;
         }
-        let origin = format!("{peer}/{key}");
         let author = format!("{name}:{sender}");
         let tx = db.immediate()?;
         let outcome = (|| -> Result<Option<bool>> {
@@ -260,6 +275,7 @@ fn deliver(
             if !current {
                 return Ok(None);
             }
+            tx.execute("DELETE FROM _team_refusals WHERE origin=?", [&origin])?;
             if tx.execute(
                 "INSERT INTO _team_inbox VALUES (?,?,?,?,?,NULL) ON CONFLICT DO NOTHING",
                 params![origin, author, recipient, kind, body],
@@ -304,22 +320,36 @@ fn deliver(
         "SELECT id FROM _team_outbox WHERE peer=? AND delivered IS NULL",
         [peer],
     )?;
-    let mut ack = Vec::new();
+    let refusals = other.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_team_refusals')",
+        [],
+    )?;
+    let mut states = Vec::new();
     for key in pending {
-        if other.scalar::<bool>(
-            "SELECT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)",
-            [format!("{mine}/{key}")],
-        )? {
-            ack.push(key);
+        let origin = format!("{mine}/{key}");
+        if other.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)", [&origin])? {
+            states.push((key, None, true));
+        } else if refusals {
+            let reason: Option<String> = other
+                .scalar("SELECT reason FROM _team_refusals WHERE origin=?", [&origin])
+                .optional()?;
+            states.push((key, reason.map(|r| format!("blocked: the peer does not accept this {r}")), false));
         }
     }
-    if !ack.is_empty() {
+    if !states.is_empty() {
         let tx = db.immediate()?;
-        for key in ack {
-            tx.execute(
-                "UPDATE _team_outbox SET delivered=unixepoch() WHERE id=?",
-                [key],
-            )?;
+        for (key, error, delivered) in states {
+            if delivered {
+                tx.execute(
+                    "UPDATE _team_outbox SET delivered=unixepoch(),error=NULL WHERE id=? AND delivered IS NULL",
+                    [key],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE _team_outbox SET error=? WHERE id=? AND delivered IS NULL AND error IS NOT ?1",
+                    params![error, key],
+                )?;
+            }
         }
         tx.commit()?;
     }

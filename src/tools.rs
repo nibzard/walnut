@@ -74,7 +74,7 @@ pub fn program(
     }
     let (1, Some(language), Some(code)) = (count, language, code) else {
         return Err(
-            "the skill needs exactly one executable section named sql, reads, python, wasm, wat, wasi or cpython".into(),
+            "the skill needs exactly one executable section named sql, reads, python, wasm, wat or wasi".into(),
         );
     };
     let input = if proposal.is_some() {
@@ -144,10 +144,113 @@ pub fn record(
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(
+        "INSERT INTO _tool_times(result,seconds) VALUES(?,?)",
+        params![row, started.elapsed().as_secs_f64()],
+    )?;
+    db.execute(
         "UPDATE _skill_runs SET result_id=?,ok=?,seconds=? WHERE turn=? AND call_id=?",
         params![row, ok, started.elapsed().as_secs_f64(), turn, id],
     )?;
     Ok(row)
+}
+
+pub(crate) struct Compilation {
+    skill: String,
+    language: String,
+    code: String,
+    explicit: bool,
+    sql: Option<String>,
+    hash: String,
+    compiled: Option<crate::wasm::compile::CompiledArtifact>,
+}
+
+impl Compilation {
+    fn prepare(db: &mut Connection, call: &Local, args: &str) -> Result<Self> {
+        let skill = crate::store::json_text(db, args, "$.skill")?.ok_or("missing skill")?;
+        let (language, code, explicit) = match (
+            crate::store::json_text(db, args, "$.language")?,
+            crate::store::json_text(db, args, "$.code")?,
+        ) {
+            (Some(lang), Some(code)) => (lang, code, true),
+            (None, None) => {
+                let (lang,code) = db.tuple::<(String,String)>("SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",[&skill])?;
+                (lang, code, false)
+            }
+            _ => return Err("supply both language and code".into()),
+        };
+        let sql = crate::store::json_text(db, args, "$.sql")?;
+        let hash = db.scalar("SELECT digest FROM _replay_schema", [])?;
+        let compiled = if language == "rust" {
+            let grants = local::grants(db, call.session, call.turn)?;
+            if team::cfg(db, "wasm_rustc", 0)? == 0 || !db.is_autocommit() {
+                return Err("Rust compilation requires wasm_rustc and a standalone request".into());
+            }
+            if db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='approved' AND body->>'$'=?)",params![call.turn,call.id])? {
+                return local::denied("interrupted after compiler approval; inspect the outcome before retrying");
+            }
+            if !grants.contains("yolo")
+                && !((grants.contains("ask") || grants.contains("review"))
+                    && local::with(|a| a.approve).is_some_and(|approve| {
+                        approve(&format!(
+                            "Run host rustc with full local file access on this source? {}",
+                            local::repr(&code)
+                        ))
+                    }))
+            {
+                return local::denied("host Rust compilation requires command approval");
+            }
+            call.owned(db, "approved", &deser_json::to_string(call.id)?)?;
+            Some(crate::wasm::compile::compile_rustc(&code)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            skill,
+            language,
+            code,
+            explicit,
+            sql,
+            hash,
+            compiled,
+        })
+    }
+
+    pub(crate) fn save(self, db: &Connection) -> Result<String> {
+        let Self {
+            skill,
+            language,
+            code,
+            explicit,
+            sql,
+            hash,
+            compiled,
+        } = self;
+        if hash != db.scalar::<String>("SELECT digest FROM _replay_schema", [])?
+            || (!explicit
+                && !db.scalar::<bool>(
+                    "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=? AND section=? AND body=?)",
+                    [&skill, &language, &code],
+                )?)
+            || (compiled.is_some() && team::cfg(db, "wasm_rustc", 0)? == 0)
+        {
+            return Err("compilation inputs changed".into());
+        }
+        if explicit {
+            return crate::replay::accelerate_skill(
+                db,
+                &skill,
+                &language,
+                &code,
+                sql.as_deref(),
+                compiled,
+            );
+        }
+        let artifact = compiled
+            .or(crate::wasm::compile::compile_candidate(&language, &code)?)
+            .ok_or("skill is not eligible for WASM compilation")?;
+        let digest = crate::wasm::compile::save_artifact(db, &skill, &code, &hash, &artifact)?;
+        Ok(format!("compiled {skill} -> {digest}"))
+    }
 }
 
 fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Result<String> {
@@ -202,25 +305,6 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             u.reset(db)?;
             Ok(format!("removed {n} entries"))
         }
-        "wasm_compile"=>{
-            let skill=crate::store::json_text(db,args,"$.skill")?.ok_or("missing skill")?;
-            let accel_lang=crate::store::json_text(db,args,"$.language")?;
-            let accel_code=crate::store::json_text(db,args,"$.code")?;
-            let accel_sql=crate::store::json_text(db,args,"$.sql")?;
-            if let (Some(lang),Some(code))=(accel_lang,accel_code) {
-                crate::replay::accelerate_skill(db,&skill,&lang,&code,accel_sql.as_deref())
-            } else {
-                let (lang,code):(String,String)=db.tuple(
-                    "SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",
-                    [&skill],
-                )?;
-                let schema_hash:String=db.scalar("SELECT digest FROM _replay_schema",[])?;
-                match crate::wasm::compile::try_promote(db,&skill,&lang,&code,&schema_hash)? {
-                    Some(digest)=>Ok(format!("compiled {skill} -> {digest}")),
-                    None=>Err(format!("skill {skill} is not eligible for Tier-2 WASM compilation").into()),
-                }
-            }
-        }
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -272,7 +356,7 @@ fn schedule(
         (Some("text"), Some(p)) => p,
         _ => return Err("use a text prompt".into()),
     };
-    crate::schedule::validate(&prompt, every)?;
+    crate::schedule::validate(&prompt, every, due)?;
     let repeat = match every {
         Some(n) => format!("every {n} seconds"),
         None => "once".into(),
@@ -286,6 +370,27 @@ fn schedule(
         return Err("schedule declined".into());
     }
     Ok((due, prompt, every))
+}
+
+pub(crate) fn prepare_compilation(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    id: &str,
+    args: &str,
+) -> Result<Compilation> {
+    Compilation::prepare(
+        db,
+        &Local {
+            session,
+            turn,
+            owner,
+            id,
+            excerpts: Default::default(),
+        },
+        args,
+    )
 }
 
 pub fn run_subcall(
@@ -307,51 +412,14 @@ pub fn run_subcall(
     if LOCAL.contains(&op) {
         return call.run(db, op, args, None);
     }
+    if let Some(prepared) = prepare_subcall(db, session, op, args) {
+        let prepared = prepared?;
+        let tx = runtime::owned(db, session, owner)?;
+        let out = apply_subcall(&tx, session, turn, prepared)?;
+        tx.commit()?;
+        return Ok(out);
+    }
     match op {
-        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
-        | "fs_read" | "fs_write" | "fs_delete" | "wasm_compile" => {
-            let tx = runtime::owned(db, session, owner)?;
-            let out = apply(&tx, session, turn, op, args)?;
-            tx.commit()?;
-            Ok(out)
-        }
-        "search_sources" => {
-            let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
-            let (text, response, model, seconds) = crate::sources::search(db, &query)?;
-            let tx = runtime::owned(db, session, owner)?;
-            crate::model::usage(&tx, session, turn, "search", &model, &response, seconds)?;
-            tx.commit()?;
-            Ok(text)
-        }
-        "fetch_source" => {
-            let url = crate::store::json_text(db, args, "$.url")?.ok_or("give a text URL")?;
-            let (url, content) = crate::sources::fetch(&url)?;
-            let tx = runtime::owned(db, session, owner)?;
-            let art_id = Artifact {
-                name: local::clip(&url, 200),
-                format: "txt",
-                content: content.as_bytes(),
-                source: Some(&url),
-                inputs: &[],
-            }
-            .save(&tx, Some(session), Some(turn))?;
-            tx.commit()?;
-            Ok(format!(
-                "Source artifact {art_id}\nURL: {url}\n{}",
-                local::clip(&content, 6000)
-            ))
-        }
-        "consult" => {
-            let (model, body) = consult(db, session, args)?;
-            let clock = Instant::now();
-            let response = crate::model::post("/responses", &body)?;
-            let seconds = clock.elapsed().as_secs_f64();
-            let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'", [&response])?;
-            let tx = runtime::owned(db, session, owner)?;
-            crate::model::usage(&tx, session, turn, "consult", &model, &response, seconds)?;
-            tx.commit()?;
-            Ok(text)
-        }
         "branch_race" => {
             let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
             let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
@@ -359,6 +427,63 @@ pub fn run_subcall(
         }
         "mcp_call" | "mcp_read" => call.mcp(db, op, args),
         _ => Err(format!("unsupported host_call operation {op}").into()),
+    }
+}
+
+pub enum Prepared {
+    Apply(String, String),
+    Usage(&'static str, String, String, f64, String),
+    Source(String, String),
+}
+
+pub fn prepare_subcall(db: &Connection, session: &str, op: &str, args: &str) -> Option<Result<Prepared>> {
+    let prepared = match op {
+        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
+        | "fs_read" | "fs_write" | "fs_delete" => Ok(Prepared::Apply(op.into(), args.into())),
+        "search_sources" => (|| {
+            let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
+            let (text, response, model, seconds) = crate::sources::search(db, &query)?;
+            Ok(Prepared::Usage("search", model, response, seconds, text))
+        })(),
+        "fetch_source" => (|| {
+            let url = crate::store::json_text(db, args, "$.url")?.ok_or("give a text URL")?;
+            let (url, content) = crate::sources::fetch(&url)?;
+            Ok(Prepared::Source(url, content))
+        })(),
+        "consult" => (|| {
+            let (model, body) = consult(db, session, args)?;
+            let clock = Instant::now();
+            let response = crate::model::post("/responses", &body)?;
+            let seconds = clock.elapsed().as_secs_f64();
+            let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'", [&response])?;
+            Ok(Prepared::Usage("consult", model, response, seconds, text))
+        })(),
+        _ => return None,
+    };
+    Some(prepared)
+}
+
+pub fn apply_subcall(tx: &Connection, session: &str, turn: i64, prepared: Prepared) -> Result<String> {
+    match prepared {
+        Prepared::Apply(op, args) => apply(tx, session, turn, &op, &args),
+        Prepared::Usage(kind, model, response, seconds, text) => {
+            crate::model::usage(tx, session, turn, kind, &model, &response, seconds)?;
+            Ok(text)
+        }
+        Prepared::Source(url, content) => {
+            let art_id = Artifact {
+                name: local::clip(&url, 200),
+                format: "txt",
+                content: content.as_bytes(),
+                source: Some(&url),
+                inputs: &[],
+            }
+            .save(tx, Some(session), Some(turn))?;
+            Ok(format!(
+                "Source artifact {art_id}\nURL: {url}\n{}",
+                local::clip(&content, 6000)
+            ))
+        }
     }
 }
 
@@ -601,7 +726,37 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
                 )))
             });
         }
+        "wasm_compile" => {
+            let prepared = Compilation::prepare(db, &call, args);
+            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                prepared?.save(tx).map(Some)
+            });
+        }
         name if team::OPERATIONS.contains(&name) => {
+            if name == "delegate"
+                && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
+            {
+                let grants = local::grants(db, session, turn)?;
+                if team::delegated(session) {
+                    return done(
+                        db,
+                        local::denied("local reads cannot be delegated beyond direct researchers"),
+                    );
+                }
+                if !grants.contains("local") {
+                    if !grants.contains("ask") || !local::allow_reads() {
+                        return done(
+                            db,
+                            local::denied(
+                                "directory reads unavailable or declined; no researchers started",
+                            ),
+                        );
+                    }
+                    let granted =
+                        local::with(|a| a.permissions.iter().cloned().collect::<Vec<_>>());
+                    call.owned(db, "permissions", &deser_json::to_string(&granted)?)?;
+                }
+            }
             let tx = runtime::owned(db, session, owner)?;
             let grants = local::grants(&tx, session, turn)?;
             return work(tx, &call, started, |tx| {
@@ -648,7 +803,8 @@ fn source(db: &Connection, name: &str, args: &str) -> Result<String> {
     Ok(format!("[{}, {{{}}}]", local::py(name), items.join(", ")))
 }
 
-const LOCAL: [&str; 5] = [
+const LOCAL: [&str; 6] = [
+    "repository",
     "read_bytes",
     "read_local",
     "search_local",
@@ -668,15 +824,29 @@ fn fields(db: &Connection, args: &str, required: &[&str], optional: &[&str]) -> 
     if !db.scalar::<bool>("SELECT json_type(?)='object'", [args])? {
         return Err("give an arguments table".into());
     }
+    let hint = || {
+        let names = |fields: &[&str]| {
+            if fields.is_empty() {
+                "none".into()
+            } else {
+                fields.join(", ")
+            }
+        };
+        format!(
+            "Required: {}. Optional: {}",
+            names(required),
+            names(optional)
+        )
+    };
     let keys = db.column::<String>("SELECT key FROM json_each(?)", [args])?;
     if let Some(key) = keys
         .iter()
         .find(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
     {
-        return Err(format!("unexpected argument {key}").into());
+        return Err(format!("unexpected argument {key}. {}", hint()).into());
     }
     if let Some(key) = required.iter().find(|k| !keys.iter().any(|s| s == *k)) {
-        return Err(format!("missing argument {key}").into());
+        return Err(format!("missing argument {key}. {}", hint()).into());
     }
     Ok(())
 }
@@ -728,12 +898,15 @@ impl Local<'_> {
                 "start chat with walnut --allow-local"
             });
         }
-        if name != "command" && !local::with(|a| a.permissions.contains("local")) {
+        let save_permissions = |db: &mut Connection| {
+            let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
+            self.owned(db, "permissions", &deser_json::to_string(&granted)?)
+        };
+        if name != "command" && !grants.contains("local") {
             if !local::allow_reads() {
                 return local::denied("local access declined for this turn");
             }
-            let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
-            self.owned(db, "permissions", &deser_json::to_string(&granted)?)?;
+            save_permissions(db)?;
         }
         let max_chars = || -> Result<usize> { Ok(team::cfg(db, "max_chars", 8000)? as usize) };
         let result = match name {
@@ -758,6 +931,17 @@ impl Local<'_> {
                     local::read_local(&path, offset, limit.map_or_else(max_chars, Ok)?)?
                 })
             }
+            "repository" => {
+                if !local::grants(db, self.session, self.turn)?.contains("repository") {
+                    return local::denied(
+                        "Git access unavailable. Use read_local and search_local for visible files.",
+                    );
+                }
+                fields(db, args, &["view"], &["path"])?;
+                let view: String = field(db, args, "view", "text")?.ok_or("missing view")?;
+                let path: Option<String> = field(db, args, "path", "text")?;
+                Some(local::repository(&view, path.as_deref())?)
+            }
             "search_local" => {
                 fields(db, args, &["query"], &["path", "context"])?;
                 let query: String =
@@ -779,23 +963,41 @@ impl Local<'_> {
                 .push((source(db, name, args)?, result.clone()));
             return Ok(result);
         }
-        let (owned,approved,recorded):(bool,bool,bool)=db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2),
+        let (owned,approved,recorded):(bool,bool,bool)=db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
              EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind IN ('result','host') AND body->>'call_id'=?4)",
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
              params![self.session,self.owner,self.turn,self.id])?;
         if !crate::recovery::may_start(owned, approved, recorded) {
             return local::denied(
                 "interrupted after approval, verify the outcome before requesting another action",
             );
         }
+        let grants = local::grants(db, self.session, self.turn)?;
+        if !grants.contains("ask") && !grants.contains("review") && !grants.contains("yolo") {
+            return local::denied(
+                "Local files are read only. Use read_local and search_local. Do not retry commands or edits.",
+            );
+        }
         let auto = grants.contains("yolo");
         let approver = local::with(|a| a.approve);
-        if !auto && (approver.is_none() || !(grants.contains("review") || grants.contains("ask"))) {
+        if !auto && approver.is_none() {
             return local::denied("use interactive walnut --review and approve each action");
         }
         let body = deser_json::to_string(self.id)?;
         let approve = |db: &mut Connection, description: &str| -> Result<bool> {
-            if !auto && !approver.is_some_and(|f| f(description)) {
+            if !auto && local::with(|a| a.ask_local) {
+                match crate::chat::local_prompt(Some(description)) {
+                    local::Choice::Allow => (),
+                    local::Choice::Deny => return Ok(false),
+                    local::Choice::ReadOnly => {
+                        local::read_only();
+                        save_permissions(db)?;
+                        return local::denied(
+                            "Skipped. Local files are read only for this chat. Use read_local and search_local. Do not retry commands or edits.",
+                        );
+                    }
+                }
+            } else if !auto && !approver.is_some_and(|f| f(description)) {
                 return Ok(false);
             }
             self.owned(db, "approved", &body)?;
@@ -864,7 +1066,8 @@ impl Local<'_> {
             (uri, String::new(), true)
         } else {
             let tool: String = field(db, args, "tool", "text")?.ok_or("give a tool name")?;
-            let arguments: String = db.scalar("SELECT coalesce(json(?->'arguments'),'{}')", [args])?;
+            let arguments: String =
+                db.scalar("SELECT coalesce(json(?->'arguments'),'{}')", [args])?;
             if !db.scalar::<bool>("SELECT json_type(?)='object'", [&arguments])? {
                 return Err("give the tool arguments as a JSON object".into());
             }
@@ -879,16 +1082,17 @@ impl Local<'_> {
             })?;
             (tool, arguments, read_only)
         };
-        let policy: String = db.scalar("SELECT policy FROM _mcp_servers WHERE name=?", [&server])?;
+        let policy: String =
+            db.scalar("SELECT policy FROM _mcp_servers WHERE name=?", [&server])?;
         let grants = local::grants(db, self.session, self.turn)?;
         let branch =
             self.owner == "branch" || self.id.starts_with(&format!("wasm-{}-race-", self.turn));
         if branch && !read_only {
             return local::denied("branches run only read-only MCP tools");
         }
-        let (owned, approved, recorded): (bool, bool, bool) = db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2),
+        let (owned, approved, recorded): (bool, bool, bool) = db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
              EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind IN ('result','host') AND body->>'call_id'=?4)",
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
              params![self.session, self.owner, self.turn, self.id])?;
         if !read_only && !crate::recovery::may_start(owned, approved, recorded) {
             return local::denied(
@@ -922,11 +1126,16 @@ impl Local<'_> {
                         ));
                     };
                     let agent: String = db
-                        .scalar("SELECT agent FROM _team_tasks WHERE session=?", [self.session])
+                        .scalar(
+                            "SELECT agent FROM _team_tasks WHERE session=?",
+                            [self.session],
+                        )
                         .optional()?
                         .unwrap_or_else(|| self.session.to_string());
                     let choice = pick(
-                        &format!("Agent {agent} asks to use MCP server {server}: {shown}.\nThe server runs with your user access. The result goes to the agent."),
+                        &format!(
+                            "Agent {agent} asks to use MCP server {server}: {shown}.\nThe server runs with your user access. The result goes to the agent."
+                        ),
                         &[
                             "Allow this agent and this call",
                             "Allow all agents in this chat",
@@ -968,7 +1177,11 @@ impl Local<'_> {
                 ));
             };
             let _turn = local::PROMPT.lock().unwrap_or_else(|e| e.into_inner());
-            let who = if parent.is_some() { "An agent asks to" } else { "Walnut asks to" };
+            let who = if parent.is_some() {
+                "An agent asks to"
+            } else {
+                "Walnut asks to"
+            };
             if !approver(&format!(
                 "{who} use MCP server {server}: {shown}?\nThe server runs with your user access. The result goes to the model."
             )) {
@@ -996,7 +1209,7 @@ impl Local<'_> {
             OR coalesce(value->>'operation','') NOT IN ('read_local','search_local','read_artifact','list_artifacts')
             OR coalesce(json_type(value,'$.arguments'),'')!='object')",
             [json])?;
-        if !valid {
+        if !valid || json.trim() == "[]" {
             return Err("use up to eight file or artifact reads per list".into());
         }
         let requests = db.tuples::<(String, String)>(

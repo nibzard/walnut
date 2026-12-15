@@ -1,6 +1,8 @@
+mod recall;
 use crate::store::Query;
 use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, paint, rows, say};
 use crate::{Result, local, runtime, store};
+pub use recall::recall;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
     Cmd, ConditionalEventHandler, Context, Editor, Event, EventContext, EventHandler, Helper,
@@ -10,7 +12,7 @@ use rustyline::{
     history::DefaultHistory,
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     io::{self, IsTerminal, Read},
     path::PathBuf,
     sync::atomic::Ordering,
@@ -21,27 +23,36 @@ const TASK_HEADERS: &[&str] = &["Task", "State", "Result"];
 const CHAT_USER: &str =
     "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
 
-const COMMANDS: [(&str, &str); 47] = [
-    ("/help", "List chat commands"),
-    ("/clock", "Show local time, UTC and Unix time"),
+const COMMON: &[(&str, &str)] = &[
+    ("/help [all]", "Show common commands or the full list"),
+    ("/attach PATH", "Save a file in the workspace"),
     ("/model", "Choose the workspace model and reasoning effort"),
     ("/new", "Start a conversation"),
     ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"),
     ("/resume", "Continue unfinished work"),
+    ("/permissions [read|ask]", "Show or change local access"),
+    ("/undo [TURN]", "Review and undo SQLite changes"),
+    ("/usage", "Show session usage"),
+    ("/exit", "Leave chat"),
+];
+
+const MORE: &[(&str, &str)] = &[
+    ("/clock", "Show local time, UTC and Unix time"),
     ("/skills", "Browse saved skills"),
     ("/artifacts", "List saved files"),
     ("/fs [PATH]", "List or read transactional /workspace files"),
-    ("/wasm [SUBCMD]", "Inspect WASM modules, effects, replay, and branches"),
+    (
+        "/wasm [SUBCMD]",
+        "Inspect WASM modules, effects, replay, and branches",
+    ),
     ("/memory", "Show saved preferences"),
     ("/remember TEXT", "Save a preference"),
     ("/forget ID", "Remove a saved preference"),
     ("/history", "Show recent turns"),
     ("/files [PATH]", "List saved files or inspect a local path"),
-    ("/permissions", "Show active permissions"),
     ("/mcp", "Choose MCP servers for this chat"),
     ("/mcp NAME", "Attach or detach one MCP server"),
-    ("/undo [TURN]", "Review and undo SQLite changes"),
     ("/task PROMPT", "Queue a background task"),
     ("/watch SECONDS PROMPT", "Repeat a task"),
     ("/tasks", "Show schedules and recent results"),
@@ -67,15 +78,13 @@ const COMMANDS: [(&str, &str); 47] = [
     ("/rate ID good|bad LESSON", "Rate a team budget"),
     ("/drafts [ID]", "Inspect reusable queries"),
     ("/learn ID NAME", "Save a reviewed draft as a skill"),
-    ("/usage", "Show session usage"),
-    ("/exit", "Leave chat"),
 ];
 
 type Family = Vec<((u64, u64), String)>;
 
 static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     let mut names = Vec::new();
-    for (usage, _) in COMMANDS {
+    for &(usage, _) in COMMON.iter().chain(MORE) {
         let name = usage.split(' ').next().unwrap_or(usage);
         if !names.contains(&name) {
             names.push(name);
@@ -175,6 +184,7 @@ impl Completer for Slash {
             ));
         };
         let sql = match command {
+            "/permissions" => "SELECT 'read' UNION ALL SELECT 'ask'",
             "/wait" => "SELECT id FROM _team_tasks ORDER BY id DESC LIMIT 50",
             "/results" => {
                 "SELECT id FROM _team_tasks WHERE finished IS NOT NULL ORDER BY id DESC LIMIT 50"
@@ -239,6 +249,57 @@ fn approve(description: &str) -> bool {
     })
 }
 
+pub fn local_prompt(action: Option<&str>) -> local::Choice {
+    terminal::pause(|| {
+        let description = action.map(str::to_owned).unwrap_or_else(|| {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            format!("Read files in {cwd:?}?")
+        });
+        println!();
+        say(GOLD, &description);
+        terminal::program("blocked", Some("permission"), Some(&description));
+        if action.is_some() {
+            say(GREEN, "  y  Approve once");
+            say(GREEN, "  r  Skip · allow folder reads only for this chat");
+        } else {
+            say(GREEN, "  r  Read only · block edits and commands");
+            say(GREEN, "  y  Allow reads · ask for edits and commands");
+            if local::repository_available() {
+                say(
+                    GREEN,
+                    "  g  Read only with Git status, history and diffs, including hidden tracked files",
+                );
+            }
+        }
+        terminal::wrapped(
+            MUTED,
+            "Reads cover this chat and its direct agents. Excerpts go to the model and journal.",
+        );
+        match ask("  Enter a choice or press Enter to deny > ")
+            .ok()
+            .flatten()
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("y" | "yes") => local::Choice::Allow,
+            Some("g") if action.is_none() && local::repository_available() => {
+                local::with(|a| {
+                    a.permissions.insert("repository".into());
+                });
+                local::Choice::ReadOnly
+            }
+            Some("r") => {
+                say(
+                    GREEN,
+                    "  Local files · read only · /permissions ask to reset",
+                );
+                local::Choice::ReadOnly
+            }
+            _ => local::Choice::Deny,
+        }
+    })
+}
+
 fn pick(description: &str, options: &[&str]) -> Option<usize> {
     terminal::pause(|| {
         println!();
@@ -247,7 +308,9 @@ fn pick(description: &str, options: &[&str]) -> Option<usize> {
         for (i, option) in options.iter().enumerate() {
             println!("  {:>2}. {option}", i + 1);
         }
-        let line = ask(&format!("  Choose 1-{} > ", options.len())).ok().flatten()?;
+        let line = ask(&format!("  Choose 1-{} > ", options.len()))
+            .ok()
+            .flatten()?;
         let n: usize = line.trim().parse().ok()?;
         (1..=options.len()).contains(&n).then(|| n - 1)
     })
@@ -425,15 +488,25 @@ impl Chat<'_> {
             );
         }
         if local::with(|a| a.ask_local) {
-            say(MUTED, "  Local files and commands · ask before use");
+            say(
+                MUTED,
+                "  Local access · ask first · /permissions read for read-only access",
+            );
         }
-        if self.db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _mcp_servers)", [])? {
+        if self
+            .db
+            .scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _mcp_servers)", [])?
+        {
             let on = crate::mcp::attached(&self.db, &self.session)?;
             say(
                 MUTED,
                 &format!(
                     "  MCP · {}",
-                    if on.is_empty() { "none attached · /mcp to choose".into() } else { on.join(", ") }
+                    if on.is_empty() {
+                        "none attached · /mcp to choose".into()
+                    } else {
+                        on.join(", ")
+                    }
                 ),
             );
         }
@@ -444,7 +517,10 @@ impl Chat<'_> {
             .optional()?;
         if let Some((asked, answer)) = previous {
             let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-            say(MUTED, &format!("  Continuing chat · you asked   {:.80}", flat(&asked)));
+            say(
+                MUTED,
+                &format!("  Continuing chat · you asked   {:.80}", flat(&asked)),
+            );
             match answer {
                 Some(answer) => say(MUTED, &format!("  Last reply   {:.90}", flat(&answer))),
                 None => say(GOLD, "  Unfinished turn · /resume to continue"),
@@ -483,10 +559,13 @@ impl Chat<'_> {
                 }
             },
         };
-        let answer = {
+        let (answer, waiting) = {
             let _progress = terminal::Progress::start(&self.path, turn);
-            runtime::run(&mut self.db, &self.session, turn)
-        }?;
+            (
+                runtime::run(&mut self.db, &self.session, turn)?,
+                terminal::waiting(),
+            )
+        };
         let Some(answer) = answer else {
             let Some(turn) = self.open_turn()? else {
                 say(GOLD, "  No unfinished work.");
@@ -499,14 +578,14 @@ impl Chat<'_> {
             if waiting {
                 terminal::hold("working", Some("Waiting for agents"));
             } else {
-                terminal::hold("idle", Some("Paused until walnut tick"));
+                terminal::hold("idle", Some("Paused until walnut worker --once"));
             }
             say(
                 GOLD,
                 if waiting {
                     "  Waiting for agents · /tree for status · /budget for limits · /resume to retry"
                 } else {
-                    "  Paused · run walnut tick when due"
+                    "  Paused · run walnut worker --once when due"
                 },
             );
             return Ok(3);
@@ -516,7 +595,15 @@ impl Chat<'_> {
             paint(GOLD, "  Walnut"),
             paint(
                 MUTED,
-                &format!("   {:.1}s", started.elapsed().as_secs_f64())
+                &if waiting.is_zero() {
+                    format!("   {:.1}s", started.elapsed().as_secs_f64())
+                } else {
+                    format!(
+                        "   {:.1}s active · {:.1}s waiting for input",
+                        started.elapsed().saturating_sub(waiting).as_secs_f64(),
+                        waiting.as_secs_f64()
+                    )
+                }
             )
         );
         terminal::answer(&answer);
@@ -547,7 +634,17 @@ impl Chat<'_> {
                 "  YOLO · commands, edits, schedules and destructive SQL run without approval",
             );
         }
-        if ask {
+        if granted.contains("local")
+            && !ask
+            && !granted.contains("review")
+            && !granted.contains("yolo")
+        {
+            say(
+                GREEN,
+                "  Local files · read only · edits and commands blocked",
+            );
+        }
+        if ask || granted.contains("review") {
             println!("  Edits and commands require approval for each action.");
             if !granted.contains("local") {
                 println!("  Local reads require approval for this chat.");
@@ -613,7 +710,10 @@ impl Chat<'_> {
             [],
         )?;
         if servers.is_empty() {
-            say(GOLD, "  No MCP servers. Add one with walnut mcp add NAME -- COMMAND ARGS");
+            say(
+                GOLD,
+                "  No MCP servers. Add one with walnut mcp add NAME -- COMMAND ARGS",
+            );
             return Ok(());
         }
         let attached = |chat: &Self| crate::mcp::attached(&chat.db, &chat.session);
@@ -638,7 +738,11 @@ impl Chat<'_> {
                     .map(|((n, _), l)| (n.as_str(), l.as_str()))
                     .collect();
                 options.push(("", "Done"));
-                match choose("MCP servers for this chat · choose one to attach or detach", &options, "")? {
+                match choose(
+                    "MCP servers for this chat · choose one to attach or detach",
+                    &options,
+                    "",
+                )? {
                     None | Some("") => break,
                     Some(choice) => {
                         let flip = !on.iter().any(|n| n == choice);
@@ -652,7 +756,11 @@ impl Chat<'_> {
             GREEN,
             &format!(
                 "  MCP · {}",
-                if on.is_empty() { "none attached".into() } else { on.join(", ") }
+                if on.is_empty() {
+                    "none attached".into()
+                } else {
+                    on.join(", ")
+                }
             ),
         );
         Ok(())
@@ -717,8 +825,15 @@ impl Chat<'_> {
         let has = |g: &str| self.grants.iter().any(|s| s == g);
         match (line, command) {
             ("/exit" | "/quit", _) => return Ok(Some(0)),
-            ("/help", _) => {
-                terminal::listing(&COMMANDS);
+            (_, "/attach") => {
+                let info = crate::artifact::ingest(&mut self.db, value.trim())?;
+                println!("Saved artifact {info}");
+            }
+            ("/help" | "/help all", _) => {
+                terminal::listing(COMMON);
+                if value == "all" {
+                    terminal::listing(MORE);
+                }
                 say(MUTED, "  End a line with a backslash to keep writing.\n");
             }
             ("/model", _) => self.model()?,
@@ -736,6 +851,26 @@ impl Chat<'_> {
                 }
             }
             ("/permissions", _) => self.permissions(),
+            ("/permissions read" | "/permissions ask", _)
+                if self.interactive && !has("local") =>
+            {
+                if value == "read" {
+                    local::read_only();
+                    terminal::wrapped(
+                        MUTED,
+                        "Reads cover this chat and its direct agents. Excerpts go to the model and journal.",
+                    );
+                } else {
+                    local::with(|a| {
+                        a.permissions.remove("local");
+                        a.permissions.remove("repository");
+                        a.ask_local = true;
+                        a.declined = false;
+                    });
+                }
+                self.permissions();
+            }
+            (_, "/permissions") => say(GOLD, "Use /permissions read or /permissions ask in a chat without local access flags."),
             ("/mcp", _) => self.mcp(None)?,
             (_, "/mcp") => self.mcp(Some(value.trim()))?,
             ("/clock", _) => println!("{}", crate::model::clock()?),
@@ -929,7 +1064,7 @@ impl Chat<'_> {
                 } else {
                     (None, value)
                 };
-                crate::schedule::validate(prompt, interval)?;
+                crate::schedule::validate(prompt, interval, jiff::Timestamp::now().as_second())?;
                 self.db.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (unixepoch(),?,?)",
                     params![prompt, interval],
@@ -944,12 +1079,8 @@ impl Chat<'_> {
                 println!("  Schedule stopped. Started jobs can finish.");
             }
             ("/tasks", _) => {
-                Output::Table.show(&self.db, "SELECT id AS ID,datetime(due_at,'unixepoch') AS [Next UTC],repeat_seconds AS Seconds,cadence AS Cadence,zone AS Zone,prompt AS Task FROM _schedules WHERE due_at IS NOT NULL ORDER BY due_at,id", [])?;
-                Output::Table.show(&self.db, "SELECT j.id AS Job,j.schedule_id AS Schedule,
-                    CASE WHEN j.done AND j.error IS NOT NULL THEN 'failed' WHEN j.done AND j.turn_id IS NULL THEN 'cancelled' WHEN j.done THEN 'done' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END AS State,
-                    substr(json_extract(l.body,'$.answer'),1,150) AS Result FROM _jobs j
-                    LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end'
-                    ORDER BY j.id DESC LIMIT 15", [])?;
+                Output::Table.show(&self.db, crate::schedule::LIST, [])?;
+                Output::Table.show(&self.db, crate::schedule::JOBS, [])?;
                 Output::Table.show(&self.db, runtime::OPEN, [])?;
             }
             (_, "/result") => {
@@ -963,7 +1094,13 @@ impl Chat<'_> {
                     None => println!("No result yet. Check /tasks."),
                 }
             }
-            ("/skills", _) => Output::Table.show(&self.db, "SELECT skill AS Skill,section AS Section FROM skills ORDER BY skill,section", [])?,
+            ("/skills", _) => {
+                Output::Table.show(&self.db, "SELECT skill AS Skill,section AS Section FROM skills ORDER BY skill,section", [])?;
+                if self.db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _proposals)", [])? {
+                    println!();
+                    Output::Table.show(&self.db, "SELECT id AS Proposal,skill AS Skill,state AS State,turn AS Turn FROM _proposal_states ORDER BY state='pending' DESC,id DESC LIMIT 30", [])?;
+                }
+            }
             ("/usage", _) => Output::Table.show(&self.db, "SELECT model AS Model,count(*) AS Calls,sum(tok_in) AS Input,sum(cached) AS Cached,sum(tok_out) AS Output,round(sum(secs),2) AS Seconds FROM _usage WHERE session=? GROUP BY model", [&self.session])?,
             ("/resume", _) => {
                 self.work(None)?;
@@ -1024,15 +1161,17 @@ impl Chat<'_> {
             }
             terminal::program("idle", None, None);
             let initial = std::mem::take(&mut prefill);
-            let read = reader.readline_with_initial("  › ", (&initial, "")).and_then(|first| {
-                let mut line = first.trim().to_string();
-                while line.ends_with('\\') {
-                    line.pop();
-                    let more = reader.readline(&paint(MUTED, "  · "))?;
-                    line = format!("{line}\n{}", more.trim_end());
-                }
-                Ok(line)
-            });
+            let read = reader
+                .readline_with_initial("  › ", (&initial, ""))
+                .and_then(|first| {
+                    let mut line = first.trim().to_string();
+                    while line.ends_with('\\') {
+                        line.pop();
+                        let more = reader.readline(&paint(MUTED, "  · "))?;
+                        line = format!("{line}\n{}", more.trim_end());
+                    }
+                    Ok(line)
+                });
             let outcome = match read {
                 Ok(line) if line.is_empty() => {
                     hinted.clear();
@@ -1047,7 +1186,12 @@ impl Chat<'_> {
                         && !line.contains(char::is_whitespace)
                         && (NAMES.contains(&bare.as_str()) || bare == "/quit")
                     {
-                        say(MUTED, &format!("  Did you mean {bare}? · Enter runs it · delete the slash to send text"));
+                        say(
+                            MUTED,
+                            &format!(
+                                "  Did you mean {bare}? · Enter runs it · delete the slash to send text"
+                            ),
+                        );
                         hinted = bare.clone();
                         prefill = bare;
                         continue;
@@ -1192,7 +1336,11 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         runtime::say(&session, &format!("  resuming turn {turn}"));
         match runtime::run(&mut db, &session, turn)? {
             Some(answer) => println!("{answer}"),
-            None => return Err("this session is paused; use walnut tick when it is due".into()),
+            None => {
+                return Err(
+                    "this session is paused; use walnut worker --once when it is due".into(),
+                );
+            }
         }
     }
     let turn = runtime::start(&mut db, &session, &prompt, grants)?;
@@ -1201,89 +1349,5 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         None => println!("Paused session {session}"),
     }
     crate::outbox::deliver(&db)?;
-    Ok(())
-}
-
-pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<()> {
-    let recall = !session.starts_with("agent-")
-        && !session.starts_with("scheduled-")
-        && crate::team::cfg(db, "recall", 1)? != 0;
-    let discover = crate::team::cfg(db, "skill_discovery", 1)? != 0;
-    if !recall && !discover {
-        return Ok(());
-    }
-    let words = text.to_lowercase();
-    let mut terms = Vec::new();
-    let mut seen = HashSet::new();
-    static STOP: std::sync::LazyLock<HashSet<&str>> = std::sync::LazyLock::new(|| {
-        "the and that with for this from what how can you are was were did about have had our last previous tell please would could should remember"
-            .split_whitespace()
-            .collect()
-    });
-    static RECENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b").unwrap()
-    });
-    static PERIOD: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap());
-    for term in words.split(|c: char| !c.is_alphanumeric()) {
-        if (3..=48).contains(&term.chars().count()) && !STOP.contains(term) && seen.insert(term) {
-            terms.push(term)
-        }
-    }
-    let earlier_terms = 12;
-    let skills: String = if discover && !terms.is_empty() {
-        db.scalar(
-            include_str!("../sql/skills.sql"),
-            params![deser_json::to_string(&terms)?, earlier_terms as i64],
-        )?
-    } else {
-        "[]".into()
-    };
-    if !recall {
-        if skills != "[]" {
-            runtime::log(
-                db,
-                session,
-                turn,
-                "context",
-                &format!(r#"{{"matching skills":{skills}}}"#),
-            )?;
-        }
-        return Ok(());
-    }
-    let recent = RECENT.is_match(&words);
-    let period = PERIOD.find(&words).map(|m| m.as_str());
-    let search = terms
-        .iter()
-        .take(earlier_terms)
-        .map(|s| format!("\"{s}\""))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let past = if let Some(period) = period {
-        db.scalar::<String>(
-            include_str!("../sql/recall-period.sql"),
-            params![turn, period],
-        )?
-    } else if recent || !terms.is_empty() {
-        let condition = if recent {
-            "ORDER BY u.id DESC"
-        } else {
-            "AND _recall MATCH ?2 ORDER BY rank,u.id DESC"
-        };
-        let sql=format!("SELECT json_group_array(json_array(session,turn,stamp,q,a)) FROM
-        (SELECT u.session,u.turn,datetime(u.at,'unixepoch','localtime') stamp,substr(question,1,200) q,substr(answer,1,450) a
-        FROM _recall JOIN _log u ON u.id=_recall.rowid WHERE u.session<>?1 AND ?2 IS NOT NULL {condition} LIMIT 3)");
-        db.scalar::<String>(&sql, params![session, search])?
-    } else {
-        "[]".into()
-    };
-    let context:String=db.scalar("SELECT json_patch('{}',json_object(
-    'saved',nullif((SELECT json_group_array(fact) FROM (SELECT substr(fact,1,300) fact FROM walnut_memory ORDER BY id DESC LIMIT 10)),'[]')->'$',
-    'past chats (session, turn, local time, question, answer; up to 3)',json(CASE WHEN ?3 THEN ?1 ELSE nullif(?1,'[]') END),
-    'matching skills',json(nullif(?2,'[]')),
-    'imports',json(nullif((SELECT json_group_array(json_array(table_name,substr(headings,1,500))) FROM (SELECT * FROM _inputs ORDER BY rowid DESC LIMIT 4)),'[]'))))",params![past,skills,period.is_some()])?;
-    if context != "{}" {
-        runtime::log(db, session, turn, "context", &context)?;
-    }
     Ok(())
 }

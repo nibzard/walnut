@@ -104,12 +104,18 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         return Err("delivery requires a committed workspace".into());
     }
     let claim: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+    let unknown = db.column::<i64>("UPDATE outbox SET status='unknown',claim=NULL,claimed_until=NULL,
+        error='outcome unknown after '||attempts||' attempts; check the receiver, then set status to sent or failed'
+        WHERE status='pending' AND attempts>=5 AND claimed_until<=unixepoch('subsec') RETURNING id", [])?;
+    for id in unknown {
+        eprintln!("  outbox {id}: outcome unknown after the last claim expired; reconcile it with the receiver")
+    }
     let mut last = 0;
     let mut sent = 0;
     loop {
         let row = db
             .tuple::<(i64, String, String, Option<String>)>(
-                "UPDATE outbox SET claim=?1,claimed_until=unixepoch('subsec')+60 WHERE id=(SELECT id FROM outbox WHERE status='pending' AND id>?2 AND (claimed_until IS NULL OR claimed_until<=unixepoch('subsec')) ORDER BY id LIMIT 1)
+                "UPDATE outbox SET claim=?1,claimed_until=unixepoch('subsec')+60,attempts=attempts+1 WHERE id=(SELECT id FROM outbox WHERE status='pending' AND attempts<5 AND id>?2 AND (claimed_until IS NULL OR claimed_until<=unixepoch('subsec')) ORDER BY id LIMIT 1)
                  RETURNING id,kind,CAST(payload AS TEXT),key",
                 params![claim, last],
             )
@@ -127,14 +133,14 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         }
         .err()
         .map(|e| e.to_string());
-        if let Some(reason) = &error {
-            eprintln!("  outbox {id}: {reason}")
-        } else {
-            sent += 1
-        }
-        db.execute("UPDATE outbox SET attempts=attempts+1,
-        status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts+1>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
+        let recorded = db.execute("UPDATE outbox SET
+        status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
         error=CASE WHEN status='sent' THEN NULL ELSE ?1 END,claim=NULL,claimed_until=NULL WHERE id=?2 AND claim=?3",params![error,id,claim])?;
+        match (&error, recorded) {
+            (_, 0) => eprintln!("  outbox {id}: claim expired before the result was recorded; a later claim retries with the same key"),
+            (Some(reason), _) => eprintln!("  outbox {id}: {reason}"),
+            (None, _) => sent += 1,
+        }
     }
     Ok(sent)
 }

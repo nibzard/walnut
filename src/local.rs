@@ -100,7 +100,7 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
             a.permissions.contains("yolo"),
         );
         if owned.is_none() {
-            for key in ["local", "review", "ask"] {
+            for key in ["local", "repository", "review", "ask"] {
                 grants.remove(key);
             }
         }
@@ -116,34 +116,39 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
     Ok(grants)
 }
 
-pub fn allow_reads() -> bool {
-    let (has, ask, approve, declined) = with(|a| {
-        (
-            a.permissions.contains("local"),
-            a.ask_local,
-            a.approve,
-            a.declined,
-        )
-    });
-    if has {
-        return true;
-    }
-    let Some(approve) = approve.filter(|_| ask && !declined) else {
-        return false;
-    };
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let granted = approve(&format!(
-        "Allow reads under {} for this chat and its directly delegated researchers? File excerpts go to the model and journal.",
-        repr(&cwd.to_string_lossy())
-    ));
+pub enum Choice {
+    Allow,
+    ReadOnly,
+    Deny,
+}
+
+pub fn read_only() {
     with(|a| {
-        if granted {
-            a.permissions.insert("local".into());
-        } else {
-            a.declined = true;
+        a.permissions.insert("local".into());
+        a.ask_local = false;
+        a.declined = false;
+        if let Some((_, ask)) = &mut a.chat {
+            *ask = false;
         }
     });
-    granted
+}
+
+pub fn allow_reads() -> bool {
+    let (has, ask) = with(|a| (a.permissions.contains("local"), a.ask_local && !a.declined));
+    if has || !ask {
+        return has;
+    }
+    match crate::chat::local_prompt(None) {
+        Choice::ReadOnly => read_only(),
+        Choice::Allow => with(|a| {
+            a.permissions.insert("local".into());
+        }),
+        Choice::Deny => {
+            with(|a| a.declined = true);
+            return false;
+        }
+    }
+    true
 }
 
 pub fn repr(text: &str) -> String {
@@ -602,7 +607,8 @@ impl Search<'_> {
         };
         for name in &dirs {
             if contains_icase(name, &self.term, self.ascii) && self.hits.len() < 30 {
-                self.hits.push(Hit::Name(make_path(&self.base, folder, name) + "/"));
+                self.hits
+                    .push(Hit::Name(make_path(&self.base, folder, name) + "/"));
             }
         }
         for name in &files {
@@ -614,12 +620,12 @@ impl Search<'_> {
             if contains_icase(name, &self.term, self.ascii) {
                 self.hits.push(Hit::Name(relative.clone()));
             }
-            let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW).ok().and_then(
-                |s| {
+            let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                .ok()
+                .and_then(|s| {
                     (kind(s.st_mode) == FileType::RegularFile && s.st_size <= 512_000)
                         .then_some(s.st_size.max(0) as usize)
-                },
-            );
+                });
             match regular {
                 Some(size) => {
                     if self.scan_at(fd, name, &relative, size).is_err() {
@@ -684,7 +690,9 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             if info.st_size > 512_000 {
                 return Err("use read_local for files over 512000 bytes".into());
             }
-            let cap = (info.st_size.max(0) as usize).saturating_add(1).min(512_001);
+            let cap = (info.st_size.max(0) as usize)
+                .saturating_add(1)
+                .min(512_001);
             let data = read_upto(&File::from(root), 0, cap)?;
             if data.contains(&0) {
                 return Err("use a UTF-8 text file".into());
@@ -825,19 +833,115 @@ pub fn edit_local(
     Ok(format!("Saved {path}"))
 }
 
+pub fn repository_available() -> bool {
+    [".git", ".git/config", "/usr/bin/bwrap", "/usr/bin/git"]
+        .iter()
+        .all(|path| {
+            std::fs::symlink_metadata(path).is_ok_and(|m| {
+                if *path == ".git" {
+                    m.is_dir()
+                } else {
+                    m.is_file()
+                }
+            })
+        })
+}
+
+pub fn repository(view: &str, path: Option<&str>) -> Result<String> {
+    if !repository_available() {
+        return denied("repository inspection needs a standard checkout, Git and bubblewrap");
+    }
+    let args: &[&str] = match view {
+        "status" => &["status", "--short", "--branch", "--ignore-submodules=all"],
+        "history" => &["log", "-20", "--oneline", "--no-show-signature"],
+        "diff" => &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
+            "HEAD",
+        ],
+        _ => return Err("choose status, history or diff".into()),
+    };
+    let mut command = Command::new("/usr/bin/bwrap");
+    command
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--ro-bind",
+            ".",
+            "/repo",
+            "--chdir",
+            "/repo",
+            "--dev",
+            "/dev",
+            "--ro-bind-data",
+            "0",
+            "/repo/.git/config",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/usr/bin",
+            "/usr/bin/git",
+            "--no-optional-locks",
+            "--no-pager",
+            "--literal-pathspecs",
+            "-c",
+            "safe.directory=/repo",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .arg("--");
+    if let Some(path) = path {
+        parts(path)?;
+        command.arg(path);
+    }
+    output(command)
+}
+
 pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -> Result<String> {
     if argv.is_empty() {
         return Err("give a list of command arguments".into());
     }
     let cwd = std::env::current_dir()?;
+    let command = argv
+        .iter()
+        .map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./=+:,@%".contains(&b))
+            {
+                arg.clone()
+            } else {
+                format!("{arg:?}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if !approve(&format!(
-        "Run {argv:?} in {cwd:?}\nFull user access outside this folder. Output goes to the model."
+        "Run in {cwd:?}\n  {command}\nFull account access, including other folders and the network. Output goes to the model."
     ))? {
         return denied("command declined");
     }
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    output(cmd)
+}
+
+fn output(mut cmd: Command) -> Result<String> {
     let mut output = tempfile::tempfile()?;
-    let mut child = Command::new(&argv[0])
-        .args(&argv[1..])
+    let mut child = cmd
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)

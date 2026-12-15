@@ -1,6 +1,6 @@
 WITH selected AS (
   SELECT v.value->>0 AS skill,v.value->>1 AS section,v.value->>2 AS description,
-    CASE WHEN s.section NOT IN ('python','reads','sql','wasm','wat','wasi','cpython') THEN substr(s.body,1,1201) END AS body
+    CASE WHEN s.section NOT IN ('python','reads','sql','wasm','wat','wasi') THEN substr(s.body,1,1201) END AS body
   FROM json_each(?1,'$."matching skills"') v JOIN skills s ON s.skill=v.value->>0 AND s.section=v.value->>1
   WHERE CAST(v.key AS TEXT)=?2->>'$.skill.choice'
 ), filtered AS (

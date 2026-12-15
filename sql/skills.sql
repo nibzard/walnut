@@ -1,6 +1,6 @@
 WITH catalog AS (
   SELECT s.skill,s.section,
-    CASE WHEN s.section IN ('python','reads','sql','wasm','wat','wasi','cpython') THEN substr(d.body,1,160) END AS description,
+    CASE WHEN s.section IN ('python','reads','sql','wasm','wat','wasi') THEN substr(d.body,1,160) END AS description,
     lower(replace(replace(s.skill,'-',' '),'_',' ')) AS name
   FROM skills s LEFT JOIN skills d ON d.skill=s.skill AND d.section='description'
   LEFT JOIN _specializations x ON x.skill=s.skill
@@ -8,13 +8,13 @@ WITH catalog AS (
   WHERE (p.id IS NULL OR (p.current AND s.section=p.language AND p.schema_hash=(SELECT digest FROM _replay_schema)))
     AND (x.skill IS NULL OR (x.retired IS NULL AND s.section='reads' AND x.template=s.body
       AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))
-    AND s.section NOT IN ('description','lua') AND s.skill<>'learning_policy'
+    AND s.section<>'description' AND s.skill<>'learning_policy'
     AND length(s.skill) BETWEEN 1 AND 160 AND length(s.section)<=240
 ), terms AS (SELECT value FROM json_each(?1)), early AS (SELECT value FROM terms LIMIT ?2), recent AS (
   SELECT body->>'$' AS request FROM _log WHERE kind='user' ORDER BY id DESC LIMIT 40 OFFSET 1
 ), candidates AS (
   SELECT skill,section,description FROM catalog
-  WHERE EXISTS(SELECT 1 FROM terms WHERE instr(' '||name,' '||value)>0
+  WHERE lower(skill) IN (SELECT value FROM terms) OR EXISTS(SELECT 1 FROM terms WHERE instr(' '||name,' '||value)>0
     OR instr(' '||lower(coalesce(description,section)),' '||value)>0)
   OR (skill='specialize' AND coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='auto_skills'),1)<>0
     AND (SELECT count(*) FROM recent WHERE EXISTS(

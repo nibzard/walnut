@@ -2,7 +2,9 @@ CREATE TABLE IF NOT EXISTS walnut_memory (id INTEGER PRIMARY KEY AUTOINCREMENT, 
 CREATE TABLE IF NOT EXISTS soul (text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS skills (skill TEXT NOT NULL, section TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (skill, section));
 CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload JSON NOT NULL, key TEXT UNIQUE,
-  status TEXT NOT NULL DEFAULT 'pending', attempts INT NOT NULL DEFAULT 0, error TEXT, at REAL DEFAULT ((julianday('now') - 2440587.5) * 86400.0));
+  status TEXT NOT NULL DEFAULT 'pending', attempts INT NOT NULL DEFAULT 0, error TEXT, at REAL DEFAULT ((julianday('now') - 2440587.5) * 86400.0),
+  claim TEXT, claimed_until REAL, CHECK (status IN ('pending','sent','failed','unknown')), CHECK (attempts >= 0),
+  CHECK ((claim IS NULL) = (claimed_until IS NULL)));
 
 CREATE TABLE IF NOT EXISTS _skill_runs (
   turn INTEGER, call_id TEXT, skill TEXT, language TEXT, code TEXT, version TEXT, usage_id INTEGER,
@@ -19,6 +21,7 @@ CREATE INDEX IF NOT EXISTS _log_session ON _log (session, id);
 CREATE INDEX IF NOT EXISTS _log_session_turn ON _log (session, turn);
 CREATE INDEX IF NOT EXISTS _log_summary ON _log (session) WHERE kind = 'summary';
 CREATE INDEX IF NOT EXISTS _log_turn_kind ON _log (turn, kind);
+CREATE VIRTUAL TABLE IF NOT EXISTS _recall USING fts5(question, answer, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS _wakeups (
     turn_id INTEGER PRIMARY KEY REFERENCES _log(id),
     due_at INTEGER NOT NULL
@@ -86,6 +89,9 @@ CREATE TABLE IF NOT EXISTS _team_outbox (
 CREATE TABLE IF NOT EXISTS _team_inbox (
  origin TEXT PRIMARY KEY, sender TEXT, recipient TEXT, kind TEXT, body TEXT, accepted INTEGER
 ) STRICT;
+CREATE TABLE IF NOT EXISTS _team_refusals (
+ origin TEXT PRIMARY KEY, reason TEXT NOT NULL CHECK (reason IN ('kind','recipient')), at INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS _team_roots (
  task INTEGER PRIMARY KEY REFERENCES _team_tasks, path TEXT, device INTEGER, inode INTEGER
@@ -111,13 +117,6 @@ CREATE TABLE IF NOT EXISTS _usage_turns (
  usage INTEGER PRIMARY KEY REFERENCES _usage, turn INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _usage_by_turn ON _usage_turns(turn);
-CREATE TABLE IF NOT EXISTS _monty (
-    turn INTEGER NOT NULL, call_id TEXT NOT NULL, step INTEGER NOT NULL,
-    request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
-    snapshot BLOB NOT NULL, signature BLOB NOT NULL, result TEXT,
-    PRIMARY KEY (turn,call_id)
-) STRICT;
-CREATE TABLE IF NOT EXISTS _legacy_skills(skill TEXT PRIMARY KEY,body TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS _skill_inputs (
  turn INTEGER, call_id TEXT, value INTEGER NOT NULL,
@@ -180,17 +179,25 @@ WHERE r.kind='result' AND item.value->>'type'='function_call' AND item.value->>'
   AND EXISTS(SELECT 1 FROM _log WHERE session=r.session AND turn=r.turn AND kind='end')
   AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE turn=r.turn AND state!='done');
 
-DROP VIEW IF EXISTS _replay_examples;
-CREATE VIEW _replay_examples AS
+CREATE VIEW IF NOT EXISTS _replay_examples AS
 SELECT id,turn,request,language,code FROM _executions
-WHERE ok AND language IN ('reads','python','wasm','wat','cpython');
+WHERE ok AND language IN ('reads','python','wasm','wat');
 
-DROP VIEW IF EXISTS _verified_programs;
-CREATE VIEW _verified_programs AS
+CREATE VIEW IF NOT EXISTS _proposal_states AS
+SELECT p.id,p.skill,p.turn,p.frozen,p.schema_hash,p.verified,
+       CASE WHEN p.verified IS NOT NULL AND NOT EXISTS(SELECT 1 FROM skills WHERE skill=p.skill) THEN 'reserved'
+            WHEN p.verified IS NOT NULL THEN 'verified'
+            WHEN EXISTS(SELECT 1 FROM skills WHERE skill=p.skill) OR EXISTS(SELECT 1 FROM _specializations WHERE skill=p.skill)
+              OR EXISTS(SELECT 1 FROM _proposals v WHERE v.skill=p.skill AND v.verified IS NOT NULL) THEN 'name taken'
+            WHEN p.schema_hash=(SELECT digest FROM _replay_schema) THEN 'pending'
+            ELSE 'stale' END AS state
+FROM _proposals p;
+
+CREATE VIEW IF NOT EXISTS _verified_programs AS
 SELECT p.id,p.skill,p.spec->>'language' AS language,p.spec->>'code' AS code,
        p.schema_hash,
        (SELECT count(*)=1 AND max(section=p.spec->>'language' AND body=p.spec->>'code')
-        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','lua','wasm','wat','cpython')) AS current
+        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','wasm','wat')) AS current
 FROM _proposals p WHERE p.verified IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS fs_blobs (
@@ -235,7 +242,9 @@ CREATE TABLE IF NOT EXISTS _wasm_effects (
   response TEXT,
   ok INTEGER,
   fuel_used INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (turn, call_id, seq)
+  PRIMARY KEY (turn, call_id, seq),
+  CHECK ((response IS NULL) = (ok IS NULL)),
+  CHECK (ok IN (0, 1))
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS _wasm_branches (
@@ -297,4 +306,9 @@ CREATE TABLE IF NOT EXISTS _mcp_prompts (
   server TEXT NOT NULL REFERENCES _mcp_servers ON DELETE CASCADE, name TEXT NOT NULL, skill TEXT NOT NULL UNIQUE,
   section TEXT NOT NULL, upstream TEXT NOT NULL, imported TEXT NOT NULL, refreshed_at REAL NOT NULL,
   PRIMARY KEY (server, name)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _tool_times (
+    result INTEGER PRIMARY KEY REFERENCES _log(id) ON DELETE CASCADE,
+    seconds REAL NOT NULL
 ) STRICT;

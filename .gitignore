@@ -1,11 +1,7 @@
-.venv/
 __pycache__/
 *.pyc
-.pytest_cache/
-*.egg-info/
 *.db
 *.db-wal
 *.db-shm
 .env
-.ruff_cache/
 /target

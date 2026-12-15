@@ -44,13 +44,14 @@ fn live(db: &mut Connection, mcp: &Mcp, seq: i64, request: &str) -> Result<Strin
         db.execute_batch("COMMIT")?;
     }
     let token = format!("{id}-mcp-{seq}");
-    let (ok, response) = match crate::tools::run_subcall(db, session, turn, owner, &token, &op, &args) {
-        Ok(raw) => (true, raw),
-        Err(e) => (
-            false,
-            db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
-        ),
-    };
+    let (ok, response) =
+        match crate::tools::run_subcall(db, session, turn, owner, &token, &op, &args) {
+            Ok(raw) => (true, raw),
+            Err(e) => (
+                false,
+                db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
+            ),
+        };
     let tx = crate::runtime::owned(db, session, owner)?;
     tx.execute(
         "INSERT OR REPLACE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok) VALUES(?,?,?,'host_call',?,?,?,?)",
@@ -118,11 +119,7 @@ fn read(
     let timeout = p
         .timeout
         .min(deadline.saturating_duration_since(Instant::now()));
-    let output = sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)?;
-    if output.contains("… more than") || output.contains("… cut at") {
-        return Err("replay rejected truncated data".into());
-    }
-    Ok(output)
+    sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)
 }
 
 fn compute(
@@ -152,7 +149,7 @@ fn compute(
         }
         return Ok(out);
     }
-    if !matches!(lang, "python" | "cpython") {
+    if lang != "python" {
         return Err("replay accepts only reads, python, wat and wasm".into());
     }
     if Instant::now() >= deadline.get() {
@@ -167,9 +164,13 @@ fn compute(
             [request],
         )?;
         match (kind.as_deref(), sql) {
-            (Some("sql_read"), Some(sql)) => {
-                Ok(deser_json::to_string(&read(conn, &sql, None, p, deadline.get())?)?)
-            }
+            (Some("sql_read"), Some(sql)) => Ok(deser_json::to_string(&read(
+                conn,
+                &sql,
+                None,
+                p,
+                deadline.get(),
+            )?)?),
             (Some("host_call"), _) => {
                 used.set(true);
                 seq += 1;
@@ -321,11 +322,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
     let wasm = if proposal.is_some() && !used.get() && !crate::mcp::calls(&candidate.code) {
-        let maybe = crate::wasm::compile::compile_candidate(
-            Some(&db),
-            &candidate.language,
-            &candidate.code,
-        )?;
+        let maybe = crate::wasm::compile::compile_candidate(&candidate.language, &candidate.code)?;
         if let Some(ref artifact) = maybe {
             let p = policy(&db)?;
             let mut parity_ok = true;
@@ -399,7 +396,8 @@ impl Evaluation {
                 return Err("proposal changed, repeat evaluation".into());
             }
             if let Some(artifact) = wasm {
-                let _ = crate::wasm::compile::save_artifact(db, &c.skill, &c.code, &hash, &artifact);
+                let _ =
+                    crate::wasm::compile::save_artifact(db, &c.skill, &c.code, &hash, &artifact);
             }
             Ok(format!("Verified skill {}", c.skill))
         } else {
@@ -422,6 +420,7 @@ pub fn accelerate_skill(
     language: &str,
     code: &str,
     sql: Option<&str>,
+    compiled: Option<crate::wasm::compile::CompiledArtifact>,
 ) -> Result<String> {
     if !matches!(language, "wat" | "wasm" | "rust") {
         return Err("synthesize accelerator in wat, wasm, or rust".into());
@@ -429,7 +428,7 @@ pub fn accelerate_skill(
     let hash = schema(source)?;
     let (skill_lang, skill_code): (String, String) = source
         .tuple(
-            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','cpython','wat','wasm') LIMIT 1",
+            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','wat','wasm') LIMIT 1",
             [skill],
         )
         .optional()?
@@ -444,7 +443,7 @@ pub fn accelerate_skill(
         )
         .optional()?
         .ok_or("skill must be verified on the current workspace schema before acceleration")?;
-    let Some(artifact) = crate::wasm::compile::compile_candidate(Some(source), language, code)?
+    let Some(artifact) = compiled.or(crate::wasm::compile::compile_candidate(language, code)?)
     else {
         return Err(format!("could not compile {language} accelerator for {skill}").into());
     };
@@ -547,12 +546,7 @@ pub fn execute(
             compiled.filter(|_| !crate::mcp::calls(&code))
         {
             let pre = pre_key.zip(pre_bytes);
-            if crate::wasm_policy::use_accel(
-                true,
-                source_lang.starts_with("accel-"),
-                true,
-                false,
-            ) {
+            if crate::wasm_policy::use_accel(true, source_lang.starts_with("accel-"), true, false) {
                 let sql_opt = stored_source
                     .as_deref()
                     .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
@@ -612,7 +606,15 @@ pub fn execute(
             turn,
             id,
         };
-        compute(db, &lang, &code, Some(&input), &deadline, &mcp, &Cell::new(false))
+        compute(
+            db,
+            &lang,
+            &code,
+            Some(&input),
+            &deadline,
+            &mcp,
+            &Cell::new(false),
+        )
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

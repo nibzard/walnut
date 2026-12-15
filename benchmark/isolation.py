@@ -36,8 +36,6 @@ def restrict(source, state, binary=None):
     allow(source, 12)
     allow(state, rights & ~1)
     allow(Path(sys.executable).resolve(), 5)
-    if (Path(sys.prefix) / "pyvenv.cfg").exists():
-        allow(Path(sys.prefix) / "pyvenv.cfg", 4)
     for folder in (
         Path(sys.base_prefix) / "lib",
         Path(sys.prefix) / "lib",

@@ -12,7 +12,7 @@
 <body>
 <header>
 <div class="wrap">
-<nav aria-label="Contents"><a href="#product">Product</a><a href="#architecture">Architecture</a><a href="#database">Database</a><a href="#helpers">Helpers</a><a href="#automation">Automation</a><a href="#recovery">Recovery</a><a href="#workflows">Workflows</a><a href="#build">Build plan</a></nav>
+<nav aria-label="Contents"><a href="#product">Product</a><a href="#architecture">Architecture</a><a href="#database">Database</a><a href="#helpers">Helpers</a><a href="#automation">Automation</a><a href="#recovery">Recovery</a><a href="#workflows">Workflows</a><a href="#build">Operations</a></nav>
 <div class="hero">
 <p class="eyebrow">Product and architecture spec</p>
 <h1>Walnut</h1>
@@ -59,25 +59,29 @@
 <article class="card">
 <h3>Workspace data</h3>
 <dl>
-<dt><code>soul</code></dt><dd>Agent identity.</dd>
+<dt><code>soul</code>, <code>walnut_memory</code></dt><dd>Agent identity and saved user preferences.</dd>
 <dt><code>skills</code></dt><dd>Short procedures the model can discover and edit. The model creates additional tables and indexes as needed.</dd>
-<dt><code>outbox</code></dt><dd>Queued webhook requests and delivery status.</dd>
+<dt><code>fs_blobs</code>, <code>fs_entries</code></dt><dd>Content-addressed virtual filesystem backing <code>/workspace</code> inside the WebAssembly sandbox.</dd>
+<dt><code>outbox</code></dt><dd>Queued webhook requests, lease claims, and delivery status.</dd>
 </dl>
 </article>
 <article class="card">
 <h3>Runtime state</h3>
 <dl>
-<dt><code>_log</code></dt><dd>Journal entries keyed by session and turn. Model requests, results, and answers can be reconstructed from it.</dd>
-<dt><code>_schedules</code>, <code>_jobs</code></dt><dd>Due times, fixed repeat intervals, and queued occurrences linked to their journal turns.</dd>
+<dt><code>_log</code>, <code>_recall</code></dt><dd>Journal entries keyed by session and turn, plus the FTS5 index over past conversations.</dd>
+<dt><code>_schedules</code>, <code>_jobs</code>, <code>_wakeups</code></dt><dd>Due times, recurrence rules, queued occurrences, and paused turns linked to their journal entries.</dd>
 <dt><code>_runs</code>, <code>_undo</code></dt><dd>Session leases and inverse changes for undo.</dd>
 <dt><code>_usage</code>, <code>_config</code>, <code>_secrets</code></dt><dd>Model usage, runtime settings, and credentials subject to runtime access rules.</dd>
+<dt><code>_wasm_artifacts</code>, <code>_wasm_effects</code>, <code>_wasm_branches</code></dt><dd>Compiled WebAssembly modules, recorded host effects for replay, and speculative SQLite/workspace branches.</dd>
 </dl>
 </article>
 <article class="card">
-<h3>Inputs and deliverables</h3>
+<h3>Inputs, teams, and integrations</h3>
 <dl>
 <dt><code>_artifacts</code>, <code>_provenance</code>, <code>_inputs</code></dt><dd>Saved content, its producing turn and input references, and the tables loaded from spreadsheets.</dd>
-<dt><code>_decisions</code></dt><dd>Saved inputs, questions, models, and answers for Luna decisions.</dd>
+<dt><code>_decisions</code>, <code>_skill_runs</code>, <code>_proposals</code></dt><dd>Saved Luna judgments, skill execution history, and verified procedure proposals.</dd>
+<dt><code>_team_*</code></dt><dd>Agents, budgets, delegated tasks, dependencies, messages, facts, evidence, and isolated branches.</dd>
+<dt><code>_mcp_*</code></dt><dd>Registered MCP servers, cached tools, resources, prompts, session attachments, and OAuth tokens.</dd>
 </dl>
 </article>
 </div>
@@ -144,16 +148,14 @@ FROM expenses GROUP BY category;</code></pre>
 </div>
 </section>
 <section id="build">
-<h2>Implementation and next decisions</h2>
+<h2>Operations</h2>
 <ol>
-<li><strong>Run the Rust executable.</strong> Use <code>walnut --help</code> to see the workspace, scheduling, and inspection commands.</li>
+<li><strong>Run the Rust executable.</strong> Use <code>walnut --help</code> to see the workspace, filesystem, WebAssembly, MCP, scheduling, and inspection commands.</li>
 <li><strong>Protect owner actions.</strong> Use <code>--allow-destructive</code> for a turn that can modify or remove existing data. Webhook delivery uses its own <code>--allow-delivery</code> permission.</li>
 <li><strong>Inspect deliverables.</strong> Use <code>walnut artifacts ID</code> to find the sources and producing turn. Use <code>walnut export ID PATH</code> to write the artifact.</li>
 <li><strong>Run a worker.</strong> Use <code>walnut tick</code> or install the supplied systemd timer. It wakes due schedules and paused turns.</li>
 <li><strong>Measure routing.</strong> Use <code>walnut usage</code> to compare calls, model time, and tokens with Luna routing enabled and disabled.</li>
 </ol>
-<h3>Open decisions</h3>
-<p>Choose wake latency, the default policy for missed schedules, and how SQLite references large files. Decide how users review external actions and which export formats the first release supports.</p>
 </section>
 </main>
 <footer class="wrap">Runtime references · <code>src/runtime.rs</code> · <code>src/store.rs</code> · <code>src/replay.rs</code><p>Design references · <a href="https://sqlite.org/appfunc.html">SQLite functions</a> · <a href="https://sqlite.org/lang_returning.html">SQLite RETURNING</a> · <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html">systemd timers</a></p></footer>

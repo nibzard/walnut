@@ -29,20 +29,16 @@ access to it.
 [Quick start](#quick-start) · [Everyday use](#everyday-use) ·
 [Skills](#teach-walnut) · [Automation](#automate) ·
 [Teams](#work-with-other-walnuts) · [Agent mode](#call-walnut-from-another-agent) · [Luna](#luna-decisions) ·
-[Benchmarks](#benchmark-results) · [Reference](#reference) · [HTML guide](https://nibzard.github.io/walnut/)
+[Reference](#reference) · [HTML guide](https://nibzard.github.io/walnut/)
 
-## Native Rust build
+## Build Walnut
 
-On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the native
+On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the
 executable from the repository root. It bundles SQLite and [Wasmtime](https://wasmtime.dev/),
-a WebAssembly runtime. The native command runs Python snippets without a
-system Python installation. It uses CPython 3.15 in a WebAssembly sandbox
-and downloads the interpreter on first use. See
-[Python in the sandbox](#python-in-the-sandbox) if the download fails.
-It converts simple Lua returns and literal requests to Python. It keeps
-the original saved bodies in `_legacy_skills`. Review unsupported Lua
-programs manually. The native build has no Lua interpreter. The examples for
-`exec` below use the native command.
+a WebAssembly runtime. Walnut runs Python snippets without a system Python
+installation. It uses CPython 3.15 in a WebAssembly sandbox and downloads the
+interpreter on first use. See [Python in the sandbox](#python-in-the-sandbox)
+if the download fails.
 
 ```sh
 cargo build --release --locked
@@ -51,9 +47,15 @@ target/release/walnut --help
 
 To try a separate workspace, run
 `target/release/walnut run --db ./trial.db --session demo "Hello"`.
-Rust opens the same default workspace as the retired Python runtime.
-Back up your database before switching. See the [parity notes](notes/rust-parity.md)
-and [formal checks](formal/README.md).
+See the [formal checks](formal/README.md).
+
+### Upgrade a workspace
+
+Walnut upgrades existing workspaces to schema version 12 in one transaction.
+It refreshes built-in views and recognizes shipped defaults by their content.
+It preserves edited skills and custom instructions. If a newer version created
+the workspace, use a Walnut release that supports that version.
+See the [upgrade checks](notes/remediation.md).
 
 ## Quick start
 
@@ -75,20 +77,19 @@ Read examples/meeting-notes.txt and examples/travel-policy.md. Which receipts ar
 /exit
 ```
 
-Type `/` to browse commands. To ask once and return to the shell, pass a
-quoted prompt.
+Use `/help` for common commands and `/help all` for the full list.
+Use `run` for a single task in a fresh conversation.
 
 ```sh
-walnut "What is 16 + 17?"
+walnut run --text "What is 16 + 17?"
 ```
 
 ### Try a spreadsheet
 
-Import the [sample expenses](examples/expenses.csv) and check the result.
+Attach the [sample expenses](examples/expenses.csv) to a task.
 
 ```sh
-walnut import examples/expenses.csv
-walnut "Count all rows in the imported expenses.csv and total the Amount (EUR) column."
+walnut run --text --attach examples/expenses.csv "Count the rows and total the Amount (EUR) column."
 ```
 
 The sample contains **47 expenses totaling €10,195.15**. The import runs
@@ -101,7 +102,7 @@ set `WALNUT_DB` before you import files or start chat.
 export WALNUT_DB=./project.db
 ```
 
-Run `walnut --help` to see all commands.
+Run `walnut --help` for everyday use and `walnut --help-all` for the full reference.
 
 ## Everyday use
 
@@ -113,7 +114,8 @@ start a separate conversation in the same workspace.
 | You want to | Run |
 | --- | --- |
 | Open a chat | `walnut` |
-| Ask once and return to the shell | `walnut "your message"` |
+| Run one fresh task | `walnut run --text "your message"` |
+| Ask once in the latest chat | `walnut "your message"` |
 | Start a separate conversation | `walnut --new "your message"` |
 | Browse conversations | `walnut sessions` |
 | Read a transcript | `walnut log [session]` |
@@ -122,7 +124,8 @@ Inside the chat, these commands are available:
 
 | Chat command | Action |
 | --- | --- |
-| `/help` | Show commands |
+| `/help`, `/help all` | Show common commands or the full list |
+| `/attach PATH` | Save a file in the workspace and load spreadsheet tables |
 | `/sessions` and `/switch ID` | Find and open a recent conversation |
 | `/new` | Start a new conversation in this workspace |
 | `/resume` | Recover the unfinished turn of the current conversation |
@@ -130,7 +133,7 @@ Inside the chat, these commands are available:
 | `/memory`, `/remember TEXT`, `/forget ID` | Inspect, save, or remove preferences |
 | `/clock` | Show local time, Coordinated Universal Time (UTC), and Unix time |
 | `/history` and `/skill NAME` | Review recent questions or read a skill |
-| `/permissions` and `/files [PATH]` | Check access and inspect files |
+| `/permissions [read\|ask]` and `/files [PATH]` | Change local access and inspect files |
 | `/fs [PATH]` | List the files of `/workspace`, or read one file |
 | `/wasm [SUBCMD]` | Inspect WebAssembly modules, effects, replay, and branches |
 | `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
@@ -160,6 +163,8 @@ Chat tips:
 
 Walnut reads the computer clock before each main model call. It includes
 the local date, time zone, UTC offset, request time, and elapsed time.
+After an interactive prompt, the final timer shows active time and time
+waiting for input separately. Active time includes model and tool calls.
 Use `/clock` to check the time without a model call. Use `/history` to see
 local request times. The schedule list uses UTC.
 
@@ -186,7 +191,6 @@ five matching skills, four imported table schemas and three prior turns.
 Luna can select a skill, filter unrelated history and omit irrelevant schemas.
 The main model can query SQLite for more detail. Full-text search matches
 words in questions and answers. For “where did we leave off?”, Walnut selects recent turns.
-Walnut indexes existing conversations when you first open the database.
 Scheduled jobs and agent sessions do not participate in automatic chat recall.
 
 Use `walnut config recall 0` to disable automatic recall on the next
@@ -198,10 +202,26 @@ searchable. Use a separate `WALNUT_DB` for work that needs isolation.
 
 Run `walnut` in a folder that contains only files you want to share.
 Ask “What is in the examples folder?” or “Summarize the meeting notes.”
-Walnut asks before the first local read. Check the folder and type `yes`
-to allow reads for this chat. Each edit and command needs separate approval.
-Use `/permissions` to check access. Starting a new chat, switching chats,
-or exiting clears the interactive grant.
+In a default chat, use `/permissions read` before a code review. This grants
+folder reads to the chat and its direct agents. It blocks local edits and
+all commands, including Git. Walnut can still list, read, and search files.
+This setting controls local files and commands only.
+
+You can also choose at the first local prompt.
+
+- Type `g` at a folder prompt to include Git status, history and differences.
+  This can expose hidden tracked files and prior revisions. The option needs a
+  standard checkout on Linux with Git and Bubblewrap in `/usr/bin`.
+  Walnut mounts the checkout read-only and isolates the command from the network.
+  Ask for one file to narrow a large diff.
+- Type `r` for the same read-only access. Walnut skips a pending command or edit.
+- Type `y` or `yes` to allow folder reads for the chat or approve the displayed
+  command or edit once.
+- Press Enter to deny the request.
+
+Use `/permissions` to check access. Use `/permissions ask` to restore prompts
+for new requests. Starting a new chat, switching chats, or exiting clears
+the interactive grant. Existing direct assignments keep their read access.
 
 Use `walnut --allow-local` for read-only access from the start.
 This mode disables edits and commands.
@@ -458,21 +478,20 @@ pattern narrow enough to distinguish a changing input from a fixed rule.
 
 ### Skills
 
-A skill is a short procedure stored in the `skills` table. The native
-runtime matches request terms against skill names, section titles and
-short descriptions. It offers up to five candidates: exact name matches
-first, then the candidates with the most matched terms. Luna can select
-one of them during routing. For a prose procedure, the main model
-receives up to 1,200 characters. For a Python or SQL procedure, it
-receives the skill name, execution arguments and up to 160 characters of
-description. It can inspect the source with SQL. Selection alone never
-executes a skill.
+A skill is a short procedure stored in the `skills` table. Walnut matches
+request terms against skill names, section titles and short descriptions.
+It offers up to five candidates: exact name matches first, then the candidates
+with the most matched terms. Luna can select one of them during routing.
+For a prose procedure, the main model receives up to 1,200 characters.
+For a Python or SQL procedure, it receives the skill name, execution arguments
+and up to 160 characters of description. It can inspect the source with SQL.
+Selection alone never executes a skill.
 
 To describe an executable skill, save a second row with the same skill
 name and section `description`. Include the purpose, inputs and output.
 Keep secrets out of skill metadata.
 
-Native skill discovery defaults to on, including for agent and scheduled
+Skill discovery defaults to on, including for agent and scheduled
 sessions. It works independently of chat recall. To disable automatic
 skill suggestions, run `walnut config skill_discovery 0`. Set it to
 `1` to enable it again. The `recall` setting controls past chats, saved
@@ -511,8 +530,7 @@ Facts about skills:
 - Skills give instructions. They grant no permissions.
 
 The model also saves knowledge during a turn. It creates its own tables,
-views, and indexes as needed. Older databases keep their tables and the
-saved queries in `_helpers`.
+views, and indexes as needed.
 
 ### Executable skills
 
@@ -559,8 +577,12 @@ repeated hour. It moves a missing hour forward by the offset change.
 
 Manage schedules:
 
-- `walnut schedules` lists upcoming work.
-- `walnut cancel-schedule ID` stops a schedule and its unstarted jobs.
+- `walnut schedule list` shows due times, errors, and team retry times.
+- `walnut schedule retry ID` lets the next tick retry a failed team assignment.
+  Automatic retries wait 30 seconds, then 120 seconds. After three failures,
+  Walnut suspends the assignment. Its original due time stays in the database.
+  Fix the cause before you request a retry.
+- `walnut schedule cancel ID` stops a schedule and its unstarted jobs.
 
 ### Run due work
 
@@ -589,7 +611,7 @@ Stop the worker with Ctrl+C. Schedules remain in SQLite.
 For a single pass, run the following command.
 
 ```sh
-walnut tick
+walnut worker --once
 ```
 
 `tick` runs due jobs, wakes paused turns, and sends queued webhooks. To run
@@ -600,7 +622,7 @@ Run `walnut resume` to recover unfinished turns by hand.
 
 Walnut queues webhook deliveries in the `outbox` table. It adds
 a webhook row inside its transaction. Then `walnut deliver` or
-`walnut tick` sends the row with an idempotency key. Delivery retries a
+`walnut worker --once` sends the row with an idempotency key. Delivery retries a
 failed row up to five times.
 
 To give a webhook a credential, store a secret and bind it to hosts:
@@ -653,10 +675,6 @@ includes the final response and the team's recorded consumption.
 See the [isolated roadmap benchmark](benchmark/README.md) to compare
 solo and team runs on the same source snapshot.
 
-In a [sample expense comparison](notes/team-benchmark.md), one agent
-finished in 8.34 seconds. Two workers and a verifier took 16.40 seconds
-including coordination. Both returned the correct count and total.
-
 See [Run a team of Walnuts](knowledge/teams.md) for budgets, cancellation,
 message delivery, event subscriptions, and sharing selected items between
 two local databases. Each database owner must configure the link.
@@ -672,14 +690,26 @@ printf '%s\n' "Which are recurring?" | walnut run --session review -
 walnut run --db ./scratch.db --text "What is 16 + 17?"
 ```
 
+Repeat `--attach PATH` for each input file. Walnut reads only the named files
+unless you grant wider access. It saves the files and starts the turn in
+one transaction. If an attachment fails, Walnut saves none of them.
+Files remain in the workspace after the task ends or a model call fails.
+Use `--db` for a separate workspace. In chat, use `/attach PATH` before
+asking your question. Each chat attachment takes effect immediately.
+
+For a child process, omit `--session` or give each child a distinct name.
+A fresh session separates conversation history. It still shares workspace
+data. Use built-in delegation for shared budgets and task tracking.
+
 A typical response:
 
 ```json
 {"status":"ok","session":"review","turn":2,"answer":"33","artifacts":[],"error":null}
 ```
 
-- The same fields appear on failure. Each artifact has an `id`, `name`, and
-  `format`.
+- Each artifact has an `id`, `name`, and `format`. The list includes files
+  saved by the parent and by successful children in this turn's team.
+  It excludes input attachments. `usage.artifacts` counts the returned files.
 - `--text` prints only the answer and sends errors to standard error.
 - Give the prompt as one quoted argument. Use `-` or omit it to read
   standard input. A prompt argument takes precedence over standard input.
@@ -694,7 +724,7 @@ A typical response:
 Agent sessions never replace your own conversation. All sessions share the
 workspace data, so sessions are **not a security boundary**. Use `--db PATH`
 to give a caller a separate workspace. Agent mode leaves webhooks queued
-for `walnut deliver` or `walnut tick`.
+for `walnut deliver` or `walnut worker --once`.
 
 ## How it works
 
@@ -707,7 +737,7 @@ for `walnut deliver` or `walnut tick`.
 
 ### The `exec` tool
 
-The native model uses one tool, `exec`. It writes SQL for database work,
+The model uses one tool, `exec`. It writes SQL for database work,
 Python for calculations, and WebAssembly for small modules. Set `language`
 to `sql`, `reads`, `python`, `wat`, `wasm`, `wasi`, or `skill`. End a
 Python script with a JSON-compatible expression such as `sum(range(10))`.
@@ -718,10 +748,9 @@ calculation, group and filter rows in SQL. Use a single Python script when
 later operations depend on earlier results. Return the facts and source
 identifiers that the model needs to check the answer.
 
-The native client previews successful tool outputs longer than 1,024
-characters in completed turns. The preview includes a query for the
-original journal entry. This changes the model input only. Output limits
-still apply when Walnut first records a tool result.
+Completed turns send only the user request and final answer in subsequent
+model history, while active turns retain tool outputs. The full journal stays
+in `_log`. Output limits still apply when Walnut records a tool result.
 
 #### Python in the sandbox
 
@@ -863,6 +892,10 @@ cannot open your local files.
   made. `walnut fs write`, `walnut fs rm`, and `walnut fs import` record
   their changes under a turn of their own. `walnut undo` reverses them.
 
+Use `walnut fs usage` to check live, undo, and reclaimable content in bytes.
+Use `walnut fs gc` to reclaim unreferenced content. Undo records can retain
+old file contents. SQLite can reuse the space without shrinking the file.
+
 Manage the store from the shell:
 
 ```sh
@@ -933,7 +966,9 @@ module without Python. If the module fails, Walnut runs the saved code.
 - `walnut wasm compile SKILL` compiles the code of a skill and saves the
   module. Walnut uses the module only for a skill that passed verification.
 - Set `wasm_rustc` to `1` to also compile Rust code. This needs `rustc`
-  with the target `wasm32-unknown-unknown`.
+  with the target `wasm32-unknown-unknown`. A model request needs command
+  approval or `--yolo`. Folder read permission alone is insufficient.
+  The host compiler can read local files. Walnut stops it after 30 seconds.
 - The model can write a module for a verified skill with
   `request("wasm_compile", {"skill": NAME, "language": "wat", "code": "..."})`.
   Walnut compares it with the saved output on every example before it
@@ -1058,8 +1093,11 @@ skills, spreadsheet schemas and compaction in one routing request.
 With routing off, Walnut uses fixed effort and unfiltered candidates.
 A routing failure also uses this fallback.
 
-For medium or high effort, or after at least two tool results, Luna also
-checks a draft against excerpts from the request and the last four results.
+Luna reviews drafts after team results, after at least two tool results,
+or at medium or high effort. It receives excerpts from the request and
+the last four results. For drafts longer than 6,000 characters, Luna sees
+the first and last 3,000 characters. The cache uses a digest of the entire
+draft so a change in the omitted text also triggers a separate review.
 It flags contradictions and missing deliverables. A probability of at least
 0.85 on either question asks the main model to reconsider once. This
 advice cannot grant permissions or prove an answer correct. An unavailable
@@ -1070,24 +1108,6 @@ Use `1` to enable it. Direct Luna requests remain available independently.
 Run the `luna_report` skill to count saved routing and review decisions.
 Use `walnut usage` to inspect calls by type. Look for `luna:route`,
 `luna:review`, and `luna:questions` for direct multi-question requests.
-
-### Benchmark results
-
-On December 12, 2026, we compared six requests in fresh workspaces.
-They covered arithmetic, preferences, a saved skill, spreadsheet analysis,
-two local files, and a follow-up question.
-
-| Run | Correct | Main calls | Luna calls | Total input tokens | Elapsed time |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Baseline](https://github.com/nibzard/walnut/tree/a7a1072) | 6/6 | 13 | 6 | 18,022 | 15.90 s |
-| Luna routing enabled | 6/6 | 8 | 7 | 12,166 | 10.45 s |
-| Fixed low effort | 6/6 | 9 | 0 | 9,219 | 9.13 s |
-
-The routed run used the fewest main-model calls. Fixed low effort finished
-fastest. Automatic review was enabled in both updated runs. No draft in
-the fixed run met the review criteria. This small sample does not establish
-a general speedup or a cost reduction. See the [method, prompts, and
-additional runs](notes/luna-routing.md).
 
 To try fixed effort, set `route` to `0` and `effort` to `low`. Restore
 `route` to `1` to use Luna routing again. These settings persist in the
@@ -1125,7 +1145,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut [prompt]` | Open a chat or ask once |
 | `walnut --new [prompt]` | Start a new conversation |
 | `walnut -c [prompt]` | Continue the latest conversation |
-| `walnut run [prompt]` | Run one turn for another agent |
+| `walnut run [prompt]` | Run one task for a person, a script, or another agent |
 | `walnut sessions` | Browse recent conversations |
 | `walnut log [session]` | Read a transcript |
 | `walnut import PATH` | Save a file and load spreadsheet tables |
@@ -1140,14 +1160,16 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut config [key [value]]` | Read or change settings |
 | `walnut mcp --help` | Register Model Context Protocol (MCP) servers and call their tools |
 | `walnut schedule WHEN PROMPT` | Schedule work |
-| `walnut schedules` | List upcoming work |
-| `walnut cancel-schedule ID` | Cancel a schedule and its unstarted jobs |
+| `walnut schedule list` | List upcoming work |
+| `walnut schedule cancel ID` | Cancel a schedule and its unstarted jobs |
 | `walnut team --help` | Show agent, task, messaging and peer commands |
 | `walnut worker` | Check peers, scheduled jobs, delegated work and due wakeups |
-| `walnut tick` | Run due jobs and send queued webhooks |
+| `walnut worker --once` | Run due jobs and send queued webhooks |
 | `walnut resume` | Recover open turns and send queued webhooks |
 | `walnut secret NAME HOSTS` | Read a secret from standard input for comma-separated hosts |
 | `walnut deliver` | Send queued webhooks |
+
+Existing scripts can still use `schedules`, `cancel-schedule ID`, and `tick`.
 
 ### Settings
 
@@ -1199,7 +1221,7 @@ Run `walnut config` to see the current values. Run
 | `OPENAI_BASE_URL` | Optional. Base address of the model API. Default is `https://api.openai.com/v1` |
 | `WALNUT_DB` | Database path. Default is `~/.walnut.db` |
 | `NO_COLOR` | Set to `1` to disable color |
-| `SSL_CERT_FILE` | Optional path to trusted certificates in PEM format. In Walnut RS this replaces the built-in roots for model calls, webhooks, and source downloads. |
+| `SSL_CERT_FILE` | Optional path to trusted certificates in PEM format. This replaces the built-in roots for model calls, webhooks, and source downloads. |
 | `WALNUT_CPYTHON_WASM` | Optional. A `python.wasm` file or a folder with `python.wasm` and `lib/`. It replaces the setting `cpython_wasm_dir` |
 | `WALNUT_CPYTHON_DAEMON` | `1` starts the daemon on first use. `0` disables it. Both replace the setting `cpython_daemon` |
 | `WALNUT_CPYTHON_DAEMON_IDLE` | Seconds without work before the daemon stops. Default is 120. Range is 5 to 86400 |
@@ -1218,7 +1240,6 @@ Run `walnut config` to see the current values. Run
 
 ## Learn more
 
-- [Luna benchmark and method](notes/luna-routing.md)
 - [Walnut in two pictures](knowledge/architecture.md)
 - [HTML spec](walnut-spec.html): the database and the run loop
 - [Knowledge index](knowledge/index.md): decisions, intent, and records

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Walnut documentation</title>
 <meta name="description" content="How to use Walnut, a durable agent that turns repeated work into code, and how its parts work together.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg stroke='%23482312' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M14 7Q15 0 25 1Q23 8 14 7Z' fill='%2386CE58' stroke='%23264625'/%3E%3Cpath d='M14 6C20 9 26 5 29 16C33 32 8 37 3 22Q0 12 14 6Z' fill='%23E39749'/%3E%3Cpath d='M14 6C5 15 13 16 10 21Q9 27 16 30' fill='none'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="../icon.svg">
 <link rel="stylesheet" href="styles.css">
 <script>document.documentElement.className="js";</script>
 <script src="app.js" defer></script>
@@ -300,16 +300,10 @@ walnut --help</code></pre>
 </section>
 
 <section class="chapter" aria-labelledby="first-spreadsheet">
-<h3 id="first-spreadsheet">Import a spreadsheet</h3>
-<p>An import saves a copy of a file in the workspace. It also loads each sheet into a table, so that the model can query the sheet with SQL.</p>
-<pre data-lang="sh"><code>walnut import examples/expenses.csv
-walnut "Count all rows in the imported expenses.csv and total the Amount (EUR) column."</code></pre>
-<pre class="plain" data-lang="Terminal"><code>1	input_1_1
-
-  ⠸ Working in SQLite · 6s
-  Walnut   6.9s
-  expenses.csv contains 47 data rows. The Amount (EUR) column totals €10,195.15.
-  0 agents · 5 calls · 6,155 tokens · 0 cached</code></pre>
+<h3 id="first-spreadsheet">Attach a spreadsheet</h3>
+<p>Use <code>--attach PATH</code> with <code>walnut run</code> or <code>/attach PATH</code> in chat. Walnut saves a copy of the file in the workspace. It also loads each sheet into a table, so that the model can query the sheet with SQL.</p>
+<pre data-lang="sh"><code>walnut run --text --attach examples/expenses.csv "Count the rows and total the Amount (EUR) column."</code></pre>
+<pre class="plain" data-lang="Terminal"><code>expenses.csv contains 47 data rows. The Amount (EUR) column totals €10,195.15.</code></pre>
 <p><a href="#spreadsheets">Spreadsheets</a> explains the import and shows how to check a result.</p>
 </section>
 
@@ -646,7 +640,7 @@ mcp.run()</code></pre>
 <ol>
 <li>Register the server. The command after <code>--</code> starts it. Use an absolute path for the file.</li>
 </ol>
-<pre data-lang="sh"><code>walnut mcp add calculator -- uv run --with mcp "$HOME/mcp-servers/calculator.py"</code></pre>
+<pre data-lang="sh"><code>walnut mcp add calculator -- python3 "$HOME/mcp-servers/calculator.py"</code></pre>
 <pre class="plain" data-lang="Terminal"><code>calculator: 1 tools, 0 resources, 0 prompts as skills
 Attach it in chat with /mcp calculator. Attach it to new chats with walnut mcp auto calculator on</code></pre>
 <p>Walnut starts the server, reads its tools, and stops it. <code>walnut mcp list</code> shows the servers:</p>
@@ -655,7 +649,7 @@ Attach it in chat with /mcp calculator. Attach it to new chats with walnut mcp a
 <caption>Output of walnut mcp list</caption>
 <thead><tr><th scope="col">Name</th><th scope="col">Command</th><th scope="col">Policy</th><th scope="col">Auto</th><th scope="col">Tools</th><th scope="col">Prompts</th><th scope="col">Refreshed</th></tr></thead>
 <tbody>
-<tr><td>calculator</td><td>uv run --with mcp /home/you/mcp-servers/calculator.py</td><td>ask</td><td>off</td><td>1</td><td>0</td><td>2026-12-14 18:28:43</td></tr>
+<tr><td>calculator</td><td>python3 /home/you/mcp-servers/calculator.py</td><td>ask</td><td>off</td><td>1</td><td>0</td><td>2026-12-14 18:28:43</td></tr>
 </tbody>
 </table>
 </div>
@@ -813,7 +807,7 @@ walnut mcp add NAME --env API_TOKEN=api_token -- COMMAND ARGS</code></pre>
 <ul>
 <li>Walnut reads the clock before each call of the main model. It sends the local time with its offset, and UTC. UTC means Coordinated Universal Time.</li>
 <li><code>/clock</code> shows the local time, UTC, and Unix time. Unix time is the number of seconds since 1 January 1970.</li>
-<li><code>/history</code> shows local times. <code>walnut schedules</code> shows UTC times.</li>
+<li><code>/history</code> shows local times. <code>walnut schedule list</code> shows UTC times.</li>
 <li><code>today</code> means the local date at the start of the turn.</li>
 <li>A requested delay starts when Walnut receives the request. The worker starts the work when it runs.</li>
 </ul>
@@ -956,7 +950,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <tr><th scope="row"><code>session</code></th><td>The ID of the conversation. Pass it with <code>--session</code> to continue the conversation.</td></tr>
 <tr><th scope="row"><code>turn</code></th><td>The number of the turn in the journal.</td></tr>
 <tr><th scope="row"><code>answer</code></th><td>The text of the answer. It is <code>null</code> when the turn is paused.</td></tr>
-<tr><th scope="row"><code>artifacts</code></th><td>The files that the turn saved. Each file has an <code>id</code>, a <code>name</code>, and a <code>format</code>.</td></tr>
+<tr><th scope="row"><code>artifacts</code></th><td>Files saved by the parent and successful children in this turn’s team. Input attachments are excluded. Each file has an <code>id</code>, a <code>name</code>, and a <code>format</code>.</td></tr>
 <tr><th scope="row"><code>error</code></th><td>An error message, or <code>null</code>.</td></tr>
 <tr><th scope="row"><code>usage</code></th><td>The calls and tokens of the turn and of its agents.</td></tr>
 </tbody>
@@ -1007,7 +1001,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <p class="callout-title">Caution</p>
 <p><code>walnut run</code> has no local access unless you pass <code>--allow-local</code>. With this flag, it reads files, but it cannot edit files or run commands.</p>
 <p>All sessions share the data of one workspace. Sessions are not a security boundary. Use <code>--db PATH</code> to give a caller a separate workspace.</p>
-<p><code>walnut run</code> leaves webhooks in the queue. <code>walnut deliver</code> or <code>walnut tick</code> sends them.</p>
+<p><code>walnut run</code> leaves webhooks in the queue. <code>walnut deliver</code> or <code>walnut worker --once</code> sends them.</p>
 </aside>
 </section>
 </section>
@@ -1030,7 +1024,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 </tbody>
 </table>
 </div>
-<p>Walnut installs 29 starter skills in each new workspace. Examples are <code>sql</code>, <code>research</code>, <code>spreadsheets</code>, <code>charts</code>, <code>scheduling</code>, and <code>team</code>. Type <code>/skills</code> to see all of them. Your changes to a skill stay in the workspace.</p>
+<p>Walnut installs 31 starter skills in each new workspace. Examples are <code>sql</code>, <code>research</code>, <code>spreadsheets</code>, <code>charts</code>, <code>scheduling</code>, and <code>team</code>. Type <code>/skills</code> to see all of them. Your changes to a skill stay in the workspace.</p>
 </section>
 
 <section class="chapter" aria-labelledby="save-skills">
@@ -1233,11 +1227,11 @@ walnut schedule 2027-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb "Summ
 <figcaption>A schedule, a job, and a turn have different IDs. Each job starts one turn in the session of its schedule.</figcaption>
 </figure>
 <h4>Manage schedules</h4>
-<pre data-lang="sh"><code>walnut schedules
-walnut cancel-schedule 2</code></pre>
+<pre data-lang="sh"><code>walnut schedule list
+walnut schedule cancel 2</code></pre>
 <div class="table-wrap">
 <table>
-<caption>Output of walnut schedules</caption>
+<caption>Output of walnut schedule list</caption>
 <thead><tr><th scope="col">id</th><th scope="col">next UTC</th><th scope="col">interval seconds</th><th scope="col">cadence</th><th scope="col">zone</th><th scope="col">prompt</th></tr></thead>
 <tbody>
 <tr><td>1</td><td>2027-01-15 08:00:00</td><td>NULL</td><td>NULL</td><td>NULL</td><td>Summarize my open tasks</td></tr>
@@ -1246,8 +1240,8 @@ walnut cancel-schedule 2</code></pre>
 </table>
 </div>
 <ul>
-<li><code>walnut schedules</code> lists the schedules with the next due time in UTC.</li>
-<li><code>walnut cancel-schedule ID</code> stops a schedule and its jobs that did not start.</li>
+<li><code>walnut schedule list</code> lists the schedules with the next due time in UTC.</li>
+<li><code>walnut schedule cancel ID</code> stops a schedule and its jobs that did not start.</li>
 <li>Write a prompt that works on its own. Name the tables and the skills that the job needs. A job does not see your conversations.</li>
 <li>Each run uses tokens. A repeating job costs tokens at each run.</li>
 </ul>
@@ -1261,7 +1255,7 @@ walnut cancel-schedule 2</code></pre>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>walnut worker</code></th><td>It checks due jobs and paused turns every ten seconds, and sends queued webhooks. It runs until you press <kbd>Ctrl</kbd>+<kbd>C</kbd>.</td></tr>
-<tr><th scope="row"><code>walnut tick</code></th><td>It runs one pass. It starts due jobs, wakes paused turns, and sends queued webhooks.</td></tr>
+<tr><th scope="row"><code>walnut worker --once</code></th><td>It runs one pass. It starts due jobs, wakes paused turns, and sends queued webhooks.</td></tr>
 <tr><th scope="row"><code>walnut resume</code></th><td>It recovers open turns, and sends queued webhooks.</td></tr>
 </tbody>
 </table>
@@ -1290,14 +1284,14 @@ walnut cancel-schedule 2</code></pre>
 <li>The worker prints the results. A conversation shows a notice at the next prompt.</li>
 <li>The worker has no local access by default. <code>walnut --allow-local worker</code> gives all new jobs read access to that folder.</li>
 <li>Each job runs independently of your conversations. A repeating job gets up to 2,000 characters of its previous result for a comparison.</li>
-<li>A job stops after three failed attempts. <code>/tasks</code> shows it as failed. A schedule that cannot compute its next time stops, and <code>walnut schedules</code> shows the error.</li>
+<li>A job stops after three failed attempts. <code>/tasks</code> shows it as failed. A schedule that cannot compute its next time stops, and <code>walnut schedule list</code> shows the error.</li>
 </ul>
 <details>
 <summary>Run tick every minute with systemd</summary>
 <p>systemd is the service manager of many Linux distributions. The repository has a timer for it.</p>
 <ol>
 <li>Install the program with <code>cargo install --locked --path . --root "$HOME/.local"</code>.</li>
-<li>Copy the two files from <code>adapters/systemd/</code> to <code>~/.config/systemd/user/</code>. The service runs <code>walnut tick</code>.</li>
+<li>Copy the two files from <code>adapters/systemd/</code> to <code>~/.config/systemd/user/</code>. The service runs <code>walnut worker --once</code>.</li>
 <li>Create <code>~/.config/walnut/tick.env</code>. Set <code>WALNUT_DB</code> there if you use a different file. Set <code>OPENAI_API_KEY</code> there or in the service environment. Permit only your user to read the file.</li>
 <li>Run <code>systemctl --user daemon-reload</code>.</li>
 <li>Run <code>systemctl --user enable --now walnut-tick.timer</code>.</li>
@@ -1310,8 +1304,8 @@ walnut cancel-schedule 2</code></pre>
 <h3 id="pause-a-turn">Pause a turn until later</h3>
 <p>A turn can wait for a time and then continue. Use this when the next step needs a result that is not ready.</p>
 <pre class="plain" data-lang="In a conversation"><code>  › Pause this work and continue in 15 minutes.
-  Paused · run walnut tick when due</code></pre>
-<p>The turn stays open in the workspace. After 15 minutes, the next pass of <code>walnut worker</code> or <code>walnut tick</code> continues the turn.</p>
+  Paused · run walnut worker --once when due</code></pre>
+<p>The turn stays open in the workspace. After 15 minutes, the next pass of <code>walnut worker</code> or <code>walnut worker --once</code> continues the turn.</p>
 <ul>
 <li>A delay starts when Walnut receives your request.</li>
 <li>Before the due time, <code>/resume</code> reports that the turn is still paused.</li>
@@ -1329,7 +1323,7 @@ walnut deliver</code></pre>
  the model adds a row to outbox ──► the row commits with the turn
       │
       ▼
- walnut deliver · walnut tick · the end of a turn in a conversation
+ walnut deliver · walnut worker --once · the end of a turn in a conversation
       │
       ▼
  Walnut sends the row with an idempotency key · up to 5 attempts
@@ -1347,7 +1341,7 @@ walnut deliver</code></pre>
 <li>Walnut sends webhooks only to public addresses. <code>walnut config webhook_private 1</code> permits a receiver on your own computer or network.</li>
 <li>Two processes that send at the same time do not send one row twice. Each process claims a row before it sends it.</li>
 <li>Error messages do not show the value of a secret.</li>
-<li><code>walnut run</code> leaves webhooks in the queue. <code>walnut deliver</code> or <code>walnut tick</code> sends them.</li>
+<li><code>walnut run</code> leaves webhooks in the queue. <code>walnut deliver</code> or <code>walnut worker --once</code> sends them.</li>
 </ul>
 <aside class="callout caution">
 <p class="callout-title">Caution</p>
@@ -1370,12 +1364,12 @@ walnut deliver</code></pre>
 <li>The assignments can run independently, for example two counts on different tables.</li>
 <li>You want another agent to check the evidence, for example a verifier that compares two results.</li>
 </ul>
-<p>In a sample comparison, one agent finished in 8.34 seconds. Two workers and a verifier took 16.40 seconds. Both gave the correct count and total. The team gives you a check, not a faster answer.</p>
+<p>A team gives you an independent check or parallel work, not necessarily a faster answer.</p>
 </section>
 
 <section class="chapter" aria-labelledby="try-a-team">
 <h3 id="try-a-team">Try a team</h3>
-<p>This walk-through uses the imported sample sheet from <a href="#first-spreadsheet">Import a spreadsheet</a>.</p>
+<p>This walk-through uses the imported sample sheet from <a href="#first-spreadsheet">Attach a spreadsheet</a>.</p>
 <pre class="plain" data-lang="In a conversation"><code>  › Delegate two tasks. Count expenses and sum the amounts. Have a verifier check both results.
   › /tree
   › /results
@@ -1516,7 +1510,7 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 </ul>
 <details>
 <summary>Lower the limits for one team</summary>
-<p>A parent agent can request lower limits for one team. Ask for it in your request, or let the model pass a budget with the delegation call: <code>budget={max_tokens=80000,deadline_seconds=600}</code>.</p>
+<p>A parent agent can request lower limits for one team. Ask for it in your request, or let the model pass a budget with the delegation call: <code>"budget": {"max_tokens": 80000, "deadline_seconds": 600}</code>.</p>
 </details>
 </section>
 
@@ -1714,7 +1708,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </details>
 <details>
 <summary>Job 2: Review of a draft</summary>
-<p>The review runs when <code>luna_review</code> is <code>1</code>, the default. The draft is eligible after at least two results, after the results of a team, or when the effort is medium or high. Luna receives excerpts of your request and of the last four results. It answers two questions:</p>
+<p>The review runs when <code>luna_review</code> is <code>1</code>, the default. The draft is eligible after at least two results, after the results of a team, or when the effort is medium or high. Luna receives excerpts of your request and of the last four results. For drafts longer than 6,000 characters, Luna sees the first and last 3,000 characters. The review cache uses a digest of the entire draft. It answers two questions:</p>
 <ul>
 <li>Does the evidence contradict the draft, or does the draft claim success after a failure?</li>
 <li>Is a requested deliverable absent, and can the model supply it?</li>
@@ -1738,21 +1732,6 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li>Identical inputs share one saved answer, also across sessions. Add <code>fresh=true</code> for a new judgment.</li>
 <li>Walnut saves the inputs and the answers in <code>_decisions</code>. Send only data that is suitable for the model provider.</li>
 </ul>
-</details>
-<details class="wide">
-<summary>What routing changes in practice</summary>
-<p>On 2026-12-12, six requests ran in fresh workspaces. They covered arithmetic, preferences, a saved skill, spreadsheet analysis, two local files, and a follow-up question.</p>
-<div class="table-wrap wide">
-<table>
-<thead><tr><th scope="col">Run</th><th scope="col">Correct</th><th scope="col">Main calls</th><th scope="col">Luna calls</th><th scope="col">Input tokens</th><th scope="col">Elapsed time</th></tr></thead>
-<tbody>
-<tr><th scope="row">Baseline</th><td>6 of 6</td><td>13</td><td>6</td><td>18,022</td><td>15.90 s</td></tr>
-<tr><th scope="row">Luna routing enabled</th><td>6 of 6</td><td>8</td><td>7</td><td>12,166</td><td>10.45 s</td></tr>
-<tr><th scope="row">Fixed low effort</th><td>6 of 6</td><td>9</td><td>0</td><td>9,219</td><td>9.13 s</td></tr>
-</tbody>
-</table>
-</div>
-<p>The routed run used the fewest calls of the main model. Fixed low effort was the fastest run. This small sample does not prove a general speedup or a lower cost.</p>
 </details>
 </section>
 
@@ -1833,7 +1812,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </table>
 </div>
 <ul>
-<li>Type <code>/resume</code> in the conversation, or run <code>walnut resume</code>, <code>walnut tick</code>, or <code>walnut run --session ID --resume</code>.</li>
+<li>Type <code>/resume</code> in the conversation, or run <code>walnut resume</code>, <code>walnut worker --once</code>, or <code>walnut run --session ID --resume</code>.</li>
 <li>One process at a time drives a session. Walnut records a lease for each session and renews it while the process runs. After a crash, another process must wait for the lease to expire. The setting <code>lease</code> sets the time: 120 seconds by default.</li>
 <li>Walnut rebuilds the conversation from the journal after a restart. Thus the journal is also the memory of Walnut.</li>
 <li>Each call of a script to the runtime is an effect. Walnut saves each effect with its result in <code>_wasm_effects</code>. Run <code>walnut wasm replay TURN CALL_ID</code> to run such a call again without a network. Walnut compares the two outputs.</li>
@@ -1861,7 +1840,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li>At 80% of a threshold, Luna can recommend an early summary at the end of a turn.</li>
 <li>When Walnut compacts, it summarizes the completed steps and keeps your current request. The full journal stays in <code>_log</code>.</li>
 <li>A new summary changes the prefix. The cache then starts again.</li>
-<li>In completed turns, Walnut sends a preview of a result longer than 1,024 characters. The preview includes a query for the full result.</li>
+<li>In completed turns, Walnut keeps the request and final answer in subsequent model history and drops intermediate tool outputs. The full journal stays in <code>_log</code>.</li>
 </ul>
 </section>
 
@@ -1901,7 +1880,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <thead><tr><th scope="col">Area</th><th scope="col">What Walnut does</th><th scope="col">What is not covered</th></tr></thead>
 <tbody>
 <tr><th scope="row">The record of a turn</th><td>The journal holds each request, each result, and each answer. <code>walnut log</code> and <code>_log</code> show them.</td><td>A recorded step can still contain a wrong conclusion.</td></tr>
-<tr><th scope="row">Recovery</th><td>Small models of the runtime, the scheduler, the webhook queue, the replay of effects, the merge of a copy of the workspace, and MCP tool calls pass eight checks with TLA+, a specification language and model checker. Five Lean models and four verified code paths support the same rules.</td><td>The models are small. They assume that each SQLite transaction is atomic. They exclude manual edits by the owner.</td></tr>
+<tr><th scope="row">Recovery</th><td>Small models of the runtime, the scheduler, the webhook queue, the replay of effects, the merge of a copy of the workspace, and MCP tool calls pass eight checks with TLA+, a specification language and model checker. Four Lean models and four verified code paths support the same rules.</td><td>The models are small. They assume that each SQLite transaction is atomic. They exclude manual edits by the owner.</td></tr>
 <tr><th scope="row">Permissions</th><td>The runtime enforces each grant. A model, a skill, or a web page cannot grant permissions.</td><td>A command that you approve runs with the permissions of your account.</td></tr>
 <tr><th scope="row">MCP servers</th><td>Walnut follows the policy of the server before each call. It does not run the same call again after an interruption.</td><td>A server runs with the permissions of your account. The kind of a tool comes from the server.</td></tr>
 <tr><th scope="row">Review by Luna</th><td>Luna flags claims without support and missing deliverables.</td><td>Luna cannot prove that an answer is correct.</td></tr>
@@ -1973,7 +1952,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </table>
 </div>
 <ul>
-<li><code>walnut --help</code> shows the help page. <code>walnut run --help</code>, <code>walnut schedule --help</code>, <code>walnut team --help</code>, and <code>walnut mcp --help</code> show the options of those commands.</li>
+<li><code>walnut --help</code> shows the basics. Use <code>walnut --help-all</code> for the full list. <code>walnut run --help</code>, <code>walnut schedule --help</code>, <code>walnut team --help</code>, and <code>walnut mcp --help</code> show the options of those commands.</li>
 <li>The other subcommands have no help option. They treat <code>--help</code> as an argument. For example, <code>walnut import --help</code> looks for a file with that name.</li>
 <li>Put a flag before the prompt: <code>walnut --allow-local "your message"</code>.</li>
 </ul>
@@ -2018,7 +1997,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/files [PATH]</code></th><td>List saved files, or inspect a local path.</td></tr>
 <tr><th scope="row"><code>/forget ID</code></th><td>Remove a saved preference.</td></tr>
 <tr><th scope="row"><code>/fs [PATH]</code></th><td>List the files of <code>/workspace</code>, or read one file.</td></tr>
-<tr><th scope="row"><code>/help</code></th><td>List chat commands.</td></tr>
+<tr><th scope="row"><code>/help</code>, <code>/help all</code></th><td>Show common commands or the full list.</td></tr>
 <tr><th scope="row"><code>/history</code></th><td>Show recent turns.</td></tr>
 <tr><th scope="row"><code>/learn ID NAME</code></th><td>Save a reviewed draft as a skill.</td></tr>
 <tr><th scope="row"><code>/lessons</code></th><td>Review past teams.</td></tr>
@@ -2203,7 +2182,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>OPENAI_API_KEY is not set</code></th><td>The key is missing.</td><td>Run <code>export OPENAI_API_KEY="your-key"</code> before you start Walnut.</td></tr>
 <tr><th scope="row"><code>session busy</code></th><td>Another process holds the session.</td><td>Stop the other process, or wait for the lease to expire. The default is 120 seconds.</td></tr>
 <tr><th scope="row"><code>Unfinished work · /resume to continue</code></th><td>An interrupt or a crash left a turn open.</td><td>Type <code>/resume</code>, or run <code>walnut resume</code>.</td></tr>
-<tr><th scope="row"><code>Paused · run walnut tick when due</code></th><td>The turn waits for a due time.</td><td>Start <code>walnut worker</code>, or run <code>walnut tick</code> after the due time.</td></tr>
+<tr><th scope="row"><code>Paused · run walnut worker --once when due</code></th><td>The turn waits for a due time.</td><td>Start <code>walnut worker</code>, or run <code>walnut worker --once</code> after the due time.</td></tr>
 <tr><th scope="row"><code>no open turn for this session</code></th><td>You used <code>--resume</code> for a session without an open turn.</td><td>Send a new prompt without <code>--resume</code>.</td></tr>
 <tr><th scope="row"><code>No local access. Start interactive walnut or use --allow-local.</code></th><td>The turn has no grant to read files.</td><td>Add <code>--allow-local</code>, or approve the read in a conversation.</td></tr>
 <tr><th scope="row"><code>use interactive walnut --review and approve each action</code></th><td>The model wants to edit a file or to run a command without a grant.</td><td>Start with <code>walnut --review</code> and approve the action.</td></tr>
@@ -2222,7 +2201,6 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>invalid Zip archive</code></th><td>The download of the Python interpreter failed, or the file is not a zip file.</td><td>Download <code>python-3.15.2-wasi_sdk-33.zip</code> from the <a href="https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2">release page</a>. Then run <code>walnut wasm install-cpython --path PATH</code>.</td></tr>
 <tr><th scope="row"><code>CPython-WASI is not installed</code></th><td>The interpreter is missing, and <code>cpython_auto_install</code> is <code>0</code>.</td><td>Run <code>walnut wasm install-cpython</code>. If the download fails, follow the row for <code>invalid Zip archive</code>. Or set <code>WALNUT_CPYTHON_WASM</code> to a folder with the interpreter.</td></tr>
 <tr><th scope="row"><code>Walnut · File exists</code></th><td>An export or a backup does not replace a file.</td><td>Use a new path.</td></tr>
-<tr><th scope="row"><code>Walnut · FOREIGN KEY constraint failed</code></th><td>You undid a turn that added a file to <code>/workspace</code>. A later turn added a file with the same content.</td><td>Undo the later turn first.</td></tr>
 <tr><th scope="row"><code>MCP server NAME is not attached to this chat. Ask the user to run /mcp NAME</code></th><td>The model called a server that is not attached to this conversation.</td><td>Type <code>/mcp NAME</code>. Or run <code>walnut mcp auto NAME on</code> for each new conversation.</td></tr>
 <tr><th scope="row"><code>MCP server NAME needs approval</code></th><td>No person can answer the question, for example in <code>walnut run</code>.</td><td>Set the policy of the server: <code>walnut mcp policy NAME reads</code> for read-only tools, or <code>allow</code> for all tools.</td></tr>
 <tr><th scope="row"><code>MCP server NAME needs the user's permission for agents</code></th><td>An agent called a server, and no person can answer.</td><td>Run the task in a conversation. Answer the question of Walnut.</td></tr>
@@ -2279,8 +2257,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/index.md">Walnut knowledge</a>: the index of decisions and records.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/teams.md">Run a team of Walnuts</a>: budgets, messages, and peers.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/walnut-spec.html">Walnut product and architecture spec</a> (HTML): the database and the run loop. GitHub shows the source text. Download the file to open it in a browser.</li>
-<li><a href="https://github.com/nibzard/walnut/blob/main/adapters/systemd/README.md">Wake Walnut on Linux</a>: a systemd timer that runs <code>walnut tick</code> once per minute.</li>
-<li><a href="https://github.com/nibzard/walnut/blob/main/notes/luna-routing.md">Luna routing and batching</a>: the benchmark method and more runs.</li>
+<li><a href="https://github.com/nibzard/walnut/blob/main/adapters/systemd/README.md">Wake Walnut on Linux</a>: a systemd timer that runs <code>walnut worker --once</code> once per minute.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/notes/runtime-guarantees.md">Runtime guarantees</a>: what the models of the runtime prove.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/notes/wasm-runtime.md">WebAssembly runtime</a>: Python in the sandbox, effects, copies of the workspace, and measurements.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/formal/README.md">Check Walnut with TLA+</a>: how to run the TLA+ and Lean checks.</li>

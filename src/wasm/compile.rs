@@ -166,11 +166,12 @@ pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
         )
         .unwrap()
     });
-    static RE_NOFILTER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?s)^(.+?)\s+for\s+([a-zA-Z_]\w*)\s+in\s+(.+)$"#).unwrap()
-    });
+    static RE_NOFILTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?s)^(.+?)\s+for\s+([a-zA-Z_]\w*)\s+in\s+(.+)$"#).unwrap());
     let trimmed = code.trim();
-    let (agg, body) = if let Some(b) = trimmed.strip_prefix("sum(").and_then(|s| s.strip_suffix(')'))
+    let (agg, body) = if let Some(b) = trimmed
+        .strip_prefix("sum(")
+        .and_then(|s| s.strip_suffix(')'))
     {
         let inner = b.trim();
         let inner = inner
@@ -179,7 +180,10 @@ pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
             .unwrap_or(inner)
             .trim();
         (AggKind::Sum, inner)
-    } else if let Some(b) = trimmed.strip_prefix("min(").and_then(|s| s.strip_suffix(')')) {
+    } else if let Some(b) = trimmed
+        .strip_prefix("min(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         let inner = b.trim();
         let inner = inner
             .strip_prefix('[')
@@ -187,7 +191,10 @@ pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
             .unwrap_or(inner)
             .trim();
         (AggKind::Min, inner)
-    } else if let Some(b) = trimmed.strip_prefix("max(").and_then(|s| s.strip_suffix(')')) {
+    } else if let Some(b) = trimmed
+        .strip_prefix("max(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         let inner = b.trim();
         let inner = inner
             .strip_prefix('[')
@@ -1076,12 +1083,19 @@ pub fn compile_scalar_python(code: &str) -> Option<Vec<u8>> {
     Some(module.finish())
 }
 
-pub fn compile_rustc(code: &str) -> Result<Vec<u8>> {
+pub fn compile_rustc(code: &str) -> Result<CompiledArtifact> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    if code.len() > 1_000_000 {
+        return Err("Rust source exceeds 1 MB".into());
+    }
     let dir = tempfile::TempDir::new()?;
     let src = dir.path().join("skill.rs");
     let out = dir.path().join("skill.wasm");
     fs::write(&src, code)?;
-    let output = Command::new("rustc")
+    let errors = dir.path().join("diagnostics");
+    let mut command = Command::new("rustc");
+    command
         .args([
             "--target",
             "wasm32-unknown-unknown",
@@ -1093,22 +1107,51 @@ pub fn compile_rustc(code: &str) -> Result<Vec<u8>> {
         ])
         .arg(&out)
         .arg(&src)
-        .output()?;
-    if !output.status.success() {
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&errors)?)
+        .process_group(0);
+    unsafe {
+        command.pre_exec(|| {
+            for (resource, bytes) in [
+                (libc::RLIMIT_FSIZE, 64 << 20),
+                (libc::RLIMIT_AS, 4_u64 << 30),
+            ] {
+                let limit = libc::rlimit {
+                    rlim_cur: bytes,
+                    rlim_max: bytes,
+                };
+                if libc::setrlimit(resource, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn()?;
+    if !crate::runtime::wait_child(&mut child, 30, "rustc")?.success() {
+        use std::io::Read;
+        let mut message = Vec::new();
+        fs::File::open(errors)?
+            .take(4096)
+            .read_to_end(&mut message)?;
         return Err(format!(
             "rustc wasm compile failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&message)
         )
         .into());
     }
-    Ok(fs::read(&out)?)
+    Ok(CompiledArtifact {
+        abi: "udf-json-v1",
+        source_lang: "rust",
+        wasm: fs::read(out)?,
+        sql: None,
+        has_filter: false,
+    })
 }
 
-pub fn compile_candidate(
-    db: Option<&Connection>,
-    language: &str,
-    code: &str,
-) -> Result<Option<CompiledArtifact>> {
+pub fn compile_candidate(language: &str, code: &str) -> Result<Option<CompiledArtifact>> {
     match language {
         "wat" | "wasm" => Ok(Some(CompiledArtifact {
             abi: "udf-json-v1",
@@ -1137,22 +1180,6 @@ pub fn compile_candidate(
                 }));
             }
             Ok(None)
-        }
-        "rust" => {
-            let enabled = db
-                .and_then(|conn| crate::team::cfg(conn, "wasm_rustc", 0).ok())
-                .unwrap_or(0)
-                != 0;
-            if !enabled {
-                return Ok(None);
-            }
-            Ok(Some(CompiledArtifact {
-                abi: "udf-json-v1",
-                source_lang: "rust",
-                wasm: compile_rustc(code)?,
-                sql: None,
-                has_filter: false,
-            }))
         }
         _ => Ok(None),
     }
@@ -1245,7 +1272,7 @@ pub fn try_promote(
     code: &str,
     schema_hash: &str,
 ) -> Result<Option<String>> {
-    let Some(compiled) = compile_candidate(Some(db), language, code)? else {
+    let Some(compiled) = compile_candidate(language, code)? else {
         return Ok(None);
     };
     let digest = save_artifact(db, skill, code, schema_hash, &compiled)?;
@@ -1274,5 +1301,12 @@ pub fn execute_artifact_cached(
         (Some(_), Some(rows)) => build_rows_array_input(input_json, rows, has_filter)?,
         _ => input_json.to_string(),
     };
-    run_pure_json_cached(wasm, precompiled, "run", &payload, DEFAULT_FUEL, DEFAULT_MEMORY)
+    run_pure_json_cached(
+        wasm,
+        precompiled,
+        "run",
+        &payload,
+        DEFAULT_FUEL,
+        DEFAULT_MEMORY,
+    )
 }

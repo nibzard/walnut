@@ -2,8 +2,7 @@
 
 Use one agent for simple work. Delegate when assignments can run independently
 or when you need another agent to check the evidence. Each child uses model
-tokens. In the [expense comparison](../notes/team-benchmark.md), one agent
-finished faster than a team.
+tokens.
 
 ## Try a team
 
@@ -67,6 +66,13 @@ Its old schedules stay paused. Create new schedules as needed.
 Agents in one database share tables, skills, artifacts and readable journals.
 A name identifies a role. It offers no data isolation. Children start with
 ordinary workspace permissions. A child can add data and save artifacts.
+For local research, use `request("delegate", {"local": True, "tasks": ["Read README.md"]})`.
+Walnut requests missing access before it creates assignments. If you deny the
+request, it starts no researchers. Set `local` to `False` to withhold access.
+Omit it to use the current grant. With Git access, use
+`request("repository", {"view": "diff", "path": "README.md"})`.
+Other views are `status` and `history`.
+
 An approved read grant extends to the parent's direct `delegate` assignments,
 including the verifier. Walnut records the path, device and inode for each
 assignment. A worker must run in that directory, including after a restart.
@@ -91,7 +97,7 @@ request("delegate", {"tasks": [
 ]})
 ```
 
-- A task is a table with `task`, `isolate`, and an optional `verify_sql`.
+- A task is a dict with `task`, `isolate`, and an optional `verify_sql`.
   `isolate` can be `true`, `false`, or a number. Set `isolate` on the
   `delegate` call to apply it to each task that has no own value. Without
   `isolate`, Walnut uses the setting `team_isolate`.
@@ -133,7 +139,9 @@ an earlier excerpt. All agents in this database can read saved excerpts.
 The terminal shows up to eight assignments during a turn. Its footer and
 the `usage` object from `walnut run` include the final response, Luna
 calls and child usage in the budget created by this turn. Totals cover
-usage recorded so far. Background work can finish later. Waiting for
+usage recorded so far. The artifact count matches the files returned by
+`walnut run`, including files saved by successful children in that budget.
+Background work can finish later. Waiting for
 a budget created by another turn does not charge it again.
 
 Use `/lessons` to check assignments, completion, tokens and owner feedback.
@@ -230,9 +238,14 @@ request("delegate", {
 })
 ```
 
-`delegate` queues and joins the assignments. All workers share the configured token limit. Use an optional `budget` table to lower limits for one turn. The optional verifier consumes
+`delegate` queues and joins the assignments. All workers share the configured token limit. Use an optional `budget` dict to lower limits for one turn. The optional verifier consumes
 one slot and sees the original assignments and up to 3,000 characters per result. Longer previews point to `_team_tasks.result`. For a blind check,
 give two independent agents the same source and ask the parent to compare.
+
+A response can cross the shared token limit. Walnut keeps a completed answer
+and records the overrun in `_team_events`. A required review needs a remaining
+budget to start. If the budget runs out first, the assignment fails and the
+draft remains unverified. Cancellation and deadlines still apply.
 
 For background work, use one call per line. Substitute the returned IDs.
 
@@ -298,10 +311,13 @@ This converts the estimate to 250,000 tokens. The lower of that value and
 any explicit token limit applies. The estimate uses one rate for all
 models, cached input, uncached input and output. Set `team_max_cents` to
 zero before disabling the rate. To request smaller limits for a single
-team, pass `budget={max_tokens=80000,deadline_seconds=600,max_cents=25}`
+team, pass `"budget": {"max_tokens": 80000, "deadline_seconds": 600, "max_cents": 25}`
 with the delegation call. Omit `max_cents` if no rate is configured.
 
-Budget checks occur between steps. Concurrent requests already in flight
+Budget checks occur between steps. A child can finish at the exact token
+limit if its final answer is ready and all required reviews are complete.
+A pending tool call or review requires remaining budget.
+Concurrent requests already in flight
 can exceed a token or time limit. Parent calls are separate. These limits
 do not set a billing cap. Cancellation stops future steps. It cannot retract
 a provider request or undo committed work.
@@ -350,7 +366,10 @@ The default accepted kind is `message` and the default recipient is `owner`.
 Use comma-separated lists to allow more kinds or recipients. For example,
 `team link desk desk.db message,skill,fact,artifact owner,reviewer`.
 Use `team peers` to inspect links and `team unlink desk` to revoke one.
-An item outside the receiver's policy stays pending.
+An item outside the receiver's policy stays undelivered. The receiver
+records the reason without the body. After the sender syncs, `team outbox`
+shows `blocked` with that reason. Each sync checks the item again, so it
+arrives once the receiver's policy allows it.
 
 Use `team send desk:owner "Ready"` for a message. The model needs
 `--allow-delivery` to send a peer message. Owners can also use

@@ -85,7 +85,7 @@ pub fn owned<'a>(
 
 pub fn check_owner(db: &Connection, session: &str, owner: &str) -> Result<()> {
     if !db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=? AND owner=?)",
+        "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=? AND owner=? AND until>unixepoch('subsec'))",
         [session, owner],
     )? {
         return Err("session busy".into());
@@ -94,7 +94,7 @@ pub fn check_owner(db: &Connection, session: &str, owner: &str) -> Result<()> {
 }
 
 pub fn renew(db: &Connection, session: &str, owner: &str) -> Result<()> {
-    if db.execute("UPDATE _runs SET until=unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120) WHERE session=? AND owner=?",[session,owner])?!=1{return Err("session busy".into())}
+    if db.execute("UPDATE _runs SET until=unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120) WHERE session=? AND owner=? AND until>unixepoch('subsec')",[session,owner])?!=1{return Err("session busy".into())}
     Ok(())
 }
 
@@ -178,18 +178,9 @@ struct ExecArgs {
     code: String,
 }
 
-#[derive(deser::Deserialize)]
-struct SqlArgs {
-    query: String,
-}
-
 fn parse_call(name: &str, args: &str) -> Result<ExecArgs> {
     match name {
         "exec" => Ok(deser_json::from_str(args)?),
-        "sql" => Ok(ExecArgs {
-            language: "sql".into(),
-            code: deser_json::from_str::<SqlArgs>(args)?.query,
-        }),
         _ => Err(format!("unknown tool {name}").into()),
     }
 }
@@ -213,11 +204,14 @@ fn step(
         return Ok(Next::Done(db.scalar("SELECT ?->>'answer'", [body])?));
     }
     let pending=db.tuple::<(String, String, String)>("WITH last AS (SELECT id,body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1)
-    SELECT item.value->>'call_id',coalesce(item.value->>'name','sql'),coalesce(CAST(item.value->>'arguments' AS TEXT),'null')
+    SELECT item.value->>'call_id',coalesce(item.value->>'name',''),coalesce(CAST(item.value->>'arguments' AS TEXT),'null')
     FROM last,json_each(last.body) item WHERE item.value->>'type'='function_call'
     AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?2 AND session=?1 AND id>last.id AND kind='result' AND body->>'call_id'=item.value->>'call_id')
-    AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind IN ('end','reflect'))
+    AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind='end')
     ORDER BY item.key LIMIT 1",params![session,turn]).optional()?;
+    if assignment && (last != "model" || pending.is_some()) {
+        crate::team::check(db, turn, crate::team::Phase::Work)?;
+    }
     let Some((id, name, args)) = pending else {
         if last == "model" {
             let answer:String=db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body])?;
@@ -225,6 +219,9 @@ fn step(
             AND (SELECT count(*) FROM _log WHERE turn=?1 AND kind='revision')<2
             AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?;
             if review {
+                if assignment {
+                    crate::team::check(db, turn, crate::team::Phase::Review)?;
+                }
                 return Ok(Next::Review(answer));
             }
             return Ok(Next::Finish(answer));
@@ -288,21 +285,15 @@ fn step(
         return Ok(Next::Verified(id));
     }
     match language.as_str() {
-        "python" | "cpython" => return Ok(Next::Script(id, code)),
+        "python" => return Ok(Next::Script(id, code)),
         "wasm" | "wat" | "wasi" => return Ok(Next::Wasm(id, language, code)),
-        "lua" => {
-            return match crate::migration::translate(&code) {
-                Some(script) => Ok(Next::Script(id, script)),
-                None => fail(db, "legacy Lua needs review and conversion to Python".into()),
-            };
-        }
         "sql" | "reads" => (),
         _ => return fail(db, "unknown language".into()),
     }
     db.execute_batch("BEGIN IMMEDIATE")?;
     renew(db, session, owner)?;
     if assignment {
-        crate::team::check(db, turn)?;
+        crate::team::check(db, turn, crate::team::Phase::Work)?;
     }
     let input = if skill {
         db.scalar(
@@ -412,6 +403,7 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
     if crate::team::delegated(session)
         && let Some(task) = crate::team::parent_task(db, session)?
     {
+        crate::team::check(db, turn, crate::team::Phase::Finish)?;
         crate::team::terminal(db, task.id, "done", answer)?;
     }
     if crate::team::cfg(db, "auto_skills", 1)? == 1 {
@@ -432,9 +424,6 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             return Err("interrupted".into());
         }
         check_owner(db, session, &owner)?;
-        if assignment {
-            crate::team::check(db, turn)?;
-        }
         let action = step(db, session, turn, &owner, assignment)?;
         match action {
             Next::Continue => (),
@@ -468,9 +457,8 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                 }
             }
             Next::Wasm(id, language, code) => {
-                if crate::wasm::runtime::execute(
-                    db, session, turn, &owner, &id, &language, &code,
-                )? {
+                if crate::wasm::runtime::execute(db, session, turn, &owner, &id, &language, &code)?
+                {
                     return Ok(None);
                 }
             }
@@ -478,7 +466,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                 if assignment {
                     crate::team::progress(db, session, turn, &owner)?;
                     check_owner(db, session, &owner)?;
-                    crate::team::check(db, turn)?;
+                    crate::team::check(db, turn, crate::team::Phase::Work)?;
                 }
                 crate::model::respond(db, session, turn, &owner)?
             }
@@ -497,19 +485,19 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     result
 }
 
-struct Heartbeat {
+pub(crate) struct Heartbeat {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Heartbeat {
-    fn start(db: &Connection, session: &str, owner: &str) -> Result<Self> {
+    pub(crate) fn start(db: &Connection, session: &str, owner: &str) -> Result<Self> {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let Some(path) = db.path().filter(|p| !p.is_empty()).map(String::from) else {
             return Ok(Self { stop, thread: None });
         };
         let lease = crate::team::cfg(db, "lease", 120)?.max(1);
-        let every = std::time::Duration::from_secs((lease as u64 / 3).max(1));
+        let every = std::time::Duration::from_millis((lease as u64 * 1000 / 3).max(100));
         let (session, owner, flag) = (session.to_string(), owner.to_string(), stop.clone());
         let thread = std::thread::spawn(move || {
             let mut conn: Option<Connection> = None;

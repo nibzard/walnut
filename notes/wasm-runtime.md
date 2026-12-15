@@ -5,9 +5,9 @@ Research and implementation date 2026-12-14
 Walnut embeds [Wasmtime](https://github.com/bytecodealliance/wasmtime) 51.0.1
 alongside SQLite so SQLite acts as the relational state store,
 content-addressed virtual filesystem, deterministic effect journal, and
-compiled skill cache. Monty has been removed; all `python` turns route to
-either a native `request(...)` fast-path parser (`src/wasm/fast_req.rs`) or
-CPython 3.15 WASI (`src/wasm/cpython.rs`).
+compiled skill cache. All `python` turns route to either a native
+`request(...)` fast-path parser (`src/wasm/fast_req.rs`) or CPython 3.15
+WASI (`src/wasm/cpython.rs`).
 
 ## Architecture
 
@@ -18,7 +18,7 @@ CPython 3.15 WASI (`src/wasm/cpython.rs`).
   `wasm_vtab(module, fn, input)` execute fuel-metered, memory-capped pure
   WASM inside SQL queries with zero DB or network imports.
 - **Deterministic event-sourced effect kernel** ([`src/wasm/runtime.rs`](../src/wasm/runtime.rs)):
-  Effectful `wat`, `wasm`, `wasi`, `python`, and `cpython` calls run outside SQLite
+  Effectful `wat`, `wasm`, `wasi`, and `python` calls run outside SQLite
   write transactions. Each local effect (`sql_read`, `sql_exec`, `fs_*`,
   `outbox_emit`, `branch_*`) commits atomically with its row in
   `_wasm_effects` and inverse triggers in `_undo`. External calls
@@ -100,7 +100,7 @@ CPython 3.15 WASI (`src/wasm/cpython.rs`).
 
 ## Measured checks (`target/release/walnut`, 2026-12-14)
 
-Results from `uv run python benchmark/wasm_os.py` (timings include CLI
+Results from `python3 benchmark/wasm_os.py` (timings include CLI
 process startup unless noted):
 
 | Benchmark | Measured result |
@@ -113,7 +113,7 @@ process startup unless noted):
 | Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0124 s/turn avg (vs 0.0967 s CPython-WASI) |
 | CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1049 s exec, 0.0117 s `undo` |
 
-All 10 workloads in `uv run python benchmark/longitudinal.py --native target/release/walnut --repeats 6`
+All 10 workloads in `python3 benchmark/longitudinal.py --native target/release/walnut --repeats 6`
 passed (`filter`, `regional`, and `squares` 6/6 reuses; `rejection` stayed
 unpublished; `squares` total `0.6287 s` vs `0.8953 s` off and `0.9148 s`
 original). Targeted checks passed for pure-Python `install-pkg` (`[WALNUT]`,
@@ -122,7 +122,7 @@ branch-merge and `--allow-destructive` forwarding checks (`APPEND`,
 `DENIED_WITHOUT_FLAG`, `DISJOINT_UPDATE`, `ROW_CONFLICT`, `PK_CONFLICT`),
 plain-dict Python return values without an `"operation"` key (`{'a': 1}`
 after fixing SQLite 3-valued `NULL` evaluation in [`src/tools.rs`](../src/tools.rs)),
-all 5 Lean proofs (`formal/lean/*.lean`), and all 7 TLC configs (`WasmReplay`,
+all 4 Lean proofs (`formal/lean/*.lean`), and all 7 TLC configs (`WasmReplay`,
 `WasmReplayStall`, `WasmBranchMerge`, `Outbox`, `Runtime`, `RuntimeStall`,
 `Scheduler`).
 

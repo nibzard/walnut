@@ -38,6 +38,7 @@ struct Actions {
     lost: Vec<String>,
     destructive: bool,
     write: bool,
+    outbox: bool,
 }
 
 fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
@@ -71,12 +72,13 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_config"
                         | "_inputs"
                         | "_decisions"
-                        | "_helpers"
                         | "_skill_runs"
                         | "_skill_inputs"
                         | "_usage_turns"
                         | "_specializations"
                         | "_proposals"
+                        | "_proposal_states"
+                        | "_replay_schema"
                         | "_replay_examples"
                         | "_executions"
                         | "_bindings"
@@ -116,7 +118,9 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         _ if p.reads => false,
         Insert { table_name } => {
             a.write = true;
-            public(table_name) || p.delivery && table_name.eq_ignore_ascii_case("outbox")
+            let outbox = table_name.eq_ignore_ascii_case("outbox");
+            a.outbox |= outbox;
+            public(table_name) || p.delivery && outbox
         }
         Update { table_name, .. } | Delete { table_name } => {
             if table_name != "sqlite_master" && table_name != "sqlite_schema" {
@@ -259,6 +263,9 @@ fn query(
     let mut chars = out.chars().count();
     while let Some(row) = rows.next()? {
         if count == p.max_rows {
+            if p.replay {
+                return Err("replay rejected truncated data".into());
+            }
             out.push_str(&format!(
                 "\n… more than {count} rows: LIMIT/OFFSET or a narrower WHERE"
             ));
@@ -275,6 +282,9 @@ fn query(
         chars += out[before..].chars().count();
         count += 1;
         if chars > p.max_chars {
+            if p.replay {
+                return Err("replay rejected truncated data".into());
+            }
             let note = format!(
                 "\n… cut at {} characters: fewer columns, or substr()",
                 p.max_chars
@@ -355,6 +365,12 @@ fn run_sql(
     verify: bool,
 ) -> Result<String> {
     crate::wasm::sync_registry(db)?;
+    let branch = p.delivery && crate::wasm::branch::is_branch(db);
+    let p = Policy {
+        delivery: p.delivery && !branch,
+        ..p
+    };
+    const DIRTY: &str = "SELECT count(*) FROM outbox WHERE NOT (status='pending' AND attempts=0 AND error IS NULL AND claim IS NULL AND claimed_until IS NULL)";
     let deadline = Instant::now()
         .checked_add(p.timeout)
         .ok_or("invalid timeout")?;
@@ -395,6 +411,7 @@ fn run_sql(
             undo.cover(db, &tables)?;
         }
         let changes = db.total_changes();
+        let dirty = if p.delivery { db.scalar::<i64>(DIRTY, [])? } else { 0 };
         let actions = Arc::new(Mutex::new(Actions::default()));
         let seen = actions.clone();
         let trusted = undo
@@ -417,8 +434,14 @@ fn run_sql(
         db.set_db_config(triggers, false)?;
         db.progress_handler(0, None::<fn() -> bool>)?;
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-        let output = result?;
         let a = actions.lock().unwrap();
+        if branch && a.outbox && result.is_err() {
+            return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
+        }
+        let output = result?;
+        if p.delivery && a.outbox && db.scalar::<i64>(DIRTY, [])? != dirty {
+            return Err("new outbox rows must be pending with no attempts, error or claim".into());
+        }
         if a.destructive && !p.destructive && changes != db.total_changes() {
             return Err("this turn needs --allow-destructive permission".into());
         }

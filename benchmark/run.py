@@ -70,24 +70,6 @@ def score(answer):
     return dict(score=len(FINANCE) - len(missed) - len(false), missed=missed, false=false)
 
 
-def budget_sheet(data):
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    book = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    try:
-        rows = book["Budget"].iter_rows(max_col=2, values_only=True)
-        if next(rows) != ("Category", "Budget (EUR)"):
-            raise ValueError("unexpected budget headers")
-        limits = {name: amount for name, amount in rows if name and name != "Total"}
-        if not limits or not all(isinstance(amount, (int, float)) for amount in limits.values()):
-            raise ValueError("missing category budgets")
-        return "Budget sheet from examples/expenses.xlsx, category limits in euros: " + json.dumps(limits)
-    finally:
-        book.close()
-
-
 def snapshot(names):
     data = {}
     for name in names:
@@ -252,12 +234,9 @@ def trace(state):
         return dict(
             calls=calls,
             executions=execution_trace(db),
-            host_calls=(
-                db.execute("SELECT count(*) FROM _log WHERE kind='host'").fetchone()[0]
-                + db.execute(
-                    "SELECT count(*) FROM _wasm_effects WHERE kind IN ('sql_read','sql_exec','luna_judge','host_call')"
-                ).fetchone()[0]
-            ),
+            host_calls=db.execute(
+                "SELECT count(*) FROM _wasm_effects WHERE kind IN ('sql_read','sql_exec','luna_judge','host_call')"
+            ).fetchone()[0],
             model_calls=sum(kind == "model" for _, kind, *_ in calls),
             tool_results=db.execute("SELECT count(*) FROM _log WHERE kind='result'").fetchone()[0],
             reads=reads,
@@ -364,15 +343,12 @@ def main():
         metavar="PATH",
         help="use a Walnut binary built with --features benchmark",
     )
-    parser.add_argument("--budget-sheet", action="store_true", help="include category limits from the finance workbook")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calls", type=int, default=100)
     parser.add_argument("--modes", nargs="+", choices=ARMS, default=["solo", "natural", "team"])
     parser.add_argument("--case", choices=["roadmap", "coordination", "parallel", "finance"], default="roadmap")
     args = parser.parse_args()
-    if args.budget_sheet and args.case != "finance":
-        parser.error("--budget-sheet requires --case finance")
     if len(set(args.modes)) != len(args.modes):
         parser.error("select each mode once")
     if min(args.repeat, args.timeout, args.calls) < 1:
@@ -392,8 +368,6 @@ def main():
     os.umask(0o077)
     files = snapshot(FILES + (EXAMPLES if args.case == "finance" else []))
     prompt = (BASE / ("prompt.md" if args.case == "roadmap" else args.case + ".md")).read_text()
-    if args.budget_sheet:
-        prompt += "\n" + budget_sheet(files["examples/expenses.xlsx"])
     hashes = {name: sha256(data).hexdigest() for name, data in files.items()}
     manifest = dict(
         files=hashes,

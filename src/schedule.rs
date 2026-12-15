@@ -14,6 +14,16 @@ struct Schedule {
 
 impl Schedule {
     fn occurrence(&self, now: i64) -> Result<(i64, Option<i64>)> {
+        let calendar = [self.zone.is_some(), self.wall.is_some()];
+        let valid = match (self.every, &self.cadence) {
+            (None, None) => calendar == [false, false],
+            (Some(n), None) => n > 0 && calendar == [false, false],
+            (None, Some(c)) => matches!(c.as_str(), "daily" | "weekly") && calendar == [true, true],
+            _ => false,
+        };
+        if !valid {
+            return Err("invalid schedule shape; use one time, an interval, or a calendar cadence with zone and wall time".into());
+        }
         if let Some(cadence) = &self.cadence {
             let zone = self.zone.as_deref().ok_or("missing zone")?;
             let anchor: DateTime = self.wall.as_deref().ok_or("missing wall time")?.parse()?;
@@ -60,20 +70,8 @@ pub fn install(db: &mut Connection) -> Result<()> {
 
 pub fn install_in(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("../sql/schedule.sql"))?;
-    for (table, col, kind) in [
-        ("_schedules", "cadence", "TEXT"),
-        ("_schedules", "zone", "TEXT"),
-        ("_schedules", "wall", "TEXT"),
-        ("_schedules", "error", "TEXT"),
-        ("_jobs", "attempts", "INTEGER NOT NULL DEFAULT 0"),
-        ("_jobs", "error", "TEXT"),
-    ] {
-        if !db.scalar::<bool>(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
-            [table, col],
-        )? {
-            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {kind}"))?;
-        }
+    if !db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM pragma_table_info('_schedules') WHERE name='closed')", [])? {
+        db.execute_batch("ALTER TABLE _schedules ADD COLUMN closed TEXT CHECK (closed IN ('finished','cancelled'))")?;
     }
     Ok(())
 }
@@ -106,7 +104,7 @@ fn add(db: &Connection, args: &[String]) -> Result<i64> {
     }
     let (when, words) = words.split_first().ok_or("missing date and prompt")?;
     let prompt = words.join(" ");
-    validate(&prompt, every)?;
+
     let (due, wall) = match (zone, cadence) {
         (Some(zone), Some("daily" | "weekly")) if every.is_none() => {
             if when
@@ -124,13 +122,19 @@ fn add(db: &Connection, args: &[String]) -> Result<i64> {
         (None, None) => (when.parse::<Timestamp>()?.as_second(), None),
         _ => return Err("use --every or --calendar daily|weekly with --zone".into()),
     };
+    validate(&prompt, every, due)?;
     db.execute("INSERT INTO _schedules(due_at,prompt,repeat_seconds,cadence,zone,wall) VALUES(?,?,?,?,?,?)",params![due,prompt,every,cadence,zone,wall])?;
     Ok(db.last_insert_rowid())
 }
 
-pub fn validate(prompt: &str, every: Option<i64>) -> Result<()> {
+pub fn validate(prompt: &str, every: Option<i64>, due: i64) -> Result<()> {
     if prompt.trim().is_empty() {
         return Err("the prompt must contain text".into());
+    }
+    if let Some(n) = every {
+        due.max(jiff::Timestamp::now().as_second())
+            .checked_add(n)
+            .ok_or("interval exceeds the supported schedule range")?;
     }
     if every.is_some_and(|n| n <= 0) {
         return Err("the interval must be positive".into());
@@ -147,6 +151,7 @@ fn occurrence(
     match schedule.occurrence(now) {
         Ok(found) => Ok(Some(found)),
         Err(error) => {
+            db.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
             eprintln!("schedule {id} disabled: {error}");
             db.execute(
                 "UPDATE _schedules SET due_at=NULL,error=? WHERE id=?",
@@ -161,7 +166,7 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
     let mut failed = false;
     let mut tx = db.immediate()?;
     let due=tx.prepare("SELECT id,due_at,repeat_seconds,cadence,zone,wall FROM _schedules WHERE due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_schedules WHERE schedule=_schedules.id) ORDER BY due_at,id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let assigned=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,s.prompt,t.agent FROM _schedules s JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=? ORDER BY s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let assigned=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,s.prompt,t.agent FROM _schedules s JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=?1 AND NOT EXISTS(SELECT 1 FROM _schedule_retries r WHERE r.schedule=s.id AND (r.retry_at IS NULL OR r.retry_at>?1)) ORDER BY s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, schedule, prompt, agent) in assigned {
         let Some((occurrence, next)) = occurrence(&tx, id, &schedule, now)? else {
             failed = true;
@@ -181,12 +186,19 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
         ) {
             point.finish()?;
             failed = true;
+            tx.execute("INSERT INTO _schedule_retries(schedule,attempts,retry_at) VALUES(?1,1,?2+30)
+                ON CONFLICT(schedule) DO UPDATE SET attempts=attempts+1,retry_at=CASE WHEN attempts=1 THEN ?2+120 END", params![id,now])?;
+            tx.execute(
+                "UPDATE _schedules SET error=substr(?,1,500) WHERE id=?",
+                params![error.to_string(), id],
+            )?;
             eprintln!("team schedule {id} failed: {error}");
             continue;
         }
         point.commit()?;
+        tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
         tx.execute(
-            "UPDATE _schedules SET due_at=? WHERE id=?",
+            "UPDATE _schedules SET due_at=?1,error=NULL,closed=CASE WHEN ?1 IS NULL THEN 'finished' END WHERE id=?2",
             params![next, id],
         )?;
     }
@@ -197,7 +209,7 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
         };
         tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])?;
         tx.execute(
-            "UPDATE _schedules SET due_at=? WHERE id=?",
+            "UPDATE _schedules SET due_at=?1,error=NULL,closed=CASE WHEN ?1 IS NULL THEN 'finished' END WHERE id=?2",
             params![next, id],
         )?;
     }
@@ -224,7 +236,7 @@ fn job(db: &mut Connection, id: i64, permissions: &[String]) -> Result<()> {
         }
     };
     tx.commit()?;
-    if let Some(answer)=runtime::run(db,&session,turn)? && db.execute("UPDATE _jobs SET done=1 WHERE id=? AND done=0 AND EXISTS(SELECT 1 FROM _log WHERE turn=_jobs.turn_id AND kind='end')",[id])?==1{
+    if let Some(answer)=runtime::run(db,&session,turn)? && db.execute("UPDATE _jobs SET done=1,error=NULL WHERE id=? AND done=0 AND EXISTS(SELECT 1 FROM _log WHERE turn=_jobs.turn_id AND kind='end')",[id])?==1{
         println!("{answer}");
     }
     Ok(())
@@ -241,6 +253,10 @@ fn fail(db: &mut Connection, id: i64, error: &str) -> Result<()> {
     else {
         return Ok(());
     };
+    tx.execute(
+        "INSERT INTO _job_failures(job,attempt,error) VALUES(?,?,substr(?,1,500))",
+        params![id, attempts, error],
+    )?;
     if attempts >= 3 {
         tx.execute("UPDATE _jobs SET done=1 WHERE id=?", [id])?;
         if let Some(turn) = turn {
@@ -291,18 +307,51 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
 
 pub fn cancel(db: &mut Connection, id: i64) -> Result<()> {
     let tx = db.immediate()?;
-    if tx.execute("UPDATE _schedules SET due_at=NULL WHERE id=?", [id])? == 0 {
+    let Some(active) = tx
+        .scalar::<bool>("SELECT due_at IS NOT NULL FROM _schedules WHERE id=?", [id])
+        .optional()?
+    else {
         return Err(format!("unknown schedule {id}").into());
-    }
-    tx.execute(
-        "UPDATE _jobs SET done=1 WHERE schedule_id=? AND turn_id IS NULL",
+    };
+    let jobs = tx.execute(
+        "UPDATE _jobs SET done=1,error=NULL WHERE schedule_id=? AND turn_id IS NULL AND done=0",
         [id],
     )?;
+    if !active && jobs == 0 {
+        return Err(format!("schedule {id} is already inactive and has no queued jobs").into());
+    }
+    tx.execute(
+        "UPDATE _schedules SET due_at=NULL,error=NULL,closed='cancelled' WHERE id=?",
+        [id],
+    )?;
+    tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
     tx.commit()?;
     Ok(())
 }
 
+pub const LIST: &str = "SELECT s.id,CASE WHEN s.closed IS NOT NULL THEN s.closed
+      WHEN s.due_at IS NULL AND s.error IS NOT NULL THEN 'disabled' WHEN s.due_at IS NULL THEN 'closed'
+      WHEN r.schedule IS NOT NULL AND r.retry_at IS NULL THEN 'suspended' WHEN r.schedule IS NOT NULL THEN 'retrying'
+      WHEN s.error IS NOT NULL THEN 'retry enabled' ELSE 'waiting' END AS state,
+    datetime(s.due_at,'unixepoch') AS [next UTC],s.repeat_seconds AS [interval seconds],s.cadence,s.zone,s.prompt,s.error AS [last error],
+    datetime(r.retry_at,'unixepoch') AS [retry UTC]
+    FROM _schedules s LEFT JOIN _schedule_retries r ON r.schedule=s.id ORDER BY s.due_at IS NULL,s.due_at,s.id";
+
+pub const JOBS: &str = "SELECT j.id AS Job,j.schedule_id AS Schedule,
+    CASE WHEN j.done AND j.turn_id IS NULL AND j.error IS NULL THEN 'cancelled'
+    WHEN j.done AND j.error IS NOT NULL THEN 'failed' WHEN j.done THEN 'done'
+    WHEN j.error IS NOT NULL THEN 'retrying' WHEN j.turn_id IS NULL THEN 'queued' ELSE 'open' END AS State,
+    j.attempts AS Failures,substr(coalesce(j.error,l.body->>'answer'),1,150) AS Result FROM _jobs j
+    LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end'
+    ORDER BY j.id DESC LIMIT 15";
+
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
+    let (cmd, args) = match (cmd, args) {
+        ("schedule", [op, rest @ ..]) if op == "list" => ("schedules", rest),
+        ("schedule", [op, rest @ ..]) if op == "cancel" => ("cancel-schedule", rest),
+        ("worker", [op]) if op == "--once" => ("tick", &args[..0]),
+        _ => (cmd, args),
+    };
     if cmd == "schedule"
         && args
             .iter()
@@ -310,7 +359,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
             .any(|a| matches!(a.as_str(), "-h" | "--help"))
     {
         println!(
-            "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT"
+            "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT\nwalnut schedule list\nwalnut schedule cancel ID\nwalnut schedule retry ID"
         );
         return Ok(());
     }
@@ -318,10 +367,18 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     install(&mut db)?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
     match cmd {
+        "schedule" if args.len()==2 && args[0]=="retry" => {
+            let id = args[1].parse::<i64>()?;
+            if db.execute("DELETE FROM _schedule_retries WHERE schedule=? AND EXISTS(SELECT 1 FROM _schedules WHERE id=schedule AND due_at IS NOT NULL)", [id])? == 0 {
+                return Err("no failed team schedule with that ID".into());
+            }
+            let last: Option<String> = db.scalar("SELECT error FROM _schedules WHERE id=?", [id])?;
+            println!("retry enabled for schedule {id}{}", last.map(|e| format!("; last error: {e}")).unwrap_or_default());
+        }
         "schedule" => println!("{}", add(&db, args)?),
         "schedules" if args.is_empty() => Output::Table.show(
             &db,
-            "SELECT id AS id,datetime(due_at,'unixepoch') AS [next UTC],repeat_seconds AS [interval seconds],cadence AS cadence,zone AS zone,prompt AS prompt,error AS error FROM _schedules ORDER BY due_at IS NULL,due_at,id",
+            LIST,
             [],
         )?,
         "cancel-schedule" if args.len() == 1 => cancel(&mut db, args[0].parse::<i64>()?)?,

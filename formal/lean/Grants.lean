@@ -2,6 +2,7 @@ namespace Walnut.Grants
 
 inductive Perm where
   | files
+  | repository
   | review
   | yolo
   | ask
@@ -24,7 +25,7 @@ def interactive : Owner → Bool
   | _ => false
 
 def turnOnly (p : Perm) : Bool :=
-  decide (p = .files) || decide (p = .review) || decide (p = .yolo) || decide (p = .ask)
+  decide (p = .files) || decide (p = .repository) || decide (p = .review) || decide (p = .yolo) || decide (p = .ask)
 
 def grants (logged : Perm → Bool) (owner : Owner) (processYolo : Bool) (p : Perm) : Bool :=
   let kept :=

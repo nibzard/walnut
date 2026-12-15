@@ -33,9 +33,9 @@ See the [procedure](../benchmark/README.md#measure-automatic-skill-discovery).
 | Explicit name | 2/2 | 2/2 | 9,122 | 5.466 | 0.01801 |
 | Byte count control | 0/2 | 0/2 | 3,746 | 2.445 | 0.00657 |
 
-Local run `discovery-20261213-101837-dee7e416`. Estimates use the
-[recorded per-model rates](finance-live.md) and each call's cached
-input, uncached input and output. They exclude training and are not bills.
+Local run `discovery-20261213-101837-dee7e416`. Estimates use recorded
+per-model rates and each call's cached input, uncached input and output.
+They exclude training and are not bills.
 
 The first three conditions used identical prompts. The automatic and
 manual trials generated fresh Python. Named trials executed the exact

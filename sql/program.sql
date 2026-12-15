@@ -7,5 +7,5 @@ WITH target AS (
 SELECT name,p.id,p.current AND p.schema_hash=(SELECT digest FROM _replay_schema),
        count(s.section),s.section,s.body
 FROM target LEFT JOIN _verified_programs p ON p.skill=name
-LEFT JOIN skills s ON s.skill=name AND s.section IN ('sql','reads','python','lua','wasm','wat','wasi','cpython')
+LEFT JOIN skills s ON s.skill=name AND s.section IN ('sql','reads','python','wasm','wat','wasi')
 GROUP BY name

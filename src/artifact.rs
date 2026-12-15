@@ -247,69 +247,108 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn ingest(db: &mut Connection, path: &Path) -> Result<()> {
-    let format = extension(path);
-    if !matches!(
-        format.as_str(),
-        "csv" | "xlsx" | "txt" | "md" | "json" | "xml" | "html" | "svg" | "yaml" | "yml" | "toml"
-            | "log"
-            | "py"
-            | "sql"
-    ) {
-        return Err("use CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, or SQL".into());
+pub struct Attachment {
+    name: String,
+    format: String,
+    data: Vec<u8>,
+}
+
+impl Attachment {
+    pub fn load(path: &str) -> Result<Self> {
+        let path = Path::new(path);
+        let format = extension(path);
+        if !matches!(
+            format.as_str(),
+            "csv"
+                | "xlsx"
+                | "txt"
+                | "md"
+                | "json"
+                | "xml"
+                | "html"
+                | "svg"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "log"
+                | "py"
+                | "sql"
+        ) {
+            return Err("use CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, or SQL".into());
+        }
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid filename")?;
+        let mut data = Vec::new();
+        File::open(path)?
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut data)?;
+        if data.len() > LIMIT {
+            return Err("file exceeds 8 MB".into());
+        }
+        Ok(Self {
+            name: name.into(),
+            format,
+            data,
+        })
     }
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or("invalid filename")?;
-    let mut data = Vec::new();
-    File::open(path)?
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut data)?;
+
+    pub fn save(self, tx: &Connection) -> Result<String> {
+        let Self { name, format, data } = self;
+        let turn = crate::undo::owner_turn(tx, &format!("import {name}"))?;
+        let id = Artifact {
+            name: &name,
+            format: &format,
+            content: &data,
+            source: None,
+            inputs: &[],
+        }
+        .save(tx, None, None)?;
+        tx.execute(
+            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+            params![turn, format!("DELETE FROM _artifacts WHERE id={id}")],
+        )?;
+        let mut u = crate::undo::Undo::new(tx, turn, true)?;
+        u.cover(tx, &["fs_blobs".into(), "fs_entries".into()])?;
+        crate::wasm::vfs::write_bytes(tx, &format!("/{name}"), &data)?;
+        u.reset(tx)?;
+        let mut result = vec![id.to_string()];
+        let tables = match format.as_str() {
+            "csv" => vec![table(tx, id, 1, csv(&data))?],
+            "xlsx" => workbook(tx, id, &data)?,
+            _ => Vec::new(),
+        };
+        for tbl in tables {
+            tx.execute(
+                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+                params![
+                    turn,
+                    format!(
+                        "DELETE FROM _inputs WHERE table_name={}",
+                        crate::undo::literal(&tbl)
+                    )
+                ],
+            )?;
+            tx.execute(
+                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+                params![
+                    turn,
+                    format!("DROP TABLE IF EXISTS {}", crate::undo::ident(&tbl))
+                ],
+            )?;
+            result.push(tbl);
+        }
+        Ok(result.join("\t"))
+    }
+}
+
+pub fn ingest(db: &mut Connection, path: &str) -> Result<String> {
+    let file = Attachment::load(path)?;
     let tx = db.immediate()?;
-    let turn = crate::undo::owner_turn(&tx, &format!("import {name}"))?;
-    let id = Artifact {
-        name,
-        format: &format,
-        content: &data,
-        source: None,
-        inputs: &[],
-    }
-    .save(&tx, None, None)?;
-    tx.execute(
-        "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-        params![turn, format!("DELETE FROM _artifacts WHERE id={id}")],
-    )?;
-    let mut u = crate::undo::Undo::new(&tx, turn, true)?;
-    u.cover(&tx, &["fs_blobs".into(), "fs_entries".into()])?;
-    crate::wasm::vfs::write_bytes(&tx, &format!("/{name}"), &data)?;
-    u.reset(&tx)?;
-    let mut result = vec![id.to_string()];
-    let tables = match format.as_str() {
-        "csv" => vec![table(&tx, id, 1, csv(&data))?],
-        "xlsx" => workbook(&tx, id, &data)?,
-        _ => Vec::new(),
-    };
-    for tbl in tables {
-        tx.execute(
-            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-            params![
-                turn,
-                format!("DELETE FROM _inputs WHERE table_name={}", crate::undo::literal(&tbl))
-            ],
-        )?;
-        tx.execute(
-            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-            params![
-                turn,
-                format!("DROP TABLE IF EXISTS {}", crate::undo::ident(&tbl))
-            ],
-        )?;
-        result.push(tbl);
-    }
+    let result = file.save(&tx)?;
     tx.commit()?;
-    println!("{}", result.join("\t"));
-    Ok(())
+    Ok(result)
 }
 
 pub fn read(db: &Connection, id: i64) -> Result<Vec<u8>> {
@@ -321,7 +360,7 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
     match (cmd, args) {
         ("import", paths) if !paths.is_empty() => {
             for path in paths {
-                ingest(&mut db, Path::new(path))?;
+                println!("{}", ingest(&mut db, path)?);
             }
         }
         ("artifacts", []) => Output::Raw.show(&db, LIST, [])?,
@@ -337,7 +376,11 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
                     "This file can contain active content. Inspect it as text before opening it in a browser."
                 )
             }
-            File::create_new(path)?.write_all(&data)?;
+            let parent = Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            file.write_all(&data)?;
+            file.as_file().sync_all()?;
+            file.persist_noclobber(path)?;
         }
         _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }

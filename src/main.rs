@@ -1,4 +1,3 @@
-use crate::store::Query;
 mod approval;
 mod artifact;
 #[cfg(feature = "benchmark")]
@@ -7,7 +6,6 @@ mod chat;
 mod decisions;
 mod local;
 mod mcp;
-mod migration;
 mod model;
 mod outbox;
 mod owner;
@@ -29,9 +27,7 @@ mod tools;
 mod undo;
 mod wasm;
 mod wasm_policy;
-use deser::{Deserialize, Serialize};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use std::{env, error::Error, time::Duration};
+use std::{env, error::Error};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -43,61 +39,6 @@ fn sha256(data: impl AsRef<[u8]>) -> String {
         write!(hex, "{byte:02x}").unwrap();
     }
     hex
-}
-
-#[derive(Deserialize)]
-#[deser(deny_unknown_fields)]
-struct Request {
-    key: String,
-    fact: String,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Receipt {
-    id: i64,
-    inserted: bool,
-}
-
-fn remember(db: &mut Connection, req: Request) -> Result<Receipt> {
-    if req.key.trim().is_empty() || req.fact.trim().is_empty() {
-        return Err("key and fact must be nonempty".into());
-    }
-    let tx = db.immediate()?;
-    tx.prepare("SELECT id, fact FROM walnut_memory")?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS _rs_memory (
-        key TEXT PRIMARY KEY, fact TEXT NOT NULL, result TEXT NOT NULL
-    ) STRICT;",
-    )?;
-    let prior = tx
-        .tuple::<(String, String)>(
-            "SELECT fact, result FROM _rs_memory WHERE key = ?",
-            [&req.key],
-        )
-        .optional()?;
-    if let Some((fact, json)) = prior {
-        let receipt = deser_json::from_str(&json)?;
-        if fact != req.fact {
-            return Err("key already used for a different fact".into());
-        }
-        return Ok(receipt);
-    }
-    let inserted = tx.execute(
-        "INSERT INTO walnut_memory(fact) VALUES (?)
-                ON CONFLICT(fact) DO NOTHING",
-        [&req.fact],
-    )? == 1;
-    let id = tx.scalar("SELECT id FROM walnut_memory WHERE fact = ?", [&req.fact])?;
-    let receipt = Receipt { id, inserted };
-    if tx.execute(
-        "INSERT INTO _rs_memory(key, fact, result) VALUES (?, ?, ?)",
-        params![req.key, req.fact, deser_json::to_string(&receipt)?],
-    )? != 1
-    {
-        return Err("missing journal result".into());
-    }
-    tx.commit()?;
-    Ok(receipt)
 }
 
 fn main() {
@@ -157,8 +98,8 @@ fn dispatch() -> Result<()> {
     {
         return Err("--review requires interactive chat without a prompt".into());
     }
-    if matches!(cmd, Some("-h" | "--help")) {
-        terminal::help_page();
+    if matches!(cmd, Some("-h" | "--help" | "--help-all")) {
+        terminal::help_page(cmd == Some("--help-all"));
         return Ok(());
     }
     if matches!(cmd, Some("run" | "--json" | "--non-interactive")) {
@@ -175,12 +116,6 @@ fn dispatch() -> Result<()> {
     }
     if args == ["resume"] {
         return runtime::resume();
-    }
-    if let [cmd, path, json] = args
-        && cmd == "remember"
-        && json.trim_start().starts_with('{')
-    {
-        return remember_in(path, json);
     }
     match args[0].as_str() {
         "sql" | "config" | "sessions" | "log" | "usage" | "backup" | "undo" | "secret"
@@ -201,15 +136,4 @@ fn dispatch() -> Result<()> {
         }
         _ => chat::chat(args, &grants),
     }
-}
-
-fn remember_in(path: &str, json: &str) -> Result<()> {
-    let req = deser_json::from_str(json)?;
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.busy_timeout(Duration::from_secs(30))?;
-    db.execute_batch(
-        "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
-    )?;
-    println!("{}", deser_json::to_string(&remember(&mut db, req)?)?);
-    Ok(())
 }

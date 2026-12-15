@@ -1,8 +1,7 @@
 use crate::Result;
 use deser::Deserialize;
 use rusqlite::{
-    Connection, OptionalExtension, Params, Result as SqlResult, TransactionBehavior, params,
-    types::FromSql,
+    Connection, Params, Result as SqlResult, TransactionBehavior, params, types::FromSql,
 };
 use std::{env, time::Duration};
 
@@ -57,15 +56,12 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 13;
 
 #[derive(Deserialize)]
 pub struct Seeds {
     soul: String,
-    previous_soul: String,
     skills: Vec<(String, String, String)>,
-    before_monty: std::collections::BTreeMap<String, (String, String)>,
-    previous: Vec<(String, String, String)>,
     pub defaults: Vec<(String, String, bool)>,
 }
 
@@ -87,96 +83,42 @@ fn claim(db: &Connection, key: &str) -> Result<bool> {
     Ok(db.execute("INSERT OR IGNORE INTO _skill_seeds VALUES (?)", [key])? == 1)
 }
 
-fn digest(db: &Connection, skill: &str, section: &str) -> Result<Option<String>> {
-    Ok(db
-        .scalar::<String>(
-            "SELECT body FROM skills WHERE skill=? AND section=?",
-            [skill, section],
-        )
-        .optional()?
-        .map(crate::sha256))
-}
-
 fn seed(db: &Connection, data: &Seeds) -> Result<()> {
-    if claim(db, "_general_skills_v2")? {
-        for (skill, section, old) in &data.previous {
-            if digest(db, skill, section)?.as_ref() == Some(old) {
-                db.execute(
-                    "DELETE FROM skills WHERE skill=? AND section=?",
-                    [skill, section],
-                )?;
-                db.execute("DELETE FROM _skill_seeds WHERE skill=?", [skill])?;
+    let prior: Vec<(String, String, String)> =
+        deser_json::from_str(include_str!("../sql/previous-defaults.json"))?;
+    for (name, section, hash) in prior {
+        if name.is_empty() {
+            for text in db.column::<String>(
+                "SELECT text FROM soul WHERE (SELECT count(*) FROM soul)=1",
+                [],
+            )? {
+                if crate::sha256(&text) == hash {
+                    db.execute("UPDATE soul SET text=?", [&data.soul])?;
+                }
+            }
+        } else if let Some((_, new_section, body)) =
+            data.skills.iter().find(|(skill, _, _)| skill == &name)
+        {
+            for old in db.column::<String>(
+                "SELECT body FROM skills WHERE skill=? AND section=?",
+                [&name, &section],
+            )? {
+                if crate::sha256(old) == hash {
+                    db.execute(
+                        "UPDATE OR IGNORE skills SET section=?,body=? WHERE skill=? AND section=?",
+                        [new_section, body, &name, &section],
+                    )?;
+                }
             }
         }
     }
-    if claim(db, "_legacy_python_v1")? {
-        crate::migration::saved(db)?;
-    }
-    let direct = claim(db, "_python_host_v1")?;
-    let migrate = claim(db, "_monty_v1")?;
-    let team = claim(db, "_team_defaults_v3")?;
-    let replay = claim(db, "_replay_defaults_v1")?;
-    let replay_mcp = claim(db, "_replay_defaults_v2")?;
-    let workspace = claim(db, "_workspace_defaults_v2")?;
-    let luna = claim(db, "_luna_defaults_v2")?;
-    let cpython_py = claim(db, "_cpython_python_v2")?;
-    let team_v4 = claim(db, "_team_defaults_v4")?;
-    let artifacts = claim(db, "_artifacts_defaults_v1")?;
     for (skill, section, body) in &data.skills {
-        let hashes: &[&str] = match skill.as_str() {
-            "specialize" if replay || replay_mcp => &[
-                "efe04831452a8f91baabeb9d2903fce5815effb8670e5c759d525145a9f3cef7",
-                "b6a5492e77c6388c6797937bf7a347af386a2d8e770b65bb754e5873640b4d32",
-            ],
-            "workspace" if workspace => {
-                &["d623d98817a0f8a88eb0d501d31c478efdd26dcfb7e11746e93866d4377e6720"]
-            }
-            "python" if direct || cpython_py => &[
-                "7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e",
-                "02b0a66346dd4f6d611157f2fcf85abeda3d0022825ecf6695e1e8882f97034d",
-                "10773c5aae9871a8418bf92c6ade2d14afb227f2b4c33d69406f97a5237c56c4",
-            ],
-            "team" if team || team_v4 => &[
-                "a6d06cdf863757298aed96cbda707515f0ee6a4b744afd8613fbc8f6dda65ee2",
-                "9112c70342abba84a46cf0b2d1f6f6732a869bef90427fbbb8786649c70a5ea7",
-                "eede3bceff14d3854536c45e0b6b24c1870442ec9c7f0789435fb0405fd31928",
-            ],
-            "artifacts" if artifacts => {
-                &["a08abd563af4d6daea6e1e8159c8d966872cd9f3d0a663558480b02c95ec8019"]
-            }
-            "luna" if luna => &["92ed6e5c7eabc5d0ec3bd52ee772e07809b253e0e025b8aa7814d89075e9426b"],
-            _ => &[],
-        };
-        if !hashes.is_empty()
-            && digest(db, skill, section)?.is_some_and(|s| hashes.contains(&s.as_str()))
-        {
-            db.execute(
-                "UPDATE skills SET body=? WHERE skill=? AND section=?",
-                [body, skill, section],
-            )?;
-        }
-        let prior = if skill == "python" { "lua" } else { skill };
-        if migrate
-            && let Some((old_section, hash)) = data.before_monty.get(prior)
-            && digest(db, prior, old_section)?.as_ref() == Some(hash)
-        {
-            db.execute(
-                "UPDATE OR IGNORE skills SET skill=?,section=?,body=? WHERE skill=? AND section=?",
-                params![skill, section, body, prior, old_section],
-            )?;
-        }
         if claim(db, skill)? {
             db.execute(
                 "INSERT OR IGNORE INTO skills VALUES(?,?,?)",
                 params![skill, section, body],
             )?;
         }
-    }
-    if claim(db, "_soul_v2")? {
-        db.execute(
-            "UPDATE soul SET text=?1 WHERE text=?2 AND (SELECT count(*) FROM soul)=1",
-            [&data.soul, &data.previous_soul],
-        )?;
     }
     db.execute(
         "INSERT INTO soul SELECT ? WHERE NOT EXISTS(SELECT 1 FROM soul)",
@@ -222,6 +164,7 @@ pub fn connect(path: &str) -> Result<Connection> {
         std::thread::sleep(Duration::from_micros(micros));
         true
     }))?;
+    needs_upgrade(&db)?;
     let mode: String = db.scalar("PRAGMA journal_mode", [])?;
     if !mode.eq_ignore_ascii_case("wal") {
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
@@ -232,17 +175,28 @@ pub fn connect(path: &str) -> Result<Connection> {
     Ok(db)
 }
 
+fn needs_upgrade(db: &Connection) -> Result<bool> {
+    let version = db.scalar::<i64>("PRAGMA user_version", [])?;
+    if version > SCHEMA_VERSION {
+        return Err(format!("workspace version {version} requires a newer Walnut (supported version {SCHEMA_VERSION})").into());
+    }
+    Ok(version < SCHEMA_VERSION)
+}
+
 pub fn open_path(path: &str) -> Result<Connection> {
     let mut db = connect(path)?;
-    if db.scalar::<i64>("PRAGMA user_version", [])? < SCHEMA_VERSION {
+    if needs_upgrade(&db)? {
         let data = seeds()?;
         let tx = db.immediate()?;
-        if tx.scalar::<i64>("PRAGMA user_version", [])? < SCHEMA_VERSION {
+        if needs_upgrade(&tx)? {
+            let had_recall = tx.table_exists(None, "_recall")?;
+            tx.execute_batch(
+                "DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;",
+            )?;
             tx.execute_batch(include_str!("../sql/schema.sql"))?;
             tx.execute_batch(include_str!("../sql/workspace.sql"))?;
-            if !tx.table_exists(None, "_recall")? {
-                tx.execute_batch("CREATE VIRTUAL TABLE _recall USING fts5(question, answer, tokenize='porter unicode61');
-                INSERT INTO _recall(rowid,question,answer)
+            if !had_recall {
+                tx.execute_batch("INSERT INTO _recall(rowid,question,answer)
                 SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
                 FROM _log e JOIN _log u ON u.id=e.turn
                 WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
@@ -263,6 +217,24 @@ pub fn open_path(path: &str) -> Result<Connection> {
                     tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
                 }
             }
+            constrain(
+                &tx,
+                "outbox",
+                "CHECK (status IN",
+                "status NOT IN ('pending','sent','failed','unknown') OR attempts<0 OR (claim IS NULL)<>(claimed_until IS NULL)",
+                "id,kind,payload,key,status,attempts,error,at,claim,claimed_until",
+                "id",
+                "have an unknown status or a partial claim",
+            )?;
+            constrain(
+                &tx,
+                "_wasm_effects",
+                "CHECK ((response IS NULL)",
+                "(response IS NULL)<>(ok IS NULL) OR ok NOT IN (0,1)",
+                "turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used",
+                "turn||'/'||call_id||'/'||seq",
+                "have a response without a result flag, or the reverse",
+            )?;
             seed(&tx, data)?;
             tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         }
@@ -270,6 +242,43 @@ pub fn open_path(path: &str) -> Result<Connection> {
     }
     crate::wasm::sync_registry(&db)?;
     Ok(db)
+}
+
+fn constrain(
+    tx: &Connection,
+    table: &str,
+    marker: &str,
+    invalid: &str,
+    columns: &str,
+    label: &str,
+    problem: &str,
+) -> Result<()> {
+    if tx.scalar::<bool>(
+        "SELECT instr(sql,?2)>0 FROM sqlite_schema WHERE type='table' AND name=?1",
+        [table, marker],
+    )? {
+        return Ok(());
+    }
+    let rows = tx.column::<String>(
+        &format!("SELECT CAST({label} AS TEXT) FROM {table} WHERE {invalid} ORDER BY rowid"),
+        [],
+    )?;
+    if !rows.is_empty() {
+        eprintln!(
+            "{table} rows {} {problem}. The table keeps its old definition without checks. Review these rows with walnut sql.",
+            rows.join(", ")
+        );
+        return Ok(());
+    }
+    let schema = include_str!("../sql/schema.sql");
+    let head = format!("CREATE TABLE IF NOT EXISTS {table} ");
+    let start = schema.find(&head).ok_or("missing table schema")?;
+    let end = start + schema[start..].find(';').ok_or("missing table schema")?;
+    let ddl = schema[start..end].replacen(&format!("{table} ("), "_checked_table (", 1);
+    tx.execute_batch(&format!(
+        "{ddl}; INSERT INTO _checked_table({columns}) SELECT {columns} FROM {table}; DROP TABLE {table}; ALTER TABLE _checked_table RENAME TO {table};"
+    ))?;
+    Ok(())
 }
 
 pub fn functions(db: &Connection) -> Result<()> {

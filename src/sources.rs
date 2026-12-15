@@ -67,75 +67,8 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-struct Parts {
-    scheme: String,
-    authority: String,
-    path: String,
-}
-
-fn split(url: &str) -> Result<Parts> {
-    let url = url.split('#').next().unwrap_or_default();
-    let uri: Uri = url.parse().map_err(|_| "use a public HTTP or HTTPS URL")?;
-    Ok(Parts {
-        scheme: uri.scheme_str().unwrap_or_default().to_ascii_lowercase(),
-        authority: uri
-            .authority()
-            .map(|a| a.as_str().to_string())
-            .unwrap_or_default(),
-        path: uri.path().to_string(),
-    })
-}
-
-fn dots(path: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let segments: Vec<&str> = path.split('/').collect();
-    for (i, segment) in segments.iter().enumerate() {
-        let last = i + 1 == segments.len();
-        match *segment {
-            "." => {
-                if last {
-                    out.push("")
-                }
-            }
-            ".." => {
-                if out.len() > 1 {
-                    out.pop();
-                }
-                if last {
-                    out.push("")
-                }
-            }
-            s => out.push(s),
-        }
-    }
-    out.join("/")
-}
-
 fn join(base: &str, location: &str) -> Result<String> {
-    if location
-        .split(['/', '?', '#'])
-        .next()
-        .is_some_and(|part| part.contains(':'))
-    {
-        return Ok(location.into());
-    }
-    let b = split(base)?;
-    if let Some(rest) = location.strip_prefix("//") {
-        return Ok(format!("{}://{rest}", b.scheme));
-    }
-    let origin = format!("{}://{}", b.scheme, b.authority);
-    if location.starts_with('/') {
-        return Ok(origin + &dots(location));
-    }
-    if location.is_empty() {
-        return Ok(base.split('#').next().unwrap_or_default().into());
-    }
-    if location.starts_with('?') {
-        return Ok(format!("{origin}{}{location}", b.path));
-    }
-    let dir = &b.path[..b.path.rfind('/').map_or(0, |i| i + 1)];
-    let dir = if dir.is_empty() { "/" } else { dir };
-    Ok(origin + &dots(&format!("{dir}{location}")))
+    Ok(url::Url::parse(base)?.join(location)?.into())
 }
 
 fn content_type(header: Option<&str>) -> (String, Option<String>) {
@@ -376,20 +309,20 @@ pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
 pub fn fetch(start: &str) -> Result<(String, String)> {
     let mut url = start.to_string();
     for _ in 0..5 {
-        let parts = split(&url)?;
+        let parts = url::Url::parse(&url)?;
         let uri: Uri = url.split('#').next().unwrap_or_default().parse()?;
         let authority = uri.authority().ok_or("use a public HTTP or HTTPS URL")?;
         let host = authority
             .host()
             .trim_start_matches('[')
             .trim_end_matches(']');
-        if !matches!(parts.scheme.as_str(), "https" | "http")
+        if !matches!(parts.scheme(), "https" | "http")
             || host.is_empty()
             || authority.as_str().contains('@')
         {
             return Err("use a public HTTP or HTTPS URL".into());
         }
-        let tls = parts.scheme == "https";
+        let tls = parts.scheme() == "https";
         let port = if tls { 443 } else { 80 };
         if authority.port_u16().is_some_and(|p| p != port) {
             return Err("use the default HTTP or HTTPS port".into());
@@ -406,7 +339,7 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(Some(Duration::from_secs(60)))
-            .user_agent("walnut/0.1")
+            .user_agent(concat!("walnut/", env!("CARGO_PKG_VERSION")))
             .build();
         let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Pinned(address));
         let mut response = agent.get(uri).call()?;

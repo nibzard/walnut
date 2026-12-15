@@ -151,17 +151,18 @@ impl Kernel {
         let req_hash = hash_request(&kind, req_json);
         if let Some(prev) = k.logged.get(&seq) {
             if prev.kind != kind || prev.request_hash != req_hash {
-                return Err(format!(
-                    "nondeterministic wasm replay mismatch at seq {seq} ({kind})"
-                )
-                .into());
+                return Err(
+                    format!("nondeterministic wasm replay mismatch at seq {seq} ({kind})").into(),
+                );
             }
             if let Some(resp) = &prev.response {
                 return Ok(resp.clone());
             }
         }
         if k.replay_only {
-            return Err(format!("missing logged effect #{seq} ({kind}) during offline replay").into());
+            return Err(
+                format!("missing logged effect #{seq} ({kind}) during offline replay").into(),
+            );
         }
         let replay = k.replay_only;
         let reads_only = k.reads_only;
@@ -236,7 +237,10 @@ impl Kernel {
                         } else {
                             db.execute_batch("ROLLBACK TO wasm_effect; RELEASE wasm_effect")?;
                         }
-                        (false, db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?)
+                        (
+                            false,
+                            db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
+                        )
                     }
                 };
                 undo::clear(db)?;
@@ -264,7 +268,8 @@ impl Kernel {
                 let out = match kind.as_str() {
                     "fs_read" => {
                         let path = json_str(&tx, &args, "$.path")?.ok_or("missing path")?;
-                        crate::wasm::vfs::read_text(&tx, &path).and_then(|s| Ok(deser_json::to_string(&s)?))
+                        crate::wasm::vfs::read_text(&tx, &path)
+                            .and_then(|s| Ok(deser_json::to_string(&s)?))
                     }
                     "fs_list" => {
                         let path = json_str(&tx, &args, "$.path")?.unwrap_or_else(|| "/".into());
@@ -272,13 +277,17 @@ impl Kernel {
                     }
                     "fs_write" => {
                         let path = json_str(&tx, &args, "$.path")?.ok_or("missing path")?;
-                        let content = json_str(&tx, &args, "$.content")?.ok_or("missing content")?;
-                        crate::wasm::vfs::write_bytes(&tx, &path, content.as_bytes()).map(|n| format!("{{\"bytes\":{n}}}"))
+                        let content =
+                            json_str(&tx, &args, "$.content")?.ok_or("missing content")?;
+                        crate::wasm::vfs::write_bytes(&tx, &path, content.as_bytes())
+                            .map(|n| format!("{{\"bytes\":{n}}}"))
                     }
                     "fs_delete" => {
                         let path = json_str(&tx, &args, "$.path")?.ok_or("missing path")?;
-                        let recursive: bool = tx.scalar("SELECT coalesce(?->>'recursive',0)", [&args])?;
-                        crate::wasm::vfs::delete_path(&tx, &path, recursive).map(|n| format!("{{\"deleted\":{n}}}"))
+                        let recursive: bool =
+                            tx.scalar("SELECT coalesce(?->>'recursive',0)", [&args])?;
+                        crate::wasm::vfs::delete_path(&tx, &path, recursive)
+                            .map(|n| format!("{{\"deleted\":{n}}}"))
                     }
                     _ => unreachable!(),
                 };
@@ -289,7 +298,10 @@ impl Kernel {
                     }
                     Err(e) => {
                         tx.execute_batch("ROLLBACK TO wasm_fs; RELEASE wasm_fs")?;
-                        (false, tx.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?)
+                        (
+                            false,
+                            tx.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
+                        )
                     }
                 };
                 if let Some(u) = u.as_mut() {
@@ -306,12 +318,11 @@ impl Kernel {
                 if !wasm_policy::may_outbox(replay, grants.contains("delivery")) {
                     return Err("outbox emit requires --allow-delivery".into());
                 }
+                if crate::wasm::branch::is_branch(db) {
+                    return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
+                }
                 let out_kind = json_str(db, &args, "$.outbox_kind")?
-                    .or_else(|| {
-                        json_str(db, req_json, "$.arguments.kind")
-                            .ok()
-                            .flatten()
-                    })
+                    .or_else(|| json_str(db, req_json, "$.arguments.kind").ok().flatten())
                     .unwrap_or_else(|| "webhook".into());
                 let payload: String = db.scalar("SELECT coalesce(?->'payload','null')", [&args])?;
                 let key = json_str(db, &args, "$.key")?
@@ -366,6 +377,8 @@ impl Kernel {
                     tx.commit()?;
                 }
                 drop(k);
+                let mut compilation = None;
+                let mut subcall = None;
                 let ext = if kind == "luna_judge" {
                     let mode = json_str(db, &args, "$.mode")?.unwrap_or_else(|| "luna".into());
                     let decision = crate::decisions::Call {
@@ -376,10 +389,61 @@ impl Kernel {
                         mode: &mode,
                     };
                     decision.run(db, &args)
+                } else if op.as_deref() == Some("wasm_compile") {
+                    compilation = Some(tools::prepare_compilation(
+                        db, &session, turn, &owner, &token, &op_args,
+                    ));
+                    Ok(String::new())
                 } else {
                     let op = op.ok_or("missing host_call operation")?;
-                    tools::run_subcall(db, &session, turn, &owner, &token, &op, &op_args)
+                    let recorded: Option<String> = if pending_exists {
+                        db.scalar::<Option<String>>(
+                            "SELECT body->>'output' FROM _log WHERE session=? AND turn=? AND kind='result' AND body->>'call_id'=? ORDER BY id DESC LIMIT 1",
+                            params![session, turn, token],
+                        )
+                        .optional()?
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    match recorded {
+                        Some(output) if output.starts_with("error:") => Err(output.into()),
+                        Some(output) => Ok(output),
+                        None => match tools::prepare_subcall(db, &session, &op, &op_args) {
+                            Some(prepared) => {
+                                subcall = Some(prepared);
+                                Ok(String::new())
+                            }
+                            None => tools::run_subcall(
+                                db, &session, turn, &owner, &token, &op, &op_args,
+                            ),
+                        },
+                    }
                 };
+                let mut tx = runtime::owned(db, &session, &owner)?;
+                let ext = if let Some(prepared) = compilation {
+                    let point = tx.savepoint()?;
+                    let value = prepared.and_then(|candidate| candidate.save(&point));
+                    if value.is_ok() {
+                        point.commit()?;
+                    } else {
+                        point.finish()?;
+                    }
+                    value
+                } else if let Some(prepared) = subcall {
+                    let point = tx.savepoint()?;
+                    let value = prepared
+                        .and_then(|prepared| tools::apply_subcall(&point, &session, turn, prepared));
+                    if value.is_ok() {
+                        point.commit()?;
+                    } else {
+                        point.finish()?;
+                    }
+                    value
+                } else {
+                    ext
+                };
+                let db = &*tx;
                 let (ok, resp) = match ext {
                     Ok(out) => {
                         let valid_json: bool = db.scalar("SELECT json_valid(?)", [&out])?;
@@ -395,7 +459,6 @@ impl Kernel {
                         db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
                     ),
                 };
-                let tx = runtime::owned(db, &session, &owner)?;
                 if tx.execute(
                     "UPDATE _wasm_effects SET response=?, ok=? WHERE turn=? AND call_id=? AND seq=? AND response IS NULL",
                     params![resp, ok as i64, turn, call_id, seq],
@@ -466,17 +529,9 @@ fn run_guest(
     replay_only: bool,
     fuel_limit: u64,
     memory_bytes: usize,
-) -> Result<(String, Option<MemoryOutputPipe>)> {
+) -> Result<String> {
     let module = compile_module(wasm)?;
-    let kernel = Kernel::new(
-        db,
-        session,
-        turn,
-        owner,
-        call_id,
-        replay_only,
-        fuel_limit,
-    )?;
+    let kernel = Kernel::new(db, session, turn, owner, call_id, replay_only, fuel_limit)?;
     let ws = vfs::WasiWorkspace::materialize(db)?;
     let perms = if replay_only {
         FsPerms::ReadOnly
@@ -606,7 +661,7 @@ fn run_guest(
             tx.commit()?;
         }
     }
-    Ok((output, Some(stdout_pipe)))
+    Ok(output)
 }
 
 pub fn execute(
@@ -618,13 +673,13 @@ pub fn execute(
     language: &str,
     code: &str,
 ) -> Result<bool> {
-    if matches!(language, "python" | "cpython") {
+    if language == "python" {
         return tools::execute(db, session, turn, owner, id, code);
     }
     let started = Instant::now();
     let result = (|| -> Result<String> {
         let wasm = load_module_bytes(db, language, code)?;
-        let (out, _) = run_guest(
+        run_guest(
             db,
             session,
             turn,
@@ -634,8 +689,7 @@ pub fn execute(
             false,
             DEFAULT_FUEL,
             DEFAULT_MEMORY,
-        )?;
-        Ok(out)
+        )
     })();
     if runtime::interrupted() {
         return Err("interrupted".into());
@@ -659,11 +713,14 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
     local::begin(session, turn);
     let call_id = format!("cli-{turn}");
     let tx = db.immediate()?;
-    tx.execute(
-        "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+120)
-         ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
+    if tx.execute(
+        "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
+         ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",
         params![session, owner],
-    )?;
+    )? != 1
+    {
+        return Err("session busy".into());
+    }
     let model_call = tx.scalar::<String>(
         "SELECT json_array(json_object('type','function_call','call_id',?1,'name','exec','arguments',json_object('language',?2,'code',?3)))",
         params![call_id, language, code],
@@ -671,7 +728,9 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
     runtime::log(&tx, session, turn, "model", &model_call)?;
     tx.commit()?;
     crate::tools::set_last_ok(true);
+    let heartbeat = runtime::Heartbeat::start(db, session, &owner)?;
     let run_res = execute(db, session, turn, &owner, &call_id, language, code);
+    drop(heartbeat);
     let _ = db.execute(
         "UPDATE _runs SET until=0 WHERE session=? AND owner=?",
         params![session, owner],
@@ -693,7 +752,10 @@ pub fn execute_cli(db: &mut Connection, language: &str, code: &str) -> Result<St
     if !crate::tools::last_ok() {
         return Err(out.unwrap_or_else(|| "execution failed".into()).into());
     }
-    Ok(format!("turn={turn} call_id={call_id}\n{}", out.unwrap_or_default()))
+    Ok(format!(
+        "turn={turn} call_id={call_id}\n{}",
+        out.unwrap_or_default()
+    ))
 }
 
 pub fn run_in_branch(
@@ -705,12 +767,16 @@ pub fn run_in_branch(
     code: &str,
 ) -> Result<String> {
     let owner = "branch";
-    db.execute(
-        "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+120)
-         ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
+    if db.execute(
+        "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
+         ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec') OR _runs.owner=excluded.owner",
         params![session, owner],
-    )?;
-    let res = if matches!(language, "python" | "cpython") {
+    )? != 1
+    {
+        return Err("session busy".into());
+    }
+    let heartbeat = runtime::Heartbeat::start(db, session, owner)?;
+    let res = if language == "python" {
         crate::wasm::cpython::run_direct(db, session, turn, owner, call_id, code)
     } else {
         let wasm = load_module_bytes(db, language, code)?;
@@ -725,8 +791,8 @@ pub fn run_in_branch(
             DEFAULT_FUEL,
             DEFAULT_MEMORY,
         )
-        .map(|(out, _)| out)
     };
+    drop(heartbeat);
     let _ = db.execute(
         "UPDATE _runs SET until=0 WHERE session=? AND owner=?",
         params![session, owner],
@@ -734,7 +800,11 @@ pub fn run_in_branch(
     res
 }
 
-pub fn replay_logged(db: &mut Connection, turn: i64, call_id: &str) -> Result<(String, Option<String>)> {
+pub fn replay_logged(
+    db: &mut Connection,
+    turn: i64,
+    call_id: &str,
+) -> Result<(String, Option<String>)> {
     let (session, language, code, recorded): (String, String, String, Option<String>) = db
         .tuple(
             "SELECT m.session,
@@ -751,12 +821,13 @@ pub fn replay_logged(db: &mut Connection, turn: i64, call_id: &str) -> Result<(S
         )
         .optional()?
         .ok_or("WASM call not found in journal")?;
-    if matches!(language.as_str(), "python" | "cpython") {
-        let replayed = crate::wasm::cpython::replay_logged_call(db, &session, turn, call_id, &code)?;
+    if language == "python" {
+        let replayed =
+            crate::wasm::cpython::replay_logged_call(db, &session, turn, call_id, &code)?;
         return Ok((replayed, recorded));
     }
     let wasm = load_module_bytes(db, &language, &code)?;
-    let (replayed, _) = run_guest(
+    let replayed = run_guest(
         db,
         &session,
         turn,

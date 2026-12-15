@@ -16,10 +16,10 @@ Commit each SQLite effect with its journal result. Keep network calls outside
 write transactions. Enforce permissions in the runtime. Preserve existing data.
 
 Rust is the product. The executable `walnut` embeds files from `sql/`
-and runs Python snippets on CPython in WASM. Preserve existing SQLite workspaces.
+and runs Python snippets on CPython in WASM.
 
 Start with `cargo run --release -- --help` and
-`knowledge/index.md`. Check current code against the records. Use `uv` for
-Python and `cargo build --release --locked` for Rust. Run focused smoke
+`knowledge/index.md`. Check current code against the records. Use
+`cargo build --release --locked` for Rust. Run focused smoke
 checks. Add no code comments, docstrings, or tests. Keep TLA+ specs and
 Lean proofs under `formal/`. Keep `learnings.md` current.

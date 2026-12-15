@@ -1,0 +1,10 @@
+[
+  ["", "", "a1f72ed4a8aeba2f621e220e0b22fe1b08c18e1124e17443e6668ee90bcb169b"],
+  ["artifacts", "List, read and save files with provenance", "a08abd563af4d6daea6e1e8159c8d966872cd9f3d0a663558480b02c95ec8019"],
+  ["local_files", "Search, read and edit local files or run commands", "5fa9c338f0dc65fbfad15bafc6593463bb655d3d1c1dee159886a42dded6bbf7"],
+  ["luna_report", "sql", "b4671c37532f6b1cf91cef868d882beab0bdf00919786e342814054b6a746193"],
+  ["python", "Calculate values and request host operations", "02b0a66346dd4f6d611157f2fcf85abeda3d0022825ecf6695e1e8882f97034d"],
+  ["specialize", "Learn a reusable skill from repeated work", "b6a5492e77c6388c6797937bf7a347af386a2d8e770b65bb754e5873640b4d32"],
+  ["team", "Delegate parallel tasks, collaborate and verify", "4b7a8d796d2b55f16b42d790c5fcbcb1661683ec806a54d5ac2137abf13115b3"],
+  ["team", "Delegate parallel tasks, collaborate and verify", "eede3bceff14d3854536c45e0b6b24c1870442ec9c7f0789435fb0405fd31928"]
+]

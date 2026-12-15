@@ -63,8 +63,6 @@ temporary Walnut workspace.
   ran the call after `yes`.
 - The `/mcp` picker and `/mcp NAME` work through a pseudo-terminal. The
   banner shows the attached servers.
-- A snapshot of a real workspace moved to schema version 7 with all rows
-  and passed `PRAGMA integrity_check`.
 - Prompts: Ohya's three prompts became skills `mcp-ohya-*`. A refresh
   updated unedited skills, kept an edited skill, and did not recreate a
   deleted skill. `walnut mcp remove` deleted only unedited skills. A new
@@ -108,7 +106,13 @@ _mcp_servers, _mcp_tools     _mcp_chats(session)       attached servers only
   overrides `_mcp_servers.auto`.
 - `_mcp_delegates(session, server, agent, allowed)`. The user's answer for a
   delegated agent. `agent` is the agent session, or `*` for all agents of
-  the chat. Detaching the server from the chat deletes the rows.
+  the chat. Losing access revokes allow rows and keeps denials, so a
+  wildcard cannot broaden access later. Detaching the server from the chat
+  revokes that chat's allow rows. `walnut mcp auto NAME off` revokes allow
+  rows in chats that only inherited the server. Explicitly attached chats
+  keep theirs. Turning `auto` on again restores no grant. A grant saves an
+  allow row only while the root chat still has the server attached.
+  Decided on 2026-12-15 ([state machines](state-machines.md)).
 - `_mcp_prompts(server, name, skill, section, upstream, imported)`. Tracks
   each imported prompt skill. `imported` is the text that Walnut wrote last.
   `upstream` is the newest text from the server.
@@ -267,8 +271,6 @@ content) and `poke` (not read-only). A stub Responses API server sent the
   with "replay has no recorded MCP result".
 - `request("replay", {"result": N})` for an MCP exec returned the
   recorded value without a server call.
-- A version 7 workspace moved to version 8. The seeded `specialize`
-  skill got the MCP sentence. `PRAGMA integrity_check` returned `ok`.
 
 ## Guide checks on the release binary
 
@@ -321,7 +323,7 @@ Verified findings:
   The proposal and its check make no server call. A run of the skill calls
   the server once and writes an `approved` row.
 - Formal checks on `main` at `a0e8d19`: all eight TLA+ configurations pass
-  (McpCall: 4,557 distinct states) and all five Lean files check cleanly.
+  (McpCall: 4,557 distinct states) and all four Lean files check cleanly.
 
 Defects that the checks found:
 
@@ -347,7 +349,10 @@ Verified after the first draft of this section:
 
 Open questions:
 
-- Should the undo keep a blob that another entry uses?
+- Resolved on 2026-12-15: the undo keeps a blob that another entry
+  uses. `owner::undo` runs the blob deletes after the other statements
+  and deletes only blobs with no entry. The blob stays when both turns
+  are undone, earlier turn first. Should a later pass remove it?
 - One run printed `undid turn 3: 3 changes` for `walnut undo 1` after
   `walnut fs import FILE /y.csv` and `walnut import FILE`. The code in
   `owner::undo` prints the number that the command receives, so the

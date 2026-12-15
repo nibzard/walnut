@@ -258,11 +258,23 @@ pub fn judge(
         "SELECT json_object('text',?,'questions',json(?))",
         [text.as_str(), questions],
     )?;
+    let id = if matches!(mode, "review" | "recheck") {
+        let model: String = db.scalar(
+            "SELECT coalesce((SELECT v FROM _config WHERE k='luna'),'gpt-6-luna')",
+            [],
+        )?;
+        format!(
+            "internal:{mode}:{}",
+            crate::sha256(format!("{model}\0{args}"))
+        )
+    } else {
+        format!("internal:{mode}")
+    };
     let call = Call {
         session,
         turn,
         owner,
-        id: &format!("internal:{mode}"),
+        id: &id,
         mode,
     };
     match call.run(db, &args) {
@@ -318,7 +330,8 @@ pub fn review(
     let draft:String=db.scalar("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
     SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
     json((SELECT json_group_array(excerpt) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id))),
-    'draft',substr(?2,1,3000)),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer])?;
+    'draft',CASE WHEN length(?2)<=6000 THEN ?2 ELSE substr(?2,1,3000)||' [excerpt omitted] '||substr(?2,-3000) END,
+    'draft_sha256',?3),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer,crate::sha256(answer.as_bytes())])?;
     let joined: bool = db.scalar(
         "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
         [turn],
