@@ -1,0 +1,10 @@
+# Context
+
+## Why This Way
+The first remediation checks came from the session that made the
+changes. An independent session repeated them on 2026-12-15 and found
+two defects in the fixes.
+
+## Gotchas
+- The message of d2e6f5f says "version 12", but its code has version
+  13. The session edited the constant after it wrote the message.
