@@ -1,0 +1,258 @@
+use crate::{
+    Result,
+    store::{self, Query},
+};
+use rusqlite::{
+    Connection, OpenFlags,
+    backup::{Backup, NO_PROGRESS, StepResult},
+};
+use std::{
+    fs,
+    io::{self, IsTerminal, Write},
+    path::{Path, PathBuf},
+};
+
+pub fn interactive() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+pub fn confirm(question: &str) -> Result<()> {
+    if !interactive() {
+        return Err("workspace change requires interactive confirmation".into());
+    }
+    eprint!("{question} [y/N] ");
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Ok(()),
+        _ => Err("cancelled".into()),
+    }
+}
+
+fn read(path: &Path) -> Result<Connection> {
+    if !path.is_file() {
+        return Err(format!("no workspace file at {}", path.display()).into());
+    }
+    Ok(Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+
+fn directory(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".backups");
+    name.into()
+}
+
+fn backups(path: &Path) -> Result<Vec<PathBuf>> {
+    let dir = directory(path);
+    let mut files = Vec::new();
+    if dir.try_exists()? {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "db")
+            {
+                files.push(entry.path());
+            }
+        }
+        files.sort();
+    }
+    Ok(files)
+}
+
+fn destination(path: &Path) -> PathBuf {
+    let id = jiff::Timestamp::now()
+        .strftime("%Y%m%d-%H%M%S-%9f")
+        .to_string();
+    directory(path).join(format!("{id}.db"))
+}
+
+fn save(db: &Connection, target: &Path) -> Result<()> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = tempfile::NamedTempFile::new_in(parent)?;
+    db.backup("main", file.path(), NO_PROGRESS)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(target).map_err(|e| e.error)?;
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn managed(db: &Connection, path: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(directory(path)).map_err(|e| {
+        format!(
+            "cannot create backup directory {}: {e}",
+            directory(path).display()
+        )
+    })?;
+    save(db, target).map_err(|e| format!("cannot save backup {}: {e}", target.display()).into())
+}
+
+pub fn managed_backup(path: &Path) -> Result<PathBuf> {
+    let target = destination(path);
+    managed(&read(path)?, path, &target)?;
+    Ok(target)
+}
+
+pub fn info(path: &Path) -> Result<()> {
+    let db = read(path)?;
+    let version = db.scalar::<i64>("PRAGMA user_version", [])?;
+    println!("Workspace       {}", path.display());
+    println!(
+        "Schema          {version} (supported {})",
+        store::SCHEMA_VERSION
+    );
+    println!(
+        "Size            {} bytes",
+        db.scalar::<i64>(
+            "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+            []
+        )?
+    );
+    if version == store::SCHEMA_VERSION {
+        for (label, sql) in [
+            (
+                "Conversations",
+                "SELECT count(DISTINCT session) FROM _log WHERE kind='user' AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*'",
+            ),
+            (
+                "Custom skills",
+                "SELECT count(DISTINCT skill) FROM skills WHERE skill NOT IN (SELECT skill FROM _skill_seeds)",
+            ),
+            ("Memories", "SELECT count(*) FROM walnut_memory"),
+            ("Imports", "SELECT count(*) FROM _artifacts"),
+            ("Files", "SELECT count(*) FROM fs_entries WHERE kind='file'"),
+        ] {
+            let count = db.scalar::<i64>(sql, [])?;
+            println!("{label:16}{count}");
+        }
+        let schedules = if db.table_exists(None, "_schedules")? {
+            db.scalar::<i64>(
+                "SELECT count(*) FROM _schedules WHERE due_at IS NOT NULL",
+                [],
+            )?
+        } else {
+            0
+        };
+        println!("Schedules       {schedules}");
+    }
+    match backups(path) {
+        Ok(files) => match files.last() {
+            Some(file) => println!("Last backup     {}", file.display()),
+            None => println!("Last backup     none"),
+        },
+        Err(e) => eprintln!("Cannot list backups in {}: {e}", directory(path).display()),
+    }
+    Ok(())
+}
+
+fn validate(db: &Connection) -> Result<()> {
+    if !db.table_exists(None, "_log")? || !db.table_exists(None, "skills")? {
+        return Err("expected a Walnut workspace".into());
+    }
+    if db.scalar::<i64>("PRAGMA user_version", [])? > store::SCHEMA_VERSION {
+        return Err("workspace requires a newer Walnut".into());
+    }
+    Ok(())
+}
+
+pub fn replace(path: &Path, restore: Option<&str>) -> Result<()> {
+    let target = destination(path);
+    let exists = path.try_exists()?;
+    let source = if let Some(id) = restore {
+        let file = backups(path)?
+            .into_iter()
+            .find(|f| f.file_stem().is_some_and(|s| s == id))
+            .unwrap_or(store::expand(id)?);
+        if exists && file.canonicalize()? == path.canonicalize()? {
+            return Err("choose a different file to restore".into());
+        }
+        let db = read(&file)?;
+        db.execute_batch("BEGIN")?;
+        validate(&db)?;
+        if db.scalar::<String>("PRAGMA quick_check", [])? != "ok" {
+            return Err("backup failed SQLite checks".into());
+        }
+        eprintln!(
+            "Restore {} including saved schedules and pending work.",
+            file.display()
+        );
+        db
+    } else {
+        eprintln!(
+            "Start from defaults without previous chats, memory, custom skills, files or schedules."
+        );
+        store::initialize(store::connect(":memory:")?, None)?
+    };
+    if exists {
+        eprintln!("Save {} as {}", path.display(), target.display());
+    }
+    confirm(&format!(
+        "{} workspace {}?",
+        if exists { "Replace" } else { "Create" },
+        path.display()
+    ))?;
+    if !exists {
+        return save(&source, path);
+    }
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    db.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;")
+        .map_err(|e| {
+            format!(
+                "cannot lock {} ({e}). Close other chats and workers first",
+                path.display()
+            )
+        })?;
+    validate(&db)?;
+    managed(&db, path, &target)?;
+    eprintln!("Saved {}", target.display());
+    if !matches!(Backup::new(&source, &mut db)?.step(-1)?, StepResult::Done) {
+        return Err("workspace replacement did not complete".into());
+    }
+    Ok(())
+}
+
+pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
+    let path = store::location()?;
+    let usage =
+        "usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh";
+    match (cmd, args) {
+        ("info", []) => info(&path),
+        ("backup", []) => {
+            let file = managed_backup(&path)?;
+            println!("{}", file.display());
+            Ok(())
+        }
+        ("backup", [file]) => save(&read(&path)?, &store::expand(file)?),
+        ("backups", []) => {
+            let files = backups(&path)?;
+            if files.is_empty() {
+                println!("No managed backups for {}", path.display());
+            }
+            for file in files.iter().rev() {
+                println!(
+                    "{}  {}",
+                    file.file_stem().unwrap().to_string_lossy(),
+                    file.display()
+                );
+            }
+            Ok(())
+        }
+        ("restore", [id]) => {
+            replace(&path, Some(id))?;
+            eprintln!("Restored {}", path.display());
+            Ok(())
+        }
+        ("--fresh", []) => {
+            replace(&path, None)?;
+            crate::chat::chat(&[], grants)
+        }
+        _ => Err(usage.into()),
+    }
+}

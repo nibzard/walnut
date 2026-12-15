@@ -56,7 +56,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -127,23 +127,34 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
     Ok(())
 }
 
-fn expand(path: &str) -> Result<std::path::PathBuf> {
+pub fn expand(path: &str) -> Result<std::path::PathBuf> {
     Ok(match path.strip_prefix("~/") {
         Some(rest) => env::home_dir().ok_or("missing home directory")?.join(rest),
         None => path.into(),
     })
 }
 
+static SELECTED: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn select(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err("--db requires a path".into());
+    }
+    SELECTED
+        .set(expand(path)?)
+        .map_err(|_| "specify --db only once".into())
+}
+
 pub fn location() -> Result<std::path::PathBuf> {
+    if let Some(path) = SELECTED.get() {
+        return Ok(path.clone());
+    }
     expand(&env::var("WALNUT_DB").unwrap_or_else(|_| "~/.walnut.db".into()))
 }
 
-pub fn open() -> Result<Connection> {
-    open_path(&location()?.to_string_lossy())
-}
-
 pub fn connect(path: &str) -> Result<Connection> {
-    let mut db = Connection::open(expand(path)?)?;
+    let file = expand(path)?;
+    let mut db = Connection::open(&file).map_err(|e| format!("cannot open workspace {:?}: {e}",file))?;
     functions(&db)?;
     let mut started = std::time::Instant::now();
     db.busy_handler(Some(move |retries: i32| {
@@ -183,12 +194,45 @@ fn needs_upgrade(db: &Connection) -> Result<bool> {
     Ok(version < SCHEMA_VERSION)
 }
 
-pub fn open_path(path: &str) -> Result<Connection> {
-    let mut db = connect(path)?;
+pub fn open() -> Result<Connection> {
+    let file = location()?;
+    let path = file.to_str().ok_or("invalid workspace path")?;
+    if path.is_empty() {
+        return Err("empty workspace path".into());
+    }
+    if path != ":memory:"
+        && !file.try_exists()?
+        && (SELECTED.get().is_some() || env::var_os("WALNUT_DB").is_some())
+        && crate::workspace::interactive()
+    {
+        crate::workspace::confirm(&format!("Create workspace {}?", file.display()))?;
+    }
+    initialize(connect(path)?, Some(&file))
+}
+
+pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<Connection> {
     if needs_upgrade(&db)? {
         let data = seeds()?;
         let tx = db.immediate()?;
+        let mut notice = None;
         if needs_upgrade(&tx)? {
+            if let Some(path) = file.filter(|p| *p != std::path::Path::new(":memory:")) {
+                let version = tx.scalar::<i64>("PRAGMA user_version", [])?;
+                notice = Some(
+                    if version == 0
+                        && !tx.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [])?
+                    {
+                        format!("Created workspace {}", path.display())
+                    } else {
+                        let backup = crate::workspace::managed_backup(path)?;
+                        format!(
+                            "Upgraded {} from schema {version} to {SCHEMA_VERSION} · backup {}",
+                            path.display(),
+                            backup.display()
+                        )
+                    },
+                );
+            }
             let had_recall = tx.table_exists(None, "_recall")?;
             tx.execute_batch(
                 "DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;",
@@ -239,6 +283,9 @@ pub fn open_path(path: &str) -> Result<Connection> {
             tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         }
         tx.commit()?;
+        if let Some(message) = notice {
+            eprintln!("{message}");
+        }
     }
     crate::wasm::sync_registry(&db)?;
     Ok(db)

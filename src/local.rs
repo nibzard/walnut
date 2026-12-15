@@ -1,4 +1,5 @@
-use crate::Result;
+use crate::{Result, store::Query};
+use rusqlite::OptionalExtension;
 use rustix::{
     fs::{self, AtFlags, CWD, FileType, Mode, OFlags},
     io::Errno,
@@ -68,6 +69,19 @@ pub fn configure(permissions: &[String], approve: Option<Approve>) {
     })
 }
 
+pub fn root() -> Result<(String, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let cwd = std::env::current_dir()?;
+    let info = std::fs::metadata(".")?;
+    Ok((
+        cwd.into_os_string()
+            .into_string()
+            .map_err(|_| "invalid local folder")?,
+        info.dev() as i64,
+        info.ino() as i64,
+    ))
+}
+
 pub fn begin(session: &str, turn: i64) {
     if crate::team::delegated(session) {
         return;
@@ -76,6 +90,51 @@ pub fn begin(session: &str, turn: i64) {
         a.declined = false;
         a.chat = (a.permissions.contains("local") || a.ask_local).then_some((turn, a.ask_local));
     })
+}
+
+pub fn resume(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<()> {
+    if crate::team::delegated(session)
+        || session.starts_with("scheduled-")
+        || with(|a| a.chat.is_some_and(|(t, _)| t == turn))
+    {
+        return Ok(());
+    }
+    let previous = db
+        .tuple::<(String, i64, i64, bool)>(
+            "SELECT path,device,inode,interactive FROM _turn_roots WHERE turn=?",
+            [turn],
+        )
+        .optional()?;
+    let logged: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value='local')",[turn])?;
+    let Some((path, device, inode, interactive)) = previous else {
+        if logged {
+            eprintln!("{session} · local access disabled because the original folder is unknown");
+        }
+        return Ok(());
+    };
+    if !logged && !interactive {
+        return Ok(());
+    }
+    if root().ok().as_ref() != Some(&(path.clone(), device, inode)) {
+        eprintln!(
+            "{session} · local access disabled. Resume in the original folder {path:?} or start a new turn."
+        );
+        return Ok(());
+    }
+    let (read, ask, approve) = with(|a| (a.permissions.contains("local"), a.ask_local, a.approve));
+    if read && logged || ask && interactive {
+        begin(session, turn);
+    } else if logged && ask {
+        if approve.is_some_and(|f| f(&format!("Resume with read-only access to {path:?}?"))) {
+            read_only();
+            begin(session, turn);
+        }
+    } else if logged {
+        eprintln!(
+            "{session} · local access disabled. Resume this session with --allow-local in the original folder."
+        );
+    }
+    Ok(())
 }
 
 pub fn adopt(turn: i64) {
@@ -99,6 +158,13 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
             grants.contains("yolo"),
             a.permissions.contains("yolo"),
         );
+        if owned.is_some() && !a.children.contains(&turn) {
+            for key in ["local", "repository", "review"] {
+                if !a.permissions.contains(key) {
+                    grants.remove(key);
+                }
+            }
+        }
         if owned.is_none() {
             for key in ["local", "repository", "review", "ask"] {
                 grants.remove(key);

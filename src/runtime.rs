@@ -137,6 +137,16 @@ pub fn start_in(
     }
     let turn = log(tx, session, 0, "user", &deser_json::to_string(text)?)?;
     tx.execute("UPDATE _log SET turn=id WHERE id=?", [turn])?;
+    if !crate::team::delegated(session)
+        && !session.starts_with("scheduled-")
+        && let Ok((path, device, inode)) = crate::local::root()
+    {
+        let interactive = crate::local::with(|a| a.ask_local);
+        tx.execute(
+            "INSERT INTO _turn_roots(turn,path,device,inode,interactive) VALUES(?,?,?,?,?)",
+            params![turn, path, device, inode, interactive],
+        )?;
+    }
     crate::chat::recall(tx, session, turn, text)?;
     let mut extra = Vec::new();
     if !crate::team::delegated(session)
@@ -412,66 +422,149 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
     Ok(())
 }
 
+fn process_scope() -> Option<String> {
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let namespace = std::fs::read_link("/proc/self/ns/pid").ok()?;
+    let pid = std::fs::read_link("/proc/self").ok()?;
+    if pid.to_str()?.parse::<u32>().ok()? != std::process::id() {
+        return None;
+    }
+    Some(format!("{}:{}", boot.trim(), namespace.display()))
+}
+
+fn started(pid: i32) -> std::io::Result<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .and_then(|(_, fields)| fields.split_whitespace().nth(19)?.parse().ok())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
+fn exited(owner: &str, scope: &str) -> bool {
+    let Some(value) = owner.strip_prefix(scope).and_then(|s| s.strip_prefix('/')) else {
+        return false;
+    };
+    let mut fields = value.split('/');
+    let (Some(pid), Some(start), Some(_)) = (
+        fields.next().and_then(|s| s.parse::<i32>().ok()),
+        fields.next().and_then(|s| s.parse::<u64>().ok()),
+        fields.next(),
+    ) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    match started(pid) {
+        Ok(current) => current != start,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => unsafe {
+            libc::kill(pid, 0) == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        },
+        Err(_) => false,
+    }
+}
+
+fn acquire(db: &Connection, session: &str) -> Result<String> {
+    let token: String = db.scalar("SELECT hex(randomblob(16))", [])?;
+    let scope = process_scope();
+    let pid = std::process::id() as i32;
+    let owner = match (&scope, started(pid)) {
+        (Some(scope), Ok(start)) => format!("{scope}/{pid}/{start}/{token}"),
+        _ => token,
+    };
+    let observed = db
+        .tuple::<(String, f64)>(
+            "SELECT owner,until FROM _runs WHERE session=? AND until>unixepoch('subsec')",
+            [session],
+        )
+        .optional()?;
+    let stale = observed.filter(|(old, _)| scope.as_ref().is_some_and(|s| exited(old, s)));
+    if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?1,?2,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
+        ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until
+        WHERE _runs.until<=unixepoch('subsec') OR (_runs.owner=?3 AND _runs.until=?4)",
+        params![session,&owner,stale.as_ref().map(|s| &s.0),stale.as_ref().map(|s| s.1)])? != 1 {
+        return Err("session busy".into());
+    }
+    Ok(owner)
+}
+
+pub fn busy(db: &Connection, session: &str) -> String {
+    let left = db
+        .scalar::<f64>(
+            "SELECT until-unixepoch('subsec') FROM _runs WHERE session=?",
+            [session],
+        )
+        .unwrap_or_default();
+    if left > 0.0 {
+        format!("session busy · lease ends in {} seconds", left.ceil())
+    } else {
+        "session busy · resume the unfinished turn".into()
+    }
+}
+
 pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
-    let owner: String = db.scalar("SELECT hex(randomblob(16))", [])?;
-    if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
-    ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until WHERE _runs.until<=unixepoch('subsec')",[session,&owner])?!=1{return Err("session busy".into())}
+    let owner = acquire(db, session)?;
     let heartbeat = Heartbeat::start(db, session, &owner)?;
     let assignment =
         crate::team::delegated(session) && crate::team::parent_task(db, session)?.is_some();
-    let result = (|| loop {
-        if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err("interrupted".into());
-        }
-        check_owner(db, session, &owner)?;
-        let action = step(db, session, turn, &owner, assignment)?;
-        match action {
-            Next::Continue => (),
-            Next::Route => crate::decisions::route(db, session, turn, &owner)?,
-            Next::Review(answer) => {
-                if !crate::decisions::review(db, session, turn, &owner, &answer)? {
+    let result = (|| {
+        crate::local::resume(db, session, turn)?;
+        loop {
+            if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err("interrupted".into());
+            }
+            check_owner(db, session, &owner)?;
+            let action = step(db, session, turn, &owner, assignment)?;
+            match action {
+                Next::Continue => (),
+                Next::Route => crate::decisions::route(db, session, turn, &owner)?,
+                Next::Review(answer) => {
+                    if !crate::decisions::review(db, session, turn, &owner, &answer)? {
+                        db.execute_batch("BEGIN IMMEDIATE")?;
+                        renew(db, session, &owner)?;
+                        finish(db, session, turn, &answer)?;
+                        db.execute_batch("COMMIT")?;
+                        return Ok(Some(answer));
+                    }
+                }
+                Next::Finish(answer) => {
                     db.execute_batch("BEGIN IMMEDIATE")?;
                     renew(db, session, &owner)?;
                     finish(db, session, turn, &answer)?;
                     db.execute_batch("COMMIT")?;
                     return Ok(Some(answer));
                 }
-            }
-            Next::Finish(answer) => {
-                db.execute_batch("BEGIN IMMEDIATE")?;
-                renew(db, session, &owner)?;
-                finish(db, session, turn, &answer)?;
-                db.execute_batch("COMMIT")?;
-                return Ok(Some(answer));
-            }
-            Next::Verified(id) => {
-                let started = std::time::Instant::now();
-                let result = crate::replay::execute(db, session, &owner, turn, &id);
-                let tx = owned(db, session, &owner)?;
-                crate::tools::record(&tx, session, turn, &id, result, started)?;
-                tx.commit()?;
-            }
-            Next::Script(id, code) => {
-                if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
-                    return Ok(None);
+                Next::Verified(id) => {
+                    let started = std::time::Instant::now();
+                    let result = crate::replay::execute(db, session, &owner, turn, &id);
+                    let tx = owned(db, session, &owner)?;
+                    crate::tools::record(&tx, session, turn, &id, result, started)?;
+                    tx.commit()?;
                 }
-            }
-            Next::Wasm(id, language, code) => {
-                if crate::wasm::runtime::execute(db, session, turn, &owner, &id, &language, &code)?
-                {
-                    return Ok(None);
+                Next::Script(id, code) => {
+                    if crate::tools::execute(db, session, turn, &owner, &id, &code)? {
+                        return Ok(None);
+                    }
                 }
-            }
-            Next::Respond => {
-                if assignment {
-                    crate::team::progress(db, session, turn, &owner)?;
-                    check_owner(db, session, &owner)?;
-                    crate::team::check(db, turn, crate::team::Phase::Work)?;
+                Next::Wasm(id, language, code) => {
+                    if crate::wasm::runtime::execute(
+                        db, session, turn, &owner, &id, &language, &code,
+                    )? {
+                        return Ok(None);
+                    }
                 }
-                crate::model::respond(db, session, turn, &owner)?
+                Next::Respond => {
+                    if assignment {
+                        crate::team::progress(db, session, turn, &owner)?;
+                        check_owner(db, session, &owner)?;
+                        crate::team::check(db, turn, crate::team::Phase::Work)?;
+                    }
+                    crate::model::respond(db, session, turn, &owner)?
+                }
+                Next::Paused => return Ok(None),
+                Next::Done(answer) => return Ok(Some(answer)),
             }
-            Next::Paused => return Ok(None),
-            Next::Done(answer) => return Ok(Some(answer)),
         }
     })();
     if !db.is_autocommit() {
@@ -582,25 +675,39 @@ pub fn resume() -> Result<()> {
         true,
     );
     crate::outbox::deliver(&db)?;
-    result
+    if result? {
+        std::process::exit(3)
+    }
+    Ok(())
 }
 
 pub fn resume_turns(
     db: &mut Connection,
     turns: impl IntoIterator<Item = (String, i64)>,
     announce_pauses: bool,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut pending = false;
     let mut failure = None;
     for (session, turn) in turns {
         match run(db, &session, turn) {
             Ok(Some(answer)) => println!("{answer}"),
-            Ok(None) if announce_pauses => eprintln!("{session} paused"),
+            Ok(None) => {
+                pending = true;
+                if announce_pauses {
+                    eprintln!("{session} paused");
+                }
+            }
             Err(e) if e.to_string() != "session busy" => {
                 eprintln!("{session}: {e}");
                 failure = Some(e)
             }
-            _ => (),
+            Err(_) => {
+                pending = true;
+                if announce_pauses {
+                    eprintln!("{session}: {}", busy(db, &session));
+                }
+            }
         }
     }
-    failure.map_or(Ok(()), Err)
+    failure.map_or(Ok(pending), Err)
 }

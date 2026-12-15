@@ -114,10 +114,10 @@ fn execute(
         }
     }
     *code = 1;
-    let mut db = match path {
-        Some(p) => store::open_path(p)?,
-        None => store::open()?,
-    };
+    if let Some(p) = path {
+        store::select(p)?;
+    }
+    let mut db = store::open()?;
     let session = format!("agent-{id}");
     let turn = match prompt {
         Some(mut text) => {
@@ -140,13 +140,22 @@ fn execute(
         })?,
     };
     reply.turn = Some(turn);
-    reply.answer = runtime::run(&mut db, &session, turn)?;
+    reply.answer = runtime::run(&mut db, &session, turn).map_err(|e| {
+        if e.to_string() == "session busy" {
+            *code = 4;
+            runtime::busy(&db, &session).into()
+        } else {
+            e
+        }
+    })?;
     reply.artifacts = db
-        .prepare("SELECT id,name,format FROM _artifacts WHERE turn_id IN (
+        .prepare(
+            "SELECT id,name,format FROM _artifacts WHERE turn_id IN (
             SELECT ?1 UNION SELECT t.turn FROM _team_tasks t
             JOIN _team_budgets b ON b.id=t.budget
             WHERE b.scope='turn:'||?1 AND t.state='done'
-        ) ORDER BY id")?
+        ) ORDER BY id",
+        )?
         .query_map([turn], |r| {
             Ok(Artifact {
                 id: r.get(0)?,

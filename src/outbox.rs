@@ -17,7 +17,8 @@ fn destination(url: &str) -> Result<Uri> {
 }
 
 fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
-    let url: String = db.scalar("SELECT ?->>'url'", [payload])?;
+    let url: String = db.scalar::<Option<String>>("SELECT CASE WHEN json_type(?1,'$.url')='text' THEN nullif(trim(?1->>'url'),'') END", [payload])?
+        .ok_or("webhook payload needs a nonempty url field")?;
     let uri = destination(&url)?;
     static SECRET: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());

@@ -39,6 +39,31 @@ struct Actions {
     destructive: bool,
     write: bool,
     outbox: bool,
+    denied: Option<String>,
+}
+
+fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Authorization {
+    if allowed(ctx, p, prefix, a) {
+        return Authorization::Allow;
+    }
+    let message = match ctx.action {
+        Read {table_name,column_name} => format!("cannot read {table_name}.{column_name} in this SQL scope. Use a permitted table"),
+        _ if p.replay => "operation unavailable during replay. Use a read of public data".into(),
+        Insert {table_name} | Update {table_name,..} | Delete {table_name} if p.reads =>
+            format!("cannot write {table_name} in read mode. Use sql for permitted changes"),
+        Insert {table_name} if table_name.eq_ignore_ascii_case("outbox") && !p.delivery =>
+            "cannot queue delivery. Start a new turn with --allow-delivery".into(),
+        Update {table_name,..} | Delete {table_name} | Insert {table_name} =>
+            format!("cannot write protected table {table_name}. Use the workspace command for this operation"),
+        DropIndex {index_name,..} if !p.destructive && !index_name.starts_with('_') =>
+            format!("cannot drop index {index_name}. Start a new turn with --allow-destructive"),
+        DropView {view_name} if !p.destructive && !view_name.starts_with('_') =>
+            format!("cannot drop view {view_name}. Start a new turn with --allow-destructive"),
+        _ if p.reads => "operation unavailable in read mode. Use a permitted SELECT query".into(),
+        _ => "operation unavailable in workspace SQL. Use a supported workspace command".into(),
+    };
+    a.denied.get_or_insert(message);
+    Authorization::Deny
 }
 
 fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
@@ -418,11 +443,7 @@ fn run_sql(
             .as_ref()
             .map_or_else(|| "\0".to_string(), |u| u.prefix().to_string());
         db.authorizer(Some(move |ctx: AuthContext<'_>| {
-            if allowed(ctx, p, &trusted, &mut seen.lock().unwrap()) {
-                Authorization::Allow
-            } else {
-                Authorization::Deny
-            }
+            authorize(ctx, p, &trusted, &mut seen.lock().unwrap())
         }))?;
         db.progress_handler(
             10000,
@@ -437,6 +458,9 @@ fn run_sql(
         let a = actions.lock().unwrap();
         if branch && a.outbox && result.is_err() {
             return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
+        }
+        if let Some(message) = &a.denied {
+            return Err(message.clone().into());
         }
         let output = result?;
         if p.delivery && a.outbox && db.scalar::<i64>(DIRTY, [])? != dirty {
@@ -515,12 +539,10 @@ pub fn decision_inputs(
         max_chars: 50000,
         timeout,
     };
+    let actions = Arc::new(Mutex::new(Actions::default()));
+    let seen = actions.clone();
     db.authorizer(Some(move |ctx: AuthContext<'_>| {
-        if allowed(ctx, policy, "\0", &mut Actions::default()) {
-            Authorization::Allow
-        } else {
-            Authorization::Deny
-        }
+        authorize(ctx, policy, "\0", &mut seen.lock().unwrap())
     }))?;
     db.progress_handler(
         10000,
@@ -549,5 +571,8 @@ pub fn decision_inputs(
     })();
     db.progress_handler(0, None::<fn() -> bool>)?;
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    if let Some(message) = actions.lock().unwrap().denied.take() {
+        return Err(message.into());
+    }
     result
 }

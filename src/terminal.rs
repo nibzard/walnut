@@ -22,8 +22,8 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
     (
         "Conversation",
         &[
-            ("walnut", "Continue chat · ask before local access"),
-            ("walnut \"prompt\"", "Ask once in the latest chat"),
+            ("walnut", "Continue this folder’s chat · ask before local access"),
+            ("walnut \"prompt\"", "Ask once in this folder’s latest chat"),
             ("walnut --new [prompt]", "Start a fresh conversation"),
             ("walnut -c [prompt]", "Continue the latest conversation"),
             (
@@ -41,7 +41,12 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("artifacts [ID]", "List files or inspect their sources"),
             ("export ID PATH", "Write a saved file"),
             ("sql STATEMENT", "Run SQL as the owner outside the sandbox"),
-            ("backup PATH", "Save a consistent SQLite snapshot"),
+            ("--db PATH", "Select a workspace before the command"),
+            ("info", "Inspect without upgrading"),
+            ("--fresh", "Back up and start from defaults"),
+            ("backup [PATH]", "Save a consistent SQLite snapshot"),
+            ("backups", "List managed backups"),
+            ("restore ID_OR_PATH", "Back up and restore a snapshot"),
             ("fs ...", "Inspect or sync transactional SQLite WASI-FS"),
             (
                 "wasm ...",
@@ -280,7 +285,7 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
 pub fn help_page(all: bool) {
     heading("A durable agent that turns repeated work into code");
     listing(&[
-        ("walnut", "Continue chat · use --new to start fresh"),
+        ("walnut", "Continue this folder’s chat · --new keeps the workspace"),
         (
             "walnut run [prompt]",
             "Run one task from an argument or standard input",
@@ -311,7 +316,10 @@ pub fn help_page(all: bool) {
         MUTED,
         "  Help          walnut run --help · walnut --help-all",
     );
-    say(MUTED, "  Workspace     $WALNUT_DB or ~/.walnut.db\n");
+    say(
+        MUTED,
+        "  Workspace     --db PATH · $WALNUT_DB · ~/.walnut.db\n  Inspect       walnut info · walnut --fresh backs up and resets\n",
+    );
 }
 
 pub fn text(value: &Value) -> String {

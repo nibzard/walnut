@@ -129,7 +129,7 @@ export OPENAI_API_KEY="your-key"
 <h3 id="key-ideas">Core ideas</h3>
 <p>Each card links to the section with the details.</p>
 <ul class="cards">
-<li><h4>One workspace file</h4><p>Conversations, data, skills, and settings live in one SQLite file. Copy the file to back up your work. Point <code>WALNUT_DB</code> at another file to keep projects apart.</p><p><a href="#where-data-lives">Where your data lives</a></p></li>
+<li><h4>One workspace file</h4><p>Conversations, data, skills, and settings live in one SQLite file. Use <code>walnut backup PATH</code> to save a consistent snapshot. Point <code>WALNUT_DB</code> at another file to keep projects apart.</p><p><a href="#where-data-lives">Where your data lives</a></p></li>
 <li><h4>One tool</h4><p>The main model changes things only through <code>exec</code>. It writes SQL for data, Python for calculations, or a small WebAssembly module. The runtime checks each call.</p><p><a href="#exec-tool">The exec tool</a></p></li>
 <li><h4>Two models</h4><p>The main model does the work. Luna, a cheap decision model, answers small questions. Examples are how much effort to use and whether a draft fits the evidence.</p><p><a href="#luna">Luna's three jobs</a></p></li>
 <li><h4>Skills</h4><p>A skill is a short procedure that is saved in the workspace. Walnut ships with starter skills. You can write your own. Walnut can also learn skills from work that you repeat.</p><p><a href="#teach-walnut">Teach Walnut</a></p></li>
@@ -314,10 +314,13 @@ walnut --help</code></pre>
 
 <section class="chapter" aria-labelledby="where-data-lives">
 <h3 id="where-data-lives">Where your data lives</h3>
-<p>Walnut stores everything in one file. The default is <code>~/.walnut.db</code>. Set <code>WALNUT_DB</code> to use a different file.</p>
+<p>The new workspace commands and automatic backups require a build from the current source. The v0.3.0 download upgrades files without a backup. With that release, use the older Walnut to run <code>walnut backup PATH</code> before you upgrade.</p>
+<p>Walnut stores each workspace in a SQLite file. The default is <code>~/.walnut.db</code>. Set <code>WALNUT_DB</code> to use a different file.</p>
 <pre data-lang="sh"><code>export WALNUT_DB="$HOME/projects/alpha/walnut.db"
 walnut import data/expenses.csv</code></pre>
-<p>The folder must exist. Walnut creates the file, but not the folder. Each workspace file has its own conversations, skills, and schedules. Set the variable before you import data or start a conversation.</p>
+<p>The folder must exist. Walnut creates the default workspace automatically. For an explicit path, it asks before creating the file in a terminal. Scripts still create it automatically. Creation and upgrade notices go to standard error.</p>
+<p>Use <code>walnut --db ./alpha.db</code> to open a separate workspace for one chat. Put <code>--db PATH</code> before a command to override <code>WALNUT_DB</code> for that command. For example, <code>walnut --db ./alpha.db info</code> shows the path and schema without creating or upgrading the workspace.</p>
+<p>Use <code>--new</code> for a new conversation in the same workspace. Use <code>--fresh</code> to <a href="#undo-and-backup">save the old workspace and start over</a>.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Path</th><th scope="col">Content</th><th scope="col">Advice</th></tr></thead>
@@ -379,8 +382,8 @@ walnut import data/expenses.csv</code></pre>
 <summary>Continue unfinished work</summary>
 <p>An interrupt or a crash can leave a turn open. After an interrupt, Walnut shows <code>Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work</code>. At the next start, it shows <code>Unfinished turn · /resume to continue</code> and <code>Unfinished work · /resume to continue</code>. Type <code>/resume</code> to continue the turn.</p>
 <p>If you type a new message while a turn is open, Walnut does not run it. It shows <code>Use /resume for unfinished work or /new for a fresh chat</code>.</p>
-<p>In the same chat, <code>/resume</code> asks before the first read of a local file, unless the conversation already has an approval for reads. After a restart, a resumed turn has no access to local files. Walnut asks nothing, and each read, edit, and command fails. The model gets the error <code>start chat with walnut --allow-local</code>, also when you start Walnut with that flag. Wait for the end of the turn, then send a new message. The new turn asks before the first read.</p>
-<p>After a crash, <code>/resume</code> can answer <code>session busy</code>, because the lease of the stopped process is active. By default, the lease ends 120 seconds after the last step of the stopped process. Type <code>/resume</code> again after that time.</p>
+<p>After a restart, use <code>/resume</code> in the original folder and approve local access again. For a named run with a previous read grant, use <code>walnut run --session ID --resume --allow-local</code>. If the original folder is unknown or has changed, start a new turn.</p>
+<p>Walnut can take over a lease early if it verifies that the owner exited on the same boot and in the same process namespace. Otherwise, <code>session busy</code> shows the remaining time. Retry after expiry. The bulk command <code>walnut resume</code> returns 3 for busy or paused turns and 1 on error.</p>
 </details>
 </section>
 
@@ -392,7 +395,9 @@ walnut import data/expenses.csv</code></pre>
 <caption>Conversations</caption>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>/new</code></th><td>Start a conversation.</td></tr>
+<tr><th scope="row"><code>/new</code></th><td>Start a conversation in this workspace.</td></tr>
+<tr><th scope="row"><code>/info</code></th><td>Show the workspace path, schema, size, counts, and latest managed backup.</td></tr>
+<tr><th scope="row"><code>/fresh</code></th><td>Back up this workspace and start from defaults after confirmation.</td></tr>
 <tr><th scope="row"><code>/sessions</code></th><td>Show recent conversations.</td></tr>
 <tr><th scope="row"><code>/switch ID</code></th><td>Open a conversation.</td></tr>
 <tr><th scope="row"><code>/history</code></th><td>Show recent turns.</td></tr>
@@ -852,10 +857,21 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 <tbody>
 <tr><th scope="row"><code>walnut undo [turn]</code></th><td>It reverses the tracked changes of one turn in the tables and in <code>/workspace</code>. Without a turn number, it uses the latest turn with changes. It runs at once.</td></tr>
 <tr><th scope="row"><code>/undo [TURN]</code></th><td>The same in a conversation. Walnut asks you to confirm. <code>--yolo</code> skips the question.</td></tr>
-<tr><th scope="row"><code>walnut backup PATH</code></th><td>It saves a consistent copy of the workspace, also while Walnut runs. It does not replace a file that exists. A newer Walnut upgrades an old workspace before it saves the copy. The copy is then a copy of the upgraded workspace. To keep a copy of the old workspace, run the command with the old Walnut before you install the new one.</td></tr>
+<tr><th scope="row"><code>walnut backup [PATH]</code></th><td>Save a consistent snapshot while Walnut runs. Omit the path for a managed backup. Walnut never overwrites an existing snapshot.</td></tr>
+<tr><th scope="row"><code>walnut backups</code></th><td>List managed backups for this workspace, newest first.</td></tr>
+<tr><th scope="row"><code>walnut restore ID_OR_PATH</code></th><td>Save the current workspace and restore a backup. Use an identifier from the list or a file path.</td></tr>
 </tbody>
 </table>
 </div>
+<p>Walnut saves a managed backup before upgrading a workspace. If the backup fails, the upgrade stops. Use <code>walnut info</code> or <code>walnut backup</code> to inspect or copy the old version without upgrading it. SQLite can create temporary <code>-wal</code> and <code>-shm</code> files during a read.</p>
+<h4>Start over and recover your work</h4>
+<ol>
+<li>Check the path with <code>walnut info</code>. Close other chats and stop workers that use this workspace.</li>
+<li>Run <code>walnut --fresh</code> or type <code>/fresh</code> in chat. Check the backup path and confirm. Walnut opens a new chat at the same path with only the built-in defaults. Credentials from the environment still apply.</li>
+<li>To recover your work, exit chat and run <code>walnut backups</code>. Copy the identifier in the first column.</li>
+<li>Run <code>walnut restore ID</code> with that identifier and confirm. Walnut saves the current workspace first. The next normal command upgrades an older schema again.</li>
+</ol>
+<p>Walnut keeps managed backups beside the workspace, for example in <code>alpha.db.backups/</code>. Protect these copies. They can contain secrets. Review restored schedules and pending work before restarting workers. External actions can run again.</p>
 <p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. Your own commands <code>walnut fs write</code>, <code>walnut fs rm</code>, <code>walnut fs import</code>, and <code>walnut import</code> record their changes in the same way. Each command gets its own turn number. <code>walnut undo</code> without a turn number uses the latest turn with changes. This can be the turn of one of these commands.</p>
 <p>Undo does not reverse these:</p>
 <ul>
@@ -1808,7 +1824,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <ul>
 <li>A skill, an answer of a model, and advice from Luna grant nothing.</li>
 <li>A new conversation, a switch to another conversation, or an exit clears the grant that you gave in the conversation.</li>
-<li>A resumed turn in a new process loses the local access and the automatic approval. It keeps the explicit grants for destructive SQL and delivery.</li>
+<li>A resumed turn needs fresh local access. Automatic approval expires. It keeps the explicit grants for destructive SQL and delivery.</li>
 <li>A call of an MCP tool needs the policy of its server. With the policy <code>ask</code>, a conversation asks you for each call. See <a href="#mcp">Connect tool servers with MCP</a>.</li>
 <li>Agents in a team never inherit the approval for commands, file edits, delivery, or <code>--yolo</code>. They can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
 <li><code>--review</code> and <code>--yolo</code> cannot combine. <code>--yolo</code> does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, and <code>run --resume</code>.</li>
@@ -1961,7 +1977,12 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>artifacts [ID]</code></th><td>List saved files, or show the sources of one file.</td></tr>
 <tr><th scope="row"><code>export ID PATH</code></th><td>Write a saved file.</td></tr>
 <tr><th scope="row"><code>sql STATEMENT</code></th><td>Run SQL as the owner, outside the sandbox.</td></tr>
-<tr><th scope="row"><code>backup PATH</code></th><td>Save a consistent copy of the workspace.</td></tr>
+<tr><th scope="row"><code>--db PATH</code></th><td>Select a workspace before the command.</td></tr>
+<tr><th scope="row"><code>info</code></th><td>Inspect the workspace without upgrading it.</td></tr>
+<tr><th scope="row"><code>--fresh</code></th><td>Back up the workspace and start from defaults.</td></tr>
+<tr><th scope="row"><code>backup [PATH]</code></th><td>Save a consistent copy of the workspace.</td></tr>
+<tr><th scope="row"><code>backups</code></th><td>List managed backups.</td></tr>
+<tr><th scope="row"><code>restore ID_OR_PATH</code></th><td>Back up and restore a workspace.</td></tr>
 <tr><th scope="row"><code>undo [turn]</code></th><td>Reverse the tracked changes of a turn.</td></tr>
 <tr><th scope="row"><code>fs ls</code>, <code>cat</code>, <code>write</code>, <code>rm</code>, <code>import</code>, <code>export</code>, <code>usage</code>, <code>gc</code></th><td>Manage the files of <code>/workspace</code>. See <a href="#workspace-files">Files for scripts</a>.</td></tr>
 <tr><th scope="row"><code>wasm SUBCOMMAND</code></th><td>Install the Python interpreter, run modules, replay effects, and compare candidates. The README has the details.</td></tr>
@@ -2043,7 +2064,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>/memory</code></th><td>Show saved preferences.</td></tr>
 <tr><th scope="row"><code>/messages</code></th><td>Read workspace messages.</td></tr>
 <tr><th scope="row"><code>/model</code></th><td>Choose the workspace model and reasoning effort.</td></tr>
-<tr><th scope="row"><code>/new</code></th><td>Start a conversation.</td></tr>
+<tr><th scope="row"><code>/new</code></th><td>Start a conversation in this workspace.</td></tr>
+<tr><th scope="row"><code>/info</code></th><td>Show the workspace path, schema, size, counts, and latest managed backup.</td></tr>
+<tr><th scope="row"><code>/fresh</code></th><td>Back up this workspace and start from defaults after confirmation.</td></tr>
 <tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access.</td></tr>
 <tr><th scope="row"><code>/rate ID good|bad LESSON</code></th><td>Rate a team budget.</td></tr>
 <tr><th scope="row"><code>/remember TEXT</code></th><td>Save a preference.</td></tr>
@@ -2223,7 +2246,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>Unfinished turn · /resume to continue</code>, <code>Unfinished work · /resume to continue</code></th><td>An interrupt or a crash left a turn open.</td><td>Type <code>/resume</code>, or run <code>walnut resume</code>. After a restart, a resumed turn has no access to local files. See <a href="#chat">Conversations</a>.</td></tr>
 <tr><th scope="row"><code>Paused · run walnut worker --once when due</code></th><td>The turn waits for a due time.</td><td>Start <code>walnut worker</code>, or run <code>walnut worker --once</code> after the due time.</td></tr>
 <tr><th scope="row"><code>no open turn for this session</code></th><td>You used <code>--resume</code> for a session without an open turn.</td><td>Send a new prompt without <code>--resume</code>.</td></tr>
-<tr><th scope="row"><code>start chat with walnut --allow-local</code></th><td>The model tried to read a local file. The turn has no grant to read files, or it resumed after a restart.</td><td>Add <code>--allow-local</code>, or approve the read in a conversation. A resumed turn cannot read local files. Wait for its end, then send a new message.</td></tr>
+<tr><th scope="row"><code>start chat with walnut --allow-local</code></th><td>The model tried to read a local file. The turn has no grant to read files, or it resumed after a restart.</td><td>Add <code>--allow-local</code>, or approve the read in a conversation. Resume in the original folder. For older turns without a recorded folder, start a new turn.</td></tr>
 <tr><th scope="row"><code>use interactive walnut --review and approve each action</code></th><td>The model wants to edit a file or to run a command without a grant.</td><td>Start with <code>walnut --review</code> and approve the action.</td></tr>
 <tr><th scope="row"><code>Local files are read only. Use read_local and search_local.</code></th><td>The model tried to edit a file or to run a command. You started with <code>--allow-local</code>, or you chose <code>r</code> in a conversation.</td><td>Start with <code>walnut --review</code> if you want edits and commands. In a conversation, type <code>/permissions ask</code>.</td></tr>
 <tr><th scope="row"><code>this turn needs --allow-destructive permission</code></th><td>The model wants to change or delete data.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>.</td></tr>

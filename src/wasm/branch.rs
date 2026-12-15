@@ -16,18 +16,66 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum KeyPart {
+    Integer(i64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RowKey {
+    Id(i64),
+    Primary(Vec<KeyPart>),
+}
+
+impl std::fmt::Display for RowKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Id(id) => write!(f, "{id}"),
+            Self::Primary(_) => f.write_str("with matching primary key"),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct TableSnap {
     ddl: String,
     cols: Vec<String>,
     explicit_pk: bool,
-    rows: BTreeMap<i64, Vec<Value>>,
+    primary: Vec<usize>,
+    rows: BTreeMap<RowKey, Vec<Value>>,
+}
+
+impl TableSnap {
+    fn insert(&self, db: &Connection, ident: &str, key: Option<&RowKey>, values: &[Value]) -> Result<()> {
+        let mut cols = self.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>();
+        let mut params = Vec::with_capacity(cols.len()+1);
+        let id;
+        if let Some(RowKey::Id(rowid)) = key {
+            cols.insert(0,"rowid".into());
+            id = Value::Integer(*rowid);
+            params.push(&id);
+        }
+        params.extend(values);
+        let sql = format!("INSERT OR ABORT INTO {ident}({}) VALUES({})",cols.join(","),vec!["?";cols.len()].join(","));
+        db.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(params))?;
+        Ok(())
+    }
+
+    fn key_values<'a>(&'a self, key: &RowKey, id: &'a Value) -> Vec<&'a Value> {
+        if self.primary.is_empty() {
+            vec![id]
+        } else {
+            self.primary.iter().map(|i| &self.rows[key][*i]).collect()
+        }
+    }
 }
 
 enum RowAction {
-    Delete(i64),
-    Update(i64, Vec<Value>),
-    Insert(i64, Vec<Value>),
+    Delete(RowKey),
+    Update(RowKey, Vec<Value>),
+    Insert(RowKey, Vec<Value>),
     Append(Vec<Value>),
 }
 
@@ -108,20 +156,7 @@ fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String
 fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
     let mut map = BTreeMap::new();
     for (name, ddl) in public_tables(db)? {
-        let (cols, rows) = table_rows(db, &name)?;
-        let explicit_pk: bool = db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE pk>0)",
-            [&name],
-        )?;
-        map.insert(
-            name,
-            TableSnap {
-                ddl,
-                cols,
-                explicit_pk,
-                rows,
-            },
-        );
+        map.insert(name.clone(), table_rows(db, &name, ddl)?);
     }
     Ok(map)
 }
@@ -271,27 +306,51 @@ fn public_tables(db: &Connection) -> Result<Vec<(String, String)>> {
     )?)
 }
 
-fn table_rows(db: &Connection, table: &str) -> Result<(Vec<String>, BTreeMap<i64, Vec<Value>>)> {
-    let cols = db.column::<String>("SELECT name FROM pragma_table_info(?)", [table])?;
+fn table_rows(db: &Connection, table: &str, ddl: String) -> Result<TableSnap> {
+    let cols = db.column::<String>("SELECT name FROM pragma_table_info(?) ORDER BY cid", [table])?;
     let ident = undo::ident(table);
-    let col_list = cols
-        .iter()
-        .map(|c| undo::ident(c))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT rowid, {col_list} FROM {ident} ORDER BY rowid");
-    let mut stmt = db.prepare(&sql)?;
+    let without: bool = db.scalar("SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?", [table])?;
+    let mut primary = db.column::<u32>("SELECT cid FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk",[table])?.into_iter().map(|n| n as usize).collect::<Vec<_>>();
+    let explicit_pk = !primary.is_empty();
+    if without {
+        if !explicit_pk || db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM pragma_index_list(?1) i, pragma_index_xinfo(i.name) x WHERE i.origin='pk' AND x.key AND x.coll!='BINARY' COLLATE NOCASE)",[table])? {
+            return Err(format!("cannot merge table {table}: unsupported primary key collation").into());
+        }
+    } else {
+        primary.clear();
+        if cols.iter().any(|c| c.eq_ignore_ascii_case("rowid")) {
+            return Err(format!("cannot merge table {table}: column shadows rowid").into());
+        }
+    }
+    let col_list = cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
+    let prefix = if without {""} else {"rowid,"};
+    let mut stmt = db.prepare(&format!("SELECT {prefix}{col_list} FROM {ident}"))?;
     let mut rows = BTreeMap::new();
     let mut q = stmt.query([])?;
     while let Some(r) = q.next()? {
-        let rowid: i64 = r.get(0)?;
         let mut vals = Vec::with_capacity(cols.len());
         for i in 0..cols.len() {
-            vals.push(r.get::<_, Value>(i + 1)?);
+            vals.push(r.get::<_, Value>(i + usize::from(!without))?);
         }
-        rows.insert(rowid, vals);
+        let key = if without {
+            let mut parts = Vec::with_capacity(primary.len());
+            for i in &primary {
+                parts.push(match &vals[*i] {
+                    Value::Integer(v) => KeyPart::Integer(*v),
+                    Value::Text(v) => KeyPart::Text(v.clone()),
+                    Value::Blob(v) => KeyPart::Blob(v.clone()),
+                    _ => return Err(format!("cannot merge table {table}: unsupported primary key type").into()),
+                });
+            }
+            RowKey::Primary(parts)
+        } else {
+            RowKey::Id(r.get(0)?)
+        };
+        if rows.insert(key,vals).is_some() {
+            return Err(format!("cannot merge table {table}: ambiguous row identity").into());
+        }
     }
-    Ok((cols, rows))
+    Ok(TableSnap {ddl,cols,explicit_pk,primary,rows})
 }
 
 fn diff_summary(main_db: &Connection, branch_db: &Connection) -> Result<(Vec<String>, Vec<String>, Vec<String>)> {
@@ -323,8 +382,8 @@ fn diff_summary(main_db: &Connection, branch_db: &Connection) -> Result<(Vec<Str
             sql_tables.push(name.clone());
             continue;
         }
-        let (_, m_rows) = table_rows(main_db, name)?;
-        let (_, b_rows) = table_rows(branch_db, name)?;
+        let m_rows = table_rows(main_db, name, ddl.clone())?;
+        let b_rows = table_rows(branch_db, name, ddl.clone())?;
         if m_rows != b_rows {
             sql_tables.push(name.clone());
         }
@@ -492,13 +551,13 @@ fn merge_changes(
                 let mut main_changed = BTreeSet::new();
                 for rowid in base_t.rows.keys().chain(main_t.rows.keys()) {
                     if main_t.rows.get(rowid) != base_t.rows.get(rowid) {
-                        main_changed.insert(*rowid);
+                        main_changed.insert(rowid.clone());
                     }
                 }
                 let mut branch_changed = BTreeSet::new();
                 for rowid in base_t.rows.keys().chain(branch_t.rows.keys()) {
                     if branch_t.rows.get(rowid) != base_t.rows.get(rowid) {
-                        branch_changed.insert(*rowid);
+                        branch_changed.insert(rowid.clone());
                     }
                 }
                 let mut actions = Vec::new();
@@ -624,32 +683,29 @@ fn merge_changes(
         if let Some(actions) = table_row_plans.get(name) {
             let bt = branch_tables.get(name).unwrap();
             let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
-            let insert_ph = vec!["?"; bt.cols.len() + 1].join(",");
-            let append_ph = vec!["?"; bt.cols.len()].join(",");
-            let insert_sql =
-                format!("INSERT OR ABORT INTO {ident}(rowid,{col_sql}) VALUES({insert_ph})");
-            let update_sql = format!("UPDATE OR ABORT {ident} SET ({col_sql})=({append_ph}) WHERE rowid=?");
-            let append_sql = format!("INSERT OR ABORT INTO {ident}({col_sql}) VALUES({append_ph})");
-            let del_sql = format!("DELETE FROM {ident} WHERE rowid=?");
+            let base = &base_tables[name];
+            let predicate = if base.primary.is_empty() {
+                "rowid=?".into()
+            } else {
+                base.primary.iter().map(|i| format!("{}=?",undo::ident(&base.cols[*i]))).collect::<Vec<_>>().join(" AND ")
+            };
+            let placeholders = vec!["?"; bt.cols.len()].join(",");
+            let update_sql = format!("UPDATE OR ABORT {ident} SET ({col_sql})=({placeholders}) WHERE {predicate}");
+            let del_sql = format!("DELETE FROM {ident} WHERE {predicate}");
             for act in actions {
                 match act {
-                    RowAction::Delete(rowid) => {
-                        tx.execute(&del_sql, [rowid])?;
+                    RowAction::Delete(key) | RowAction::Update(key, _) => {
+                        let id = match key { RowKey::Id(id) => Value::Integer(*id), _ => Value::Null };
+                        let keys = base.key_values(key, &id);
+                        let changed = if let RowAction::Update(_, vals) = act {
+                            tx.execute(&update_sql, rusqlite::params_from_iter(vals.iter().chain(keys)))?
+                        } else {
+                            tx.execute(&del_sql, rusqlite::params_from_iter(keys))?
+                        };
+                        if changed != 1 {return Err(format!("branch merge conflict on table {name}").into());}
                     }
-                    RowAction::Update(rowid, vals) => {
-                        let id = Value::Integer(*rowid);
-                        let params = vals.iter().chain(std::iter::once(&id));
-                        tx.execute(&update_sql, rusqlite::params_from_iter(params))?;
-                    }
-                    RowAction::Insert(rowid, vals) => {
-                        let mut p = Vec::with_capacity(vals.len() + 1);
-                        p.push(Value::Integer(*rowid));
-                        p.extend(vals.iter().cloned());
-                        tx.execute(&insert_sql, rusqlite::params_from_iter(p))?;
-                    }
-                    RowAction::Append(vals) => {
-                        tx.execute(&append_sql, rusqlite::params_from_iter(vals.iter().cloned()))?;
-                    }
+                    RowAction::Insert(key, vals) => bt.insert(&tx,&ident,Some(key),vals)?,
+                    RowAction::Append(vals) => bt.insert(&tx,&ident,None,vals)?,
                 }
                 sql_ops += 1;
             }
@@ -666,28 +722,16 @@ fn merge_changes(
                     "INSERT INTO _undo(turn,sql) VALUES(?,?)",
                     params![turn, format!("DROP TABLE IF EXISTS {ident}")],
                 )?;
-                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
-                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
-                let ins = format!("INSERT INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
-                for (rowid, vals) in &bt.rows {
-                    let mut p = Vec::with_capacity(vals.len() + 1);
-                    p.push(Value::Integer(*rowid));
-                    p.extend(vals.iter().cloned());
-                    tx.execute(&ins, rusqlite::params_from_iter(p))?;
+                for (key, vals) in &bt.rows {
+                    bt.insert(&tx,&ident,Some(key),vals)?;
                     sql_ops += 1;
                 }
             }
             (Some(mt), Some(bt)) if mt.ddl != bt.ddl => {
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
                 tx.execute_batch(&bt.ddl)?;
-                let col_sql = bt.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>().join(",");
-                let placeholders = vec!["?"; bt.cols.len() + 1].join(",");
-                let ins = format!("INSERT INTO {ident}(rowid,{col_sql}) VALUES({placeholders})");
-                for (rowid, vals) in &bt.rows {
-                    let mut p = Vec::with_capacity(vals.len() + 1);
-                    p.push(Value::Integer(*rowid));
-                    p.extend(vals.iter().cloned());
-                    tx.execute(&ins, rusqlite::params_from_iter(p))?;
+                for (key, vals) in &bt.rows {
+                    bt.insert(&tx,&ident,Some(key),vals)?;
                     sql_ops += 1;
                 }
             }

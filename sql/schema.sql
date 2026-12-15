@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS _decisions (
 CREATE INDEX IF NOT EXISTS _decision_cache ON _decisions(model, question, input) WHERE answer IS NOT NULL;
 CREATE TABLE IF NOT EXISTS _skill_seeds (skill TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS _log (id INTEGER PRIMARY KEY, session TEXT NOT NULL, turn INT NOT NULL, kind TEXT NOT NULL, body JSON, at REAL);
+CREATE TABLE IF NOT EXISTS _turn_roots (
+ turn INTEGER PRIMARY KEY REFERENCES _log(id) ON DELETE CASCADE,
+ path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, interactive INTEGER NOT NULL
+) STRICT;
 CREATE INDEX IF NOT EXISTS _log_session ON _log (session, id);
 CREATE INDEX IF NOT EXISTS _log_session_turn ON _log (session, turn);
 CREATE INDEX IF NOT EXISTS _log_summary ON _log (session) WHERE kind = 'summary';

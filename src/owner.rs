@@ -3,8 +3,8 @@ use crate::terminal::Output;
 use crate::{Result, store};
 use rusqlite::Connection;
 use std::collections::HashSet;
+use std::io;
 use std::sync::{Arc, Mutex};
-use std::{io, path::Path};
 
 pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(replace(json_extract(body,'$'),char(10),' '),1,64) AS [Last message]
         FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
@@ -46,7 +46,8 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
         };
         db.execute("INSERT OR REPLACE INTO _config VALUES(?,?)", [k, &value])?;
     }
-    let mut settings = db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config ORDER BY rowid", [])?;
+    let mut settings =
+        db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config ORDER BY rowid", [])?;
     for (name, default, _) in defaults {
         let value = settings
             .iter()
@@ -221,17 +222,6 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         FROM _usage WHERE (?1 IS NULL OR session=?1) GROUP BY kind,model ORDER BY kind,model",
             [args.first()],
         )?,
-        "backup" if args.len() == 1 => {
-            let path = Path::new(&args[0]);
-            let snapshot =
-                tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-            db.backup(
-                "main",
-                snapshot.path(),
-                None::<fn(rusqlite::backup::Progress)>,
-            )?;
-            snapshot.persist_noclobber(path).map_err(|e| e.error)?;
-        }
         "config" if args.len() <= 2 => config(&db, args)?,
         "undo" if args.len() <= 1 => {
             match undo(&mut db, args.first().map(|s| s.parse()).transpose()?)? {

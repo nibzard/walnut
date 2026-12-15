@@ -509,17 +509,6 @@ fn results(db: &Connection, tasks: &[i64]) -> Result<Vec<(i64, String, String)>>
         .tuples("SELECT id,state,coalesce(result,error,'') FROM _team_tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",[deser_json::to_string(&tasks.to_vec())?])?)
 }
 
-fn root() -> Result<(String, i64, i64)> {
-    use std::os::unix::fs::MetadataExt;
-    let cwd = std::env::current_dir()?;
-    let info = std::fs::metadata(".")?;
-    Ok((
-        cwd.to_string_lossy().into_owned(),
-        info.dev() as i64,
-        info.ino() as i64,
-    ))
-}
-
 pub fn operation(
     db: &Connection,
     session: &str,
@@ -588,7 +577,7 @@ pub fn operation(
                     && parent.is_none()
                     && !db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'false'", [args])?
                 {
-                    let (path, device, inode) = root()?;
+                    let (path, device, inode) = local::root()?;
                     for job in &waiting {
                         db.execute(
                             "INSERT OR IGNORE INTO _team_roots VALUES (?,?,?,?)",
@@ -819,7 +808,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         )
         .optional()?;
     if let Some(grant) = &grant
-        && *grant != root()?
+        && *grant != local::root()?
     {
         terminal(&tx, task, "failed", "approved workspace root changed")?;
         tx.commit()?;
@@ -899,7 +888,12 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         local::adopt(turn);
     }
     if let (Some((_, verify_sql)), Some(owner)) = (iso, lease) {
-        let _lease = Lease::hold(db.path().unwrap_or_default(), &session, &owner, cfg(&db, "lease", 120)?);
+        let _lease = Lease::hold(
+            db.path().unwrap_or_default(),
+            &session,
+            &owner,
+            cfg(&db, "lease", 120)?,
+        );
         let label = format!("task-{task}");
         let prepared = crate::wasm::branch::prepare(&db)?;
         let branch_id = prepared.id.clone();

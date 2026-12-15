@@ -200,9 +200,18 @@ while True:
         if _se.code is not None and _se.code != 0:
             _ok = False
             _err_msg = "Python exited with code " + str(_se.code)
-    except Exception:
+    except Exception as _fault:
         _ok = False
-        _err_msg = traceback.format_exc().strip()
+        _num = getattr(_fault, "lineno", None) if isinstance(_fault, SyntaxError) else None
+        if _num is None:
+            for _frame, _at in traceback.walk_tb(_fault.__traceback__):
+                if _frame.f_code.co_filename == "<walnut>":
+                    _num = _at
+            _frame = None
+        _bad = linecache.getline("<walnut>", _num).strip() if _num else ""
+        _err_msg = (f"line {_num}: {_bad[:320]}\n" if _num else "") + type(_fault).__name__ + ": " + str(_fault)[:1000]
+        if "request(" in _bad:
+            _err_msg += " request() returns a descriptor. Make it the final expression, or use host()."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT

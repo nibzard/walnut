@@ -82,8 +82,10 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         };
         let sql=format!("SELECT json_group_array(json_array(session,turn,stamp,q,a)) FROM
         (SELECT u.session,u.turn,datetime(u.at,'unixepoch','localtime') stamp,substr(question,1,200) q,substr(answer,1,450) a
-        FROM _recall JOIN _log u ON u.id=_recall.rowid WHERE u.session<>?1 AND ?2 IS NOT NULL {condition} LIMIT 3)");
-        db.scalar::<String>(&sql, params![session, search])?
+        FROM _recall JOIN _log u ON u.id=_recall.rowid JOIN _turn_roots old ON old.turn=u.id JOIN _turn_roots current ON current.turn=?3
+        AND (old.path,old.device,old.inode)=(current.path,current.device,current.inode)
+        WHERE u.session<>?1 AND ?2 IS NOT NULL {condition} LIMIT 3)");
+        db.scalar::<String>(&sql, params![session, search, turn])?
     } else {
         "[]".into()
     };

@@ -174,9 +174,13 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     let instructions = format!(
         "{base}\nUse supplied workspace metadata directly. Run relevant executable skills with the supplied language and code. Check permissions. When saving a reusable executable skill, add a short purpose in a separate description section. Skip one-off calculations. Retrieve omitted evidence from _log by ID before relying on it. Never repeat a write to recover its output. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."
     );
+    let clock = clock()?;
     let input: String = db.scalar(
-        "SELECT json_insert(?1,'$[#]',json_object('role','developer','content',?2))",
-        params![history, developer(db, session, turn)?],
+        "SELECT json_group_array(json(item)) FROM (
+           SELECT json_object('role','developer','content',?2) AS item
+           UNION ALL SELECT value FROM json_each(?1)
+           UNION ALL SELECT json_object('role','developer','content',?3))",
+        params![history, developer(db, session, turn)?,clock],
     )?;
     let body: String = db.scalar(
         include_str!("../sql/respond.sql"),
@@ -184,7 +188,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     )?;
     let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) =
         db.tuple(include_str!("../sql/compact.sql"), params![session, turn])?;
-    let clock = timing(db, session, turn)?;
+    let clock = format!("{}\n{clock}",timing(db, session, turn)?);
     let mut compact = Compaction {
         session,
         turn,
@@ -375,16 +379,10 @@ pub fn clock() -> Result<String> {
 }
 
 fn timing(db: &Connection, session: &str, turn: i64) -> Result<String> {
-    let now = jiff::ZonedDateTime::now();
     let (requested, previous): (f64, Option<f64>) = db.tuple("SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
         params![session, turn])?;
     let at = |seconds: f64| jiff::Timestamp::from_second(seconds as i64);
-    let mut text = format!(
-        "{}\nRequest received {} · elapsed {} seconds",
-        clock()?,
-        stamp(at(requested)?)?,
-        (now.timestamp().as_duration().as_secs_f64() - requested) as i64,
-    );
+    let mut text = format!("Request received {}",stamp(at(requested)?)?);
     if let Some(previous) = previous {
         text.push_str(&format!(
             "\nPrevious request {} · gap {} seconds",
@@ -431,12 +429,10 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
     } else if declined {
         info.push("Local access declined. Do not retry.".into());
     } else {
-        if let Ok(root) = std::env::current_dir() {
-            info.push(format!(
-                "Current local root (data): {}. Prior chats may concern another project.",
-                crate::local::repr(&root.to_string_lossy())
-            ));
-        }
+        info.push(
+            "Use paths relative to the launch folder. Earlier chats may concern another project."
+                .into(),
+        );
         info.push("Read and search relative paths (local_files skill). For read-only reviews use read_local and search_local instead of commands, including Git. For local research set local=True in delegate arguments to obtain directory access before starting researchers. Assign distinct files. Return concise findings with paths, line numbers and evidence IDs. Report access gaps.".into());
         if granted.contains("repository")
             || (granted.contains("ask") && crate::local::repository_available())
@@ -454,12 +450,7 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
             info.push("Local files are read only. Commands and edits are blocked.".into());
         }
     }
-    let files: i64 = db.scalar("SELECT count(*) FROM fs_entries WHERE kind='file'", [])?;
-    if files > 0 {
-        info.push(format!(
-            "{files} files in SQLite /workspace. List paths in fs_entries."
-        ));
-    }
+    info.push("List SQLite /workspace paths in fs_entries.".into());
     if let Some(mcp) = crate::mcp::context(db, session)? {
         info.push(mcp);
     }

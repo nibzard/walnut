@@ -4,7 +4,7 @@
     [
       "local_files",
       "Search, read and edit local files or run commands",
-      "Use relative paths. With Git read access use request(\"repository\", {\"view\":\"status\"}) or history or diff with optional path. In Python read(path, offset=0, size=None) returns bytes through a host call. For large files specify size up to 5994 bytes and advance offset. Decode or parse locally. For independent lookups start with one Python list of up to eight literal searches: [request(\"search_local\",{\"path\": \"file\",\"query\": \"symbol\",\"context\": 2}),request(\"search_local\",{\"path\": \".\",\"query\": \"text\"})]. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request(\"read_local\",{\"path\": \"file\",\"offset\": 0}) using returned byte offsets. For permitted edits and commands use request(\"edit_local\",{\"path\":\"file\",\"old\":\"unique\",\"new\":\"text\"}) or request(\"command\",{\"argv\":[\"git\",\"status\"]})."
+      "Use relative paths. Search first for distinctive words from the request. Do not guess identifier names. In a Rust file search for fn to list functions. request() returns a descriptor. Make it the final expression, or use host() for immediate text. With Git read access use request(\"repository\", {\"view\":\"status\"}) or history or diff with optional path. In Python read(path, offset=0, size=None) returns bytes through a host call. For large files specify size up to 5994 bytes and advance offset. Decode or parse locally. For independent lookups start with one Python list of up to eight literal searches: [request(\"search_local\",{\"path\": \"file\",\"query\": \"symbol\",\"context\": 2}),request(\"search_local\",{\"path\": \".\",\"query\": \"text\"})]. Context 0 to 5 is file-only. Results share the output limit. Request only missing evidence via request(\"read_local\",{\"path\": \"file\",\"offset\": 0}) using returned byte offsets. For permitted edits and commands use request(\"edit_local\",{\"path\":\"file\",\"old\":\"unique\",\"new\":\"text\"}) or request(\"command\",{\"argv\":[\"git\",\"status\"]})."
     ],
     [
       "database_inventory",
@@ -116,6 +116,11 @@
       "spreadsheets",
       "Analyze imported CSV and Excel tables",
       "Run SELECT table_name, artifact_id, headings FROM _inputs. Match headings to c1, c2 and so on. Inspect sample rows before converting numeric text. Substitute the actual table and columns.\nExample: SELECT c1, sum(CAST(c2 AS REAL)) FROM expenses GROUP BY c1;\nCheck missing and malformed amounts. Keep the artifact ID for saved outputs."
+    ],
+    [
+      "report",
+      "Save table totals as a report and export Markdown",
+      "Use actual columns and source IDs. In Python:\nrows=host(\"reads\",{\"code\":\"SELECT project,sum(cents) FROM expenses GROUP BY project\"})\nrequest(\"save_artifact\",{\"name\":\"report.md\",\"format\":\"md\",\"content\":\"# Totals\\n\\n\"+rows,\"inputs\":[1]})\nGive the command walnut export ID report.md with the returned ID. Do not claim export without confirmation."
     ],
     [
       "artifacts",

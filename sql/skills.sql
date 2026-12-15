@@ -22,6 +22,6 @@ WITH catalog AS (
   ORDER BY lower(skill) IN (SELECT value FROM terms) DESC,
     (SELECT count(*) FROM terms WHERE instr(' '||name,' '||value)>0
       OR instr(' '||lower(coalesce(description,section)),' '||value)>0) DESC,
-    skill,section LIMIT 5
+    skill,section LIMIT 8
 )
 SELECT json_group_array(json_array(skill,section,description)) FROM candidates

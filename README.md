@@ -95,8 +95,14 @@ walnut run --text --attach examples/expenses.csv "Count the rows and total the A
 The sample contains **47 expenses totaling €10,195.15**. The import runs
 locally. Model requests can include imported data and file excerpts.
 
-Walnut creates `~/.walnut.db` on first use. To keep a project separate,
-set `WALNUT_DB` before you import files or start chat.
+Walnut creates `~/.walnut.db` on first use. Run `walnut --db ./project.db`
+to open a separate workspace for one chat. Put `--db PATH` before any
+command to override `WALNUT_DB` for one invocation. For example, run
+`walnut --db ./project.db info` to check the file.
+
+Walnut asks before creating a file at an explicit path in a terminal.
+Scripts still create it automatically. The parent directory must exist.
+To use the same project for subsequent commands in this shell, run
 
 ```sh
 export WALNUT_DB=./project.db
@@ -108,14 +114,17 @@ Run `walnut --help` for everyday use and `walnut --help-all` for the full refere
 
 ### Chat
 
-Run `walnut` to continue the latest conversation. Use `--new` to
-start a separate conversation in the same workspace.
+Run `walnut` to continue the latest chat in this folder. If no folder
+matches, Walnut starts a fresh chat. Use `/sessions` and `/switch ID` for
+older chats. Automatic chat recall uses the same folder. Memory, skills,
+and tables still belong to the workspace. Use `--db PATH` for separation.
+Use `--new` to start another chat in the same folder.
 
 | You want to | Run |
 | --- | --- |
 | Open a chat | `walnut` |
 | Run one fresh task | `walnut run --text "your message"` |
-| Ask once in the latest chat | `walnut "your message"` |
+| Ask once in this folder’s latest chat | `walnut "your message"` |
 | Start a separate conversation | `walnut --new "your message"` |
 | Browse conversations | `walnut sessions` |
 | Read a transcript | `walnut log [session]` |
@@ -128,6 +137,8 @@ Inside the chat, these commands are available:
 | `/attach PATH` | Save a file in the workspace and load spreadsheet tables |
 | `/sessions` and `/switch ID` | Find and open a recent conversation |
 | `/new` | Start a new conversation in this workspace |
+| `/info` | Show the workspace path, schema, size, counts, and latest managed backup |
+| `/fresh` | Back up this workspace and start a chat with factory defaults |
 | `/resume` | Recover the unfinished turn of the current conversation |
 | `/skills` and `/artifacts` | Browse procedures and saved files |
 | `/memory`, `/remember TEXT`, `/forget ID` | Inspect, save, or remove preferences |
@@ -231,7 +242,10 @@ through this permission. Directory listings and file excerpts go to the
 model and stay in the SQLite journal. Closing chat leaves earlier results
 in the journal.
 
-A resumed chat loses local access. Start a new turn to grant access again.
+After a restart, resume in the original folder. Approve access again in
+chat or supply `--allow-local` for a turn that already had read access.
+Walnut checks the folder path, device, and directory identity. If the
+folder changed or the original is unknown, start a new turn.
 Existing direct assignments retain their scoped read grant.
 For a single request, use `walnut --allow-local "List this folder"`.
 
@@ -295,6 +309,39 @@ walnut backup snapshot.db
   write`, `walnut fs rm`, and `walnut fs import`. Each of these owner
   commands gets its own turn number. Other shell commands are not tracked.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
+
+### Start over or restore a workspace
+
+Use `walnut --new` or `/new` to keep your data and start a conversation.
+Use `walnut --fresh` or `/fresh` to start with only the built-in defaults.
+Walnut saves the old workspace first. The new workspace uses the same path.
+Credentials from the environment still apply. The backup contains the
+old data, including any secrets stored in the workspace.
+
+1. Run `walnut info` to check the path and schema without creating or
+   upgrading a file. Use `walnut backup` to save a managed snapshot.
+2. Close other chats and stop workers that use this file.
+3. Run `walnut --fresh`. Check the workspace and backup paths before
+   you confirm in the terminal.
+4. To recover the old workspace, exit chat and run `walnut backups`.
+   Copy the identifier in the first column.
+5. Run `walnut restore ID` with that identifier or use
+   `walnut restore ./snapshot.db`. Confirm the replacement. Walnut saves
+   the current workspace first if it exists. Review restored schedules
+   and pending work before restarting workers. Restoring a snapshot can
+   repeat external actions.
+
+Managed snapshots use a directory beside the database. For example,
+`project.db.backups/` holds snapshots of `project.db`. Walnut lists
+these snapshots newest first. Protect them like the original file.
+Walnut keeps them until you remove them. A backup at a custom path
+does not appear in this list.
+
+Walnut saves a managed snapshot before upgrading an older workspace.
+If the backup fails, the upgrade stops. Creation and upgrade notices
+go to standard error. Use `info` or `backup [PATH]` to inspect or save
+an old version before opening it. After restoring an older version,
+the next normal command upgrades it again.
 
 ### Give extra permissions
 
@@ -616,7 +663,11 @@ walnut worker --once
 
 `tick` runs due jobs, wakes paused turns, and sends queued webhooks. To run
 it every minute on Linux, install the [systemd timer](adapters/systemd/README.md).
-Run `walnut resume` to recover unfinished turns by hand.
+Run `walnut resume` to recover unfinished turns by hand. It processes
+other sessions if one is busy. It exits with 3 if any turn remains
+paused or busy, or 1 on error. A live lease blocks a second owner.
+On Linux, Walnut can recover early if it verifies the previous process
+exited in the same boot and process namespace. Otherwise wait for expiry.
 
 ### Webhooks and secrets
 
@@ -716,8 +767,8 @@ A typical response:
 - Without `--session`, each call starts a new conversation and returns its
   ID. Pass that ID to continue.
 - `--resume` recovers an unfinished turn without a new message. It keeps the
-  explicit destructive SQL and delivery grants. Local access and automatic
-  approval expire.
+  explicit destructive SQL and delivery grants. Automatic approval expires.
+  To renew a previous read grant, add `--allow-local` in the same folder.
 - `walnut log agent-review` shows the journal for `--session review`.
 - `--non-interactive` and `--json` at the top level are aliases for `run`.
 
@@ -1152,7 +1203,11 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut artifacts [ID]` | List outputs or inspect their sources |
 | `walnut export ID PATH` | Write a saved output |
 | `walnut sql STATEMENT` | Run SQL as the owner outside the sandbox |
-| `walnut backup PATH` | Save a consistent SQLite snapshot |
+| `walnut [--db PATH] info` | Inspect a workspace without upgrading it |
+| `walnut --fresh` | Back up and start from defaults |
+| `walnut backup [PATH]` | Save a consistent SQLite snapshot |
+| `walnut backups` | List managed snapshots |
+| `walnut restore ID_OR_PATH` | Back up and restore a snapshot |
 | `walnut undo [turn]` | Reverse the tracked changes of a turn in tables and in `/workspace` |
 | `walnut fs ls`, `cat`, `write`, `rm`, `import`, `export` | Manage the files of `/workspace` |
 | `walnut wasm SUBCOMMAND` | Install CPython, run modules, replay effects, and compare candidates |

@@ -27,6 +27,7 @@ mod tools;
 mod undo;
 mod wasm;
 mod wasm_policy;
+mod workspace;
 use std::{env, error::Error};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -73,6 +74,21 @@ fn dispatch() -> Result<()> {
     let mut grants = Vec::new();
     let mut args = args.as_slice();
     while let Some((flag, rest)) = args.split_first() {
+        if flag == "--db" || flag.starts_with("--db=") {
+            let path = if flag == "--db" {
+                let (value, tail) = rest
+                    .split_first()
+                    .filter(|(v, _)| !v.starts_with('-'))
+                    .ok_or("--db requires a path")?;
+                args = tail;
+                value.as_str()
+            } else {
+                args = rest;
+                &flag[5..]
+            };
+            store::select(path)?;
+            continue;
+        }
         if flag == "--review" {
             grants.extend(["local".to_owned(), "review".to_owned()]);
         } else if !permission(flag, &mut grants) {
@@ -118,8 +134,12 @@ fn dispatch() -> Result<()> {
         return runtime::resume();
     }
     match args[0].as_str() {
-        "sql" | "config" | "sessions" | "log" | "usage" | "backup" | "undo" | "secret"
-        | "resume" => owner::run(&args[0], &args[1..]),
+        "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
+            owner::run(&args[0], &args[1..])
+        }
+        "info" | "backup" | "backups" | "restore" | "--fresh" => {
+            workspace::command(&args[0], &args[1..], &grants)
+        }
         "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
             schedule::command(&args[0], &args[1..], &grants)
         }
@@ -132,7 +152,7 @@ fn dispatch() -> Result<()> {
         "team" => team::command(&args[1..]),
         "mcp" => mcp::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
-            Err("unknown option".into())
+            Err(format!("unknown option {flag:?}. Run walnut --help-all").into())
         }
         _ => chat::chat(args, &grants),
     }

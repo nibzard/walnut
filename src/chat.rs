@@ -27,7 +27,9 @@ const COMMON: &[(&str, &str)] = &[
     ("/help [all]", "Show common commands or the full list"),
     ("/attach PATH", "Save a file in the workspace"),
     ("/model", "Choose the workspace model and reasoning effort"),
-    ("/new", "Start a conversation"),
+    ("/new", "Start a conversation in this workspace"),
+    ("/info", "Inspect this workspace"),
+    ("/fresh", "Back up this workspace and start from defaults"),
     ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"),
     ("/resume", "Continue unfinished work"),
@@ -324,10 +326,16 @@ fn fresh(db: &Connection) -> Result<String> {
 }
 
 fn last_session(db: &Connection) -> Result<Option<String>> {
+    let Ok((path, device, inode)) = local::root() else {
+        return Ok(None);
+    };
     Ok(db
         .scalar(
-            &format!("SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"),
-            [],
+            &format!("SELECT session FROM _log u JOIN _turn_roots r ON r.turn=u.id
+                WHERE {CHAT_USER} AND (r.path,r.device,r.inode)=(?,?,?)
+                AND NOT EXISTS(SELECT 1 FROM _log n WHERE n.session=u.session AND n.kind='user' AND n.id>u.id)
+                ORDER BY u.id DESC LIMIT 1"),
+            params![path,device,inode],
         )
         .optional()?)
 }
@@ -562,7 +570,13 @@ impl Chat<'_> {
         let (answer, waiting) = {
             let _progress = terminal::Progress::start(&self.path, turn);
             (
-                runtime::run(&mut self.db, &self.session, turn)?,
+                runtime::run(&mut self.db, &self.session, turn).map_err(|e| {
+                    if e.to_string() == "session busy" {
+                        runtime::busy(&self.db, &self.session).into()
+                    } else {
+                        e
+                    }
+                })?,
                 terminal::waiting(),
             )
         };
@@ -837,6 +851,7 @@ impl Chat<'_> {
                 say(MUTED, "  End a line with a backslash to keep writing.\n");
             }
             ("/model", _) => self.model()?,
+            ("/info", _) => crate::workspace::info(&self.path)?,
             ("/new", _) => self.open(None)?,
             ("/sessions", _) => Output::Table.show(&self.db, crate::owner::SESSIONS, [])?,
             (_, "/switch") => {
@@ -847,6 +862,8 @@ impl Chat<'_> {
                 if !exists || value.starts_with("agent-") || value.starts_with("scheduled-") {
                     say(GOLD, "  Use an ID from /sessions.");
                 } else {
+                    let folder: Option<String> = self.db.scalar("SELECT r.path FROM _log u LEFT JOIN _turn_roots r ON r.turn=u.id WHERE u.session=? AND u.kind='user' ORDER BY id DESC LIMIT 1",[value])?;
+                    say(MUTED, &format!("  Previous folder · {:?}", folder.as_deref().unwrap_or("unknown")));
                     self.open(Some(value.into()))?;
                 }
             }
@@ -1126,7 +1143,7 @@ impl Chat<'_> {
         runtime::INTERRUPT.swap(false, Ordering::SeqCst)
     }
 
-    fn repl(&mut self) -> Result<()> {
+    fn repl(&mut self) -> Result<bool> {
         crate::schedule::install(&mut self.db)?;
         let mut last_job: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
@@ -1212,11 +1229,14 @@ impl Chat<'_> {
                             line = format!("{name}{}", &line[command.len()..]);
                         }
                     }
+                    if line == "/fresh" {
+                        return Ok(true);
+                    }
                     self.handle(&line)
                 }
                 Err(ReadlineError::Eof) => {
                     println!();
-                    return Ok(());
+                    return Ok(false);
                 }
                 Err(ReadlineError::Interrupted) => {
                     hinted.clear();
@@ -1225,13 +1245,13 @@ impl Chat<'_> {
                 Err(e) => return Err(e.into()),
             };
             match outcome {
-                Ok(Some(_)) => return Ok(()),
+                Ok(Some(_)) => return Ok(false),
                 Ok(None) => (),
                 Err(e) if self.interrupted() || e.to_string() == "interrupted" => {
                     terminal::seen();
                     let now = Instant::now();
                     if interrupted.is_some_and(|t| now - t <= Duration::from_secs(2)) {
-                        return Ok(());
+                        return Ok(false);
                     }
                     interrupted = Some(now);
                     let open = matches!(self.open_turn(), Ok(Some(_)));
@@ -1295,9 +1315,20 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         };
         chat.open(last)?;
         if prompt.is_empty() {
-            let result = chat.repl();
-            terminal::program_clear();
-            return result;
+            loop {
+                let result = chat.repl();
+                terminal::program_clear();
+                if !result? {
+                    return Ok(());
+                }
+                drop(chat.db);
+                let result = crate::workspace::replace(&chat.path, None);
+                chat.db = store::open()?;
+                match result {
+                    Ok(()) => chat.open(None)?,
+                    Err(e) => say(RED, &format!("  {e}")),
+                }
+            }
         }
         let status = (|| -> Result<i32> {
             if chat.open_turn()?.is_some() {

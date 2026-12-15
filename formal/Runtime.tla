@@ -9,7 +9,7 @@ Init == /\ owner = 0 /\ expired = FALSE /\ failures = 0
         /\ effects = 0 /\ journal = FALSE /\ ended = FALSE /\ writer = 0
         /\ wasted = FALSE
 Claim(w) ==
-    /\ ~ended /\ phase[w] = "idle" /\ (owner = 0 \/ expired)
+    /\ ~ended /\ phase[w] \in {"idle","dead"} /\ (owner = 0 \/ expired \/ (owner \in W /\ phase[owner] = "dead"))
     /\ owner' = w /\ expired' = FALSE
     /\ phase' = [phase EXCEPT ![w] = IF journal THEN "finish" ELSE "calling"]
     /\ UNCHANGED <<effects, journal, failures, ended, writer, wasted>>
@@ -18,7 +18,7 @@ Return(w) ==
     /\ phase' = [phase EXCEPT ![w] = "ready"]
     /\ UNCHANGED <<owner, expired, effects, journal, failures, ended, writer, wasted>>
 Write(w) ==
-    /\ phase[w] \in {"ready","finish"} /\ owner = w
+    /\ phase[w] \in {"ready","finish"} /\ owner = w /\ ~expired
     /\ writer' = w /\ expired' = FALSE
     /\ IF phase[w] = "ready"
        THEN /\ effects' = effects + 1 /\ journal' = TRUE
@@ -29,14 +29,14 @@ Write(w) ==
             /\ UNCHANGED <<effects, journal>>
     /\ UNCHANGED <<owner, failures, wasted>>
 Reject(w) ==
-    /\ phase[w] \in {"ready","finish"} /\ owner # w
+    /\ phase[w] \in {"ready","finish"} /\ (owner # w \/ expired)
     /\ phase' = [phase EXCEPT ![w] = "idle"]
     /\ wasted' = TRUE
     /\ UNCHANGED <<owner, expired, effects, journal, failures, ended, writer>>
 Interrupt(crash) ==
     /\ owner # 0 /\ ~expired /\ failures < 2 /\ ~ended /\ (crash \/ ~Heartbeat)
-    /\ expired' = TRUE /\ failures' = failures + 1
-    /\ phase' = IF crash THEN [phase EXCEPT ![owner] = "idle"] ELSE phase
+    /\ expired' = ~crash /\ failures' = failures + 1
+    /\ phase' = IF crash THEN [phase EXCEPT ![owner] = "dead"] ELSE phase
     /\ UNCHANGED <<owner, effects, journal, ended, writer, wasted>>
 Work == \E w \in W : Claim(w) \/ Return(w) \/ Write(w) \/ Reject(w)
 Next == Work \/ Interrupt(TRUE) \/ Interrupt(FALSE)
