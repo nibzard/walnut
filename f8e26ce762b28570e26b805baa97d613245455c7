@@ -1,0 +1,14 @@
+# Context
+
+Documentation only. This commit precedes the tag `v0.3.0`, so the
+tagged guide is the correct one. The build of the release uses an
+export of this commit.
+
+## Why This Way
+The release commit said that a resumed turn in the same chat always
+asks before its first read of a local file. The checks in
+`notes/guide-checks.md` show that it asks only when the conversation
+has no grant for reads.
+
+## Related
+- `d441838` (release commit), `notes/guide-checks.md`
