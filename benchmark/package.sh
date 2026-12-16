@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/src" "$work/stage" "$work/unpack"
 git archive "$rev" | tar -x -C "$work/src"
-(cd "$work/src" && cargo build --release --locked)
+(cd "$work/src" && RUSTFLAGS="--remap-path-prefix=$work/src=/walnut" cargo build --release --locked)
 cp "$work/src/target/release/walnut" "$work/src/LICENSE" "$work/src/README.md" "$work/stage/"
 chmod 755 "$work/stage/walnut"
 chmod 644 "$work/stage/LICENSE" "$work/stage/README.md"

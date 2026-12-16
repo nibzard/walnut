@@ -1087,3 +1087,13 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - Never rebuild a binary during a set of checks. A later check then
   runs on another build, and the set has no result. Copy the build to a
   stable path and run the checks on the copy.
+
+## 2026-12-16 — A build independent of its folder
+
+- The executable holds the path of its build folder in seven strings.
+  They name generated files of `cranelift-codegen`. With
+  `RUSTFLAGS="--remap-path-prefix=BUILD/src=/walnut"`, two builds of
+  one revision in different folders have the same digest. Each build
+  needs its own target folder, or the strings hold the shared path.
+- The digest still depends on the toolchain and on the folder of the
+  Cargo home. Do not claim more than one machine.

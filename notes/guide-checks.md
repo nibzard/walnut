@@ -425,6 +425,20 @@ The three revisions have the same `src/`, `sql/`, `Cargo.toml` and
 with 35 of 35 cases. A release must publish the archive that the checks
 used.
 
+Update of 2026-12-16. A remap of the build folder removes the seven
+strings. I built `1968971` two times with `cargo build --release
+--locked` and with `RUSTFLAGS="--remap-path-prefix=BUILD/src=/walnut"`.
+Each build had its own folder under `/tmp/wal-release/repro/`. The two
+builds ran at the same time and took 650 and 651 seconds. Each
+executable has the SHA-256
+`5b91c72698802f17c51fb83e812429612a32a0973c0cf247dbe14858cac30f99`.
+No string holds the path of the build folder. The seven strings now
+start with `/walnut/target/release/build/`. `benchmark/package.sh` sets
+the remap from the release `0.4.0` on. The digest still depends on the
+toolchain and on the folder of the Cargo home, which appears in 703
+paths of dependency sources, and on the source of the standard library,
+which appears in 40 paths.
+
 The first version of `package.sh` removed its work folder at exit, so
 it deleted its own archive. The tested archive came from a copy of the
 steps of the script in a fixed folder. `92c3c41` adds a second
@@ -601,7 +615,3 @@ Walnut applies the list. See [variant two of Item
   with the list of changes. The commits after `4a54e41` change `src/`
   and `sql/`, so the release needs a new archive and a new set of
   checks. The tag waits for the result of Authorization.
-- Can the build be independent of its folder? A path remap in
-  `package.sh` can give one digest for one revision. It changes the
-  bytes of the executable, so it needs a new candidate. I did not test
-  it.
