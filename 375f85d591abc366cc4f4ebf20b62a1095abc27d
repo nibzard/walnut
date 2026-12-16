@@ -1,0 +1,25 @@
+# Context
+
+## Background
+Commit 0b77af5 added the flag, but no help text and no document
+listed it. The user then asked to list it in the help page, in the
+README and in the guide.
+
+## Why This Way
+- The footer of the help page prints on --help and on --help-all. One
+  line in the footer lists the flag on both pages. The sections of
+  HELP hold commands in three groups, and a global flag fits in none.
+- The README row stands after walnut info. The guide names the flag
+  next to its text about help, because the tables of the guide mirror
+  the three groups of --help-all.
+- The case version-flag holds the line of the help page. A case must
+  prove each behavior change, and the help page is program output.
+
+## Gotchas
+- GitHub Pages serves docs/ from main. A push publishes the guide.
+- The case holds the exact text of the help line. A change of that
+  text needs `python3 smoke/run.py version-flag --update`.
+
+## Related
+- 0b77af5 (the flag)
+- learnings.md, section "Version flag"
