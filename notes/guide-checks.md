@@ -363,6 +363,9 @@ seconds. The archive
 The executable in it has the SHA-256
 `c69d8708fd92a30f89aec2ecd8638cc88d92998882696c9ca773115a6bde73f6`.
 The host has Linux `6.8.0-151-generic` on x86_64 with GLIBC 2.39.
+A copy of the archive and of its list of digests is in
+`/home/agent/.cache/walnut/release-4a54e41/`, because a reboot clears
+`/tmp`.
 
 I ran each row of the
 [checklist](../benchmark/README.md#checks-before-a-release) on that
