@@ -202,9 +202,11 @@ the server when the owner adds it, and can tighten the policy at any time.
 ### Recovery
 
 Before a call starts, Walnut commits an `approved` row to `_log` for the call
-ID. If Walnut stops before it saves the result, a resumed turn refuses to run
-a tool that is not read-only again. It tells the model to check the outcome.
-Read-only tools and resource reads can run again.
+ID. If Walnut stops before it saves the result, a resumed turn refuses a call
+with the same call ID. It tells the model to check the outcome. A new call of
+the same tool has a new call ID and can run again after the approval. That is
+the limitation of the model `McpCallRetry` in `formal/README.md`. Read-only
+tools and resource reads can run again. Checked on 2026-12-16.
 
 ### Large results
 
@@ -305,9 +307,10 @@ Verified findings:
   under `/workspace/mcp/checks/`. `walnut undo` removes it. With
   `mcp_spill_bytes 1000`, the result is only cut.
 - Recovery: a kill during a call of a tool that is not read-only leaves one
-  `approved` row and no result. The resume refuses each such tool with
-  `interrupted during an MCP call`. The server got one call. A read-only
-  tool runs again (7 of 7 checks).
+  `approved` row and no result. The resume refuses a call with the same call
+  ID with `interrupted during an MCP call`. A new call of the tool runs
+  again, so the server can get a second call. A read-only tool runs again
+  (7 of 7 checks). Checked again on 2026-12-16 with `benchmark/mcp.py`.
 - A branch (`branch_race`) does not run a tool that is not read-only.
 - HTTP on loopback: `walnut secret NAME mcp:SERVER` stores a key for one
   server. A secret of another server fails with `secret NAME is not allowed

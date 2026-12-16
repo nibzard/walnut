@@ -73,11 +73,14 @@ show no cost, latency, or quality of a live model.
   /resume for unfinished work or /new for a fresh chat`. In the same
   chat, `/resume` asks before the first read when the conversation has no
   grant. It needs no question when the conversation has a grant.
-- Resume after a restart. The turn has no access to local files. It asks
-  nothing. Each read, edit, and command fails, and the model gets
-  `error: start chat with walnut --allow-local`. `--allow-local` and
-  `/permissions read` do not change this. The turn ends when the model
-  gives an answer. A new turn then asks before the first read.
+- Resume after a restart. In the original folder, `/resume` asks before
+  the first read, command, or edit. A restart with `--allow-local` gives
+  the resumed turn local access without a question. If the original
+  folder is unknown or has changed, each local access fails, and the
+  model gets `error: start chat with walnut --allow-local`. The turn
+  ends when the model gives an answer. A new turn then asks before the
+  first read. Corrected on 2026-12-16. The build of `b925434` asked
+  nothing in each case.
 - Lease. After a crash, `/resume` answers `session busy` until the lease
   of the stopped process ends. The default lease is 120 seconds. With
   `lease` at 10 seconds, `/resume` failed at 4 seconds and continued the
@@ -104,7 +107,8 @@ show no cost, latency, or quality of a live model.
 - Export and backup. Each one does not replace a file that exists. The
   export gives `failed to persist temporary file: File exists (os error
   17)`. The backup gives `Walnut · File exists (os error 17)`.
-- MCP results. The answer of a server has `isError` in lowercase JSON.
+- MCP results. The answer of a server keeps the key `isError` with a
+  capital E. The Boolean values are `false` and `true` in lowercase.
   The function `mcp()` in Python returns the full answer. A final
   `request("mcp_call", …)` gives the model the field `result` of the
   tool, here `{"result":5}`. Only this final form saves a result of more

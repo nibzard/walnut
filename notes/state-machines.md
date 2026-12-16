@@ -57,6 +57,12 @@ Done before this pass. See [remediation checks](remediation.md). The
 worker checks lease ownership with `current()` and records each failure
 once. The merge callback writes one `end` for the task turn.
 
+On 2026-12-16, `benchmark/team.py` recorded plan items 4 and 5. Three
+drive errors across three passes gave the counts 1, 2, and 3, then the
+task failed with no further model call (`attempts-count`,
+`attempts-records`). A cancel before the merge published no edit and sent
+no delivery (`merge-cancel-write`, `merge-cancel-delivery`).
+
 ### 2. Webhook outbox
 
 The [sender](../src/outbox.rs) claims a pending row for 60 seconds.
@@ -214,7 +220,12 @@ reported `already committed`. An unknown identifier was reported. A
 commit that waited on another writer, which discarded the branch, stopped
 with `already discarded` and merged no rows. The next fork removed the
 closed branch files and an old unregistered pair. The team retry path was
-not exercised.
+not exercised then.
+
+On 2026-12-16, `benchmark/team.py` exercised the team retry path with a
+branch (`retry-owner`, `retry-result`). A worker stopped after the lease
+expired was replaced. The task had one owner and one result. The late
+release of the old worker kept the lease of the new owner.
 
 ### 5. Peer outbox and inbox
 
@@ -346,6 +357,10 @@ Checks used a loopback stub and a 10-second lease (the minimum). A
 during the call stopped the run with `session busy` and left the turn
 open. A later `--resume` completed it. A takeover during the call stopped
 the old run, and its release kept the new owner's live lease.
+
+On 2026-12-16, `benchmark/team.py` repeated the checks with a branch
+worker and a 20-second lease (`lease-one-owner`, `lease-result`). A
+resume during the lease of a stopped worker started no second worker.
 
 ### 8. Schedules and jobs
 

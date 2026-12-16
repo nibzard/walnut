@@ -392,11 +392,11 @@ Neither calculation establishes the effect of this change.
   `session busy` until the lease ends after a crash. The default lease is
   120 seconds. `walnut resume` during the lease prints nothing and exits
   with code 0.
-- **Current state**: `resume_turns` skips the error `session busy`
-  (`src/runtime.rs:598`). A new owner needs an expired lease
-  (`src/runtime.rs:418`). The owner is a random text
-  (`src/runtime.rs:416`). `_runs` stores the session, the owner, and the
-  deadline (`sql/schema.sql:34`).
+- **Current state**: `resume_turns` treats the error `session busy` as a
+  pending turn (`src/runtime.rs`). A new owner needs an expired lease
+  (`acquire()` in `src/runtime.rs`). The same function makes the owner, a
+  random text. `_runs` stores the session, the owner, and the deadline
+  (`sql/schema.sql`).
 - **9a. Report contention**: show the session and remaining lease time on
   standard error. Keep structured output valid. For bulk resume, continue
   other sessions. Return failure for a hard error, otherwise return 3 for
@@ -430,9 +430,12 @@ Neither calculation establishes the effect of this change.
   turn 133. It is the only open turn. Three tasks failed and one was
   cancelled. The team budget shows 32,992 tokens of 20,000. The cause of
   the missing end is unknown.
-- **Current state**: `blocked()` (`src/team/lifecycle.rs:84`) releases the
+- **Current state**: `blocked()` in `src/team/lifecycle.rs` releases the
   parent when no waited task is queued or running. The fix of 2026-12-15
-  ends a task at its deadline. No check covers the end of the parent.
+  ends a task at its deadline. Since 2026-12-16, `benchmark/team.py`
+  checks the end of the parent. One `end` follows a failed, a cancelled,
+  and an exhausted child, and a restart (`fail-parent`, `cancel-parent`,
+  `budget-parent`, `restart-one-end`).
 - **Change**: reproduce ordinary failures, cancellation, and exhausted
   budgets separately. Trace the last child transition, wait release,
   parent dispatch, and final journal write. Fix the first failed transition.
@@ -555,8 +558,9 @@ Neither calculation establishes the effect of this change.
 
 ### 15. Close the check backlog and add a release checklist
 
-- **Evidence**: these lessons name paths without a recorded end-to-end
-  run:
+- **Evidence**: before 2026-12-16, these lessons named paths without a
+  recorded end-to-end run. The scripts under `benchmark/` now record a run
+  for each path. The Candidate column of the checklist gives the result:
   - Compiled on 2026-12-14 without a run
     ([learnings.md](../learnings.md)): the team lease, the cancellation
     guard on merge, the model status check, the retry cancellation of
@@ -591,8 +595,9 @@ Neither calculation establishes the effect of this change.
   - A full codebase review started six finder agents in parallel. The API
     rate limit stopped two finders and the coordinator, so the verify pass
     did not run ([review](codebase-review.md#gaps-and-open-questions)).
-- **Current state**: the seven scripts of the guide checks (230 checks)
-  are not in the repository. The repository has no release checklist.
+- **Current state** (2026-12-16): `benchmark/README.md` has the checklist.
+  `benchmark/guide/` holds the seven guide scripts with 240 checks.
+  `benchmark/` holds one script for each scripted row of the checklist.
 - **15a. Start in phase 1**: add a checklist to `benchmark/README.md`.
   Give each path above an entry with the command, expected result,
   executable type, digest, date, and evidence link. Track reusable guide

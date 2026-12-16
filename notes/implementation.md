@@ -339,8 +339,8 @@ The build `d66a4837f58ecadd…` has the first repairs. `cargo build
   edited shipped skill. A workspace with an edited body of `local_files`
   keeps its old description and its body. Each other copy has the new
   description. Each copy has a managed backup at its old version. The
-  script of this check (`/tmp/wal-upgrade-check/check.py`) needs builds
-  of the old tags. It is not in the repository.
+  script of this check is `benchmark/upgrade.py` in the repository since
+  2026-12-16. It needs builds of the old tags.
 
 ### Paired runs of the first repairs
 
@@ -840,8 +840,8 @@ request, the outputs of the turn, and the draft. The scripts call
   suites. The upgrade matrix passes from the tags v0.1.0, v0.2.0 and
   v0.3.0, from the builds `walnut-v15` and `d333ec1b`, from two
   workspaces with an edited shipped skill, and from a copy of the live
-  workspace. The script is `/tmp/wal-cache/upgrade-check.py` now. It is
-  not in the repository.
+  workspace. The script is `benchmark/upgrade.py` in the repository
+  since 2026-12-16.
 - A bare `while True: pass` loop stops at the time limit of 30 seconds,
   also with a fuel limit of 10 million. A loop that counts and
   `sum(range(10000000))` stop at that fuel limit. The time limit protects
@@ -1292,8 +1292,11 @@ Remaining observations of the same session:
   the input from `/dev/null` in each script that calls Walnut.
 - `walnut mcp --bogus` prints the usage of `mcp` and does not name the
   option. `walnut backup --bogus` writes a backup to a file of that name.
-  `walnut restore --bogus` saves a managed backup, and then asks for a
-  confirmation.
+  `walnut restore --bogus` reads that file before it changes anything. An
+  empty workspace gives `no workspace file at --bogus`. A workspace with
+  data asks for a confirmation first. A call without a terminal ends with
+  `workspace change requires interactive confirmation` and writes no
+  backup. Checked again on 2026-12-16.
 - `walnut wasm` and `walnut mcp` opened the workspace before they read
   the arguments. A call with `--help` also opened it. See
   [the incident](#upgrade-of-the-live-workspace-by-mistake). The repair
@@ -1420,9 +1423,9 @@ the later changes.
 - Four checks passed on the installed build: the message check in 27 of
   27 cases, the [recovery check](../benchmark/recovery.py), the offline
   WebAssembly suites, and the upgrade matrix in 78 checks. The script of
-  the matrix is `/tmp/wal-upgrade-check/check.py`. It needs the old
-  builds in `/tmp/tmp.ejXQzHonRl` and `/tmp/wal-fix-checks/walnut-v15`.
-  It is not in the repository.
+  the matrix is `benchmark/upgrade.py` in the repository since
+  2026-12-16. It needs the old builds in `/tmp/tmp.ejXQzHonRl` and
+  `/tmp/wal-fix-checks/walnut-v15`.
 - The static build in `target/portable/…` and the copy
   `target/plan-recovery` are from 2026-12-15 at 22:30 UTC. They are
   older than the repairs. I did not build the static build again. The
@@ -1597,8 +1600,10 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
   logs are `/tmp/wal-cache/m19r-*.log`.
 - `~/.local/bin/walnut` is a regular file now. It is a copy of the build
   `e9d9806e…`. Before, it was a link to `/home/agent/wal/target/release/walnut`
-  (the build `88c20f4a` with workspace version 16). That file is
-  unchanged.
+  (then the build `88c20f4a` with workspace version 16). That file is the
+  build `d981124d8f2adfa9` since 08:30 local time on 2026-12-16. No copy
+  of `88c20f4a` remains. A build of version 16 for comparisons is
+  `/tmp/wal-cache/walnut-before-review`.
 - The live workspace `~/.walnut.db` is at version 18 since 08:08 UTC. I
   upgraded it with the installed build. The managed backup is
   `~/.walnut.db.backups/20261216-080819-672331889.db` at version 16. My
@@ -1640,10 +1645,12 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
     [Verify four runtime decisions](../formal/README.md#verify-four-runtime-decisions).
   - In `/tmp/wal-rv-sweep/perf`, three generated test databases are
     gone (0.4 GB). The three scripts and the folders `ev` and `h` stay.
-- `/home/agent/wal/target` uses 13 GB. I did not delete its builds:
-  `debug` (6.9 GB, a debug build of 2026-12-15; rust-analyzer writes
-  its check results there), `release` (2.6 GB), `ci` (2.2 GB) and
-  `portable` (1.3 GB).
+- `/home/agent/wal/target` used 13 GB. At 10:21 UTC, with a second
+  permission of the owner, I deleted `debug` (6.9 GB, a debug build of
+  2026-12-15). rust-analyzer wrote its check results there, and it
+  builds them again when an editor opens the project. The folder uses
+  6.0 GB now: `release` (2.6 GB), `ci` (2.2 GB) and `portable`
+  (1.3 GB). The free space is 22.6 GB, and the disk is 90 percent full.
 
 ### Upgrade of the live workspace by mistake
 

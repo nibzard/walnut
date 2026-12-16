@@ -72,8 +72,9 @@
 
   The team lease, the cancellation guard on merge, the model status check,
   Ctrl+C retry cancellation, compaction of unread mail, ordered MCP replay
-  and MCP `isError` compile but had no end-to-end run. Branch merge still
-  cannot snapshot `WITHOUT ROWID` tables.
+  and MCP `isError` compiled without an end-to-end run until the release
+  checks of 2026-12-16. See [Release checks](#2026-12-16--release-checks).
+  Branch merge still could not snapshot `WITHOUT ROWID` tables.
   - Update of 2026-12-16. Commit `9174161` added the support. A merge
     reads a `WITHOUT ROWID` table by primary key: integer, text, binary,
     and composite keys. A key of another type stops the merge before any
@@ -284,7 +285,10 @@
     nested arguments. The fix reads it from the top level of the request
     and keeps the nested form for raw WASM.
   - The WASM kernel runs a pending external `host_call` again after a
-    crash. MCP calls use the `approved` marker to stay at-most-once.
+    crash. MCP calls use the `approved` marker to refuse the same call
+    ID again. A new call of the same tool has a new call ID and runs
+    again after the approval. That is the limitation of the model
+    `McpCallRetry`. Corrected on 2026-12-16.
   - `branch_race` candidates can make host calls. MCP allows only
     read-only tools in branches.
   - `walnut run --session X` stores the session as `agent-X`.
@@ -909,3 +913,63 @@
   databases. Keep receipts, evidence and logs in the same folder.
 - Name each candidate for a deletion with its path, its size and the
   session that made it. Delete after the owner agrees.
+- `target/debug` of a checkout can hold the checks of rust-analyzer.
+  It had 6.9 GB here. The editor builds it again after a deletion.
+
+## 2026-12-16 — Release checks
+
+The [checklist](benchmark/README.md#checks-before-a-release) has a check
+script for each row now. The scripts found these defects on the build of
+`8d1992f`. Each repair has a smoke case.
+
+- A named run has the session prefix `agent-`, the same as a delegated
+  agent. A check that excludes that prefix skips each named run. The
+  interrupt of a tool call did this. Exclude delegated sessions with a
+  function, not with a prefix.
+- Read a file before you compare its path. `walnut restore MISSING`
+  stopped at `canonicalize` and named a system error.
+- A reply with whitespace only is not an answer. `trim` in SQLite
+  removes spaces only. Check the text of the reply in Rust.
+- The flag on the resume command is an explicit grant. A resumed turn
+  has local access only when its journal has a `permissions` row. Write
+  that row when the flag is present.
+- A limit that stops a query must say `SQL timeout`. The interrupt flag
+  made the query report `interrupted` at the limit.
+- A compaction inside a turn must keep the mail rows that came after
+  the last `model` row.
+- A failed turn stays open. Write an `error` row, and name the resume
+  command in the reply of `walnut run`.
+- A cancelled isolated task must mark its branch `discarded` when the
+  task ends. A worker that is no longer current closes its copy and
+  removes the files of the copy.
+- Copy the usage of a worker row by row. A count of rows fails when a
+  second worker forked its copy before the first worker wrote its rows.
+  Commit the usage before you check that the worker is still the owner.
+- A stopped isolated worker cannot see a takeover. Its copy has its own
+  `_runs` table. After a restart, the worker continues its turn in the
+  copy when the lease of the copy is still valid. The copy is never
+  merged. Its usage is now recorded. This is a known limitation.
+- A reply with the key `for` and a session id in the smoke provider
+  goes only to that session. Team cases are deterministic with it.
+- Stop a process in the provider thread when its request arrives. A
+  stop from the main thread can come late under load, after the
+  heartbeat of the copy renewed the lease of the copy.
+- Run an ad hoc Walnut command from a scratch folder. `walnut backup
+  --bogus` writes a file of that name into the current folder.
+- A hint must name one condition. The resume hint came after each error
+  of `walnut run`, also after an error in the arguments, because the
+  error path opened the workspace again. Add the hint in one place, and
+  only for a turn that ran and stays open.
+- A script that checks the output of a command reads the cases that were
+  not the target. `benchmark/input.py` found the defect in the hint.
+- A temporary file needs a check at the end. `walnut export` left its
+  temporary file beside the target when the target existed. The key
+  `files` in a smoke case compares the files beside the workspace.
+- A scripted reply to Luna must answer each question of the call. A
+  missing answer makes Luna unavailable, and Walnut saves the draft
+  without a change. This is the documented behavior.
+- The decision cache reuses an answer for the same model, question and
+  input across sessions. A repeated case must change its prompt or its
+  draft, or it reads an old answer.
+- `continue` is a keyword of Python. Build a reply with a dict and `|`,
+  not with a keyword argument of that name.

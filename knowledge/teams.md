@@ -107,7 +107,8 @@ request("delegate", {"tasks": [
   line must not be `0`, `false`, `null`, or `(no rows)`.
 - The workspace can have up to 128 MiB.
 - Walnut copies the usage of the worker to the main workspace and adds the
-  tokens to the budget of the team.
+  tokens to the budget of the team. This includes the usage of a task that
+  is cancelled or replaced while it runs.
 - When the worker ends, Walnut compares the copy with the workspace. It
   merges the changes of the worker into the workspace. The merge covers the
   tables without a leading underscore, except `outbox`, and the files of
@@ -123,8 +124,8 @@ request("delegate", {"tasks": [
 - A merge records its changes in `_undo`. `walnut undo TURN` reverses them.
   `TURN` is the turn of the parent.
 - `_team_branches` links each task to its `verify_sql`. `_wasm_branches`
-  holds the state of each copy: `committed` or `discarded`. After a failed
-  merge, its summary names the cause.
+  holds the state of each copy: `active`, `committed` or `discarded`. After
+  a failed merge or a cancelled task, its summary names the cause.
 
 ## Inspect sources and learn from a team
 
@@ -329,7 +330,9 @@ it even if Luna is unavailable. Repeated polling can trigger this rule.
 Use scheduled wakeups for long waits.
 
 Each task uses its own SQLite connection and session lease. A worker can
-recover an expired lease from the journal. A sleeping child can leave the
+recover an expired lease from the journal. A stopped worker keeps its lease
+until it expires. Its late release does not clear the lease of a new owner.
+A sleeping child can leave the
 parent paused. Run the worker or another pass when it wakes. After three
 execution failures the task fails. A failed dependency prevents dependent
 work from starting. Inspect `team tree` for errors and `team results` for
