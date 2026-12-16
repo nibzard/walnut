@@ -1027,3 +1027,7 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - The case `version-flag` holds the exact output. After a change of the
   version in `Cargo.toml`, run `python3 smoke/run.py version-flag --update`
   and read the rows before you commit them.
+- The footer of the help page prints on `--help` and on `--help-all`.
+  A global flag such as `--version` goes in the footer in
+  `src/terminal.rs`, not in a section of `HELP`. The case holds the
+  line of the help page.

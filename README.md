@@ -1226,6 +1226,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut export ID PATH` | Write a saved output |
 | `walnut sql STATEMENT` | Run SQL as the owner outside the sandbox |
 | `walnut [--db PATH] info` | Inspect a workspace without upgrading it |
+| `walnut --version` | Print the version of Walnut |
 | `walnut --fresh` | Back up and start from defaults |
 | `walnut backup [PATH]` | Save a consistent SQLite snapshot |
 | `walnut backups` | List managed snapshots |

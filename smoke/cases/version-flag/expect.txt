@@ -5,3 +5,6 @@ Exit 0
 walnut 0.3.0
 ls: cannot access 'new.db': No such file or directory
 
+Exit 0
+  Version       walnut --version   Print the version of Walnut
+

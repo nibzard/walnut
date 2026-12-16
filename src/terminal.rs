@@ -324,6 +324,10 @@ pub fn help_page(all: bool) {
     );
     say(
         MUTED,
+        "  Version       walnut --version   Print the version of Walnut",
+    );
+    say(
+        MUTED,
         "  Workspace     --db PATH · $WALNUT_DB · ~/.walnut.db\n  Inspect       walnut info · walnut --fresh backs up and resets\n",
     );
 }
