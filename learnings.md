@@ -1009,3 +1009,12 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - The receipts of Anneal hold the SHA-256 of each source file. A
   candidate with the same bytes in the four modules keeps the result of
   the old run.
+- A release executable holds the path of its build folder. Seven
+  strings name the output folder of a build script. The same `src/` and
+  `sql/` built in another folder gave another SHA-256. The digest
+  identifies one build. Keep the archive that the checks use, and
+  publish that archive.
+- A packaging script must not delete its archive. `package.sh` removed
+  its work folder at exit, and the tested archive needed a copy of its
+  steps. The script takes a folder now that keeps the archive and the
+  unpacked files.

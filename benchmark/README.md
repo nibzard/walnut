@@ -573,7 +573,7 @@ digests, the numbers, and the remaining limitations.
 
 | Path | Command or procedure and expected result | Candidate |
 | --- | --- | --- |
-| Source and archive | Run `bash benchmark/package.sh REVISION` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked`, and compares the unpacked files with `sha256sum`. | Pass. The archive is `a8956b4ac285d8c6` and the executable is `c69d8708fd92a30f`. |
+| Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked`, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. The digest of the executable depends on the folder of the build, so publish the archive that you check. | Pass. The archive is `a8956b4ac285d8c6` and the executable is `c69d8708fd92a30f`. A copy of the steps of the script in a fixed folder built them. |
 | Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | Pass: 229 of 229 checks with six old builds and a copy of a real workspace. |
 | Invalid old data | `upgrade.py` upgrades an outbox and a `_wasm_effects` table with bad rows. Check the notice and the unchanged rows. | Pass: the upgrade succeeds, each bad table gives one notice, and no bad row changes. |
 | Backup and recovery | Run `python3 benchmark/backup.py PATH`. It exercises `backup`, `restore`, and `--fresh`, with cancellation, concurrent access, pending work, and invalid input. | Pass: 84 of 84 checks. |

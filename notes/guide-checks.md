@@ -354,8 +354,10 @@ removes it.
 
 Research date: 2026-12-16. The candidate is commit `4a54e41`. It adds
 the repairs of `fd730fa` and the check scripts of `c933579` to
-`8d1992f`. `bash benchmark/package.sh 4a54e41` built it from a clean
-tree in 8 minutes and 20 seconds. The archive
+`8d1992f`. I built it from a clean tree with the steps of
+`benchmark/package.sh` in the fixed folder
+`/tmp/wal-release/candidate-4a54e41`. The build took 8 minutes and 20
+seconds. The archive
 `walnut-4a54e41-x86_64-unknown-linux-gnu.tar.gz` has the SHA-256
 `a8956b4ac285d8c6fa6b929a660bd57bc6759017bb39923e9bb5bd7a8212f6e3`.
 The executable in it has the SHA-256
@@ -371,7 +373,7 @@ folder and are not in the repository.
 
 | Row | Result on `c69d8708…` |
 | --- | --- |
-| Source and archive | Pass. The tree is clean and `sha256sum -c` passes. |
+| Source and archive | Pass. The tree is clean and `sha256sum -c` passes. A rebuild in another folder has another digest. See below. |
 | Upgrade | Pass: 229 of 229 checks. The old builds are `v0.1.0`, `v0.2.0`, `v0.3.0`, the build of version 16, the installed program, and `6534ab2`. Each workspace upgraded twice. The copy of a real workspace kept its user rows. |
 | Invalid old data | Pass. The upgrade gives one notice for each table with a bad row and changes no bad row. |
 | Backup and recovery | Pass: 84 of 84 checks. |
@@ -400,6 +402,32 @@ folder and are not in the repository.
 
 The smoke suite passes 35 of 35 cases and the seven guide scripts pass
 240 of 240 checks on the same executable.
+
+### A rebuild has another digest
+
+The tested executable holds the path of its build folder in seven
+strings. Each string names a generated file of `cranelift-codegen`
+under the `build` folder of that build. So the SHA-256 identifies one
+build. A rebuild in another folder has another digest, even for the
+same source:
+
+| Build | Folder of the build | Build time | SHA-256 of the executable |
+| --- | --- | ---: | --- |
+| `4a54e41`, the tested archive | `/tmp/wal-release/candidate-4a54e41` | 8 min 20 s | `c69d8708…` |
+| `451fbcb` | a temporary folder | 6 min 22 s | `11a64d03…` |
+| `92c3c41` | a temporary folder | 5 min 53 s | `c27ed95c…` |
+
+The three revisions have the same `src/`, `sql/`, `Cargo.toml` and
+`Cargo.lock`. The kept executable of `92c3c41` passes the smoke suite
+with 35 of 35 cases. A release must publish the archive that the checks
+used.
+
+The first version of `package.sh` removed its work folder at exit, so
+it deleted its own archive. The tested archive came from a copy of the
+steps of the script in a fixed folder. `92c3c41` adds a second
+argument. `bash benchmark/package.sh 92c3c41 /tmp/wal-release/package-92c3c41`
+kept the archive `46bd989d…`, the digests of the files in it, and the
+unpacked files.
 
 Anneal did not run again. Its toolchain is not installed, and a new
 setup needs 4.7 GB. The four receipts of 2026-12-13 in the `target`
@@ -518,6 +546,12 @@ These behaviors are verified and not repaired:
   dedicated account, and approve a call that an agent makes.
 - No tag was made. A release needs the decision of the owner. The
   commits after `4a54e41` change notes and scripts under `benchmark/`
-  only. They do not change `src/` or `sql/`.
+  only. They do not change `src/` or `sql/`. A tag on a later commit
+  needs a new name for the tested archive or a new archive with a new
+  set of checks.
+- Can the build be independent of its folder? A path remap in
+  `package.sh` can give one digest for one revision. It changes the
+  bytes of the executable, so it needs a new candidate. I did not test
+  it.
 - Should a revision use a list of replacements? Variant two of item 13
   meets its rule and is not implemented.

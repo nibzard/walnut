@@ -1822,20 +1822,26 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
   6.0 GB now: `release` (2.6 GB), `ci` (2.2 GB) and `portable`
   (1.3 GB). The free space is 22.6 GB, and the disk is 90 percent full.
 
-Later changes, checked on 2026-12-16 at 17:55 UTC:
+Later changes, checked on 2026-12-16 at 18:13 UTC:
 
-- `main` is at `8d1992f` and in sync with `origin/main`. The folder
-  `/home/agent/wal` is on `main` at `8d1992f` with a clean tree. I did
-  not write to that folder.
+- I pushed five commits to `main` at 17:56 UTC: `fd730fa`, `c933579`,
+  `4a54e41`, `57bf706` and `451fbcb`. CI passed on `451fbcb` in the run
+  `49865526603`. The commits after it hold the output folder of
+  `package.sh` and this note. I push them after the four commands pass.
+- The folder `/home/agent/wal` is on `main` at `8d1992f` with a clean
+  tree. It is behind `origin/main`. I did not write to that folder.
 - My work is in the worktree `/home/agent/wal-wt/request-cache` on the
-  branch `release-checks`. It holds `fd730fa`, `c933579`, `4a54e41`, a
-  stricter check in `benchmark/mcp.py`, and this note on `8d1992f`. I
-  push them to `main` after the four commands pass. See
+  branch `release-checks`. See
   [the release checks](guide-checks.md#release-checks-on-4a54e41).
-  - The candidate archive is
+  - The tested archive is
     `/tmp/wal-release/candidate-4a54e41/walnut-4a54e41-x86_64-unknown-linux-gnu.tar.gz`
     with the SHA-256 `a8956b4a…`. The executable is in `unpack/` of the
     same folder (`c69d8708…`). No tag was made.
+  - A rebuild has another digest, because the executable holds the path
+    of its build folder. `bash benchmark/package.sh 92c3c41 /tmp/wal-release/package-92c3c41`
+    kept the archive `46bd989d…` and the executable `c27ed95c…` in that
+    folder. See
+    [the record](guide-checks.md#a-rebuild-has-another-digest).
   - The logs of the checks are in `/tmp/wal-release/final-cand/`. The
     folders of the live runs are in `/tmp/wal-release/live/runs/`. The
     workspaces of the comparison are under `benchmark/.runs/` of the
@@ -1856,8 +1862,8 @@ Later changes, checked on 2026-12-16 at 17:55 UTC:
   UTC. The folder uses 990 MB. I did not delete it a second time.
 - I deleted two build caches of my own in `/tmp/wal-release`: the
   `target` folders of the baseline and of the first candidate `6534ab2`.
-  The disk has 9.7 GB free and is 96 percent full. `/tmp/wal-release`
-  uses 1.4 GB, and `target` of the worktree uses 5.0 GB.
+  The disk has 9.3 GB free and is 96 percent full. `/tmp/wal-release`
+  uses 1.5 GB, and `target` of the worktree uses 5.0 GB.
 
 ### Upgrade of the live workspace by mistake
 
