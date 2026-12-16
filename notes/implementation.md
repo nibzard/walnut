@@ -504,9 +504,226 @@ answers and of pairs.
   old build.
 - The whole run cost 1.43 dollars.
 
+## Cache use of the model requests
+
+### Finding
+
+Checked on 2026-12-16. In the final paired run, each model request read
+about 407 tokens fewer from the cache than the previous request sent.
+The first two to four requests of a turn read nothing. For example, the
+first trial of expenses read `(1050, 0) (1136, 0) (1332, 0) (1569, 0)
+(1710, 1162) (1968, 1303)`. Each pair holds the input tokens and the
+cached tokens of one request.
+
+A local proxy receives the requests of Walnut, saves each body, and
+sends it to the provider. Replays of the saved bodies show three rules
+of the provider:
+
+1. Text in the `instructions` field is not read from the cache. The same
+   text as the first message of `input` is read from the cache.
+
+   | Request layout | First request | Follow-up request | Tokens that the follow-up reads from the cache |
+   | --- | ---: | ---: | ---: |
+   | Unchanged, `instructions` field | 2697 input, 0 cached | 4746 input | 2344, which is 353 fewer than the first request |
+   | Text merged into the first message | 2693 input, 0 cached | 4742 input | 2690, which is 3 fewer than the first request |
+   | Text as a separate first message | 2697 input, 0 cached | 4746 input | 2694, which is 3 fewer than the first request |
+
+2. The cache stops before an assistant message, unless a user message
+   follows it. A draft answer with the review flag after it is not in the
+   cache for the next request.
+
+   | End of the first request | Tokens that the follow-up reads from the cache |
+   | --- | --- |
+   | Tool output, assistant message | 4746. The cache stops before the assistant message. |
+   | Tool output, assistant message, user message | 4901. This is the complete first request. |
+   | Tool output, assistant message, user message, clock | 4901. This is the first request without the clock. |
+   | Tool output, assistant message, developer flag | 4746. The cache stops before the assistant message. |
+   | Tool output, assistant message, developer clock | 4746. The cache stops before the assistant message. |
+
+3. A small matched part reads nothing. A matched part of 948 tokens read
+   nothing. A matched part of 1,059 tokens was read.
+
+The scripts are `/tmp/wal-cache/proxy.py`, `replay.py`, `replay3.py` and
+`replay4.py` on this machine. They are not in the repository.
+
+### Change
+
+- `respond()` in `src/model.rs` sends the instructions as the first
+  message of `input`. `sql/respond.sql` no longer sends the field
+  `instructions`. The parts of a request are now the instructions, the
+  time and the permissions of the turn, the history, and the clock.
+- The query that builds `input` orders its rows. Before, it relied on the
+  order of `UNION ALL`.
+- The compaction request also starts with the instructions as the first
+  message. The field `instructions` of `Compaction` is gone. The first
+  version of this part had a defect. See [Compaction
+  request](#compaction-request).
+- `README.md` and `docs/index.html` describe the parts of a request.
+- The review flag stays a developer message. It costs about 200 tokens
+  in the request after a flag. A user message is read from the cache,
+  but `respond.sql` puts the snapshot before the last user message. A
+  flag as a user message moves the snapshot and breaks the prefix. This
+  is an open point with a small effect.
+- `history.sql` replaces an old long result with an excerpt. Each
+  replacement breaks the prefix from that result on. The benchmark has
+  six results or fewer in a turn, so this did not occur. A long turn
+  with many results pays one full read for each replacement. This is an
+  open point.
+
+### Checks
+
+- One research trial through the proxy read `(1242, 0) (1564, 1185)
+  (2752, 1507) (4254, 2695) (4458, 4197)` with the new build. The same
+  trial with the previous build read `(1242, 0) (1564, 0) (2751, 1157)
+  (4800, 2344) (5009, 4393)`. Each follow-up request now reads the
+  previous input without the clock message of 57 tokens.
+- The message check passed in 27 of 27 cases. The recovery check
+  passed.
+- Two defective builds came before the correct one. The first put the
+  permissions after the history, and each request read 291 tokens
+  without a cache hit. The second lacked the clock row and stopped with
+  `Wrong number of parameters passed to query. Got 4, needed 3`. The
+  paired run used the third build only.
+
+### Paired run of the cache change
+
+The run is `agents-20261216-023309-e108ee3d`. The build `2e7e0b86` of
+the final repairs is first in each pair. The build `88c20f4a` is second.
+Each task has six pairs. Each cell is the sum of six trials, except the
+correct answers and the last column.
+
+| Task | Build | Correct | Model requests | Review flags | Input tokens | Cached tokens | Cached share | Seconds | Cost USD | Pairs with less cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expenses | `2e7e0b86` | 6 of 6 | 26 | 1 | 35,401 | 4,855 | 13.7% | 73 | 0.1027 | — |
+| Expenses | `88c20f4a` | 6 of 6 | 27 | 0 | 36,419 | 19,163 | 52.6% | 53 | 0.0711 | 6 of 6 |
+| Files | `2e7e0b86` | 6 of 6 | 36 | 1 | 125,439 | 74,073 | 59.1% | 72 | 0.1708 | — |
+| Files | `88c20f4a` | 6 of 6 | 32 | 1 | 113,869 | 77,183 | 67.8% | 74 | 0.1314 | 5 of 6 |
+| Research | `2e7e0b86` | 6 of 6 | 34 | 2 | 93,246 | 47,738 | 51.2% | 171 | 0.1441 | — |
+| Research | `88c20f4a` | 6 of 6 | 32 | 3 | 85,085 | 57,635 | 67.7% | 271 | 0.1003 | 5 of 6 |
+| Ledger | `2e7e0b86` | 6 of 6 | 25 | 0 | 31,666 | 1,132 | 3.6% | 48 | 0.0993 | — |
+| Ledger | `88c20f4a` | 6 of 6 | 29 | 1 | 39,005 | 21,903 | 56.2% | 58 | 0.0693 | 6 of 6 |
+| Parcel | `2e7e0b86` | 6 of 6 | 18 | 0 | 25,215 | 0 | 0% | 60 | 0.0800 | — |
+| Parcel | `88c20f4a` | 6 of 6 | 18 | 0 | 25,273 | 15,016 | 59.4% | 41 | 0.0430 | 6 of 6 |
+| Retention | `2e7e0b86` | 6 of 6 | 21 | 1 | 31,599 | 10,120 | 32.0% | 43 | 0.0747 | — |
+| Retention | `88c20f4a` | 6 of 6 | 22 | 1 | 33,176 | 21,809 | 65.7% | 66 | 0.0523 | 6 of 6 |
+| All | `2e7e0b86` | 36 of 36 | 160 | 5 | 342,566 | 137,918 | 40.3% | 466 | 0.6716 | — |
+| All | `88c20f4a` | 36 of 36 | 160 | 6 | 332,827 | 212,709 | 63.9% | 564 | 0.4674 | 34 of 36 |
+
+- The cost falls by 30.4 percent, from 0.6716 to 0.4674 dollars for 36
+  trials. The cost is lower in 34 of 36 pairs. The two other pairs are
+  one in files and one in research.
+- The cached share of the model input rises from 40.3 to 63.9 percent.
+  Both builds give 36 correct answers with 160 model requests.
+- In the second run, Pi cost 0.2271 dollars for 18 trials. That is a
+  different run. At that price, Walnut now costs about the same as Pi on
+  these tasks. Before, it cost 1.6 times more.
+- The seconds rise from 466 to 564. A release build in another folder
+  and a Luna evaluation ran at the same time. The seconds of this run do
+  not show the effect on latency. Measure the latency on an idle
+  machine. This is an open point.
+- Two requests read fewer cached tokens than the rule predicts. Each one
+  follows a review flag. This agrees with rule 2. Each build shows four
+  errors. Two are the message on `_artifacts`.
+- The whole run cost about 1.14 dollars.
+
+Decision: keep the change.
+
+### Compaction request
+
+The first version of the change broke the compaction request. Commit
+`937692a` and the build `88c20f4a` contain the defect. The query of the
+compaction request used the parameters `?1`, `?2`, `?3` and `?5`. The
+binary binds four values. Each compaction request then stops with
+`Wrong number of parameters passed to query. Got 4, needed 5`. With the
+default settings, a compaction runs only after a context overflow. With
+`context_window` or `compact_at` set, each request at the threshold
+fails. The paired run had no compaction, so it did not show the defect.
+
+The repair is in the branch `request-cache`:
+
+- A compaction inside a turn holds the instructions, the time and the
+  permissions, and all messages of the step before it, except the clock.
+  Then it holds the new call and result, the clock and the request for
+  the summary. The provider reads the step before it from the cache up
+  to its last result.
+- A compaction that opens a turn holds the instructions, the time and
+  the permissions of the new turn, and the history without the rows of
+  the new turn. It does not hold the new prompt. The cache cannot help
+  in this path, because the history of a completed turn drops its
+  intermediate outputs.
+- `json_set` in SQLite 3.55 stores the text of a subquery as a string.
+  The binary embeds SQLite 3.55. Python on this machine has SQLite
+  3.45. There the same statement returns JSON. The repair wraps the
+  subquery in `json()`. The first repair build sent the history as one
+  string.
+- rusqlite needs one value for each parameter index up to the highest
+  index. A gap is an error.
+
+Checks on the build `d333ec1b`:
+
+- `benchmark/prefix.py` uses the fake provider of `smoke/`. It compares
+  the request bodies in three scenarios: steps, a compaction inside a
+  turn, and a compaction that opens a turn. All 54 checks pass. The
+  build `88c20f4a` passes 25 of 29 checks, because the compaction fails.
+  The build `2e7e0b86` passes 31 of 54 checks.
+- The smoke cases `compact-mid-turn` and `compact-next-turn` compare
+  journal rows. Both fail on `88c20f4a` and pass on `d333ec1b`. The
+  smoke suite passes in 8 of 8 cases on `d333ec1b`. The message check
+  passes in 27 of 27 cases, and the recovery check and the WebAssembly
+  check pass.
+- One real run of the files task with `compact_at` 2500 had three
+  compactions. The run gave all facts correct. The saved bodies show
+  that each compaction request holds all items of the step before it,
+  except the clock.
+
+| Request | Kind | Input tokens | Cached tokens | Rule |
+| --- | --- | ---: | ---: | --- |
+| 3 | Step | 1,241 | 0 | First request of the turn. |
+| 4 | Step | 2,207 | 1,184 | 1,241 − 57. |
+| 5 | Step | 3,152 | 2,150 | 2,207 − 57. |
+| 6 | Compaction | 4,701 | 3,023 | 3,152 − 57 is 3,095. The request reads 72 fewer. |
+| 7 | Step after the summary | 1,588 | 0 | The common part is under the limit of about 1,000 tokens. |
+| 8 | Step | 2,626 | 1,531 | 1,588 − 57. |
+| 9 | Compaction | 2,939 | 2,497 | 2,626 − 57 is 2,569. The request reads 72 fewer. |
+| 10 | Step after the summary | 1,625 | 0 | See request 7. |
+| 11 | Step | 4,333 | 1,568 | 1,625 − 57. |
+| 12 | Compaction | 5,184 | 4,204 | 4,333 − 57 is 4,276. The request reads 72 fewer. |
+| 13 | Step after the summary | 1,642 | 0 | See request 7. |
+| 14 | Step | 1,941 | 1,585 | 1,642 − 57. |
+| 15 | Step | 2,591 | 1,884 | 1,941 − 57. |
+
+Each compaction request reads 72 tokens fewer than the rule predicts.
+The cause is open. The effect is small. For comparison, the build
+`2e7e0b86` shared 223 of 1,394 characters between a compaction request
+and the step before it. The build `d333ec1b` shares about 97 percent.
+
+The request after a summary reads nothing from the cache. It shares only
+the instructions and the permissions message with the request before it.
+That part is under the limit of about 1,000 tokens.
+
+### Other session in the same folder
+
+The first version of this change was in the working tree of
+`/home/agent/wal`. At 02:25 local time, a second session created the
+branch `sdlc-gates`. At 02:37, it committed `937692a` with the title
+"Add a CI gate for format, lints and build". That commit includes this
+change in `sql/respond.sql`, `src/model.rs`, `README.md` and
+`docs/index.html`. Its message does not mention the change. I did not
+change that commit. I work in the worktree
+`/home/agent/wal-wt/request-cache` on the branch `request-cache`.
+
+The second session then added a CI step and the smoke framework in
+`1b043db`, `8d62654` and `3d04c90`. `AGENTS.md` now requires a smoke case
+for each behavior change, and CI runs `python3 smoke/run.py`. The branch
+`request-cache` now starts at `3d04c90`. The prefix check uses the fake
+provider in `smoke/fake_provider.py`. The runner `smoke/run.py` accepts
+a `session` key for a turn, so that two turns of a case share one
+session.
+
 ## State on this machine
 
-Checked on 2026-12-16 at 00:50 UTC.
+Checked on 2026-12-16 at 00:50 UTC. The list after this paragraph has
+the later changes.
 
 - Commits `9174161`, `5c4f84e` and `392fd22` are on `main` and pushed.
   The repairs are in the local commits `1cd3299` and `c1c0ae4`. They are
@@ -549,3 +766,39 @@ Checked on 2026-12-16 at 00:50 UTC.
 - `target/plan-*` holds eight folders of 431 MB each and one build of
   26 MB. The folder `/tmp/tmp.ejXQzHonRl` holds 1.1 GB of builds of the
   old tags. The disk is 90 percent full.
+
+Later changes, checked on 2026-12-16 at 01:55 UTC:
+
+- `main` is at `9101327` and in sync with `origin/main`. The folder
+  `/home/agent/wal` is on the branch `sdlc-gates` at `937692a`. A second
+  session works there. I do not write to that folder.
+- My work is in the worktree `/home/agent/wal-wt/request-cache` on the
+  branch `request-cache`. The branch starts at `937692a`.
+- `~/.local/bin/walnut` links to `target/release/walnut` in
+  `/home/agent/wal`. That file is now the build `88c20f4a97364fd1…` with
+  the cache change. The second session built it again at 02:36 local
+  time with the same bytes. It writes workspace version 16.
+- `/tmp/wal-cache/walnut-before-cache` is a copy of the build
+  `2e7e0b86…`. The paired runs use such copies, because two sessions
+  build in the same folder.
+- The scripts for the cache checks are in `/tmp/wal-cache/`. The folder
+  `/tmp/wal-cache/p1` and `p3` hold the saved request bodies of two
+  research trials.
+
+Later changes, checked on 2026-12-16 at 02:43 UTC:
+
+- `sdlc-gates` is at `3d04c90`. The branch `request-cache` now starts
+  there. It holds the repair of the compaction request.
+- `~/.local/bin/walnut` still links to the build `88c20f4a` in
+  `/home/agent/wal/target`. That build has the defect of the compaction
+  request. The repair is not in that folder.
+- The worktree `/home/agent/wal-wt/request-cache` holds the repaired
+  build `d333ec1b1a9e7f55…` in `target/release/walnut`. Format, lint,
+  build, 8 smoke cases and 54 prefix checks pass there.
+- `/tmp/wal-cache/walnut-bench-request-cache` is the benchmark build of
+  the same source (`7d6dcdd80d6a6983…`). It includes the benchmark
+  transport.
+- `/tmp/wal-cache/c1` holds the saved request bodies of the real run
+  with three compactions.
+- The second session ran `agents-20261216-030649-a48475f8` with the
+  build `88c20f4a`. The disk is 93 percent full with 14 GB free.

@@ -1,0 +1,16 @@
+{
+  "config": {"compact_at": 100},
+  "setup": "CREATE TABLE note(k TEXT);",
+  "replies": [
+    {"exec": {"language": "sql", "code": "insert into note values('first turn')"}},
+    {"text": "Summary: the first turn saved one note."},
+    {"text": "first turn done"},
+    {"text": "Summary: the first turn saved one note. The second note is not saved."},
+    {"exec": {"language": "sql", "code": "insert into note values('second turn')"}},
+    {"text": "Summary: both notes are saved."}
+  ],
+  "turns": [
+    {"session": "main", "prompt": "Keep a first note."},
+    {"session": "main", "prompt": "Keep a second note."}
+  ]
+}

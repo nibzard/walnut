@@ -578,7 +578,8 @@ for the original evidence. Never tag a candidate with a missing required result.
 | Merge cancellation | Cancel before merge. Check no partial write or delivery. | — |
 | Model errors | Return an incomplete response. Interrupt a retry. Check error reporting and prompt cancellation. | — |
 | Messages to the model | Run `python3 benchmark/messages.py PATH` from the repository root. Each denied, stopped and failed call must show its repair. | — |
-| Compaction | Force compaction with unread mail. Verify delivery once and retained history limits. | — |
+| Request layout | Run `python3 benchmark/prefix.py PATH` from the repository root. All checks must pass for steps, a compaction inside a turn and a compaction that opens a turn. | — |
+| Compaction | The smoke cases `compact-mid-turn` and `compact-next-turn` must pass. Then force compaction with unread mail. Verify delivery once and retained history limits. | — |
 | WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. | — |
 | Tool servers | Follow [the protocol notes](../notes/mcp-client.md). Check ordered replay, error results, interrupted calls and grant changes after detach. | — |
 | Authorization | Check real provider sign-in with a dedicated account and agent-mediated approval separately. | — |

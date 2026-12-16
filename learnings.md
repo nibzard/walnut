@@ -670,3 +670,58 @@
   and 29% less time across six tasks. Both paths passed all fact checks.
   One source question accounted for 56% of the token savings. Each task
   ran once per path.
+
+## 2026-12-16 — Cache use of model requests
+
+- The provider does not read the `instructions` field from the cache.
+  Each request paid for the full instructions again. Walnut now sends
+  the instructions as the first message of `input`. In a
+  [paired run](notes/implementation.md#paired-run-of-the-cache-change),
+  the cost fell from 0.6716 to 0.4674 dollars for 36 trials, with the
+  same 36 correct answers and the same 160 model requests. The cached
+  share of the model input rose from 40.3 to 63.9 percent. The cost was
+  lower in 34 of 36 pairs.
+- Read `_usage` before you change a prompt. One subtraction for each
+  pair of requests showed the defect: each request read about 407
+  tokens fewer from the cache than the previous request sent. The
+  `instructions` field has 1,744 characters.
+- Capture the request bodies, then replay them. A local proxy on
+  `OPENAI_BASE_URL` saves each body. A replay of two saved requests with
+  a new `prompt_cache_key` measures one rule of the provider in two
+  seconds and costs less than 0.01 dollars. I needed seven replays to
+  find three rules. See the [rules](notes/implementation.md#finding).
+- The cache stops before an assistant message, unless a user message
+  follows it. The request after a review flag reads the draft and the
+  flag again. Keep that part short.
+- A matched part of about 1,000 tokens or fewer reads nothing. The
+  second request of a short turn gets no hit. The clock message costs
+  57 tokens in each request.
+- Two sessions in one working tree mix their changes. A second session
+  created a branch and committed my four changed files in its own
+  commit. When another session is active, work in a separate worktree.
+  Copy each binary before a paired run. Read `git status` and the branch
+  before each build.
+- `pkill -f` with a pattern that matches the command line of the shell
+  stops the shell. Use a process number from a file.
+- An empty argument is a true `Path`. `copytree` then copied the whole
+  repository to `/tmp`, and the disk went to 96 percent full. Test a
+  folder argument with `strip()`, and refuse a folder that holds `git`
+  or `target`.
+- The first version of the cache change broke the compaction request.
+  Its query used `?5` without `?4`. rusqlite binds one value for each
+  index up to the highest index, so the request stopped with an error.
+  The paired run did not show the defect, because no trial reached a
+  compaction. A change to the request layout needs a check of each path
+  that builds a request. See [Compaction
+  request](notes/implementation.md#compaction-request).
+- The binary embeds SQLite 3.55. Python on this machine has SQLite
+  3.45. In 3.55, `json_set` stores the text of a subquery as a string.
+  Wrap the subquery in `json()`. Test a JSON statement with `walnut sql`,
+  not only with Python.
+- Run each new check on a broken build. The prefix check passes 54 of
+  54 on the repaired build. It fails on the build before the change and
+  on the build with the defect. A check that passes everywhere proves
+  nothing.
+- An `AFTER INSERT` trigger on `_log` did not change the context of a
+  `route` row. I did not find the cause. Do not use this way to add a
+  snapshot to an offline test.

@@ -1,0 +1,25 @@
+1	system	
+2	user	Keep a first note.
+3	route	
+4	model	
+5	result	
+6	summary	Summary: the first turn saved one note.
+7	model	
+8	end	first turn done
+9	user	Keep a second note.
+10	route	
+11	summary	Summary: the first turn saved one note. The second note is not saved.
+12	model	
+13	result	
+14	summary	Summary: both notes are saved.
+15	model	
+16	end	done
+model
+compact
+model
+compact
+model
+compact
+model
+first turn
+second turn

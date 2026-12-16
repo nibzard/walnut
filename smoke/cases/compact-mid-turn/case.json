@@ -1,0 +1,11 @@
+{
+  "prompt": "Keep two notes, then stop.",
+  "config": {"compact_at": 100},
+  "setup": "CREATE TABLE note(k TEXT);",
+  "replies": [
+    {"exec": {"language": "sql", "code": "insert into note values('before the summary')"}},
+    {"text": "Summary: the user asked for two notes. One note is saved."},
+    {"exec": {"language": "sql", "code": "insert into note values('after the summary')"}},
+    {"text": "Summary: the user asked for two notes. Both notes are saved."}
+  ]
+}
