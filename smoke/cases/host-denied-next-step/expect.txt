@@ -1,0 +1,2 @@
+error: line 1: host('list_artifacts', {})
+RuntimeError: host_call denied by capability policy. Start a chat with walnut --allow-local

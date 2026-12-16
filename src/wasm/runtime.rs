@@ -208,7 +208,10 @@ impl Kernel {
                         grants.contains("destructive"),
                     )
                 {
-                    return Err("SQL write denied by capability policy".into());
+                    return Err(
+                        "SQL write denied by capability policy. Start a new turn with --allow-destructive"
+                            .into(),
+                    );
                 }
                 let max_rows = crate::team::cfg(db, "max_rows", 50)?.clamp(1, 1000) as usize;
                 let max_chars = crate::team::cfg(db, "max_chars", 8000)?.clamp(100, 64000) as usize;
@@ -364,7 +367,12 @@ impl Kernel {
                         grants.contains("ask"),
                         declined,
                     ) {
-                        return Err("host_call denied by capability policy".into());
+                        return Err(if declined {
+                            "local access declined for this turn"
+                        } else {
+                            "host_call denied by capability policy. Start a chat with walnut --allow-local"
+                        }
+                        .into());
                     }
                 }
                 let pending_exists = k.logged.contains_key(&seq);

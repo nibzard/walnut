@@ -1,0 +1,8 @@
+{
+  "python": true,
+  "prompt": "List the artifacts.",
+  "replies": [
+    {"exec": {"language": "python", "code": "host('list_artifacts', {})"}},
+    {"text": "The turn has no grant for local access."}
+  ]
+}

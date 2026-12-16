@@ -94,6 +94,16 @@ CASES = [
      "error: line 2: print([1][5])\nIndexError: list index out of range", "a"),
     ("trap", [], "python", "x = []\nfor i in range(200000):\n    x = [x]\nprint(len(repr(x)))", None,
      TRAP, "a"),
+    ("host denied", [], "python", "host('list_artifacts', {})", None,
+     "error: line 1: host('list_artifacts', {})\nRuntimeError: host_call denied by capability policy. "
+     "Start a chat with walnut --allow-local", None),
+    ("sqlite3 missing", [], "python", "import sqlite3", None,
+     "error: line 1: import sqlite3\nModuleNotFoundError: No module named '_sqlite3'\n"
+     "The Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), "
+     "or change it with host('sql', {'code': SQL}).", None),
+    ("python write denied", [], "python", "host('sql', {'code': 'delete from public'})", None,
+     "error: line 1: host('sql', {'code': 'delete from public'})\n"
+     "RuntimeError: SQL write denied by capability policy. Start a new turn with --allow-destructive", "a"),
 ]
 
 

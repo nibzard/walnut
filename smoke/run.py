@@ -18,6 +18,21 @@ from fake_provider import serve
 DEFAULT_CONFIG = {"route": "0", "luna_review": "0"}
 
 
+def runtime():
+    valid = lambda folder: (folder / "python.wasm").is_file() and (folder / "lib").is_dir()
+    candidates = [Path.home() / ".cache" / "walnut" / "cpython-wasi"]
+    if os.environ.get("WALNUT_CPYTHON_WASM"):
+        candidates.insert(0, Path(os.environ["WALNUT_CPYTHON_WASM"]))
+    for path in candidates:
+        folder = path.parent if path.is_file() else path
+        if valid(folder):
+            return folder
+    return None
+
+
+RUNTIME = runtime()
+
+
 def connect(path):
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con.create_function("walnut_sha256", 1, lambda v: None if v is None else hashlib.sha256(
@@ -72,6 +87,8 @@ def fill(value, binary):
 
 def run_case(binary, case_dir, out_dir):
     case = json.loads((case_dir / "case.json").read_text())
+    if case.get("python") and not RUNTIME:
+        return None
     replies = fill(case.get("replies", []), binary)
     with tempfile.TemporaryDirectory(prefix=f"walnut-smoke-{case_dir.name}-") as tmp:
         work = Path(tmp) / "work"
@@ -89,6 +106,8 @@ def run_case(binary, case_dir, out_dir):
             env.pop("WALNUT_DB", None)
             if not case.get("db_flag"):
                 env["WALNUT_DB"] = str(db)
+            if case.get("python"):
+                env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
 
             def walnut(*args, status=0, interrupt=False, reply=None):
                 command = [binary, *selected, *args]
@@ -146,7 +165,7 @@ def main():
     args = parser.parse_args()
     binary = str(Path(args.bin).resolve(strict=True))
     names = args.cases or sorted(p.name for p in (ROOT / "cases").iterdir() if (p / "case.json").exists())
-    failed = []
+    failed, skipped = [], []
     for name in names:
         case_dir = ROOT / "cases" / name
         out_dir = ROOT / ".out" / name
@@ -155,6 +174,10 @@ def main():
         except Exception as error:
             print(f"FAIL {name}: {error}")
             failed.append(name)
+            continue
+        if actual is None:
+            print(f"skip {name}")
+            skipped.append(name)
             continue
         expect_path = case_dir / "expect.txt"
         if args.update:
@@ -169,7 +192,8 @@ def main():
             sys.stdout.writelines(difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
                                                        "expect.txt", "actual"))
             failed.append(name)
-    print(f"{len(names) - len(failed)}/{len(names)} cases passed")
+    print(f"{len(names) - len(failed) - len(skipped)}/{len(names)} cases passed"
+          + (f", {len(skipped)} skipped" if skipped else ""))
     sys.exit(1 if failed else 0)
 
 

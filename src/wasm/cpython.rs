@@ -215,6 +215,8 @@ while True:
         _err_msg = (f"line {_num}: {_bad[:320]}\n" if _num else "") + type(_fault).__name__ + ": " + str(_fault)[:1000]
         if not isinstance(_fault, SyntaxError) and ("request(" in _bad or _num in _lazy_lines):
             _err_msg += "\nrequest() returns a descriptor. Make it the final expression, or use host()."
+        if isinstance(_fault, ModuleNotFoundError) and _fault.name == "_sqlite3":
+            _err_msg += "\nThe Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), or change it with host('sql', {'code': SQL})."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT
