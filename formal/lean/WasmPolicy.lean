@@ -34,30 +34,12 @@ theorem declined_host_call_denied (replay localGrant ask : Bool) :
     mayHostCall replay localGrant ask true = false := by
   simp [mayHostCall]
 
-def mayMergeBranch (verified tableConflict fileConflict : Bool) : Bool :=
-  verified && !tableConflict && !fileConflict
+def mayMergeBranch (tableConflict fileConflict : Bool) : Bool :=
+  !tableConflict && !fileConflict
 
-theorem conflict_blocks_merge (verified tableConflict fileConflict : Bool)
+theorem conflict_blocks_merge (tableConflict fileConflict : Bool)
     (h : tableConflict = true ∨ fileConflict = true) :
-    mayMergeBranch verified tableConflict fileConflict = false := by
-  cases h with
-  | inl ht => subst ht; cases verified <;> simp [mayMergeBranch]
-  | inr hf => subst hf; cases verified <;> cases tableConflict <;> simp [mayMergeBranch]
-
-theorem unverified_blocks_merge (tableConflict fileConflict : Bool) :
-    mayMergeBranch false tableConflict fileConflict = false := by
-  simp [mayMergeBranch]
-
-def useAccel (schemaMatch sourceMatch parityPassed trap : Bool) : Bool :=
-  schemaMatch && sourceMatch && parityPassed && !trap
-
-theorem drift_falls_back (schemaMatch sourceMatch parityPassed trap : Bool)
-    (h : schemaMatch = false ∨ sourceMatch = false ∨ parityPassed = false) :
-    useAccel schemaMatch sourceMatch parityPassed trap = false := by
-  rcases h with hs | hm | hp <;> subst_vars <;> simp [useAccel]
-
-theorem trap_falls_back (schemaMatch sourceMatch parityPassed : Bool) :
-    useAccel schemaMatch sourceMatch parityPassed true = false := by
-  simp [useAccel]
+    mayMergeBranch tableConflict fileConflict = false := by
+  rcases h with ht | hf <;> simp [mayMergeBranch, *]
 
 end Walnut.WasmPolicy

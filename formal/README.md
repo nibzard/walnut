@@ -50,8 +50,10 @@ commits with its journal row, that a saved effect runs again with the same
 output and the same key, and that no external call starts after its row is
 logged. `WasmReplayStall` lets a live owner lose its lease. The external
 call can then run a second time with the same key. `WasmBranchMerge`
-checks that only a verified branch commits, that a commit keeps its value,
-and that a conflicting branch is discarded.
+checks that a raced branch commits only after its verification, that a
+commit keeps its value, and that a conflicting branch is discarded. A
+direct `branch_commit` has no verification step and merges when it has no
+conflict.
 `McpCall` checks one MCP tool call for every combination of read-only
 hint, server policy, YOLO, interactive approval, branch, and delegated agent,
 with up to two crashes. The owner can attach or detach the server at any
