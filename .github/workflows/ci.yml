@@ -3,9 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  rust:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -13,7 +17,6 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy --release --locked --all-features -- -D warnings
-      - run: cargo build --release --locked
-      - run: target/release/walnut --help
-      - run: python3 smoke/run.py
+      - run: cargo clippy --profile ci --locked --all-features -- -D warnings
+      - run: cargo build --profile ci --locked
+      - run: python3 smoke/run.py --bin target/ci/walnut
