@@ -101,6 +101,7 @@ command to override `WALNUT_DB` for one invocation. For example, run
 `walnut --db ./project.db info` to check the file. A command that the
 agent runs receives the same path in `WALNUT_DB`. For example,
 `walnut export ID PATH` in a session reads the workspace of that session.
+The daemon of Python receives the path too.
 
 Walnut asks before creating a file at an explicit path in a terminal.
 Scripts still create it automatically. The parent directory must exist.
@@ -854,6 +855,7 @@ Facts about a script:
 `walnut wasm daemon start` keeps Python workers warm in a background
 process, so that a script starts faster. The daemon stops after 120
 seconds without work. Set `cpython_daemon` to `1` to start it on first use.
+The daemon opens the workspace of the command that starts it.
 
 #### WebAssembly modules
 
