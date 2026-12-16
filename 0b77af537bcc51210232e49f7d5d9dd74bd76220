@@ -1,5 +1,5 @@
-- List the flag in walnut --help-all. No section of the page holds it now.
-- Add a row to the command table of README.md and to docs/index.html.
 - Add -V as an alias if a short form is wanted.
 - Optional: write the case with the keys `commands` and `files` of the
   smoke runner. That form needs no model turn.
+- Done in 375f85d: the flag is in the help page, in the README
+  command table and in docs/index.html.
