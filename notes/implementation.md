@@ -138,40 +138,414 @@ its three pairs.
   `delete denied`. The text comes from a guard trigger in
   `src/undo.rs:91`. It names no next step.
 
+## Second run and the fixes
+
+Checked on 2026-12-15 and 2026-12-16. The owner asked for a new
+workspace, for the commits, and for a second run of the benchmark. The
+old workspace is in the managed backup
+`~/.walnut.db.backups/20261215-223918-322979654.db`. Commits `9174161`,
+`5c4f84e` and `392fd22` are on `main` and pushed.
+
+### Results of the second run
+
+The runner used the release build of `392fd22` (digest `ba00922b0e8e…`)
+and Pi 1.10.0 in `agents-20261215-234413-422e4a06`. It used the fixed
+prompts and the fixtures of the first baseline. The model was
+`gpt-6.2-sol`. Each cell has three trials.
+
+One model request is one call of the main model. Walnut combines several
+reads in one tool call, so compare model requests, not tool calls.
+Walnut makes two or three Luna calls per trial in addition. Costs are in
+US dollars. Walnut estimates its cost from tokens. Pi reports its cost.
+
+| Task | Agent | Correct | Model requests | Tool calls | Seconds | Input | Cached | Output | Cost |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expenses | Walnut | 3 of 3 | 4 | 3 | 9.0 | 6248 | 0 | 405 | 0.0168 |
+| Expenses | Pi | 3 of 3 | 5 | 4 | 8.9 | 11124 | 8535 | 414 | 0.0119 |
+| Files | Walnut | 3 of 3 | 6 | 5 | 10.5 | 22387 | 10454 | 478 | 0.0297 |
+| Files | Pi | 3 of 3 | 6 | 9 | 11.8 | 26879 | 18887 | 633 | 0.0295 |
+| Research | Walnut | 3 of 3 | 5 | 4 | 8.2 | 17021 | 7141 | 351 | 0.0232 |
+| Research | Pi | 3 of 3 | 4 | 3 | 5.7 | 8236 | 5354 | 239 | 0.0105 |
+| Ledger | Walnut | 3 of 3 | 4 | 3 | 7.3 | 5947 | 0 | 324 | 0.0153 |
+| Ledger | Pi | 3 of 3 | 5 | 4 | 7.6 | 7258 | 5577 | 321 | 0.0080 |
+| Parcel | Walnut | 3 of 3 | 4 | 3 | 8.6 | 7592 | 1047 | 322 | 0.0153 |
+| Parcel | Pi | 3 of 3 | 3 | 3 | 4.9 | 4122 | 2573 | 278 | 0.0069 |
+| Retention | Walnut | 2 of 3 | 7 | 5 | 11.5 | 13383 | 3989 | 411 | 0.0229 |
+| Retention | Pi | 3 of 3 | 3 | 3 | 5.4 | 4267 | 2670 | 287 | 0.0071 |
+
+Each metric is the median of three trials. The totals of 18 trials for
+each agent are:
+
+- Walnut cost 0.3687 dollars in 190 seconds, with 93 model requests, 73
+  tool calls and 38 Luna calls. It used 218,836 input tokens, 69,875 of
+  them from the cache, and 7,002 output tokens.
+- Pi cost 0.2271 dollars in 131 seconds, with 78 model requests and 78
+  tool calls. It used 188,496 input tokens, 128,055 of them from the
+  cache, and 6,343 output tokens.
+
+Walnut cost 1.6 times Pi. In the first baseline it was 1.8 times. The
+whole run cost 0.60 dollars. I read all 36 answers against the fixtures.
+Walnut gave 17 correct answers and Pi gave 18. The scorer first showed
+16 for Walnut. It missed one correct answer in the files task, because
+that answer says "Team agents per budget" and not "cap". The pattern of
+the scorer now accepts it. No stored wrong answer passes with the new
+pattern.
+
+### Defects that the second run showed
+
+- Retention, trial 3. Walnut wrote "not verified" and asked for the two
+  documents. Luna selected `research`, so the model searched the web.
+  `local_files` was not on the shortlist. The shortlist was `research`
+  and `scheduling`. The description of `local_files` ("Search, read and
+  edit local files or run commands") has no word of the prompt. The
+  prompt says "record", "deletion date", "hold" and "documents".
+- Retention, trial 1. One call ran `local_files` as a program. That skill
+  has text only. The error named no repair: "the skill needs exactly one
+  executable section named sql, reads, python, wasm, wat or wasi".
+
+The other 34 trials of Walnut returned no error to the model. I read the
+code of each path that can refuse or stop a call. The messages there had
+the same defect: they did not name the next step. No trial of this run
+reached them.
+
+### Calls without a new fact
+
+These items are open. They occur in each build. The second repairs
+further down settle the other two.
+
+- Files. The first search used invented names, such as `MAX_AGENTS` and
+  `MAX_ROWS`, in 3 of 3 trials. Each trial had 10 to 16 searches with no
+  match. Later searches found the values.
+- Research. The first search was `O_NOFOLLOW` in 3 of 3 trials. The
+  source has `SYMLINK_NOFOLLOW`.
+- The review flagged one correct draft as unsupported, in research
+  trial 3. The model made one more search and gave the same answer. The
+  flag cost two model requests. In the run of the final build, the review
+  flagged 4 drafts of research in 6 trials. Each flag costs at least two
+  model requests.
+
+### Shortlist before the change
+
+I changed only the description of `local_files` in disposable
+workspaces. Then I ran the retention prompt four times with the old
+build, each time next to a trial with the old description. I read the
+four new answers. Each states 2026-04-25, the rule of the hold, and both
+documents.
+
+| Description | Skill that Luna selected | Complete answers | Model calls at the median | Seconds at the median | Cost at the median |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Old | `research` in 4 of 4 | 2 of 4 | 8.5 | 25.0 | 0.1145 |
+| New | `local_files` in 4 of 4 | 4 of 4 | 3.5 | 7.3 | 0.0607 |
+
+The new description changes 3 shortlists of 21 prompts. Retention now
+offers `local_files`, `research` and `scheduling`. Two unseen prompts
+that speak of documents offer it too: "Summarize the security policy
+document in this folder" and "Using the documents from my previous
+question about retention". The other 18 shortlists are the same. An
+unseen prompt about a function in `tools.rs` still offers only
+`research` and `scheduling`.
+
+### Changes
+
+- `sql/seeds.json`. The description of `local_files` is "Search, read
+  and edit local files or run commands, including documents". The body
+  of the skill did not change. See [Wording of the description](#wording-of-the-description).
+- `sql/previous-defaults.json` lists the old description with the hash
+  of the body. `SCHEMA_VERSION` is 16. An upgrade from 15 to 16 replaces
+  the old description in a workspace that has the default body.
+- `src/undo.rs` and `src/sandbox.rs`. A refused `DELETE`, `DROP TABLE`
+  or `ALTER TABLE` names `--allow-destructive`. SQL that changes `outbox`
+  names `--allow-delivery`.
+- `src/tools.rs`. An unknown skill and a skill without one executable
+  section have separate messages. Each message shows the repair. A
+  final list can hold other values next to the reads. Walnut keeps each
+  value in its place.
+- `src/wasm/cpython.rs`. A stop at the time limit or at the fuel limit
+  returns one sentence that states what stays and what to do. A trap
+  returns its cause without the frames of the call stack. The hint for
+  `request()` is a separate line. It also appears when a name that holds
+  `request()` fails on a later line. It does not appear with a syntax
+  error.
+- `README.md` and `docs/index.html` state version 16, describe the list,
+  and list the new messages.
+- `benchmark/agents.py`. The pattern for the cap of the files task
+  accepts "Team agents per budget" and "limit" next to the 5.
+- `benchmark/messages.py` is new. `benchmark/README.md` lists it in the
+  release checks.
+
+### Messages to the model
+
+A scripted model server sends each call to `walnut run` in a disposable
+workspace. The [message check](../benchmark/messages.py) runs the cases
+on a given binary. The old build is `ba00922b…`. The first 12 rows were
+read on the third build `d66a4837…`. The last two rows were read on the
+final build `2e7e0b86…`, which gives the same outputs as the third build
+in the first 12 rows. Each output below starts with "error: batch rolled
+back: " or "error: ". I left that part out.
+
+| Case | Old build | Final build |
+| --- | --- | --- |
+| `DELETE` on a user table without the grant | `delete denied` | `cannot delete rows from public. Start a new turn with --allow-destructive` |
+| `DROP TABLE` or `ALTER TABLE` without the grant | `operation unavailable in workspace SQL. Use a supported workspace command` | `cannot drop table public. Start a new turn with --allow-destructive`, or the same sentence for `alter table` |
+| SQL that changes `outbox` | `cannot write protected table outbox. Use the workspace command for this operation` | `cannot change outbox in SQL. A turn can only add a pending delivery with --allow-delivery` |
+| Unknown skill, or a skill with text only | `the skill needs exactly one executable section named sql, reads, python, wasm, wat or wasi` | `no skill named nosuchskill. List names with SELECT DISTINCT skill FROM skills`, or `skill local_files has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='local_files'` |
+| A list with values and reads | `use up to eight file or artifact reads per list` | The reads run. Each value stays in its place. |
+| A list with a request that is not a read, or more than eight reads | The same error | `use a list of up to eight file or artifact reads. Each request in the list is one request('read_local'\|'search_local'\|'read_artifact'\|'list_artifacts', {...}). Other values stay as they are` |
+| `request()` inside `print()` | `KeyError: 'a' request() returns a descriptor. Make it the final expression, or use host().` | `KeyError: 'a'`, then the hint on the next line |
+| A name that holds `request()`, used on a later line | `KeyError: 0` and no hint | `KeyError: 0`, then the hint on the next line |
+| Stop at the fuel limit | `Python trap: error while executing at wasm backtrace:` and 17 frames | `Python stopped at the fuel limit of 3000000 units. SQL changes before the stop stay. Reduce the work, or ask for a higher cpython_fuel` |
+| Stop at the time limit | The same backtrace | `Python stopped at the time limit of 30 seconds. SQL changes before the stop stay. Split the work into smaller calls` |
+| Trap, for example data that is nested deeply | The same backtrace | `Python trap: wasm trap: call stack exhausted` |
+| Ctrl+C in a chat during a Python call | The same backtrace | `error: interrupted`. The chat shows "Interrupted". |
+| SQL that reads `_artifacts` | `cannot read _artifacts.id in this SQL scope. Use a permitted table` | `cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})` |
+| A folder search with no match | `{"matches": [], "skipped": 0, "limited": false}` | The same output, then `, "scanned": 2, "files": ["…/dispatch.py", "…/rates.py"]` |
+
+The hint does not appear with a syntax error. SQL changes that a script
+made before a stop or an error stay. A file that the script wrote in
+that case does not stay.
+
+### Checks on the third build
+
+The build `d66a4837f58ecadd…` has the first repairs. `cargo build
+--release --locked` took 3 minutes and 42 seconds and gave no warning.
+
+- The message check passes in 25 of 25 cases. A chat in a pseudo-terminal
+  supplies the interrupt case.
+- `python3 benchmark/recovery.py target/release/walnut` passes folder
+  selection, the alias, and four cases of a lease and a local grant.
+- `python3 benchmark/wasm_os.py --binary target/release/walnut` ends with
+  exit code 0.
+- Upgrades in disposable copies pass 78 checks. A workspace of v0.1.0
+  goes from version 1 to 16, v0.2.0 from 9, v0.3.0 from 14, and the
+  build of `392fd22` from 15. A copy of the old live workspace goes from
+  10 to 16. Each copy keeps its user rows, its custom skills, and an
+  edited shipped skill. A workspace with an edited body of `local_files`
+  keeps its old description and its body. Each other copy has the new
+  description. Each copy has a managed backup at its old version. The
+  script of this check (`/tmp/wal-upgrade-check/check.py`) needs builds
+  of the old tags. It is not in the repository.
+
+### Paired runs of the first repairs
+
+Each pair runs one task on the same fixtures with two builds, one after
+the other. The order of the two builds changes from pair to pair. The
+model, the prompts and the fixtures are those of the second run. The old
+build is `ba00922b`. The builds with repairs are `3f0dec96` and
+`d66a4837`.
+
+| Run | Order of the builds | Pairs | Correct, old | Correct, with repairs | Cost, old | Cost, with repairs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `agents-20261216-002809-60b10ca7` | Old, then `3f0dec96` | 3 | 15 of 18 | 18 of 18 | 0.3469 | 0.3954 |
+| `agents-20261216-003711-251628ec` | `3f0dec96`, then old | 5 | 27 of 30 | 29 of 30 | 0.6063 | 0.5911 |
+| `agents-20261216-010449-fff5cd65` | Old, then `d66a4837` | 3 | 15 of 18 | 17 of 18 | 0.3707 | 0.3834 |
+
+The three runs have 11 pairs for each task. Each cell below is the
+median of 11 trials.
+
+| Task | Correct, old | Correct, with repairs | Model requests, old | Model requests, with repairs | Cost, old | Cost, with repairs | Pairs where the repairs cost more |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expenses | 11 of 11 | 11 of 11 | 4 | 4 | 0.0169 | 0.0175 | 9 of 11 |
+| Files | 11 of 11 | 11 of 11 | 6 | 6 | 0.0270 | 0.0297 | 8 of 11 |
+| Research | 11 of 11 | 11 of 11 | 4 | 5 | 0.0194 | 0.0237 | 9 of 11 |
+| Ledger | 11 of 11 | 11 of 11 | 4 | 4 | 0.0155 | 0.0157 | 9 of 11 |
+| Parcel | 10 of 11 | 10 of 11 | 5 | 5 | 0.0189 | 0.0190 | 6 of 11 |
+| Retention | 3 of 11 | 10 of 11 | 7 | 3 | 0.0205 | 0.0140 | 2 of 11 |
+
+- Retention is the repair. Luna selected `local_files` in each trial
+  with repairs. The old build used 4 to 9 model requests. It gave a
+  wrong answer in 8 of 11 trials.
+- The other five tasks gave the same number of correct answers, with one
+  wrong answer in parcel for each build. Research used one more model
+  request in 7 of 11 pairs and one fewer in none. This led to the test of
+  the [wording](#wording-of-the-description).
+- Over 66 trials, the old build gave 57 correct answers at a cost of
+  1.3239 dollars. The builds with repairs gave 64 at a cost of 1.3699
+  dollars.
+
+The journals show the errors that the model saw.
+
+| Message | Old build | With repairs |
+| --- | ---: | ---: |
+| `cannot read _artifacts.id in this SQL scope. Use a permitted table` | 4 | 3 |
+| `the skill needs exactly one executable section named …` | 3 | 0 |
+| `use a list of up to eight file or artifact reads …` | 0 | 3 |
+| Other errors, one time each | 1 | 3 |
+
+The list message appeared on `3f0dec96` only. That build did not accept
+other values next to the reads.
+
+### Wording of the description
+
+The first repairs used "Search, read and edit local files and documents,
+or run commands". I compared it with two other descriptions on research,
+files and retention. The build was the old one, `ba00922b`. Only the
+description changed in each workspace, so no build was necessary. The
+experiment had eight groups. The order of the three descriptions changed
+from group to group.
+
+| Task | Description | Correct | Skill that Luna selected | Model requests at the median | Cost at the median | Pairs with a cost above the old description |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| Research | Old | 8 of 8 | `local_files` in 8 of 8 | 4.5 | 0.0206 | — |
+| Research | `… and documents, or run commands` | 8 of 8 | `local_files` in 8 of 8 | 5 | 0.0217 | 6 of 8 |
+| Research | `… or run commands, including documents` | 8 of 8 | `local_files` in 8 of 8 | 4.5 | 0.0195 | 3 of 8 |
+| Files | Old | 8 of 8 | `local_files` in 8 of 8 | 7 | 0.0302 | — |
+| Files | `… and documents, or run commands` | 8 of 8 | `local_files` in 8 of 8 | 7 | 0.0318 | 4 of 8 |
+| Files | `… or run commands, including documents` | 8 of 8 | `local_files` in 8 of 8 | 7 | 0.0314 | 5 of 8 |
+| Retention | Old | 4 of 8 | `research` in 8 of 8 | 7 | 0.0216 | — |
+| Retention | `… and documents, or run commands` | 8 of 8 | `local_files` in 8 of 8 | 4 | 0.0154 | 1 of 8 |
+| Retention | `… or run commands, including documents` | 8 of 8 | `local_files` in 8 of 8 | 5 | 0.0178 | 1 of 8 |
+
+I read the 24 answers of retention. Each answer with a new description
+states 2026-04-25, the rule of the hold, and both documents.
+
+I kept the last description. It repairs retention. Research costs less
+than with the old description in 5 of 8 pairs. The files task costs more
+with both new descriptions. That difference is small. Eight groups can
+show a difference of one model request. They cannot show a difference of
+0.001 dollars.
+
+### Second repairs
+
+The journals showed a dead end that cost more than the messages did. The
+system prompt ends with "List SQLite /workspace paths in fs_entries."
+The model reads this as the list of all files. It then asks `fs_entries`
+for a file of the local folder or of an import. The table has no row for
+such a file.
+
+- In the 150 trials of Walnut in the second run and in the paired runs,
+  39 calls read `fs_entries` for that reason. That is 26 percent of the
+  trials. Each call costs one model request.
+- Four wrong answers follow this call. The model finds no file, does not
+  search the local folder, and writes "not verified". These are
+  retention trial 3 of the second run, retention trial 4 of run
+  `251628ec`, and parcel trial 1 and trial 2 of run `fff5cd65`.
+- In the paired runs, seven calls tried to read `_artifacts` for the
+  name or the number of an artifact. Six of them came after a call to
+  `fs_entries` in the same trial. The message named no repair: "cannot
+  read _artifacts.id in this SQL scope. Use a permitted table".
+
+Three changes repair this path.
+
+- `src/model.rs`. The line of the prompt now adds: "Files of the local
+  folder and imported artifacts are not there: use read_local,
+  search_local or list_artifacts."
+- `src/local.rs`. A folder search with no match now returns the count of
+  the files that it searched and up to eight of their names, for example
+  `{"matches": [], "skipped": 0, "limited": false, "scanned": 2,
+  "files": ["dispatch.py", "rates.py"]}`. Before, the model could not
+  tell an empty folder from a word that no file has. A search with a
+  match does not change.
+- `src/sandbox.rs`. SQL that reads `_artifacts` now returns "cannot
+  read _artifacts in this SQL scope. List the artifacts with
+  request('list_artifacts', {})".
+
+In a scratch workspace with the model, each repair did what it should.
+The model read the list of two files after a search without a match. It
+called `list_artifacts` after the message on `_artifacts` and after the
+same message for `_ARTIFACTS`.
+
+### Checks on the final build
+
+The final build has digest `2e7e0b866931ed86…`. `cargo build --release
+--locked` took 3 minutes and 41 seconds and gave no warning. It writes
+workspace version 16.
+
+- The message check passes in 27 of 27 cases. Two cases are new: the
+  message on `_artifacts`, and the list of files after a search without
+  a match.
+- `python3 benchmark/recovery.py target/release/walnut` passes folder
+  selection, the alias, and four cases of a lease and a local grant.
+- `python3 benchmark/wasm_os.py --binary target/release/walnut` ends with
+  exit code 0.
+- Upgrades in disposable copies pass 78 checks. The versions and the
+  results are those of the third build. Each copy has the new
+  description.
+- The shortlists of the 21 prompts change in three prompts, as with the
+  first repairs. The other 18 are the same.
+
+### Paired run of the final build
+
+The run is `agents-20261216-013540-dcddff9b`. The old build `ba00922b`
+is first in each pair. The final build `2e7e0b86` is second. Each task
+has six pairs. I read the 36 answers of the final build against the
+fixtures. Each one is correct.
+
+| Task | Correct, old | Correct, final | Model requests, old | Model requests, final | Seconds, old | Seconds, final | Cost, old | Cost, final | Pairs where the final build costs more |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expenses | 6 of 6 | 6 of 6 | 4 | 4 | 8.7 | 8.0 | 0.0171 | 0.0168 | 3 of 6 |
+| Files | 6 of 6 | 6 of 6 | 6 | 5.5 | 11.5 | 11.3 | 0.0271 | 0.0286 | 2 of 6 |
+| Research | 6 of 6 | 6 of 6 | 5 | 5 | 8.8 | 9.4 | 0.0210 | 0.0220 | 4 of 6 |
+| Ledger | 6 of 6 | 6 of 6 | 4 | 4.5 | 8.9 | 8.6 | 0.0160 | 0.0173 | 3 of 6 |
+| Parcel | 6 of 6 | 6 of 6 | 5 | 3 | 7.5 | 5.9 | 0.0191 | 0.0131 | 0 of 6 |
+| Retention | 1 of 6 | 6 of 6 | 5.5 | 3 | 17.0 | 5.9 | 0.0193 | 0.0113 | 2 of 6 |
+
+Each cell is the median of six trials, except the counts of correct
+answers and of pairs.
+
+- Over 36 trials, the final build gave 36 correct answers. It cost
+  0.6731 dollars in 310 seconds, with 164 model requests, 120 tool calls
+  and 80 Luna calls. It used 407,664 input tokens, 133,871 of them from
+  the cache, and 14,069 output tokens. The old build gave 31 correct
+  answers at a cost of 0.7571 dollars in 392 seconds, with 200 model
+  requests and 155 tool calls.
+- Parcel uses two requests fewer in each of the six pairs. The first
+  search has no match, the result lists `dispatch.py` and `rates.py`,
+  and the model reads both files.
+- Calls that read `fs_entries` fell from 18 to 0 in 36 trials. The old
+  build also had 2 lookups of the schema that name the table, and the
+  final build 1.
+- The old build showed 6 errors. The final build showed 3. Two are the
+  message on `_artifacts`. The model called `list_artifacts` after each
+  one and continued. One is `ZoneInfoNotFoundError` for `Europe/Zagreb`.
+  The sandbox has no time zone data. The model then used `date()` in SQL.
+- On the five tasks other than retention, the final build costs more in
+  12 of 30 pairs, with a median of −0.0012 dollars. Research costs more
+  in 4 of 6 pairs. The review flagged 4 drafts there, against 2 with the
+  old build.
+- The whole run cost 1.43 dollars.
+
 ## State on this machine
 
-Checked on 2026-12-15 between 22:05 and 22:42 UTC.
+Checked on 2026-12-16 at 00:50 UTC.
 
-- The changes are committed on `main` with this note.
+- Commits `9174161`, `5c4f84e` and `392fd22` are on `main` and pushed.
+  The repairs are in the local commits `1cd3299` and `c1c0ae4`. They are
+  not pushed. This note is in the commit after them.
 - `~/.local/bin/walnut` links to `target/release/walnut`. That file is
-  the release build of the working tree (`cargo build --release
-  --locked`, 22:37 UTC). It is not the binary of v0.3.0. It writes
-  workspace version 15.
-- The live workspace `~/.walnut.db` is a new file at version 15 with no
-  rows. It was created at 22:39 UTC. The old workspace was at version 10
-  with 40 conversations, 3 custom skills, and 3 artifacts. It is in the
-  managed backup `~/.walnut.db.backups/20261215-223918-322979654.db`.
-  `walnut restore 20261215-223918-322979654` brings it back.
-- The new workspace has the default model and the default effort mode.
-  The old workspace used the model `gpt-6.3-astra` and the fixed effort
+  the release build of `1cd3299` (`cargo build --release --locked`,
+  00:32 UTC). Its digest is `2e7e0b866931ed86…`. It writes workspace
+  version 16.
+- The live workspace `~/.walnut.db` is at version 16. I created it at
+  version 15 at 22:39 UTC on 2026-12-15. I upgraded it to 16 at 00:50
+  UTC on 2026-12-16 with `walnut sql "select 1"`. It has no rows, and
+  its integrity check passes. Two managed backups exist:
+  - `~/.walnut.db.backups/20261215-223918-322979654.db` is the old
+    workspace. It was at version 10, with 40 conversations, 3 custom
+    skills, and 3 artifacts. `walnut restore 20261215-223918-322979654`
+    brings it back.
+  - `~/.walnut.db.backups/20261216-005019-281379432.db` is the new
+    workspace at version 15, before the upgrade.
+- The workspace has the default model and the default effort mode. The
+  old workspace used the model `gpt-6.3-astra` and the fixed effort
   mode. Set them again with `walnut config model gpt-6.3-astra` and
   `walnut config effort_mode fixed`.
-- The static build is in
-  `target/portable/x86_64-unknown-linux-musl/release/walnut`. It is
-  statically linked and starts in `ubuntu:22.04` without a network.
-  `target/plan-recovery` is a copy of the normal release build. It needs
-  `GLIBC_2.38`. Both were built before the last changes to the tree.
-- Three checks passed on the release build:
-  - The [recovery check](../benchmark/recovery.py): folder selection, the
-    alias, and four cases of a lease and a local grant.
-  - The offline WebAssembly suites in `benchmark/wasm_os.py`.
-  - An upgrade from schema 1, 9, 10, and 14 to 15 in disposable copies.
-    Each copy got a backup at its old version. It lost no row. It kept
-    its user rows, its custom skills, and an edited shipped skill.
+- Four checks passed on the installed build: the message check in 27 of
+  27 cases, the [recovery check](../benchmark/recovery.py), the offline
+  WebAssembly suites, and the upgrade matrix in 78 checks. The script of
+  the matrix is `/tmp/wal-upgrade-check/check.py`. It needs the old
+  builds in `/tmp/tmp.ejXQzHonRl` and `/tmp/wal-fix-checks/walnut-v15`.
+  It is not in the repository.
+- The static build in `target/portable/…` and the copy
+  `target/plan-recovery` are from 2026-12-15 at 22:30 UTC. They are
+  older than the repairs. I did not build the static build again.
 - A chat without a row in `_turn_roots` is not continued and not
-  recalled. In a workspace below version 15, that is each chat that
-  exists before the upgrade. The plan accepts this for continuation.
-  The loss of recall for those chats is an open decision.
-- `target/plan-*` holds eight build copies of 452 MB each. The folder
-  `/tmp/tmp.ejXQzHonRl` holds 1.1 GB of builds of older tags. The disk
-  is 90 percent full.
+  recalled. The old workspace in the backup has 40 such chats. The loss
+  of continuation and of recall for those chats is an open decision.
+- The run folders of the paired runs are under `benchmark/.runs/` on
+  this machine. Git ignores that folder. The log of the wording
+  experiment is `benchmark/.runs/wording-20261216.log`. The answers of
+  that experiment and of the test of the shortlist are in
+  `benchmark/.runs/experiment-answers-20261216.tgz`.
+- `target/plan-*` holds eight folders of 431 MB each and one build of
+  26 MB. The folder `/tmp/tmp.ejXQzHonRl` holds 1.1 GB of builds of the
+  old tags. The disk is 90 percent full.

@@ -568,3 +568,62 @@
   children. The missing end of turn 133 is not reproduced.
 - A workspace that learns a skill then executed it in 9 of 9 trials. Two
   changes to the route text gave 8 of 9 and 9 of 9. No change is kept.
+
+## 2026-12-16 — Second benchmark run and repairs
+
+- The [second run](notes/implementation.md#second-run-and-the-fixes)
+  compared Walnut `392fd22` with Pi 1.10.0 on six tasks, with three
+  trials each. Walnut gave 17 correct answers of 18, and Pi 18 of 18.
+  Walnut cost 0.3687 dollars, and Pi 0.2271 dollars.
+- One wrong answer came from the route. The description of
+  `local_files` had no word of the retention prompt. Luna selected
+  `research`, and the model searched the web. The word "documents" in
+  the description puts the skill on the shortlist. Luna then selected it
+  in 11 of 11 paired trials and in 6 of 6 trials on the final build. The
+  answers were correct in 10 of 11 and in 6 of 6, against 3 of 11 and
+  1 of 6 with the old description.
+- A description also changes the tasks that do not need it. With "…and
+  documents, or run commands", research used one more model request in
+  7 of 11 pairs. Walnut now uses "…or run commands, including
+  documents". Research cost more than with the old description in 3 of
+  8 groups and in 4 of 6 pairs. That is inside the spread. Test a new
+  description on the other tasks of the benchmark.
+- One line of the system prompt caused more damage than any error
+  message. "List SQLite /workspace paths in fs_entries." led the model
+  to that table for local files in 39 of 150 trials. Four wrong answers
+  followed. The line now says what the table does not hold. In 36
+  trials of the final build, no call read the table, against 18 before.
+- A search with no match is a dead end when it does not report what it
+  searched. The result now gives the count of the files and up to eight
+  names. Parcel used 3 model requests in 6 of 6 trials, against 5 in
+  6 of 6.
+- A message that names the tool works. After "cannot read _artifacts in
+  this SQL scope. List the artifacts with request('list_artifacts', {})",
+  the model called the tool in 2 of 2 benchmark trials.
+- Keep other values in a list next to reads. The model built such a list
+  in 3 trials of the retention task. The build `3f0dec96` rejected each
+  one.
+- `json_each` returns a text element as plain text. `json_type(value,
+  '$.x')` on it fails with "malformed JSON". `AND` in a result expression
+  does not stop at a false left side. Guard each JSON function with
+  `CASE WHEN type='object'`.
+- The scorer of the files task missed one correct answer. It looked for
+  "cap", and the answer said "Team agents per budget". Read the answers
+  next to the scorer.
+- A stop of Python now states its cause. Before, the fuel limit, the time
+  limit, a trap and an interrupt all returned a Wasm backtrace of 17
+  frames. `root_cause()` gives the cause of a trap without the frames.
+- SQL changes of a script stay when the script stops or fails. A file
+  that the script wrote does not stay.
+- A bare `while True: pass` loop does not use fuel. Only the limit of 30
+  seconds stops it. This is open.
+- A pseudo-terminal needs `\r\n` for rustyline. Send SIGINT to the child
+  process, then wait for the count of kind `model` in `_log`. The journal
+  has no kind `call`.
+- Compare builds in pairs, and change the order from pair to pair. A
+  difference of 0.001 dollars needs more than 8 pairs. The runner maps
+  three tasks to the folder `original` of the fixtures. A script that
+  maps them by name stops at its first step.
+- The [message check](benchmark/messages.py) has 27 cases and needs no
+  model. It found the malformed JSON of a mixed list before a benchmark
+  did.
