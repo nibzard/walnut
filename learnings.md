@@ -1090,6 +1090,16 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - Never rebuild a binary during a set of checks. A later check then
   runs on another build, and the set has no result. Copy the build to a
   stable path and run the checks on the copy.
+- A check script holds the flow that it checked. `benchmark/skills.py`
+  sent `done` after a flag. The new flow refused that text as a list,
+  asked for a complete second draft, and 3 of 34 checks failed on a
+  correct build. After a change of a flow, script the reply that the
+  new flow asks for, and expect the new rows.
+- Compare the trials of each arm, not only the medians. In the everyday
+  comparison, the `review` task used more tokens on 0.4.0 in each trial,
+  and the two ranges did not overlap. The cause was one or two more
+  searches and the complete results that Luna reads now. The cost stayed
+  equal, because the input came from the cache.
 
 ## 2026-12-16 — A build independent of its folder
 
