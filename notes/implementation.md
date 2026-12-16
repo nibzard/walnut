@@ -280,8 +280,10 @@ unseen prompt about a function in `tools.rs` still offers only
   `request()` is a separate line. It also appears when a name that holds
   `request()` fails on a later line. It does not appear with a syntax
   error.
-- `README.md` and `docs/index.html` state version 16, describe the list,
-  and list the new messages.
+- `README.md` states the workspace version, describes the list, and
+  lists the new messages. `docs/index.html` describes the list and lists
+  the new messages. The README stated version 16 at that time. It
+  states version 18 after the repair of `report`.
 - `benchmark/agents.py`. The pattern for the cap of the files task
   accepts "Team agents per budget" and "limit" next to the 5.
 - `benchmark/messages.py` is new. `benchmark/README.md` lists it in the
@@ -1390,6 +1392,9 @@ Later changes, checked on 2026-12-16 at 05:30 UTC:
   of the live paired runs (the review change and the interrupt), two
   `yolo-probe*` folders, six `report-*` folders and two
   `20261216-062124-*` folders of the recorded `finance` case.
+- The checks on HEAD `234dab3` pass a second time: format, lint, build
+  with the same digest `96798bb7…`, and 16 of 16 smoke cases. A commit
+  after this note corrects the schema version in `README.md`.
 - The scripts and the logs of these checks are in `/tmp/wal-cache/`:
   `report-pair.py`, `report-pattern.py`, `static-container.py` and
   `upgrade-check.py`. None of them is in the repository.
