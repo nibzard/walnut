@@ -714,6 +714,9 @@
   compaction. A change to the request layout needs a check of each path
   that builds a request. See [Compaction
   request](notes/implementation.md#compaction-request).
+- The same change broke the live benchmark runner. `benchmark/run.py`
+  read the field `instructions` of each request. Before you remove a
+  field, search the repository for its readers.
 - The binary embeds SQLite 3.55. Python on this machine has SQLite
   3.45. In 3.55, `json_set` stores the text of a subquery as a string.
   Wrap the subquery in `json()`. Test a JSON statement with `walnut sql`,

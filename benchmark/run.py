@@ -140,13 +140,17 @@ def serve(channel, live, mode, nonce, limit, finance, probe=None):
                 key = nonce + "-" + body["prompt_cache_key"]
                 if mode == "pooled":
                     key = nonce
-                    identity = re.search(r"(?m)^Session [^\n]+ · started [^\n]+$", body["instructions"])
+                    head = body.get("instructions") or body["input"][0].get("content") or ""
+                    identity = re.search(r"(?m)^Session [^\n]+ · started [^\n]+$", head)
                     if identity and body["input"][-1].get("role") == "developer":
-                        body["instructions"] = body["instructions"].replace(identity[0], "")
+                        if "instructions" in body:
+                            body["instructions"] = head.replace(identity[0], "")
+                        else:
+                            body["input"][0]["content"] = head.replace(identity[0], "")
                         body["input"][-1]["content"] += "\n" + identity[0]
                 response = api.respond(
                     body["model"],
-                    body["instructions"],
+                    body.get("instructions"),
                     body["input"],
                     body["tools"],
                     body["reasoning"]["effort"],

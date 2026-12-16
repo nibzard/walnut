@@ -104,8 +104,8 @@ allows 32,000 characters of Python. `run_python_outcome` gives the script
 30 seconds.
 
 The pooled arm uses the team prompt. Its broker gives main model calls
-one key per trial and moves the session identity from the instructions
-to the end of each request. This is a joint experiment. It cannot isolate
+one key per trial and moves the session identity from the first message
+of the request to its end. This is a joint experiment. It cannot isolate
 the effect of either change. Compare cached input divided by total input,
 uncached input, output, elapsed time and scores. The trace lists session,
 call type, input, cached input and output in that order. Check first calls

@@ -43,20 +43,19 @@ class API:
         return sorted({item["id"] for item in result["data"] if item.get("id")})
 
     def respond(self, model, instructions, input, tools, effort, cache_key, tool_choice="auto"):
-        return self.post(
-            "/responses",
-            {
-                "model": model,
-                "instructions": instructions,
-                "input": input,
-                "tools": tools,
-                "tool_choice": tool_choice,
-                "reasoning": {"effort": effort},
-                "store": False,
-                "include": ["reasoning.encrypted_content"],
-                "prompt_cache_key": cache_key,
-            },
-        )
+        body = {
+            "model": model,
+            "input": input,
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "reasoning": {"effort": effort},
+            "store": False,
+            "include": ["reasoning.encrypted_content"],
+            "prompt_cache_key": cache_key,
+        }
+        if instructions is not None:
+            body["instructions"] = instructions
+        return self.post("/responses", body)
 
     def search(self, model, query):
         return self.post(

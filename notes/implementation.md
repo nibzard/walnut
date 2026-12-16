@@ -701,6 +701,35 @@ The request after a summary reads nothing from the cache. It shares only
 the instructions and the permissions message with the request before it.
 That part is under the limit of about 1,000 tokens.
 
+### Benchmark runner
+
+`benchmark/run.py` reads the field `instructions` of each model request
+in a live run. The field is gone, so each live trial of the Walnut arm
+on `937692a` stops with `KeyError in broker`. The offline path counts
+the tool outputs and is not affected. The repair reads the first message
+when the field is absent. The pooled mode moves the session identity
+from the first message to the end of the request. `benchmark/provider.py`
+sends the field only when it has a value. The runner accepts a request
+with the field and a request without it.
+
+Checked on 2026-12-16 at 02:42 UTC through the live path of the runner.
+A local stand-in received the requests in place of the provider. It
+used the offline reply function of the runner. The binary was the
+benchmark build `7d6dcdd8` of the branch `request-cache`.
+
+- The runner of `sdlc-gates` at `3d04c90` stopped with `KeyError in
+  broker` in a solo trial.
+- The repaired runner completed a solo trial as valid. Its two model
+  requests have no field `instructions`.
+- In the pooled mode, the first message of each request has no line
+  with the session identity. The last message of each request has that
+  line. Each request of the trial has the same cache key. The trial was
+  not valid, because the offline reply function cannot see the cache key
+  that the pooled mode replaces. It returned no delegation.
+- The offline run of the finance case passed in all three modes.
+- A real live trial was not run. It costs more, and the stand-in covers
+  the changed code.
+
 ### Other session in the same folder
 
 The first version of this change was in the working tree of
@@ -788,7 +817,8 @@ Later changes, checked on 2026-12-16 at 01:55 UTC:
 Later changes, checked on 2026-12-16 at 02:43 UTC:
 
 - `sdlc-gates` is at `3d04c90`. The branch `request-cache` now starts
-  there. It holds the repair of the compaction request.
+  there. It holds the repair of the compaction request and of the live
+  benchmark runner.
 - `~/.local/bin/walnut` still links to the build `88c20f4a` in
   `/home/agent/wal/target`. That build has the defect of the compaction
   request. The repair is not in that folder.
@@ -799,6 +829,7 @@ Later changes, checked on 2026-12-16 at 02:43 UTC:
   the same source (`7d6dcdd80d6a6983…`). It includes the benchmark
   transport.
 - `/tmp/wal-cache/c1` holds the saved request bodies of the real run
-  with three compactions.
+  with three compactions. `/tmp/wal-cache/mock-solo` and `mock-pooled`
+  hold the bodies that the repaired runner sent to the stand-in.
 - The second session ran `agents-20261216-030649-a48475f8` with the
   build `88c20f4a`. The disk is 93 percent full with 14 GB free.
