@@ -1822,12 +1822,13 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
   6.0 GB now: `release` (2.6 GB), `ci` (2.2 GB) and `portable`
   (1.3 GB). The free space is 22.6 GB, and the disk is 90 percent full.
 
-Later changes, checked on 2026-12-16 at 18:13 UTC:
+Later changes, checked on 2026-12-16 at 18:17 UTC:
 
-- I pushed five commits to `main` at 17:56 UTC: `fd730fa`, `c933579`,
-  `4a54e41`, `57bf706` and `451fbcb`. CI passed on `451fbcb` in the run
-  `49865526603`. The commits after it hold the output folder of
-  `package.sh` and this note. I push them after the four commands pass.
+- I pushed seven commits to `main`: `fd730fa`, `c933579`, `4a54e41`,
+  `57bf706` and `451fbcb` at 17:56 UTC, then `92c3c41` and `86baf4f`.
+  CI passed on `451fbcb` in the run `49865526603` and on `86baf4f`
+  in the run `49869268122`. The commit after `86baf4f` holds this
+  note. I push it after the four commands pass.
 - The folder `/home/agent/wal` is on `main` at `8d1992f` with a clean
   tree. It is behind `origin/main`. I did not write to that folder.
 - My work is in the worktree `/home/agent/wal-wt/request-cache` on the
@@ -1860,10 +1861,18 @@ Later changes, checked on 2026-12-16 at 18:13 UTC:
     `/tmp/wal-release/walnut-v0.3.0-baseline` (`8e29c1d0…`).
 - rust-analyzer built `target/debug` in `/home/agent/wal` again at 12:19
   UTC. The folder uses 990 MB. I did not delete it a second time.
-- I deleted two build caches of my own in `/tmp/wal-release`: the
-  `target` folders of the baseline and of the first candidate `6534ab2`.
-  The disk has 9.3 GB free and is 96 percent full. `/tmp/wal-release`
-  uses 1.5 GB, and `target` of the worktree uses 5.0 GB.
+- I deleted four build caches of my own. None held a file without an
+  identical copy.
+  - In `/tmp/wal-release`: the `target` folders of the baseline and of
+    the first candidate `6534ab2`.
+  - In the worktree: `target/release` (`e9d9806e…`, the same bytes as
+    `~/.local/bin/walnut`) and `target/portable` (`bb0f7110…`, the same
+    bytes as `/tmp/wal-cache/walnut-static-bench-cf7d63a`). The plain
+    static build `4ba49c13…` is `/tmp/wal-cache/walnut-static-cf7d63a`.
+  `target` of the worktree has `ci` only and uses 2.3 GB.
+  `/tmp/wal-release` uses 1.5 GB. At 18:17 UTC, the disk has 8.8 GB
+  free and is 96 percent full. Other sessions change the free space
+  fast: it was 6.7 GB one minute before.
 
 ### Upgrade of the live workspace by mistake
 
