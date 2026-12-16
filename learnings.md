@@ -848,3 +848,23 @@
 - The fake provider of the smoke suite can drive a binary in a container.
   Use `--network host`. Stop the route with `config route 0` before a
   paused reply, because the route decision consumes the first reply.
+
+## 2026-12-16 — Messages that stop a reader
+
+- Count the error messages in the saved trials before a repair. Many
+  hits are source text of the files task. Read the call that produced
+  each result.
+- A shipped example can name a table that does not exist and still cause
+  no failure, when the skill starts with the query that finds the real
+  name. `spreadsheets` did so in 48 of 48 saved trials.
+- A smoke case can prove the message of a child command without the
+  Python runtime. With `--yolo`, the model calls
+  `request('command', …)`, and the result row holds the exit code and
+  the complete output of the command.
+- Redirect the input of each scripted call of Walnut from `/dev/null`.
+  An unknown first word starts a chat, and the process waits for input.
+- The fake provider gives each call the ID `step`. Walnut refuses a
+  second local call with an ID that it recorded in the turn. A case with
+  two commands needs the key `id` in each reply.
+- Set the workspace to an older version only with SQLite, not with the
+  build. The build refuses the workspace before it reads the statement.

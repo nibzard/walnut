@@ -1160,7 +1160,11 @@ Remaining risks:
 - The export with `--yolo` needs `walnut` on `PATH`. The command on
   `PATH` must be the build of the session.
 - The example of the `spreadsheets` skill also names a table `expenses`.
-  No saved trial ran that example.
+  Luna selected that skill in 48 saved trials of the `expenses` and
+  `ledger` tasks in two live paired runs (`agents-20261216-041623-0a92d186`
+  and `agents-20261216-044552-df58abbe`). Each trial read `_inputs` and
+  used `input_1_1`. None ran the example, because the body starts with
+  the query on `_inputs`. No change is needed.
 
 ### A command of a session receives its workspace
 
@@ -1223,6 +1227,73 @@ Remaining risks:
 - Open: Git in Bubblewrap and the steps of the guide need an image with
   Git and Bubblewrap. The plain image has neither. No artifact is
   published.
+
+### Item 17: the messages that stop a reader
+
+The [guide checks](guide-checks.md#open-questions) list seven messages,
+and the plan names four candidates. The first step of the item is a
+count in fresh tasks. I read the tool results of the 404 saved
+workspaces under `benchmark/.runs/` on 2026-12-16.
+
+| Message in a tool result | Trials | State |
+| --- | ---: | --- |
+| `no such table: expenses` | 27 | Repaired by the new body of `report` in `30a515c`. |
+| `start chat with walnut --allow-local` | 22 | The message names the next step. |
+| `host_call denied by capability policy` | 12 | No next step. A trial calls `host()` without a grant. Open. |
+| `Invalid column type Null at index: 0, name: ?1->>'artifact_id'` | 4 | Repaired below. |
+| `No module named '_sqlite3'` | 3 | The interpreter has no `sqlite3` module. Open. |
+| `No such file or directory (os error 2)` | 1 | The file was not named. Repaired below. |
+
+The other errors in the trials name the next step. Many hits of the
+count are source text of the files task, not errors.
+
+I reproduced each message of the guide and of the plan, and four more
+errors that I met in the same session. Each row is on the build
+`ab1e1a6e62e3430a…`.
+
+| Message | Change | Reproduction and recovery |
+| --- | --- | --- |
+| `cannot open workspace "PATH": unable to open database file: PATH` | `9174161` | `walnut --db missing/x.db sql "select 1"`. Create the folder, and the same command creates the workspace. |
+| `cannot open workspace "PATH". The file or its folder is read only. Make it writable, or copy the workspace to a writable folder` | New | A workspace in a folder with mode 555. `select 1` stops with the message. Make the folder writable, and the command runs. |
+| `cannot open workspace "PATH". The file is not a Walnut workspace. Check the path of --db and WALNUT_DB` | New | A text file as the path of `--db`. `sql`, `run` and `info` each name the file. |
+| `unknown option "--NAME". Run walnut --help-all` | `9174161` | `walnut --bogus`. `walnut --help-all` exits with 0. |
+| `Python stopped at the time limit of 30 seconds. SQL changes before the stop stay. Split the work into smaller calls` | `1cd3299` | The case "time limit keeps SQL" in `benchmark/messages.py`. |
+| `webhook payload needs a nonempty url field` | `9174161` | `walnut sql "insert into outbox(kind,payload) values('webhook','{}')"`, then `walnut deliver`. With a `url` in the payload, `deliver` passes that check. |
+| `cannot read PATH: No such file or directory (os error 2)` | New | `walnut import missing.csv`. An existing file imports. |
+| `read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})` | New | `request('read_artifact', {'id': 1})`. With `artifact_id`, the call returns the text of the artifact. |
+| `unknown setting NAME; use one of …` | New for a read, `9174161` for a change | `walnut config nosuch`. A known key prints its value. |
+
+The four new messages are in `1c37269` (`read_artifact`), `1ce6618`
+(import), `a1c393b` (workspace) and `47bbdb9` (setting). Each commit
+holds its smoke case. The guide lists each message in its
+troubleshooting table.
+
+- A denied table has one message now. The texts `not authorized` and
+  `is prohibited` are not in the source.
+- The fake provider gives each call the ID `step`. Walnut refuses a
+  second local call with an ID that it recorded in the turn. A case
+  with two commands needs the key `id` in each reply.
+- `walnut "prompt"` does not print a line that starts with `effort:`.
+- `walnut schedule retry ID` keeps its message `no failed team schedule
+  with that ID`. No task met it, and the README describes the command.
+
+Remaining observations of the same session:
+
+- `host()` needs a grant of `local` or `ask`. The message of the denial
+  names no next step. The repair needs a script that runs in Python, so
+  a smoke case needs the Python runtime. The same holds for a hint after
+  `import sqlite3`.
+- An unknown first word starts a chat with that text. I typed
+  `walnut confg model x`. The process waited for input of the next
+  message. Its workspace log has no row, so no model call ran. Redirect
+  the input from `/dev/null` in each script that calls Walnut.
+- `walnut mcp --bogus` prints the usage of `mcp` and does not name the
+  option. `walnut backup --bogus` writes a backup to a file of that name.
+  `walnut restore --bogus` saves a managed backup, and then asks for a
+  confirmation.
+- `walnut wasm` and `walnut mcp` open the workspace before they read the
+  arguments. A call with `--help` also opens it. See
+  [the incident](#upgrade-of-the-live-workspace-by-mistake).
 
 ### Other session in the same folder
 
@@ -1400,6 +1471,24 @@ Later changes, checked on 2026-12-16 at 05:30 UTC:
   `upgrade-check.py`. None of them is in the repository.
 - The disk is 93 percent full with 14 GB free. `/home/agent/wal/target`
   uses 15 GB, and `target` of the worktree uses 2.7 GB.
+
+Later changes, checked on 2026-12-16 at 06:05 UTC:
+
+- The branch `request-cache` holds 13 commits on `3d04c90`. The four
+  commits after `3c74ed8` are the message repairs of item 17. This note
+  is in the commit after them. Nothing of the branch is pushed.
+- The worktree holds the build `ab1e1a6e62e3430a…` in
+  `target/release/walnut`. It writes workspace version 18. These checks
+  pass on it: format, lint, build, 20 of 20 smoke cases, 28 of 28
+  messages, the recovery check, 54 of 54 prefixes, the WebAssembly
+  suites, 6 of 6 key races and the upgrade matrix from eleven sources
+  with 143 passes. The logs are `/tmp/wal-cache/m17b-*.log`. A copy of
+  the build is `/tmp/wal-cache/walnut-messages`.
+- The static builds `walnut-static` and `walnut-static-bench` are from
+  the source of `3c74ed8`. They do not have the four message repairs.
+- The count of the messages read the 404 saved workspaces under
+  `benchmark/.runs/`. The reproduction of the errors used the folder
+  `/tmp/wal-cache/msgs/`.
 
 ### Upgrade of the live workspace by mistake
 

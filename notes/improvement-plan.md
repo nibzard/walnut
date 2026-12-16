@@ -41,9 +41,9 @@ I checked each item against the commits and the notes on 2026-12-16.
 | 13 | Open | Not started. |
 | 14 | Done | Commit `9174161` adds the skill. Commit `30a515c` replaces its body. [The decision](implementation.md#item-14-the-report-skill). |
 | 15a | Done | Commit `5c4f84e` lists the [checks before a release](../benchmark/README.md#checks-before-a-release). |
-| 15b | Open | No candidate has a recorded result for that list. |
-| 16 | Done | Commits `9174161` and `1cd3299`. `benchmark/messages.py` passes 27 of 27 cases. |
-| 17 | Partly done | The denials and two more messages name the next step. Open is the folder in `unable to open database file`. The other candidates have no recorded check. |
+| 15b | Partly done | No release candidate exists. On build `ab1e1a6e62e3430a…`, seven rows of the [checklist](../benchmark/README.md#checks-before-a-release) pass: Upgrade, Folder, permission, and lease recovery, Messages to the model, Request layout, Compaction, WebAssembly, and Merge by primary key. The other rows have no result for this source. |
+| 16 | Done | Commits `9174161` and `1cd3299`. `benchmark/messages.py` passes 28 of 28 cases. |
+| 17 | Done | Each message of the guide and of the plan has a reproduction and a recovery. Four more messages name the file or the next step. Two messages stay open, because a smoke case needs the Python runtime. [The record](implementation.md#item-17-the-messages-that-stop-a-reader). |
 | 18 | Partly done | A static build passes its checks and is not published. [The record](implementation.md#static-build-of-the-new-source). |
 | 19 | Done | Commit `0addb57` adds the check. `benchmark/branch_keys.py` passes 6 of 6 races. |
 

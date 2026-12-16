@@ -194,6 +194,10 @@ changes no code for them:
   0, name: ?->>'url'`.
 - `walnut "prompt"` prints a line that starts with `effort:` on standard
   error. The guide does not describe it.
+- Update of 2026-12-16. Six of the seven messages changed, and each one
+  has a reproduction and a recovery. `walnut schedule retry ID` keeps
+  its message. See
+  [Item 17](implementation.md#item-17-the-messages-that-stop-a-reader).
 
 Not repeated for 0.3.0: a sign-in at a real provider of OAuth 2.1, the
 approval of an MCP call that an agent makes, the recovery after a stop
