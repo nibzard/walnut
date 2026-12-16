@@ -35,7 +35,8 @@ def exercise(binary, root, server):
     alias.symlink_to(a)
 
     def invoke(folder, *args, status=0):
-        result = subprocess.run([binary, *args], env=env, cwd=folder, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([binary, *args], env=env, cwd=folder, capture_output=True, text=True, timeout=30,
+                            stdin=subprocess.DEVNULL)
         if result.returncode != status:
             raise RuntimeError((args, result.returncode, result.stdout, result.stderr))
         return result
