@@ -1,0 +1,10 @@
+{
+  "replies": [
+    {"id": "plain", "exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', '--version']})"}},
+    {"id": "fresh", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', '-c', '$BINARY --db new.db --version; code=$?; ls new.db; exit $code']})"}},
+    {"text": "This build is walnut 0.3.0. The flag made no workspace file."}
+  ],
+  "turns": [
+    {"flags": ["--yolo"], "prompt": "Show the version of this Walnut build."}
+  ]
+}

@@ -1018,3 +1018,12 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
   its work folder at exit, and the tested archive needed a copy of its
   steps. The script takes a folder now that keeps the archive and the
   unpacked files.
+
+## 2026-12-16 — Version flag
+
+- `walnut --version` prints `walnut` and the version of `Cargo.toml`.
+  Read it in the position of a command only, and before the first open
+  of the workspace. `-V` is not an alias.
+- The case `version-flag` holds the exact output. After a change of the
+  version in `Cargo.toml`, run `python3 smoke/run.py version-flag --update`
+  and read the rows before you commit them.

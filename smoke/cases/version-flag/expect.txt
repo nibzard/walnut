@@ -1,0 +1,7 @@
+Exit 0
+walnut 0.3.0
+
+Exit 0
+walnut 0.3.0
+ls: cannot access 'new.db': No such file or directory
+

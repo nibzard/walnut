@@ -118,6 +118,10 @@ fn dispatch() -> Result<()> {
         terminal::help_page(cmd == Some("--help-all"));
         return Ok(());
     }
+    if matches!(cmd, Some("--version")) {
+        println!("walnut {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if matches!(cmd, Some("run" | "--json" | "--non-interactive")) {
         return run::command(&args[1..], grants);
     }
