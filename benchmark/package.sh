@@ -1,5 +1,6 @@
 set -eu
 rev=${1:?Supply the revision to package}
+out=${2:-}
 root=$(realpath "$(git rev-parse --show-toplevel)")
 test -z "$(git status --porcelain)"
 test "$(git rev-parse --short "$rev")" = "$rev"
@@ -17,5 +18,11 @@ commit=$(git log -1 --format=%cI "$rev")
 (cd "$work/unpack" && tar -xzf "../$name.tar.gz")
 (cd "$work/unpack" && sha256sum walnut LICENSE README.md) > "$work/inside.sha256"
 (cd "$work/stage" && sha256sum --quiet -c "$work/inside.sha256")
+if test -n "$out"; then
+  test ! -e "$out"
+  mkdir -p "$out/unpack"
+  cp "$work/$name.tar.gz" "$work/inside.sha256" "$out/"
+  cp "$work/unpack/walnut" "$work/unpack/LICENSE" "$work/unpack/README.md" "$out/unpack/"
+fi
 sha256sum "$work/$name.tar.gz" | sed "s|$work/||"
 cat "$work/inside.sha256"
