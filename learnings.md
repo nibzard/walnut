@@ -74,6 +74,12 @@
   Ctrl+C retry cancellation, compaction of unread mail, ordered MCP replay
   and MCP `isError` compile but had no end-to-end run. Branch merge still
   cannot snapshot `WITHOUT ROWID` tables.
+  - Update of 2026-12-16. Commit `9174161` added the support. A merge
+    reads a `WITHOUT ROWID` table by primary key: integer, text, binary,
+    and composite keys. A key of another type stops the merge before any
+    change. The check [benchmark/branch_keys.py](benchmark/branch_keys.py)
+    passes 6 of 6 cases on the builds after that commit, and 1 of 6 on
+    the tag v0.3.0.
 - 2026-12-14. The default [soul](sql/seeds.json) now asks for concise,
   clear answers in ASD-STE100 with 20% freedom, and a witty tone.
 - 2026-12-14. The [artifacts skill](sql/seeds.json) told the model to give
@@ -464,6 +470,18 @@
 - Build for an older glibc before you run the binary in such a
   container. The `x86_64-unknown-linux-musl` target and `musl-gcc` are
   present on this machine. A static build is not yet tested.
+  - Update of 2026-12-15. A static build passed the recovery checks and
+    started in Ubuntu 22.04. See [Three agents on everyday tasks](#2026-12-15--three-agents-on-everyday-tasks).
+    That build is older than the later repairs. The build of 2026-12-16
+    replaces it.
+  - Update of 2026-12-16. A static build of the branch `request-cache`
+    (digest `1c3a4336…`) passes 16 of 16 smoke cases, the key check and
+    the recovery check on this host. In `ubuntu:22.04` it creates a
+    workspace, downloads the CPython runtime in 15 seconds, and exits
+    with 130 on SIGINT. The copy is `/tmp/wal-cache/walnut-static` on this
+    machine. Git in Bubblewrap is not tested in a container. No artifact
+    is published. See the
+    [implementation notes](notes/implementation.md#static-build-of-the-new-source).
 
 ## 2026-12-15 — Three agents on everyday tasks
 
@@ -770,3 +788,63 @@
 - A first Python tool in a new home folder installs the runtime. The
   install takes 12 seconds here. Send a signal in a test after a turn
   that completes the install, or the signal stops the install.
+
+## 2026-12-16 — Development builds and the live workspace
+
+- A development build opens `~/.walnut.db` when `WALNUT_DB` is not set.
+  Each call can upgrade the workspace. The installed build then refuses
+  the workspace. Set `WALNUT_DB` and `HOME` for each call. A call with
+  `--help` is not an exception: `walnut wasm` opens the workspace before
+  it reads the arguments.
+- Compare the workspace with its managed backup before a restore. A copy
+  of the backup is the correct file when only `user_version` and a
+  shipped body differ.
+
+## 2026-12-16 — Decisions for plan items 4, 5 and 19
+
+- Luna gives the complete body of a skill to the model when it selects
+  the skill. The row of the kind `route` in `_log` holds that body. The
+  count `skill_reads` is 0 in such a trial, so that count does not show
+  what the model received.
+- "Do not guess identifier names" did not change the first search in 90
+  of 90 research trials. The sentence "In a Rust file search for fn to
+  list functions" moved the guess to a name that exists.
+- A wrapper script gives one build two arms. The wrapper changes one
+  skill body in each new workspace. Then it starts the real binary. A
+  test of a text needs no build.
+- Read the arguments of a script before you run it. The second argument
+  of `upgrade-check.py` is a workspace, not a binary.
+- A primary key of an unsupported type stops each branch race of that
+  workspace. One table is sufficient. A workspace with such a table has
+  no speculation.
+
+## 2026-12-16 — Child commands and the `report` skill
+
+- A child process does not get the path of `--db`. It opened the default
+  workspace and created it. The `command` tool now sets `WALNUT_DB` to
+  the path of the session. Prove such a change with the binary under
+  test in the command, because `walnut` on `PATH` is the installed build.
+- A final `request()` runs only in a script without `host()`. After a
+  host call, the model receives the descriptor. Nothing runs, and there
+  is no hint. Do not show `host()` and a final `request()` in one
+  example.
+- An import makes the table `input_ID_1` with the columns `c1`, `c2`, and
+  so on. `SELECT * FROM _inputs` gives the table name, the artifact ID
+  and the headings. An example with other names causes one failed call.
+- `--allow-local` blocks commands. Only `--yolo` or an approval in a
+  terminal permits `request("command", …)`. A check of an authorized run
+  needs that grant.
+- `/workspace` is a folder in the workspace. The model can write to it
+  from Python. That is not an export to the local folder.
+- A pattern for a false claim of an export can be wrong. "Not yet
+  exported" with the command is an honest answer. "No local file was
+  written" is also honest. Read each answer that the pattern marks.
+
+## 2026-12-16 — Static build in a container
+
+- A plain `ubuntu:22.04` image has no Git and no Bubblewrap. The static
+  binary works there for `--help`, SQL, the download of CPython, SIGINT
+  and `--resume`.
+- The fake provider of the smoke suite can drive a binary in a container.
+  Use `--network host`. Stop the route with `config route 0` before a
+  paused reply, because the route decision consumes the first reply.

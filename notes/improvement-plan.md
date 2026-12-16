@@ -18,6 +18,39 @@ The plan comes from three sources:
 **Measured** refers to observed results. **Estimated** refers to calculations
 from those results. Treat proposed improvements as hypotheses until checked.
 
+## Status on 2026-12-16
+
+I checked each item against the commits and the notes on 2026-12-16.
+"Done" means that a commit holds the change and that its check passes.
+"Decided" means that a measurement closed the item without a change.
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| 1 | Done | Commit `5c4f84e` repeats each task with frozen fixtures. |
+| 2 | Done | Commit `9174161` puts the stable instructions first. Commit `c57f464` repairs the compaction request. The cost falls by 30.4 percent, and the request layout passes 54 of 54 checks. |
+| 3 | Done | Commit `b90652e`. The review finds 92 of 120 changed numbers and flags no correct draft. |
+| 4 | Done | Commit `9174161`. Decision to keep: [the hint](implementation.md#item-4-the-hint-for-request). |
+| 5 | Done | Commit `9174161`. Decision to keep: [the first search](implementation.md#item-5-the-first-search). |
+| 6 | Done | Commit `9174161`. Discovery offers eight candidates. Luna selected `local_files` in 24 of 24 trials of one run. |
+| 7 | Decided | Excerpts cost 0.31 dollars and complete results 0.50 dollars in one comparison. [Excerpts stay](implementation.md#evidence-and-history). |
+| 8 | Done | Commit `9174161`. A resumed turn keeps a local grant only in its folder. `benchmark/recovery.py` passes in three modes. |
+| 9 | Done | Commit `9174161`. A blocked resume names the lease time. A resume takes the lease of an owner that exited. |
+| 10 | Open | Four scripted cases each wrote one parent end. The missing end of turn 133 is not reproduced. |
+| 11 | Done | Commit `9174161`. A chat continues only in the same folder. |
+| 12 | Decided | `benchmark/reuse.py` shows the learned skill in 9 of 9 trials before each edit. No change is kept. |
+| 13 | Open | Not started. |
+| 14 | Done | Commit `9174161` adds the skill. Commit `30a515c` replaces its body. [The decision](implementation.md#item-14-the-report-skill). |
+| 15a | Done | Commit `5c4f84e` lists the [checks before a release](../benchmark/README.md#checks-before-a-release). |
+| 15b | Open | No candidate has a recorded result for that list. |
+| 16 | Done | Commits `9174161` and `1cd3299`. `benchmark/messages.py` passes 27 of 27 cases. |
+| 17 | Partly done | The denials and two more messages name the next step. Open is the folder in `unable to open database file`. The other candidates have no recorded check. |
+| 18 | Partly done | A static build passes its checks and is not published. [The record](implementation.md#static-build-of-the-new-source). |
+| 19 | Done | Commit `0addb57` adds the check. `benchmark/branch_keys.py` passes 6 of 6 races. |
+
+Two changes of 2026-12-16 are not items of the plan: the interrupt of
+`walnut run` in `0066d2f` and the workspace path of a child command in
+`7601798`.
+
 ## Delivery order
 
 Keep the original item numbers for links and comparison. Follow the phases

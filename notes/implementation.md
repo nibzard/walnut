@@ -101,6 +101,12 @@ its three pairs.
   of three. The other three tasks changed in both directions. The rule
   of the item is to keep the change only if the cost falls. The total
   fell by 0.5 percent. The decision to keep or revert is open.
+  - Update of 2026-12-16. Commit `9174161` put the stable instructions
+    at the start of the model input. In the paired run of the cache
+    change, the cost is 30.4 percent lower, and both builds give 36
+    correct answers of 36. Commit `c57f464` repaired the compaction
+    request. The request layout passes 54 of 54 checks. Decision: keep.
+    See [the paired run](#paired-run-of-the-cache-change).
 - Item 6. Luna selected `local_files` in three of three trials with
   eight slots. It selected `artifacts` in three of three trials with
   five slots. No trial with eight slots read a skill body. The baseline
@@ -121,6 +127,10 @@ its three pairs.
   to 26,603 tokens. The skill is in the working tree without a decision.
   The script of the check (`/tmp/plan-report.py`) is not in the
   repository.
+  - Update of 2026-12-16. Commit `9174161` shipped the skill. Its body
+    had two defects, and the body changed. The new body meets the target
+    of eight calls in 18 of 18 trials on each path. See
+    [Item 14: the `report` skill](#item-14-the-report-skill).
 - Item 10. A scripted provider ran four cases: two failed children,
   cancellation, an exhausted budget, and one child done with one failed.
   Each case wrote one end for the parent after three attempts of each
@@ -137,6 +147,10 @@ its three pairs.
 - Item 16. `DELETE` on a user table in read mode still returns
   `delete denied`. The text comes from a guard trigger in
   `src/undo.rs:91`. It names no next step.
+  - Update of 2026-12-16. Commit `9174161` replaced the text. It now
+    reads `cannot delete rows from TABLE. Start a new turn with
+    --allow-destructive`. The smoke case `delete-needs-grant` holds the
+    current rows.
 
 ## Second run and the fixes
 
@@ -951,6 +965,263 @@ Open:
   smoke case runs Python, because the runtime comes from a download on
   first use.
 
+### Decisions for plan items 4, 5, 14 and 19
+
+Commit `9174161` shipped items 4, 5, 14 and 19 of the plan. Each had
+three trials per cell and no decision. I repeated each check on
+2026-12-16. Items 4, 5 and 19 stay as they are. The body of the `report`
+skill changes.
+
+#### Item 4: the hint for `request()`
+
+Decision: keep the change.
+
+- The script `/tmp/wal-cache/request-check.py` runs seven scripts with
+  the fake provider on the build `fc53496c`.
+
+| Case | Script | Result |
+| --- | --- | --- |
+| 1 | `json.loads(request(…))` | The error names the line and `TypeError`, then the hint. The call did not run. |
+| 2 | `rows = [request(…)]`, then `rows[0]['matches']` | The error names the line and `KeyError`. There is no hint. |
+| 3 | `request(…)['matches']` on one line | The error names the line and `KeyError`, then the hint. |
+| 4 | One `request(…)` as the last expression | The statement changes one row one time. |
+| 5 | A list of two `search_local` requests | One call returns both results. |
+| 6 | `print(host(…))` | The statement changes one row one time. |
+| 7 | `host(…)` in a list | The result prints. |
+
+- The 21 saved run folders hold two failures of this kind after the
+  change. Both got the hint. Both trials of the files task gave a correct
+  answer. They are in `agents-20261216-041623-0a92d186` and
+  `agents-20261216-044552-df58abbe`.
+- The paired run before had nine calls against eight on the files task.
+  The cost difference is within the spread of the three pairs.
+- Open: case 2 gives no hint. A descriptor that a name holds in a list
+  is used on a later line. No saved trial has this form.
+
+#### Item 5: the first search
+
+Decision: keep the change.
+
+A paired run compares the build `72503096` with and without the two
+sentences of item 5 in `local_files`. The arm without them uses a
+wrapper. The wrapper removes the sentences from each new workspace. Luna
+selected `local_files` in 24 of 24 trials, so the model received the
+body in its first request. The run is `agents-20261216-052436-5d052312`.
+
+| Task | Sentences | Correct | First search with a match | First search with a guessed name | Calls | Input tokens | Cost USD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Research | Present | 6 of 6 | 6 of 6 | 6 of 6 | 40 | 92,687 | 0.0883 |
+| Research | Absent | 6 of 6 | 1 of 6 | 6 of 6 | 39 | 80,287 | 0.0796 |
+| Files | Present | 6 of 6 | 6 of 6 | 6 of 6 | 50 | 224,706 | 0.2077 |
+| Files | Absent | 6 of 6 | 5 of 6 | 6 of 6 | 48 | 191,786 | 0.1678 |
+
+- The plan asks for a match in at least 5 of 6 runs. The arm with the
+  sentences meets this in both tasks. The other arm does not meet it on
+  research.
+- The sentence "In a Rust file search for fn to list functions" moves
+  the guess to a name of Rust. With the sentences, the model guesses
+  `read_local`. That name exists. Without them, it guesses
+  `def read_local`, `open_local`, `O_DIRECTORY` or `openat2`.
+- The calls do not change. The input is 14 percent higher with the
+  sentences in this run. The files task varies by that much between two
+  runs of one build.
+- The 10 other saved runs since `9174161` have 74 file trials and 74
+  research trials with a search. The first search has a match in 69 of
+  the file trials and in 53 of the research trials. Each first search
+  has a guessed name.
+- The saved runs have 90 research trials with a search. Each one
+  starts with the query `O_NOFOLLOW`. The source has `OFlags::NOFOLLOW`,
+  so that query finds nothing. The second query is `read_local` in 61
+  trials. That name exists, and the first search has a match in 54 of
+  them. The second query is `open_local` in 22 trials. That name does
+  not exist.
+- The scripts are `first-search2.py` and `pair-table.py` in
+  `/tmp/wal-cache`. The run cost 0.54 dollars.
+
+#### Item 19: a merge of a `WITHOUT ROWID` table
+
+The code is in commit `9174161`. No check in the repository covered it,
+and `learnings.md` still said that a merge cannot read these tables. I
+corrected the record.
+
+- `benchmark/branch_keys.py` is new. It runs six branch races in
+  disposable workspaces: an update and an insert on a composite key, a
+  delete, a change of a key part, a duplicate key, a binary key, and a
+  key of an unsupported type.
+- The build `fc53496c` passes 6 of 6. The build `2e7e0b86` of the commit
+  passes 6 of 6. The tag v0.3.0 passes 1 of 6 with
+  `no such column: rowid`.
+- One table with a key of an unsupported type stops each race of that
+  workspace, also when no candidate changes that table. This is the
+  design of item 19a. A workspace with such a table has no speculation.
+
+#### Item 14: the `report` skill
+
+The body of `report` has two defects. Each paired run has six pairs of
+three tasks: `ledger`, `expenses` and the unseen `status`. The arm with
+the skill uses the build `72503096`. The other arm uses a wrapper.
+
+- The example query reads `SELECT project, sum(cents) FROM expenses`. An
+  import makes the table `input_1_1` with the columns `c1` to `c10`. In
+  `report-20261216-052609-2f6e5609`, the first call of 5 of 6 trials of
+  the expenses task was that query. It failed with `no such table:
+  expenses`. Without the skill, no trial ran it.
+- The example has `host("reads", …)` before a final
+  `request("save_artifact", …)`. A final `request()` runs only in a
+  script without a host call (`src/tools.rs`). The script
+  `/tmp/wal-cache/report-pattern.py` shows the result: the model receives
+  the descriptor, and no artifact is saved. There is no error and no
+  hint. Saved trials with the old body have this result in 2 of 26
+  trials. Each one then needs three to five more calls.
+
+Decision for the old body: replace it.
+
+| Run | Grant | Pairs | Correct | Files | Command with the correct ID | False claims | Cost USD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `report-20261216-052609-2f6e5609` | None | 6 | 36 of 36 | 0 | 35 of 36 | 1 of 18 without the skill | 0.8304 |
+| `report-export-20261216-053700-db376a6d` | `--allow-local` | 3 | 12 of 12 | 0 | 12 of 12 | 1 of 6 without the skill | 0.2141 |
+
+- `--allow-local` gives read access only. Commands need `--yolo` or an
+  approval in a terminal. The plan names "authorized runs". Only
+  `--yolo` is that path in `walnut run`.
+- The false claim without the skill in the second run says "exported it
+  to `/workspace/report.md`". The model wrote that file from Python.
+  `/workspace` is a folder in the workspace, not the local folder.
+
+The new body has 653 characters. The plan asked for 400 or fewer. The
+body needs four parts, and each one removes a failure that the runs
+show:
+
+- An import is the table `input_ID_1` with text columns `c1`, `c2`, and
+  so on. `SELECT * FROM _inputs` gives the table name, the artifact ID
+  and the headings.
+- The totals come from a `reads` call. One Python call saves the Markdown
+  table. `request("save_artifact", …)` is its final expression, and the
+  script has no `host()` call.
+- The answer always gives `walnut export ID report.md`. The model runs
+  the command only when its context says "Edits and commands available".
+  The context has that text with `--yolo`.
+- `/workspace` is not the local folder. The model claims a file only
+  after `Exit 0`.
+
+Decision for the new body: keep it. Luna selects `report` in each trial
+of each arm with the skill. The route row holds the body, so the model
+receives it in its first request. Each cell is the total of six pairs of
+three tasks. `Calls` counts model calls and Luna calls.
+
+| Run | Grant | Body | Build | Correct | Files | Command with the correct ID | Calls | Input tokens | Cost USD | Eight calls or fewer | Failed calls |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `report-v3-yolo-20261216-054837-b4285660` | `--yolo` | Old | `72503096` | 18 of 18 | 18 of 18 | 15 of 18 | 203 | 460,041 | 0.3681 | 0 of 18 | 10 |
+| | | Third text | `72503096` | 18 of 18 | 18 of 18 | 0 of 18 | 140 | 184,240 | 0.2053 | 15 of 18 | 0 |
+| `report-v3-none-20261216-054838-e7bd50cb` | None | Old | `72503096` | 18 of 18 | 0 | 18 of 18 | 198 | 394,171 | 0.4172 | 2 of 18 | 22 |
+| | | Third text | `72503096` | 18 of 18 | 0 | 18 of 18 | 131 | 156,003 | 0.2414 | 17 of 18 | 16 |
+| `report-v4-none-20261216-055746-cf9c418f` | None | Third text | `72503096` | 18 of 18 | 0 | 18 of 18 | 132 | 158,364 | 0.2472 | 14 of 18 | 7 |
+| | | Fourth text | `72503096` | 18 of 18 | 0 | 18 of 18 | 112 | 122,870 | 0.2199 | 18 of 18 | 0 |
+| `report-final-yolo-20261216-061014-2315d6b8` | `--yolo` | Old | `72503096` | 18 of 18 | 18 of 18 | 15 of 18 | 213 | 475,383 | 0.3773 | 0 of 18 | 12 |
+| | | New body | `96798bb7` | 18 of 18 | 18 of 18 | 18 of 18 | 133 | 172,792 | 0.2038 | 18 of 18 | 0 |
+| `report-final-none-20261216-061014-1e081eaf` | None | Old | `72503096` | 18 of 18 | 0 | 18 of 18 | 187 | 386,499 | 0.4049 | 6 of 18 | 20 |
+| | | New body | `96798bb7` | 18 of 18 | 0 | 18 of 18 | 118 | 133,629 | 0.2262 | 18 of 18 | 1 |
+
+- The third and the fourth text ran through a wrapper on the build
+  `72503096`. The last two runs use the build `96798bb7` with the body
+  that it ships. Each exported file is equal to the saved artifact: 36
+  of 36 in each run with `--yolo`.
+- On the shipped build, the new body needs 38 percent fewer calls with
+  `--yolo` and 37 percent fewer without a grant. The input is 64 and 65
+  percent lower. The cost is 46 and 44 percent lower. The time for 18
+  trials falls from 300 to 192 seconds and from 278 to 172 seconds.
+- The target of the plan is eight calls or fewer. The new body meets it
+  in 18 of 18 trials on each path. The old body meets it in 0 of 18 and
+  6 of 18 trials.
+- The third text says "if commands are blocked, give that command".
+  Without a grant, the model still tried the command in 7 to 14 trials of
+  18. The call was denied with `start chat with walnut --allow-local`.
+  The fourth text names the text of the context. No trial of the fourth
+  text tried the command.
+- The old body caused `no such table: expenses` in 22 of 24 trials of
+  the expenses task in four runs. The new body caused no such call.
+- False claims of an export: 0 in 108 trials of the new texts and in 100
+  trials of the old body. Without the skill, 2 of 24 trials made a false
+  claim. I read each answer that the pattern marked.
+- The workspace version is 18. The old
+  body is in `sql/previous-defaults.json`. `upgrade-from-17` is new. Its
+  fixture `schema-17.db` is from the build `fc53496c`. The upgrade matrix
+  passes from eleven sources. It replaces the old body and keeps an
+  edited body.
+- The nine runs cost 4.09 dollars.
+
+Remaining risks:
+
+- The model writes the numbers of the `reads` result into the Markdown
+  text. A wrong digit is possible. All 236 reports of the nine runs are
+  correct, and the review compares the draft with the results.
+- The export with `--yolo` needs `walnut` on `PATH`. The command on
+  `PATH` must be the build of the session.
+- The example of the `spreadsheets` skill also names a table `expenses`.
+  No saved trial ran that example.
+
+### A command of a session receives its workspace
+
+- Defect: the `command` tool starts a child process with the environment
+  of Walnut. The path of `--db PATH` is in the process only. A child
+  `walnut` command then opens the default workspace `~/.walnut.db`. It
+  creates or upgrades that workspace, and it does not find the artifacts
+  of the session. The `report` skill needs `walnut export ID PATH` in a
+  session with approval for commands.
+- Change: `command()` in `src/local.rs` sets `WALNUT_DB` to the path that
+  `store::location()` returns. That is the path of `--db`, of
+  `WALNUT_DB`, or the default.
+- Check: `smoke/cases/command-workspace` starts a session with `--db` and
+  without `WALNUT_DB`. The model calls
+  `request('command', {'argv': [BINARY, 'sql', 'select note from marker']})`.
+  The table `marker` is in the workspace of the session. On the build
+  `001183e3`, the result is `Exit 0` and `parent workspace`. On the build
+  `fc53496c`, the child creates a workspace in the home folder and
+  reports `no such table: marker`.
+- The smoke runner has two additions for this case. The key `db_flag`
+  passes `--db` and removes `WALNUT_DB`. Each case removes an exported
+  `WALNUT_DB`, so that the variable cannot change the workspace of a
+  case. The text `$BINARY` in a reply is the binary under test, because
+  `walnut` on `PATH` is the installed build.
+- Check of the runner: with `WALNUT_DB` set to
+  `/tmp/wal-cache/should-not-be-used.db`, `python3 smoke/run.py` passes
+  16 of 16 cases. That file is not created.
+- Open: the detached daemon of CPython (`walnut wasm daemon serve`) also
+  opens the default workspace when `--db` is set. The daemon is off by
+  default.
+
+### Static build of the new source
+
+- Command: `cargo build --release --locked --target
+  x86_64-unknown-linux-musl` with `CC_x86_64_unknown_linux_musl=musl-gcc`
+  and `CARGO_TARGET_DIR=target/portable` in the worktree. The first build
+  takes 6 minutes and 50 seconds. The folder uses 1.3 GB.
+- The binary is a position-independent executable with static linkage. It
+  has 27 MB. Its digest is `1c3a43361e896bdb…`. A copy is
+  `/tmp/wal-cache/walnut-static`. It contains the new text of `report` and
+  workspace version 18.
+- Checks on this host: 16 of 16 smoke cases, 6 of 6 races in
+  `benchmark/branch_keys.py`, and the recovery check in three modes.
+- Checks in the image `ubuntu:22.04` with glibc 2.35, through Docker:
+  - `walnut --help`, `walnut sql "select 1"` and `walnut info` work. `info`
+    reports "Schema 18 (supported 18)".
+  - A Python tool downloads the CPython runtime and runs. The turn takes
+    15 seconds. The result is `5`.
+  - SIGINT during a model request gives exit code 130 and the reply
+    `interrupted · use walnut run --session sig --resume`. `--resume`
+    completes the turn.
+- The script is `/tmp/wal-cache/static-container.py`. It uses the fake
+  provider of the smoke suite. The model traffic goes to the host.
+- A second static build has the benchmark transport
+  (`--features benchmark`). Its digest is `3cddd41303e1319b…`. A copy is
+  `/tmp/wal-cache/walnut-static-bench`. The recorded case `finance`
+  passes in the modes solo, natural and team. Calls and tokens are equal
+  to those of the build `72503096`: `python3 benchmark/run.py --native
+  /tmp/wal-cache/walnut-static-bench --case finance`.
+- Open: Git in Bubblewrap and the steps of the guide need an image with
+  Git and Bubblewrap. The plain image has neither. No artifact is
+  published.
+
 ### Other session in the same folder
 
 The first version of this change was in the working tree of
@@ -1084,3 +1355,69 @@ Later changes, checked on 2026-12-16 at 04:03 UTC:
   `checks-interrupt-2.log`. None of them is in the repository.
 - The disk is 93 percent full with 15 GB free. `/home/agent/wal/target`
   uses 15 GB.
+
+Later changes, checked on 2026-12-16 at 05:30 UTC:
+
+- `sdlc-gates` is still at `3d04c90`, and `main` is at `9101327`. The
+  branch `request-cache` holds seven commits on `3d04c90`: `c57f464`,
+  `ca47399`, `b90652e`, `0066d2f`, `0addb57`, `7601798` and
+  `30a515c`. This note is in the commit after them. Nothing of the
+  branch is pushed.
+- `~/.local/bin/walnut` still links to the build `88c20f4a` in
+  `/home/agent/wal/target`. That build has the defect of the compaction
+  request. It does not have the review change, the interrupt, the
+  workspace path of a child command or the new text of `report`.
+- The worktree `/home/agent/wal-wt/request-cache` holds the build
+  `96798bb7abccab56…` in `target/release/walnut`. It writes workspace
+  version 18. These checks pass on it: format, lint, build, 16 of 16
+  smoke cases, the upgrade matrix from eleven sources, 6 of 6 races in
+  `benchmark/branch_keys.py`, the recovery check in three modes, 27 of 27
+  messages and 54 of 54 prefixes.
+- Copies of builds are in `/tmp/wal-cache/`: `walnut-report`
+  (`96798bb7…`, the final build), `walnut-interrupt` (`fc53496c…`,
+  version 17, the source of `smoke/fixtures/schema-17.db`),
+  `walnut-review` (`49e3eb66…`) and `walnut-bench-review`
+  (`72503096…`, benchmark build with the old text of `report`).
+- The static builds of the final source are `walnut-static`
+  (`1c3a4336…`) and `walnut-static-bench` (`3cddd413…`, with the
+  benchmark transport). The folder `target/portable` of the worktree
+  uses 1.3 GB. The builds are not in a release.
+- The live workspace `~/.walnut.db` is at version 16. It has no journal
+  rows. A build of the branch `request-cache` changes it to version 18
+  when that build opens the workspace. The installed build then refuses
+  the workspace.
+- New run folders are under `benchmark/.runs/`: three `agents-*` folders
+  of the live paired runs (the review change and the interrupt), two
+  `yolo-probe*` folders, six `report-*` folders and two
+  `20261216-062124-*` folders of the recorded `finance` case.
+- The scripts and the logs of these checks are in `/tmp/wal-cache/`:
+  `report-pair.py`, `report-pattern.py`, `static-container.py` and
+  `upgrade-check.py`. None of them is in the repository.
+- The disk is 93 percent full with 14 GB free. `/home/agent/wal/target`
+  uses 15 GB, and `target` of the worktree uses 2.7 GB.
+
+### Upgrade of the live workspace by mistake
+
+At 04:28 UTC on 2026-12-16, I ran `walnut wasm branch --help` and
+`walnut wasm branch race --help` with the development build `fc53496c`. I
+did not set `WALNUT_DB`. The build opened the live workspace `~/.walnut.db`
+and changed it from version 16 to version 17. It saved the managed backup
+`~/.walnut.db.backups/20261216-042845-005205792.db`. The installed build
+`88c20f4a` supports version 16 only, so it then refused the workspace.
+
+- `src/main.rs:149` opens the workspace before `wasm::cli::command` reads
+  the arguments. A call with `--help` also opens the default workspace.
+- The workspace had no journal rows, and no process had it open. The two
+  files differ in two places only: `user_version` and the body of the
+  skill `luna_report`. No user data changed.
+- At 04:30 UTC, I copied the managed backup to `~/.walnut.db.tmp`, compared
+  the two files, and moved the copy over `~/.walnut.db`. The file of
+  version 17 is in `/tmp/wal-cache/live-v17-20261216-0428.db`.
+- Checks after that: the workspace is at version 16, its integrity check
+  passes, and `walnut info` reports "Schema 16 (supported 16)" with 0
+  conversations.
+- The extra backup file stays in the backups folder. The record of the
+  last backup in the workspace now names it. That record is correct: the
+  file is the latest backup of the workspace.
+- Rule: each call of a development build sets `WALNUT_DB` and `HOME`
+  explicitly. A call with `--help` is not an exception.
