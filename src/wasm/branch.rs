@@ -692,11 +692,7 @@ fn merge_changes(
             }
         }
     }
-    if !crate::wasm_policy::may_merge_branch(
-        true,
-        table_conflict.is_some(),
-        file_conflict.is_some(),
-    ) {
+    if !crate::wasm_policy::may_merge_branch(table_conflict.is_some(), file_conflict.is_some()) {
         drop(tx);
         let msg = table_conflict
             .or(file_conflict)

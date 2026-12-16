@@ -104,6 +104,23 @@ capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
 | `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 44 / 39 / 175 / 1372 | Re-verified passing with TLA+ tools |
 | All 4 Lean 4 models (incl. `WasmPolicy.lean`) | — | Checked cleanly with Lean (`exit 0`, zero output), covering `may_merge_branch` and `use_accel` fallback |
 
+## Branch merge scope on 2026-12-16
+
+Only `race_candidates` runs a verification query. A direct
+`branch_commit` effect and `walnut wasm branch commit` merge when no table
+or file conflicts. The code passed `verified` as `true`, so
+`VerifiedOnlyCommits` described a check that the runtime did not make.
+The model now has a `raced` flag. `use_accel` received three constants
+and was removed. The lookup by schema and source hash, the parity check
+before an artifact is saved, and the fallback on error make the same
+decision.
+
+| Check | Distinct states | Result |
+| --- | ---: | --- |
+| `WasmBranchMerge` | 546 | Passed `RacedCommitsVerified`, `NoLostUpdate`, `ConflictDiscards`, `Progress` |
+| Mutant that ignores `Rejected` | — | Violated `RacedCommitsVerified` |
+| All 4 Lean 4 models | — | Checked with Lean 4.36.0, exit 0 |
+
 ## MCP client, 2026-12-14
 
 I ran the MCP checks with TLA+ tools 1.7.4 (SHA-256 `936a2620…e050e88`)

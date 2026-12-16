@@ -679,6 +679,9 @@
   and `walnut wasm branch commit` merge without a verification, and the
   call passes `verified` as `true`. `use_accel` gets three constants.
   A proof of a predicate says nothing when the caller fixes its inputs.
+- The spec now requires verification only for raced branches, so agents
+  keep direct commits. `may_merge_branch` takes the two conflict flags.
+  A TLC mutant that ignores the rejection breaks `RacedCommitsVerified`.
 
 ## 2026-12-16 — Repeated reads
 

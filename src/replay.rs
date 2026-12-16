@@ -546,7 +546,7 @@ pub fn execute(
             compiled.filter(|_| !crate::mcp::calls(&code))
         {
             let pre = pre_key.zip(pre_bytes);
-            if crate::wasm_policy::use_accel(true, source_lang.starts_with("accel-"), true, false) {
+            if source_lang.starts_with("accel-") {
                 let sql_opt = stored_source
                     .as_deref()
                     .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
