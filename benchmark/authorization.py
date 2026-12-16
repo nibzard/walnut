@@ -326,9 +326,10 @@ def approvals(report, lab, mock, provider):
         chat.send("delegate one")
         if not chat.read(QUESTION):
             raise Failure(f"no question for the agent: {chat.take()[-400:]!r}")
+        complete = chat.read(r"3\. Deny this agent", timeout=10)
         shown = chat.take()
         report.check("agent approval: the chat asks before the first call of an agent that signs in",
-                     all(part in shown for part in ("Agent walnut-1 asks to use MCP server provider: call whoami", "The result goes to the agent.",
+                     complete and all(part in shown for part in ("Agent walnut-1 asks to use MCP server provider: call whoami", "The result goes to the agent.",
                                                     "2. Allow all agents in this chat", "3. Deny this agent")) and mock.count("call") == before,
                      f"the server got {mock.count('call') - before} calls before the answer; screen: {shown[-300:]!r}")
         chat.send("1")

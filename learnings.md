@@ -1064,6 +1064,9 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - A process that starts in a new session gets no SIGINT from Ctrl-C.
   A test of Ctrl-C sends the signal to the process group with
   `os.killpg`. A real terminal sends it to the group.
+- A question of three answers is drawn in more than one write. A check
+  that reads the screen at the first answer misses the other two in one
+  run of four. Wait for the last answer, then read the screen.
 
 ## 2026-12-16 — A list of changes after a review
 
