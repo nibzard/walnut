@@ -1,0 +1,10 @@
+{
+  "replies": [
+    {"id": "unknown", "exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', 'config', 'nosuch']})"}},
+    {"id": "known", "exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', 'config', 'effort']})"}},
+    {"text": "The setting nosuch is not known. Effort is medium."}
+  ],
+  "turns": [
+    {"flags": ["--yolo"], "prompt": "Show two settings with a walnut command."}
+  ]
+}

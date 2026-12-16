@@ -1243,7 +1243,8 @@ Existing scripts can still use `schedules`, `cancel-schedule ID`, and `tick`.
 ### Settings
 
 Run `walnut config` to see the current values. Run
-`walnut config KEY VALUE` to change one.
+`walnut config KEY VALUE` to change one. An unknown key stops the command
+with the list of settings.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

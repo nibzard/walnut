@@ -48,6 +48,13 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
     }
     let mut settings =
         db.tuples::<(String, String)>("SELECT k,CAST(v AS TEXT) FROM _config ORDER BY rowid", [])?;
+    if let Some(k) = key.filter(|k| {
+        !defaults.iter().any(|(name, _, _)| name == *k)
+            && !settings.iter().any(|(name, _)| name == *k)
+    }) {
+        let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
+        return Err(format!("unknown setting {k}; use one of {}", known.join(", ")).into());
+    }
     for (name, default, _) in defaults {
         let value = settings
             .iter()
