@@ -755,3 +755,18 @@
 - A live benchmark with correct drafts cannot show the gain of a review.
   Use an offline set with copies that have one changed number and one
   removed deliverable.
+
+## 2026-12-16 — Interrupt of `walnut run`
+
+- A documented exit code needs a handler for its signal. `walnut run`
+  promised 130 and had no handler for SIGINT. The process ended with the
+  status of the signal and no output.
+- Prove an exit code with a process. `smoke/run.py` starts the process,
+  sends the signal, and compares the last line of the output. Journal
+  rows alone cannot show the exit code.
+- A fake provider that replies at once can hide an interrupt. The
+  runtime polls the flag every 100 ms during a model request. Read that
+  code before you judge a turn that continues after a signal.
+- A first Python tool in a new home folder installs the runtime. The
+  install takes 12 seconds here. Send a signal in a test after a turn
+  that completes the install, or the signal stops the install.

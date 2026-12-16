@@ -886,6 +886,71 @@ build:
 
 Decision: keep the change.
 
+### Interrupt of `walnut run`
+
+`README.md` lists the exit code 130 for `walnut run` as "Interrupted".
+The command did not do this. It had no handler for the signal SIGINT.
+The default action of the signal ended the process. Python reported the
+exit status `-2`. The command printed nothing. The user did not learn
+the ID of a session without a name. A script could not tell an interrupt
+from a crash.
+
+The repair is in `src/run.rs`:
+
+- `walnut run` registers the same two handlers as the chat. The first
+  signal sets the flag `INTERRUPT`. The model request and the tools poll
+  that flag. A second signal ends the process at once with 130.
+- When the turn stops with `interrupted`, the command exits with 130.
+  Its reply has `status: "error"` and the error
+  `interrupted · use walnut run --session ID --resume`. With `--text`,
+  that text goes to standard error.
+- The runtime is unchanged. `drive()` stops the heartbeat and releases
+  the lease. The turn stays open.
+
+Checks on the build `fc53496c`:
+
+- The smoke case `run-interrupt` sends the signal while the model
+  request waits. The command exits with 130 and prints the reply. The
+  journal has the prompt and the route of the turn, and no row of the
+  model. `walnut run --resume` completes the same turn. The row of
+  `_runs` for the session has `until = 0`. The case fails on the build
+  before the change with `exited -2`.
+- `smoke/run.py` accepts the keys `interrupt`, `status` and `reply` in a
+  turn. The key `resume` runs `walnut run --resume`.
+- Four more situations ran with the scripts `interrupt-check.py` and
+  `interrupt-tool.py` in `/tmp/wal-cache`.
+  - Two signals while the model request waits: the process exits with
+    130 at once and prints nothing. The lease stays in `_runs`. The next
+    `walnut run --resume` sees that the owner exited. It takes the lease
+    and completes the turn.
+  - `--text` without a session name: standard error shows
+    `interrupted · use walnut run --session <ID> --resume`. The exit
+    code is 130.
+  - A signal during a Python tool: the tool ends with the result
+    `error: interrupted`. The turn then asks the model. The fake
+    provider replies in less than 100 ms, so the turn completed with the
+    exit code 0. With a real provider, the request stops at the first
+    poll after 100 ms. This is open. See below.
+  - A signal during the first install of the Python runtime in a new
+    home folder: the install stops with `CPython stdlib compileall
+    failed`. The turn continues in the same way. This is open.
+- Format, lint, and build pass. The smoke suite passes 14 of 14. The
+  request layout check passes 54 of 54, the message check 27 of 27, the
+  recovery check and the WebAssembly suites pass. The upgrade matrix
+  passes 104 checks from eight sources. Its second argument is the live
+  workspace, not a binary.
+
+Decision: keep the change.
+
+Open:
+
+- `model::post` does not examine the flag before it sends a request. The
+  turn after an interrupted tool sends one request more. The provider
+  can bill that request. A check of the flag at the start of `post`
+  removes the request. A smoke case for it needs a Python tool. No
+  smoke case runs Python, because the runtime comes from a download on
+  first use.
+
 ### Other session in the same folder
 
 The first version of this change was in the working tree of
@@ -993,14 +1058,16 @@ Later changes, checked on 2026-12-16 at 02:43 UTC:
 Later changes, checked on 2026-12-16 at 04:03 UTC:
 
 - `sdlc-gates` is still at `3d04c90`. The branch `request-cache` holds the
-  two repairs in `c57f464` and `ca47399`, and the review change in the
-  commit after them. Nothing of this is pushed.
+  two repairs in `c57f464` and `ca47399`, the review change in `b90652e`,
+  and the interrupt of `walnut run` in the commit after it. Nothing of
+  this is pushed.
 - `~/.local/bin/walnut` still links to the build `88c20f4a` in
   `/home/agent/wal/target`. That build has the defect of the compaction
   request. It does not have the review change.
 - The worktree `/home/agent/wal-wt/request-cache` holds the build
-  `49e3eb66fb27b5e4…` in `target/release/walnut`. It writes workspace
-  version 17.
+  `fc53496cf257f2d6…` in `target/release/walnut`. It writes workspace
+  version 17. The build before the interrupt change is the copy
+  `walnut-review` (`49e3eb66…`).
 - `/tmp/wal-cache/walnut-bench-review` is the benchmark build of the same
   source (`725030967e703f92…`). `walnut-bench-request-cache`
   (`7d6dcdd8…`) is the baseline of the paired runs.
@@ -1012,7 +1079,8 @@ Later changes, checked on 2026-12-16 at 04:03 UTC:
   workspace.
 - The scripts and the logs of the review checks are in `/tmp/wal-cache/`:
   `paired-review.py`, `evidence-rule.py`, `luna-eval2.py` to
-  `luna-eval5.py`, `luna-set2.json`, `upgrade-check.py`, `loop-check.py`
-  and `checks-review.log`. None of them is in the repository.
+  `luna-eval5.py`, `luna-set2.json`, `upgrade-check.py`, `loop-check.py`,
+  `interrupt-check.py`, `interrupt-tool.py`, `checks-review.log` and
+  `checks-interrupt-2.log`. None of them is in the repository.
 - The disk is 93 percent full with 15 GB free. `/home/agent/wal/target`
   uses 15 GB.

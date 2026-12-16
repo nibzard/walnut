@@ -1038,7 +1038,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <tr><th scope="row"><code>2</code></th><td>The input is not valid, or there is no open turn to resume.</td></tr>
 <tr><th scope="row"><code>3</code></th><td>The turn is paused. It waits for a time or for an agent.</td></tr>
 <tr><th scope="row"><code>4</code></th><td>The session is busy, or the turn is not complete.</td></tr>
-<tr><th scope="row"><code>130</code></th><td>The user interrupted the call.</td></tr>
+<tr><th scope="row"><code>130</code></th><td>The user interrupted the call. The reply names the session. The turn stays open. Use <code>walnut run --session ID --resume</code> to continue it.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2244,6 +2244,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tbody>
 <tr><th scope="row"><code>OPENAI_API_KEY is not set</code></th><td>The key is missing.</td><td>Run <code>export OPENAI_API_KEY="your-key"</code> before you start Walnut.</td></tr>
 <tr><th scope="row"><code>session busy</code></th><td>Another process holds the session, or a stopped process left an active lease.</td><td>Stop the other process, or wait for the lease to expire. The default is 120 seconds.</td></tr>
+<tr><th scope="row"><code>interrupted · use walnut run --session ID --resume</code></th><td>You pressed <kbd>Ctrl</kbd>+<kbd>C</kbd> during <code>walnut run</code>.</td><td>Run <code>walnut run --session ID --resume</code> to continue the open turn. A second <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the process at once.</td></tr>
 <tr><th scope="row"><code>Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work</code></th><td>You pressed <kbd>Ctrl</kbd>+<kbd>C</kbd> during a turn.</td><td>Type <code>/resume</code> to continue the turn. Or type <code>/new</code> for a fresh chat.</td></tr>
 <tr><th scope="row"><code>Unfinished turn · /resume to continue</code>, <code>Unfinished work · /resume to continue</code></th><td>An interrupt or a crash left a turn open.</td><td>Type <code>/resume</code>, or run <code>walnut resume</code>. After a restart, a resumed turn has no access to local files. See <a href="#chat">Conversations</a>.</td></tr>
 <tr><th scope="row"><code>Paused · run walnut worker --once when due</code></th><td>The turn waits for a due time.</td><td>Start <code>walnut worker</code>, or run <code>walnut worker --once</code> after the due time.</td></tr>

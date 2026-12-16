@@ -197,6 +197,13 @@ pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
         status: "error",
         ..Default::default()
     };
+    let flag = runtime::INTERRUPT.clone();
+    signal_hook::flag::register_conditional_shutdown(
+        signal_hook::consts::SIGINT,
+        130,
+        flag.clone(),
+    )?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
     let result = if let (Some(t), Some(j)) = (text_pos, json_pos) {
         Err(format!(
             "argument {}: not allowed with argument {}",
@@ -211,7 +218,15 @@ pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
         if e.to_string() == "session busy" {
             code = 4;
         }
-        reply.error = Some(e.to_string());
+        if e.to_string() == "interrupted" {
+            code = 130;
+            reply.error = Some(format!(
+                "interrupted · use walnut run --session {} --resume",
+                reply.session.as_deref().unwrap_or("ID")
+            ));
+        } else {
+            reply.error = Some(e.to_string());
+        }
     }
     if text {
         if code == 0 {

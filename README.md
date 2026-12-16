@@ -1303,7 +1303,7 @@ Run `walnut config` to see the current values. Run
 | 2 | Invalid input, or no open turn to resume |
 | 3 | Turn paused until its scheduled wake time |
 | 4 | Session busy or unfinished |
-| 130 | Interrupted |
+| 130 | Interrupted. The reply names the session for `--resume`. The turn stays open |
 
 ## Learn more
 

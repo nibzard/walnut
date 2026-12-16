@@ -1,0 +1,6 @@
+1	0	system	"You are Walnut, a helpful AI agent. You answer concisely and to the p
+2	2	user	How many bolts are in the stock?
+3	2	route	{"effort":"medium","confidence":null,"context":{},"compact":false,"ret
+4	2	model	The stock holds 7 bolts.
+5	2	end	The stock holds 7 bolts.
+agent-stock	1

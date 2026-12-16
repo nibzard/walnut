@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -74,12 +75,26 @@ def run_case(binary, case_dir, out_dir):
         with serve(case.get("replies", []), case.get("final", "done")) as provider:
             env = dict(os.environ, WALNUT_DB=str(db), HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
 
-            def walnut(*args, status=0):
-                done = subprocess.run([binary, *args], env=env, cwd=work, capture_output=True, text=True,
-                                      timeout=case.get("timeout", 120))
+            def walnut(*args, status=0, interrupt=False, reply=None):
+                command = [binary, *args]
+                limit = case.get("timeout", 120)
+                if interrupt:
+                    proc = subprocess.Popen(command, env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True)
+                    if not provider.paused.wait(limit):
+                        proc.kill()
+                        raise RuntimeError(f"walnut {' '.join(args)} did not wait for the model")
+                    proc.send_signal(signal.SIGINT)
+                    stdout, stderr = proc.communicate(timeout=limit)
+                    provider.release.set()
+                    done = subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+                else:
+                    done = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True, timeout=limit)
                 log.append(dict(args=list(args), status=done.returncode, stdout=done.stdout, stderr=done.stderr))
                 if status is not None and done.returncode != status:
                     raise RuntimeError(f"walnut {' '.join(args)} exited {done.returncode}\n{done.stdout}{done.stderr}")
+                if reply is not None and done.stdout.strip().splitlines()[-1:] != [reply]:
+                    raise RuntimeError(f"walnut {' '.join(args)} printed {done.stdout.strip()[-300:]!r}")
                 return done
 
             walnut("sql", "select 1")
@@ -92,7 +107,9 @@ def run_case(binary, case_dir, out_dir):
                 con.close()
             for turn in case.get("turns", [case] if "prompt" in case else []):
                 same = ["--session", turn["session"]] if turn.get("session") else []
-                walnut(*turn.get("flags", []), "run", *same, turn["prompt"], status=turn.get("status", 0))
+                resume = ["--resume"] if turn.get("resume") else []
+                walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),
+                       status=turn.get("status", 0), interrupt=turn.get("interrupt", False), reply=turn.get("reply"))
             actual = rows(db, (case_dir / "expect.sql").read_text())
             if case.get("same_layout_as_new"):
                 upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
