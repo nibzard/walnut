@@ -509,10 +509,10 @@ def chat_policy(report, talk):
     talk.chat.send("yes")
     talk.settle("six")
     agent, out = talk.last()
-    same(report, "agent approval: the answer counts for that call only",
-         ["An agent asks to use MCP server stub: call write_note" in middle, first,
+    same(report, "agent approval: the question names the agent as the reader and the answer counts for that call only",
+         ["An agent asks to use MCP server stub: call write_note" in middle, "The result goes to the agent." in middle, first,
           (root, "stub", agent, 1) in talk.lab.grants()],
-         [True, 1, True])
+         [True, True, 1, True])
     same(report, "agent approval: later calls follow the policy of the server", out, ["noted child", DECLINED, "noted child"])
     talk.attach(r"MCP · none attached")
     same(report, "grant after detach: the detach keeps the denials", talk.lab.grants(),
