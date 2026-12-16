@@ -88,13 +88,15 @@ impl<'a> Parser<'a> {
                     b't' => out.push('\t'),
                     b'0' => out.push('\0'),
                     b'x' => {
-                        let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 2)?).ok()?;
+                        let hex =
+                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 2)?).ok()?;
                         let v = u32::from_str_radix(hex, 16).ok()?;
                         out.push(char::from_u32(v)?);
                         self.pos += 2;
                     }
                     b'u' => {
-                        let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
+                        let hex =
+                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
                         let v = u32::from_str_radix(hex, 16).ok()?;
                         out.push(char::from_u32(v)?);
                         self.pos += 4;

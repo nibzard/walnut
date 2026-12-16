@@ -17,7 +17,11 @@ fn destination(url: &str) -> Result<Uri> {
 }
 
 fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
-    let url: String = db.scalar::<Option<String>>("SELECT CASE WHEN json_type(?1,'$.url')='text' THEN nullif(trim(?1->>'url'),'') END", [payload])?
+    let url: String = db
+        .scalar::<Option<String>>(
+            "SELECT CASE WHEN json_type(?1,'$.url')='text' THEN nullif(trim(?1->>'url'),'') END",
+            [payload],
+        )?
         .ok_or("webhook payload needs a nonempty url field")?;
     let uri = destination(&url)?;
     static SECRET: std::sync::LazyLock<Regex> =
@@ -109,7 +113,9 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         error='outcome unknown after '||attempts||' attempts; check the receiver, then set status to sent or failed'
         WHERE status='pending' AND attempts>=5 AND claimed_until<=unixepoch('subsec') RETURNING id", [])?;
     for id in unknown {
-        eprintln!("  outbox {id}: outcome unknown after the last claim expired; reconcile it with the receiver")
+        eprintln!(
+            "  outbox {id}: outcome unknown after the last claim expired; reconcile it with the receiver"
+        )
     }
     let mut last = 0;
     let mut sent = 0;
@@ -138,7 +144,9 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
         error=CASE WHEN status='sent' THEN NULL ELSE ?1 END,claim=NULL,claimed_until=NULL WHERE id=?2 AND claim=?3",params![error,id,claim])?;
         match (&error, recorded) {
-            (_, 0) => eprintln!("  outbox {id}: claim expired before the result was recorded; a later claim retries with the same key"),
+            (_, 0) => eprintln!(
+                "  outbox {id}: claim expired before the result was recorded; a later claim retries with the same key"
+            ),
             (Some(reason), _) => eprintln!("  outbox {id}: {reason}"),
             (None, _) => sent += 1,
         }

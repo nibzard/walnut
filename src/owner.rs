@@ -72,13 +72,11 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
 fn target(sql: &str) -> Option<(String, i64)> {
     let (rest, insert) = if let Some(r) = sql.strip_prefix("INSERT INTO \"") {
         (r, true)
-    } else if let Some(r) = sql
-        .strip_prefix("DELETE FROM \"")
-        .or_else(|| sql.strip_prefix("UPDATE \""))
-    {
-        (r, false)
     } else {
-        return None;
+        let r = sql
+            .strip_prefix("DELETE FROM \"")
+            .or_else(|| sql.strip_prefix("UPDATE \""))?;
+        (r, false)
     };
     let mut table = String::new();
     let mut chars = rest.chars();

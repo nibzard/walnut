@@ -1875,16 +1875,17 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 
 <section class="chapter" aria-labelledby="context">
 <h3 id="context">Context, memory limits, and caching</h3>
-<p>Each call sends the instructions and the steps of the turn to the model. Walnut keeps the start of each request stable, so that the provider can reuse it.</p>
+<p>Each call sends the instructions, the time and the permissions of the turn, and the steps of the turn to the model. Walnut sends the instructions as the first message and keeps the start of each request stable, so that the provider can reuse it.</p>
 <figure class="diagram">
 <pre class="ascii">
  one request to the model
  │
  ├── stable instructions     identity · tool description · skills
  │                           the same in each request
+ ├── time and permissions    the same in each request of a turn
  ├── steps of this turn      request · context · results · replies
  │                           each step adds rows
- └── clock and permissions   different in each request
+ └── clock                   different in each request
 </pre>
 <figcaption>A provider charges less for a prefix that it already processed. <code>walnut usage</code> shows these tokens as <code>cached</code>.</figcaption>
 </figure>

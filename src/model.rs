@@ -177,18 +177,19 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     let clock = clock()?;
     let input: String = db.scalar(
         "SELECT json_group_array(json(item)) FROM (
-           SELECT json_object('role','developer','content',?2) AS item
-           UNION ALL SELECT value FROM json_each(?1)
-           UNION ALL SELECT json_object('role','developer','content',?3))",
-        params![history, developer(db, session, turn)?,clock],
+           SELECT 0 AS pos,NULL AS ord,json_object('role','developer','content',?2) AS item
+           UNION ALL SELECT 1,NULL,json_object('role','developer','content',?3)
+           UNION ALL SELECT 2,key,value FROM json_each(?1)
+           UNION ALL SELECT 3,NULL,json_object('role','developer','content',?4) ORDER BY pos,ord)",
+        params![history, instructions, developer(db, session, turn)?, clock],
     )?;
     let body: String = db.scalar(
         include_str!("../sql/respond.sql"),
-        params![model, instructions, input, TOOLS, session, turn],
+        params![model, input, TOOLS, session, turn],
     )?;
     let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) =
         db.tuple(include_str!("../sql/compact.sql"), params![session, turn])?;
-    let clock = format!("{}\n{clock}",timing(db, session, turn)?);
+    let clock = format!("{}\n{clock}", timing(db, session, turn)?);
     let mut compact = Compaction {
         session,
         turn,
@@ -198,7 +199,6 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         history: &history,
         has_model,
         retain: &retain,
-        instructions: &base,
         clock: &clock,
     };
     if due && compact.run(db)? {
@@ -292,7 +292,6 @@ struct Compaction<'a> {
     history: &'a str,
     has_model: bool,
     retain: &'a str,
-    instructions: &'a str,
     clock: &'a str,
 }
 
@@ -320,7 +319,11 @@ impl Compaction<'_> {
         let started = Instant::now();
         let mut size = self.history.chars().count() / 3;
         let response = loop {
-            let request:String=db.scalar("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.instructions',?4,'$.input',json_insert(?2,'$[#]',json_object('role','developer','content',?5),'$[#]',json_object('role','user','content',?3)))",params![self.body,history,instruction,self.instructions,self.clock])?;
+            let request:String=db.scalar("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.input',(SELECT json_group_array(json(value)) FROM (
+                SELECT 0 AS pos,NULL AS ord,json_extract(?1,'$.input[0]') AS value
+                UNION ALL SELECT 1,key,value FROM json_each(?2)
+                UNION ALL SELECT 2,NULL,json_object('role','developer','content',?5)
+                UNION ALL SELECT 3,NULL,json_object('role','user','content',?3) ORDER BY pos,ord)))",params![self.body,history,instruction,self.clock])?;
             match post("/responses", &request) {
                 Err(e) if size > 0 && overflow(&e.to_string()) => {
                     history=db.scalar("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64])?;
@@ -382,7 +385,7 @@ fn timing(db: &Connection, session: &str, turn: i64) -> Result<String> {
     let (requested, previous): (f64, Option<f64>) = db.tuple("SELECT at,(SELECT at FROM _log WHERE session=?1 AND kind='user' AND id<?2 ORDER BY id DESC LIMIT 1) FROM _log WHERE id=?2 AND session=?1",
         params![session, turn])?;
     let at = |seconds: f64| jiff::Timestamp::from_second(seconds as i64);
-    let mut text = format!("Request received {}",stamp(at(requested)?)?);
+    let mut text = format!("Request received {}", stamp(at(requested)?)?);
     if let Some(previous) = previous {
         text.push_str(&format!(
             "\nPrevious request {} · gap {} seconds",

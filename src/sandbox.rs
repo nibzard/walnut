@@ -445,7 +445,11 @@ fn run_sql(
             undo.cover(db, &tables)?;
         }
         let changes = db.total_changes();
-        let dirty = if p.delivery { db.scalar::<i64>(DIRTY, [])? } else { 0 };
+        let dirty = if p.delivery {
+            db.scalar::<i64>(DIRTY, [])?
+        } else {
+            0
+        };
         let actions = Arc::new(Mutex::new(Actions::default()));
         let seen = actions.clone();
         let trusted = undo

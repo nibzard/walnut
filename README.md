@@ -1172,9 +1172,12 @@ workspace. Disabling routing still allows draft review and direct Luna calls.
 ### Context and caching
 
 Walnut reads new journal rows as a turn progresses. It rebuilds the
-conversation from SQLite after a restart. Stable instructions come first,
-with the live clock and current permissions at the end of each request.
-The provider can reuse the prompt prefix.
+conversation from SQLite after a restart. Each request starts with the
+instructions, then the time and the permissions of the turn, then the
+steps of the turn. The live clock is the last message. The provider can
+reuse the start of each request. Walnut sends the instructions as the
+first message of the request, not in the `instructions` field. In our
+measurements the provider did not read that field from the cache.
 `walnut usage` shows cached and uncached input tokens and the cache
 percentage. Times add up across calls, including concurrent calls.
 

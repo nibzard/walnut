@@ -260,12 +260,7 @@ fn value_to_json(values: &Values<'_>, idx: usize) -> String {
 }
 
 unsafe impl VTabCursor for WasmTabCursor {
-    fn filter(
-        &mut self,
-        idx_num: c_int,
-        _: Option<&CStr>,
-        args: &Filters<'_>,
-    ) -> SqlResult<()> {
+    fn filter(&mut self, idx_num: c_int, _: Option<&CStr>, args: &Filters<'_>) -> SqlResult<()> {
         self.rows.clear();
         self.pos = 0;
         let (module_bytes, precompiled) = match args.get::<Value>(0)? {
@@ -318,7 +313,7 @@ unsafe impl VTabCursor for WasmTabCursor {
 
     fn column(&self, ctx: &mut Context, i: c_int) -> SqlResult<()> {
         match i {
-            0 => ctx.set_result(&(self.pos as i64)),
+            0 => ctx.set_result(self.pos as i64),
             1 => ctx.set_result(&self.rows[self.pos]),
             _ => ctx.set_result(&Value::Null),
         }

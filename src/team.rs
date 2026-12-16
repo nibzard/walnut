@@ -1007,7 +1007,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                     if !current(&tx)? {
                         return Ok(false);
                     }
-                    terminal(&tx, task, "failed", &local::clip(&ve.to_string(), 500))?;
+                    terminal(&tx, task, "failed", local::clip(&ve.to_string(), 500))?;
                     tx.commit()?;
                     return Ok(false);
                 }
@@ -1046,7 +1046,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                         if !current(&tx)? {
                             return Ok(false);
                         }
-                        terminal(&tx, task, "failed", &local::clip(&me.to_string(), 500))?;
+                        terminal(&tx, task, "failed", local::clip(&me.to_string(), 500))?;
                         tx.commit()?;
                         return Ok(false);
                     }

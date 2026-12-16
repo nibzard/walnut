@@ -70,7 +70,10 @@ pub fn install(db: &mut Connection) -> Result<()> {
 
 pub fn install_in(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("../sql/schedule.sql"))?;
-    if !db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM pragma_table_info('_schedules') WHERE name='closed')", [])? {
+    if !db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('_schedules') WHERE name='closed')",
+        [],
+    )? {
         db.execute_batch("ALTER TABLE _schedules ADD COLUMN closed TEXT CHECK (closed IN ('finished','cancelled'))")?;
     }
     Ok(())
@@ -367,20 +370,21 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     install(&mut db)?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
     match cmd {
-        "schedule" if args.len()==2 && args[0]=="retry" => {
+        "schedule" if args.len() == 2 && args[0] == "retry" => {
             let id = args[1].parse::<i64>()?;
             if db.execute("DELETE FROM _schedule_retries WHERE schedule=? AND EXISTS(SELECT 1 FROM _schedules WHERE id=schedule AND due_at IS NOT NULL)", [id])? == 0 {
                 return Err("no failed team schedule with that ID".into());
             }
-            let last: Option<String> = db.scalar("SELECT error FROM _schedules WHERE id=?", [id])?;
-            println!("retry enabled for schedule {id}{}", last.map(|e| format!("; last error: {e}")).unwrap_or_default());
+            let last: Option<String> =
+                db.scalar("SELECT error FROM _schedules WHERE id=?", [id])?;
+            println!(
+                "retry enabled for schedule {id}{}",
+                last.map(|e| format!("; last error: {e}"))
+                    .unwrap_or_default()
+            );
         }
         "schedule" => println!("{}", add(&db, args)?),
-        "schedules" if args.is_empty() => Output::Table.show(
-            &db,
-            LIST,
-            [],
-        )?,
+        "schedules" if args.is_empty() => Output::Table.show(&db, LIST, [])?,
         "cancel-schedule" if args.len() == 1 => cancel(&mut db, args[0].parse::<i64>()?)?,
         "tick" if args.is_empty() => {
             let result = tick(&mut db, &permissions);

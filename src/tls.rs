@@ -49,8 +49,7 @@ pub fn config() -> Result<TlsConfig> {
     let built = match &key {
         None => TlsConfig::default(),
         Some(path) => {
-            let pem =
-                std::fs::read(path).map_err(|e| format!("cannot read SSL_CERT_FILE: {e}"))?;
+            let pem = std::fs::read(path).map_err(|e| format!("cannot read SSL_CERT_FILE: {e}"))?;
             let mut roots = Vec::new();
             for item in parse_pem(&pem) {
                 if let PemItem::Certificate(cert) = item? {

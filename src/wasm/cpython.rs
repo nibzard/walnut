@@ -430,7 +430,11 @@ fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
         .call()
         .map_err(|e| format!("CPython WASI download failed: {e}"))?;
     if response.status() != 200 {
-        return Err(format!("CPython WASI download failed: HTTP {} from {dl_url}", response.status()).into());
+        return Err(format!(
+            "CPython WASI download failed: HTTP {} from {dl_url}",
+            response.status()
+        )
+        .into());
     }
     let mut bytes = Vec::new();
     response
@@ -532,18 +536,28 @@ pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
                 continue;
             };
             let rel_s = rel.to_string_lossy().replace('\\', "/");
-            if rel_s.split('/').any(|s| s.ends_with(".dist-info") || s.ends_with(".egg-info") || s == "__pycache__") {
+            if rel_s.split('/').any(|s| {
+                s.ends_with(".dist-info") || s.ends_with(".egg-info") || s == "__pycache__"
+            }) {
                 continue;
             }
             let lower = rel_s.to_ascii_lowercase();
-            if [".so", ".pyd", ".dylib", ".dll"].iter().any(|ext| lower.ends_with(ext))
+            if [".so", ".pyd", ".dylib", ".dll"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
                 || lower.contains(".so.")
             {
-                return Err(format!("native extension binary is not permitted in WASI sandbox: {rel_s}").into());
+                return Err(format!(
+                    "native extension binary is not permitted in WASI sandbox: {rel_s}"
+                )
+                .into());
             }
             let mut data = Vec::new();
             let remaining = 32 * 1024 * 1024 - total_bytes;
-            entry.by_ref().take(remaining as u64 + 1).read_to_end(&mut data)?;
+            entry
+                .by_ref()
+                .take(remaining as u64 + 1)
+                .read_to_end(&mut data)?;
             total_bytes += data.len();
             if data.len() > remaining {
                 return Err("pure-Python package install exceeds 32 MiB limit".into());
@@ -673,9 +687,8 @@ impl WarmWorker {
         store.limiter(|s| &mut s.limits);
         store.set_fuel(WORKER_BOOT_FUEL)?;
         store.set_epoch_deadline(1);
-        let deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(Some(
-            Instant::now() + Duration::from_secs(30),
-        )));
+        let deadline: Arc<Mutex<Option<Instant>>> =
+            Arc::new(Mutex::new(Some(Instant::now() + Duration::from_secs(30))));
         let cause: Arc<Mutex<Option<&'static str>>> = Arc::new(Mutex::new(None));
         let fuel_budget = Arc::new(AtomicU64::new(WORKER_BOOT_FUEL));
         let reset_fuel = Arc::new(AtomicBool::new(false));
@@ -856,7 +869,9 @@ impl WarmWorker {
                         let req_json = rest.trim();
                         let saved_left = {
                             let mut guard = self.deadline.lock().unwrap_or_else(|e| e.into_inner());
-                            guard.take().map(|d| d.saturating_duration_since(Instant::now()))
+                            guard
+                                .take()
+                                .map(|d| d.saturating_duration_since(Instant::now()))
                         };
                         let rpc_res = on_rpc(req_json);
                         if let Some(left) = saved_left {
@@ -982,7 +997,11 @@ fn run_with_pool_local(
     match res {
         Ok(outcome) => {
             let diff = if let Some((ref init_files, ref init_dirs)) = snap {
-                Some(vfs::diff_dir(worker.workspace.path(), init_files, init_dirs)?)
+                Some(vfs::diff_dir(
+                    worker.workspace.path(),
+                    init_files,
+                    init_dirs,
+                )?)
             } else {
                 None
             };
@@ -1035,7 +1054,9 @@ fn daemon_sock_path() -> Result<PathBuf> {
         return Ok(PathBuf::from(val.trim()));
     }
     let dir = cache_dir()?;
-    Ok(dir.join(format!("cpython-daemon-{}.sock", unsafe { libc::geteuid() })))
+    Ok(dir.join(format!("cpython-daemon-{}.sock", unsafe {
+        libc::geteuid()
+    })))
 }
 
 #[cfg(target_os = "linux")]
@@ -1078,8 +1099,7 @@ fn daemon_ping(sock: &Path) -> bool {
     let mut r = BufReader::new(stream);
     let mut line = String::new();
     r.read_line(&mut line).is_ok()
-        && deser_json::from_str::<DaemonMsg>(line.trim())
-            .is_ok_and(|m| m.ok == Some(true))
+        && deser_json::from_str::<DaemonMsg>(line.trim()).is_ok_and(|m| m.ok == Some(true))
 }
 
 fn spawn_daemon_detached(sock: &Path) -> Result<()> {
@@ -1146,7 +1166,10 @@ fn try_run_via_daemon(
         return None;
     }
     let auto_start = env::var("WALNUT_CPYTHON_DAEMON").ok().as_deref() == Some("1")
-        || db.and_then(|c| team::cfg(c, "cpython_daemon", 0).ok()).unwrap_or(0) != 0;
+        || db
+            .and_then(|c| team::cfg(c, "cpython_daemon", 0).ok())
+            .unwrap_or(0)
+            != 0;
     let mut stream = match UnixStream::connect(&sock) {
         Ok(s) => s,
         Err(_) if auto_start => {
@@ -1299,14 +1322,16 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
         }
         "run" => {
             let Some(bundle_s) = req.bundle else {
-                let _ = writer.write_all(b"{\"done\":true,\"ok\":false,\"error\":\"missing bundle\"}\n");
+                let _ = writer
+                    .write_all(b"{\"done\":true,\"ok\":false,\"error\":\"missing bundle\"}\n");
                 return true;
             };
             let bundle = PathBuf::from(bundle_s);
             let module = match load_cpython_module(&bundle) {
                 Ok(m) => m,
                 Err(e) => {
-                    let msg = deser_json::to_string(&e.to_string()).unwrap_or_else(|_| "\"load error\"".into());
+                    let msg = deser_json::to_string(&e.to_string())
+                        .unwrap_or_else(|_| "\"load error\"".into());
                     let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{msg}}}");
                     let _ = writer.flush();
                     return true;
@@ -1321,7 +1346,8 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
             let mut worker = match take_worker(pool, &bundle, &module, mem_limit, rw) {
                 Ok(w) => w,
                 Err(e) => {
-                    let msg = deser_json::to_string(&e.to_string()).unwrap_or_else(|_| "\"spawn error\"".into());
+                    let msg = deser_json::to_string(&e.to_string())
+                        .unwrap_or_else(|_| "\"spawn error\"".into());
                     let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{msg}}}");
                     let _ = writer.flush();
                     return true;
@@ -1330,8 +1356,9 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
             let _ = vfs::clear_dir(worker.workspace.path());
             let has_files = req.has_files.unwrap_or(false);
             if has_files {
-                let ws_s = deser_json::to_string(&worker.workspace.path().to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| "\"\"".into());
+                let ws_s =
+                    deser_json::to_string(&worker.workspace.path().to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| "\"\"".into());
                 if writeln!(writer, "{{\"ws\":{ws_s}}}").is_err() || writer.flush().is_err() {
                     let _ = vfs::clear_dir(worker.workspace.path());
                     return_worker(pool, worker);
@@ -1346,28 +1373,38 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
             }
             let code = req.code.unwrap_or_default();
             let fuel_limit = req.fuel_limit.unwrap_or(DEFAULT_CPYTHON_FUEL).max(100_000);
-            let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(30_000).clamp(100, 120_000));
-            let res = worker.run_job(&code, req.input.as_deref(), fuel_limit, timeout, |rpc_json| {
-                let enc = deser_json::to_string(rpc_json)?;
-                writeln!(writer, "{{\"rpc\":{enc}}}")?;
-                writer.flush()?;
-                let mut rline = String::new();
-                let _ = reader.get_ref().set_read_timeout(None);
-                let read_res = reader.read_line(&mut rline);
-                let _ = reader.get_ref().set_read_timeout(Some(Duration::from_secs(60)));
-                if read_res? == 0 {
-                    return Err("daemon client closed during RPC".into());
-                }
-                let reply: DaemonMsg = deser_json::from_str(rline.trim())?;
-                if let Some(fatal) = reply.fatal {
-                    return Err(fatal.into());
-                }
-                Ok(reply.resp.unwrap_or_else(|| "null".into()))
-            });
+            let timeout =
+                Duration::from_millis(req.timeout_ms.unwrap_or(30_000).clamp(100, 120_000));
+            let res = worker.run_job(
+                &code,
+                req.input.as_deref(),
+                fuel_limit,
+                timeout,
+                |rpc_json| {
+                    let enc = deser_json::to_string(rpc_json)?;
+                    writeln!(writer, "{{\"rpc\":{enc}}}")?;
+                    writer.flush()?;
+                    let mut rline = String::new();
+                    let _ = reader.get_ref().set_read_timeout(None);
+                    let read_res = reader.read_line(&mut rline);
+                    let _ = reader
+                        .get_ref()
+                        .set_read_timeout(Some(Duration::from_secs(60)));
+                    if read_res? == 0 {
+                        return Err("daemon client closed during RPC".into());
+                    }
+                    let reply: DaemonMsg = deser_json::from_str(rline.trim())?;
+                    if let Some(fatal) = reply.fatal {
+                        return Err(fatal.into());
+                    }
+                    Ok(reply.resp.unwrap_or_else(|| "null".into()))
+                },
+            );
             match res {
                 Ok(outcome) => {
                     let fuel_used = worker.last_spent.load(Ordering::Acquire);
-                    let so = deser_json::to_string(&outcome.stdout).unwrap_or_else(|_| "\"\"".into());
+                    let so =
+                        deser_json::to_string(&outcome.stdout).unwrap_or_else(|_| "\"\"".into());
                     let rj = match outcome.result_json {
                         Some(s) => deser_json::to_string(&s).unwrap_or_else(|_| "null".into()),
                         None => "null".into(),
@@ -1385,7 +1422,8 @@ fn handle_daemon_client(stream: UnixStream) -> bool {
                     return_worker(pool, worker);
                 }
                 Err((err_msg, reusable)) => {
-                    let err_s = deser_json::to_string(&err_msg).unwrap_or_else(|_| "\"error\"".into());
+                    let err_s =
+                        deser_json::to_string(&err_msg).unwrap_or_else(|_| "\"error\"".into());
                     let _ = writeln!(writer, "{{\"done\":true,\"ok\":false,\"error\":{err_s}}}");
                     let _ = writer.flush();
                     if has_files {
@@ -1544,21 +1582,15 @@ pub fn run_python_outcome(
     code: &str,
 ) -> Result<(CpythonOutcome, bool)> {
     let bundle = ensure_bundle(db, session)?;
-    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
-        .max(100_000) as u64;
+    let fuel_limit =
+        team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?.max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
         .clamp(16 << 20, MAX_MEMORY);
     if runtime::interrupted() {
         return Err("interrupted".into());
     }
     let kernel = RefCell::new(Kernel::new(
-        db,
-        session,
-        turn,
-        owner,
-        call_id,
-        false,
-        fuel_limit,
+        db, session, turn, owner, call_id, false, fuel_limit,
     )?);
     let db_conn: &Connection = unsafe { &*kernel.borrow().db_ptr() };
     let (outcome, diff, fuel_used) = run_with_pool(
@@ -1626,18 +1658,12 @@ pub fn replay_logged_call(
         return Ok(json);
     }
     let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
-    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
-        .max(100_000) as u64;
+    let fuel_limit =
+        team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?.max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
         .clamp(16 << 20, MAX_MEMORY);
     let kernel = RefCell::new(Kernel::new(
-        db,
-        session,
-        turn,
-        "replay",
-        call_id,
-        true,
-        fuel_limit,
+        db, session, turn, "replay", call_id, true, fuel_limit,
     )?);
     let db_conn: &Connection = unsafe { &*kernel.borrow().db_ptr() };
     let (outcome, _, _) = run_with_pool(
@@ -1664,8 +1690,8 @@ pub fn run_replay(
     mut effect: impl FnMut(&mut Connection, &str) -> Result<String>,
 ) -> Result<String> {
     let bundle = find_bundle(db)?.ok_or("CPython-WASI is not installed for Python replay")?;
-    let fuel_limit = team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?
-        .max(100_000) as u64;
+    let fuel_limit =
+        team::cfg(db, "cpython_fuel", DEFAULT_CPYTHON_FUEL as i64)?.max(100_000) as u64;
     let mem_limit = (team::cfg(db, "cpython_memory", DEFAULT_CPYTHON_MEMORY as i64)? as usize)
         .clamp(16 << 20, MAX_MEMORY);
     let mut calls = 0usize;

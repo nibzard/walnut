@@ -91,7 +91,9 @@ impl Undo {
             let denied = if table.eq_ignore_ascii_case("outbox") {
                 "cannot delete from outbox. A turn can only add a pending delivery with --allow-delivery".to_string()
             } else {
-                format!("cannot delete rows from {table}. Start a new turn with --allow-destructive")
+                format!(
+                    "cannot delete rows from {table}. Start a new turn with --allow-destructive"
+                )
             };
             db.execute_batch(&format!(
                 "CREATE TEMP TRIGGER {prefix}{i}_guard BEFORE DELETE ON main.{t} BEGIN SELECT raise(ABORT,{}); END",
@@ -140,7 +142,10 @@ impl Undo {
             Some(rowid) => (
                 format!(
                     "{} || OLD.{rowid} || ',' || {values} || ')'",
-                    literal(&format!("INSERT INTO {t} ({rowid}, {}) VALUES (", names.join(", ")))
+                    literal(&format!(
+                        "INSERT INTO {t} ({rowid}, {}) VALUES (",
+                        names.join(", ")
+                    ))
                 ),
                 format!(", {rowid} = ' || OLD.{rowid} || '"),
             ),

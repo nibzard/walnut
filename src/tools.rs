@@ -73,7 +73,10 @@ pub fn program(
         return Err("stale verified skill, run a fresh computation".into());
     }
     let (1, Some(language), Some(code)) = (count, language, code) else {
-        let known: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1)", [&name])?;
+        let known: bool = db.scalar(
+            "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1)",
+            [&name],
+        )?;
         return Err(
             if known {
                 format!("skill {name} has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='{name}'")
@@ -442,7 +445,12 @@ pub enum Prepared {
     Source(String, String),
 }
 
-pub fn prepare_subcall(db: &Connection, session: &str, op: &str, args: &str) -> Option<Result<Prepared>> {
+pub fn prepare_subcall(
+    db: &Connection,
+    session: &str,
+    op: &str,
+    args: &str,
+) -> Option<Result<Prepared>> {
     let prepared = match op {
         "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
         | "fs_read" | "fs_write" | "fs_delete" => Ok(Prepared::Apply(op.into(), args.into())),
@@ -469,7 +477,12 @@ pub fn prepare_subcall(db: &Connection, session: &str, op: &str, args: &str) -> 
     Some(prepared)
 }
 
-pub fn apply_subcall(tx: &Connection, session: &str, turn: i64, prepared: Prepared) -> Result<String> {
+pub fn apply_subcall(
+    tx: &Connection,
+    session: &str,
+    turn: i64,
+    prepared: Prepared,
+) -> Result<String> {
     match prepared {
         Prepared::Apply(op, args) => apply(tx, session, turn, &op, &args),
         Prepared::Usage(kind, model, response, seconds, text) => {
@@ -1229,9 +1242,15 @@ impl Local<'_> {
             [json],
         )?;
         let max_chars = team::cfg(db, "max_chars", 8000)?;
-        let (reads, kept) = requests.iter().fold((0i64, 0i64), |(n, size), (read, _, value)| {
-            if *read { (n + 1, size) } else { (n, size + value.chars().count() as i64 + 2) }
-        });
+        let (reads, kept) = requests
+            .iter()
+            .fold((0i64, 0i64), |(n, size), (read, _, value)| {
+                if *read {
+                    (n + 1, size)
+                } else {
+                    (n, size + value.chars().count() as i64 + 2)
+                }
+            });
         let limit = (max_chars - 2 - kept).max(0).div_euclid(reads) - 4;
         let mut outputs = Vec::new();
         for (read, name, args) in requests {

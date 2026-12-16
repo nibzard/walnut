@@ -243,10 +243,7 @@ fn http_get_json(db: &Connection, agent: &ureq::Agent, url: &str) -> Result<Opti
         return Ok(None);
     }
     let body = resp.body_mut().read_to_string()?;
-    let valid: bool = db.scalar(
-        "SELECT json_valid(?1) AND json_type(?1)='object'",
-        [&body],
-    )?;
+    let valid: bool = db.scalar("SELECT json_valid(?1) AND json_type(?1)='object'", [&body])?;
     Ok(valid.then_some(body))
 }
 
@@ -278,7 +275,8 @@ fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<O
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = row else {
+    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = row
+    else {
         return Ok(None);
     };
     check_oauth_transport(url)?;
@@ -295,16 +293,22 @@ fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<O
             if let Some(cs) = client_secret.as_deref() {
                 form.push(("client_secret", cs));
             }
-            let body = form_post(&crate::tls::agent(seconds)?, &token_url, &form)
-                .map_err(|e| format!("MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}"))?;
-            let (new_access, new_refresh, expires_in): (Option<String>, Option<String>, Option<f64>) =
-                db.tuple(
-                    "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
-                    [&body],
-                )?;
-            let new_access = new_access
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| format!("MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"))?;
+            let body = form_post(&crate::tls::agent(seconds)?, &token_url, &form).map_err(|e| {
+                format!("MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}")
+            })?;
+            let (new_access, new_refresh, expires_in): (
+                Option<String>,
+                Option<String>,
+                Option<f64>,
+            ) = db.tuple(
+                "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
+                [&body],
+            )?;
+            let new_access = new_access.filter(|s| !s.is_empty()).ok_or_else(|| {
+                format!(
+                    "MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"
+                )
+            })?;
             let new_exp = expires_in.map(|sec| now + sec);
             db.execute(
                 "UPDATE _mcp_oauth SET access_token=?,refresh_token=coalesce(?,refresh_token),expires_at=? WHERE server=?",
@@ -313,7 +317,9 @@ fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<O
             return Ok(Some(new_access));
         }
         if expires_at.is_some_and(|exp| now >= exp) {
-            return Err(format!("MCP {name} OAuth token expired; run walnut mcp auth {name}").into());
+            return Err(
+                format!("MCP {name} OAuth token expired; run walnut mcp auth {name}").into(),
+            );
         }
     }
     Ok(Some(access_token))
@@ -453,7 +459,10 @@ impl Http {
 impl Drop for Http {
     fn drop(&mut self) {
         if let Some(session) = &self.session {
-            let mut req = self.agent.delete(&self.url).header("Mcp-Session-Id", session);
+            let mut req = self
+                .agent
+                .delete(&self.url)
+                .header("Mcp-Session-Id", session);
             for (key, value) in &self.headers {
                 req = req.header(key, value);
             }
@@ -491,7 +500,8 @@ impl Client {
             }
         }
         let pool_key = if pooled {
-            argv.as_ref().map(|a| (name.to_string(), a.clone(), env.clone()))
+            argv.as_ref()
+                .map(|a| (name.to_string(), a.clone(), env.clone()))
         } else {
             None
         };
@@ -700,7 +710,13 @@ pub fn text(db: &Connection, result: &str) -> Result<String> {
 fn slug(text: &str) -> String {
     let mut out: String = text
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
         .take(60)
         .collect();
     if out.is_empty() {
@@ -816,7 +832,9 @@ pub fn recorded(
     .optional()?
     .ok_or("replay has no unused recorded MCP result for this request in the original turn")?;
     used.push(seq);
-    response.ok_or_else(|| "replay has no recorded MCP result for this request in the original turn".into())
+    response.ok_or_else(|| {
+        "replay has no recorded MCP result for this request in the original turn".into()
+    })
 }
 
 struct Prompt {
@@ -1207,7 +1225,9 @@ fn exists(db: &Connection, name: &str) -> Result<()> {
 
 fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
-        return Err("usage: walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser]".into());
+        return Err(
+            "usage: walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser]".into(),
+        );
     };
     exists(db, name)?;
     let mut scope: Option<String> = None;
@@ -1246,13 +1266,17 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
     });
-    static RM_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)resource_metadata="([^"]+)""#).unwrap()
-    });
+    static RM_RE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"(?i)resource_metadata="([^"]+)""#).unwrap());
     let prm_url = www_auth
         .as_deref()
         .and_then(|h| RM_RE.captures(h).map(|c| c[1].to_string()))
-        .unwrap_or_else(|| format!("{}/.well-known/oauth-protected-resource", origin_of(&url).unwrap_or_default()));
+        .unwrap_or_else(|| {
+            format!(
+                "{}/.well-known/oauth-protected-resource",
+                origin_of(&url).unwrap_or_default()
+            )
+        });
     let prm = if check_oauth_transport(&prm_url).is_ok() {
         http_get_json(db, &agent, &prm_url)?
     } else {
@@ -1323,7 +1347,11 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
         let status = resp.status().as_u16();
         let rbody = resp.body_mut().read_to_string().unwrap_or_default();
         if !(200..300).contains(&status) {
-            return Err(format!("OAuth client registration HTTP {status}: {}", crate::local::clip(rbody.trim(), 300)).into());
+            return Err(format!(
+                "OAuth client registration HTTP {status}: {}",
+                crate::local::clip(rbody.trim(), 300)
+            )
+            .into());
         }
         let (cid, csec): (Option<String>, Option<String>) =
             db.tuple("SELECT ?1->>'client_id',?1->>'client_secret'", [&rbody])?;
@@ -1364,7 +1392,11 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let full_auth_url = format!("{auth_url}{sep}{qs}");
     println!("Open to authorize {name}:\n  {full_auth_url}");
     if !no_browser {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
         let _ = Command::new(opener)
             .arg(&full_auth_url)
             .stdin(Stdio::null())
@@ -1480,7 +1512,8 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
         return Err(USAGE.into());
     };
-    let (mut policy, mut auto, mut oauth, mut env) = ("ask".to_string(), false, false, "{}".to_string());
+    let (mut policy, mut auto, mut oauth, mut env) =
+        ("ask".to_string(), false, false, "{}".to_string());
     let (mut url, mut headers): (Option<String>, String) = (None, "{}".into());
     let mut i = 0;
     while i < rest.len() {
@@ -1575,7 +1608,7 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
     if oauth {
-        auth(db, &[name.clone()])?;
+        auth(db, std::slice::from_ref(name))?;
     } else {
         refreshed(db, name)?;
     }

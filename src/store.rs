@@ -154,7 +154,8 @@ pub fn location() -> Result<std::path::PathBuf> {
 
 pub fn connect(path: &str) -> Result<Connection> {
     let file = expand(path)?;
-    let mut db = Connection::open(&file).map_err(|e| format!("cannot open workspace {:?}: {e}",file))?;
+    let mut db =
+        Connection::open(&file).map_err(|e| format!("cannot open workspace {:?}: {e}", file))?;
     functions(&db)?;
     let mut started = std::time::Instant::now();
     db.busy_handler(Some(move |retries: i32| {

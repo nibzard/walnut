@@ -22,7 +22,10 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
     (
         "Conversation",
         &[
-            ("walnut", "Continue this folder’s chat · ask before local access"),
+            (
+                "walnut",
+                "Continue this folder’s chat · ask before local access",
+            ),
             ("walnut \"prompt\"", "Ask once in this folder’s latest chat"),
             ("walnut --new [prompt]", "Start a fresh conversation"),
             ("walnut -c [prompt]", "Continue the latest conversation"),
@@ -285,7 +288,10 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
 pub fn help_page(all: bool) {
     heading("A durable agent that turns repeated work into code");
     listing(&[
-        ("walnut", "Continue this folder’s chat · --new keeps the workspace"),
+        (
+            "walnut",
+            "Continue this folder’s chat · --new keeps the workspace",
+        ),
         (
             "walnut run [prompt]",
             "Run one task from an argument or standard input",

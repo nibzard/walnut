@@ -327,13 +327,23 @@ fn deliver(
     let mut states = Vec::new();
     for key in pending {
         let origin = format!("{mine}/{key}");
-        if other.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)", [&origin])? {
+        if other.scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)",
+            [&origin],
+        )? {
             states.push((key, None, true));
         } else if refusals {
             let reason: Option<String> = other
-                .scalar("SELECT reason FROM _team_refusals WHERE origin=?", [&origin])
+                .scalar(
+                    "SELECT reason FROM _team_refusals WHERE origin=?",
+                    [&origin],
+                )
                 .optional()?;
-            states.push((key, reason.map(|r| format!("blocked: the peer does not accept this {r}")), false));
+            states.push((
+                key,
+                reason.map(|r| format!("blocked: the peer does not accept this {r}")),
+                false,
+            ));
         }
     }
     if !states.is_empty() {

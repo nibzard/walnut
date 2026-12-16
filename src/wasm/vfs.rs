@@ -11,10 +11,7 @@ use std::{
 const MAX_WORKSPACE_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn init_root(db: &Connection) -> Result<()> {
-    let exists: bool = db.scalar(
-        "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path='/')",
-        [],
-    )?;
+    let exists: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path='/')", [])?;
     if !exists {
         db.execute(
             "INSERT OR IGNORE INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,unixepoch(),NULL)",

@@ -202,21 +202,19 @@ pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
             .unwrap_or(inner)
             .trim();
         (AggKind::Max, inner)
-    } else if let Some(b) = trimmed
-        .strip_prefix("len(")
-        .and_then(|s| s.strip_suffix(')'))
-        .map(str::trim)
-        .and_then(|s| s.strip_prefix('['))
-        .and_then(|s| s.strip_suffix(']'))
-        .map(str::trim)
-    {
-        (AggKind::Count, b)
     } else {
-        return None;
+        let b = trimmed
+            .strip_prefix("len(")
+            .and_then(|s| s.strip_suffix(')'))
+            .map(str::trim)
+            .and_then(|s| s.strip_prefix('['))
+            .and_then(|s| s.strip_suffix(']'))
+            .map(str::trim)?;
+        (AggKind::Count, b)
     };
     let (elem, var, src_raw, op) = if let Some(c) = RE_FILTER.captures(body) {
         let var = c[2].to_string();
-        if &c[4] != var {
+        if c[4] != var {
             return None;
         }
         (
@@ -225,10 +223,9 @@ pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
             c[3].to_string(),
             Some(parse_cmp_op(&c[5])?),
         )
-    } else if let Some(c) = RE_NOFILTER.captures(body) {
-        (c[1].to_string(), c[2].to_string(), c[3].to_string(), None)
     } else {
-        return None;
+        let c = RE_NOFILTER.captures(body)?;
+        (c[1].to_string(), c[2].to_string(), c[3].to_string(), None)
     };
     let sql = parse_src_sql(&src_raw)?;
     let map = if matches!(agg, AggKind::Count) {

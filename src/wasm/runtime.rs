@@ -432,8 +432,9 @@ impl Kernel {
                     value
                 } else if let Some(prepared) = subcall {
                     let point = tx.savepoint()?;
-                    let value = prepared
-                        .and_then(|prepared| tools::apply_subcall(&point, &session, turn, prepared));
+                    let value = prepared.and_then(|prepared| {
+                        tools::apply_subcall(&point, &session, turn, prepared)
+                    });
                     if value.is_ok() {
                         point.commit()?;
                     } else {

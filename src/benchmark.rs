@@ -66,7 +66,17 @@ impl Broker {
 pub fn run(mode: &str, prompt: &str) -> Result<()> {
     Broker::connect()?;
     if std::env::var_os("OPENAI_API_KEY").is_some()
-        || !matches!(crate::wasm::run_pure_json(b"(module (func (export \"f\") (result i64) i64.const 7))", "f", "null", crate::wasm::DEFAULT_FUEL, crate::wasm::DEFAULT_MEMORY).as_deref(), Ok("7"))
+        || !matches!(
+            crate::wasm::run_pure_json(
+                b"(module (func (export \"f\") (result i64) i64.const 7))",
+                "f",
+                "null",
+                crate::wasm::DEFAULT_FUEL,
+                crate::wasm::DEFAULT_MEMORY
+            )
+            .as_deref(),
+            Ok("7")
+        )
     {
         return Err("invalid benchmark environment".into());
     }
