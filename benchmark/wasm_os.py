@@ -3,43 +3,14 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smoke"))
+from fake_provider import serve
 
-class MockServer(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
-        if self.path != "/responses":
-            self.send_error(400)
-            return
-        if self.server.action:
-            item = dict(
-                type="function_call",
-                name="exec",
-                call_id="step",
-                arguments=json.dumps(self.server.action),
-            )
-            self.server.action = None
-        else:
-            item = dict(
-                type="message",
-                role="assistant",
-                content=[dict(type="output_text", text="done")],
-            )
-        body = json.dumps(
-            dict(output=[item], usage=dict(input_tokens=100, output_tokens=10))
-        ).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
 
 def run_cmd(binary, env, *args):
@@ -160,8 +131,7 @@ def bench_effects_and_branch(binary, root):
 
 
 def bench_tier2_squares(binary, root):
-    with HTTPServer(("127.0.0.1", 0), MockServer) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    with serve() as server:
         try:
             db_path = Path(root) / "tier2.db"
             env = dict(
@@ -180,7 +150,7 @@ def bench_tier2_squares(binary, root):
             con.commit()
 
             def turn(lang, code):
-                server.action = dict(language=lang, code=code)
+                server.replies.append(dict(exec=dict(language=lang, code=code)))
                 dt, out = run_cmd(binary, env, "run", "Compute squares")
                 res = json.loads(out)
                 row = con.execute(

@@ -3,13 +3,14 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
-import threading
 import time
 from hashlib import sha256
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smoke"))
+from fake_provider import serve
 from provider import API
 
 
@@ -40,27 +41,6 @@ def propose(db, language, cases):
     return code, dict(seconds=time.monotonic() - start, usage=response["usage"])
 
 
-class Replies(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        data = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.request_bytes += len(data)
-        if self.path != "/responses":
-            self.send_error(400)
-            return
-        if self.server.action:
-            item = dict(type="function_call", name="exec", call_id="step", arguments=json.dumps(self.server.action))
-            self.server.action = None
-        else:
-            item = dict(type="message", role="assistant", content=[dict(type="output_text", text="done")])
-        body = json.dumps(dict(output=[item], usage=dict(input_tokens=100, output_tokens=10))).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
 
 class Trial:
     def __init__(self, binary, mode, server, path):
@@ -90,7 +70,7 @@ class Trial:
         return result.stdout
 
     def step(self, phase, language, code, expected, prompt="Review recurring claims calculations"):
-        self.server.action = dict(language=language, code=code)
+        self.server.replies.append(dict(exec=dict(language=language, code=code)))
         self.server.request_bytes = 0
         start = time.monotonic()
         result = json.loads(self.command("run", prompt))
@@ -210,8 +190,7 @@ def main():
         parser.error("--live-proposals requires OPENAI_API_KEY")
     if args.repeats < 1:
         parser.error("use a positive repeat count")
-    with HTTPServer(("127.0.0.1", 0), Replies) as server, tempfile.TemporaryDirectory() as root:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    with serve() as server, tempfile.TemporaryDirectory() as root:
         for case in ("filter", "regional", "squares"):
             for mode in range(3):
                 binary = args.baseline if mode == 1 and args.baseline else args.native

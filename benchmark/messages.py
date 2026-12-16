@@ -10,12 +10,12 @@ import subprocess
 import sys
 import tempfile
 import termios
-import threading
 import time
-from http.server import HTTPServer
 from pathlib import Path
 
-from wasm_os import MockServer
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smoke"))
+from fake_provider import serve
+
 
 SPIN = "while True:\n    pass\n"
 INSERT = "host('sql', {'code': \"insert into public values('b')\"})\n"
@@ -177,8 +177,7 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix="wal-messages-") as home:
         workspace = f"{home}/state"
-        with HTTPServer(("127.0.0.1", 0), MockServer) as server:
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+        with serve() as server:
             env = dict(os.environ, WALNUT_DB=workspace,
                        OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}", OPENAI_API_KEY="offline")
 
@@ -198,7 +197,7 @@ def main():
                 sql("create table public(k text)")
                 sql("insert into public values('a')")
                 command("config", "cpython_fuel", str(fuel or 5_000_000_000))
-                server.action = dict(language=language, code=code)
+                server.replies.append(dict(exec=dict(language=language, code=code)))
                 started = time.perf_counter()
                 subprocess.run([binary, "run", *flags, "exercise"], env=env, cwd=Path.cwd(),
                                capture_output=True, text=True, timeout=200)
@@ -209,7 +208,7 @@ def main():
                 results.append((name, same, time.perf_counter() - started, output, kept if rows is not None and kept != rows else None))
             if interrupt:
                 command("config", "cpython_fuel", str(5_000_000_000))
-                server.action = dict(language="python", code=SPIN)
+                server.replies.append(dict(exec=dict(language="python", code=SPIN)))
                 started = time.perf_counter()
                 output, shown = chat_interrupt(binary, env, workspace, home)
                 results.append(("chat interrupt", output == "error: interrupted" and shown,
