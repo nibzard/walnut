@@ -1,0 +1,17 @@
+# Context
+
+## Why This Way
+The user asked to install the build with `--version` on this machine.
+`benchmark/package.sh` built `375f85d` in a temporary folder, so the
+build `d981124d` of version 16 in `target/release/walnut` did not
+change. The installed file is `a628fd2affdb7de5…`. The live workspace
+was at version 18 before the install, so the new build does not
+upgrade it.
+
+## Gotchas
+- The old installed build `e9d9806e…` of `cf7d63a` is the copy
+  `/tmp/wal-cache/walnut-cf7d63a`. A reboot clears `/tmp`.
+- The archive in `/tmp/wal-install/package-375f85d` is not a release
+  and has no tag. The full release checks ran on `4a54e41`. On
+  `375f85d` only the four commands of CI and the smoke suite on the
+  installed bytes ran.
