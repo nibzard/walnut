@@ -527,6 +527,53 @@ runs of item 10 used 0.13 dollars, and the two web checks used 0.03
 dollars. The candidate of the comparison used more cached input tokens
 than the baseline. Its cost is 0.24 dollars against 0.34 dollars.
 
+### The sign-in check
+
+`benchmark/authorization.py` checks the sign-in without a real
+provider. A mock provider on the loopback interface serves the
+metadata, the registration, the authorization, the token, and one
+tool `whoami`. On the build `7e520e42…` of `375f85d` it passes 20 of
+20 checks on 2026-12-16.
+
+- `walnut mcp add provider --oauth --url URL` registers a public
+  client for one callback on the loopback interface. The sign-in
+  request sends `code`, S256, a state, the resource, and the scope.
+  The token request sends the verifier. The workspace holds the token,
+  the refresh token, and the end time. The output shows no token.
+- A call with an ended token gets a new token through the refresh
+  token. A call with an ended token and no refresh token names the
+  repair: `walnut mcp auth provider`.
+- A denied sign-in gives `OAuth authorization denied: access_denied`.
+  A callback with another state gives `OAuth state mismatch`. Each
+  ends with exit code 1 and stores no token.
+- In a chat, the first call of an agent shows the question with three
+  answers. The server gets no call before the answer. The answer `1`
+  saves a grant for that agent, and the agent reads the result.
+
+The same script holds the procedure for a person. With `--url URL` it
+uses a private folder and a private workspace. It does not open the
+workspace of the user. Step 1 signs in. Step 2 opens a chat, sends
+`/mcp provider` and a request, and the person types `1` at the
+question. Step 3 ends the token, calls the tool again through the
+refresh token, and signs out. The record
+`~/.cache/walnut/authorization/result.txt` holds each check, the
+digest of the executable, and no token. A robot drives this procedure
+against the mock provider in the same run. Separate runs confirmed the
+answer `3`, Ctrl-C at the question, and Ctrl-C in step 1. Each gives a
+record with the failure, and no token stays in the folder.
+
+The public metadata of three providers fits the flow of Walnut, read
+on 2026-12-16: Notion `https://mcp.notion.com/mcp`, Linear
+`https://mcp.linear.app/mcp`, and Sentry `https://mcp.sentry.dev/mcp`.
+Each publishes a registration endpoint and the method `none`. GitHub
+`https://api.githubcopilot.com/mcp/` publishes no registration
+endpoint, so it needs `--client-id`.
+
+A limit of the procedure: the callback uses a random port on the
+computer of Walnut. A browser on another computer needs a tunnel, and
+Walnut waits 180 seconds. The script prints the command of the tunnel
+when `SSH_CONNECTION` is set.
+
 ### Remaining limitations
 
 These behaviors are verified and not repaired:

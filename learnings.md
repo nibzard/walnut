@@ -1042,3 +1042,25 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
   of the live workspace. A call of `walnut sql 'select 1'` in a scratch
   home gives the schema that the new build writes. The two were 18 here,
   so the first open of the live workspace did not need an upgrade.
+
+## 2026-12-16 — Sign-in check
+
+- `benchmark/authorization.py` checks the sign-in at a tool server
+  without a real provider. A mock provider on the loopback interface
+  gives the metadata, the registration, the authorization, and the
+  token. Twenty checks pass on a build of `375f85d`.
+- The sign-in of Walnut reads three documents and registers a client
+  before the browser opens: the challenge of the server, the metadata
+  of the resource, the metadata of the authorization server, and the
+  registration of the client. Build a mock from `src/mcp.rs`. Then
+  read the metadata of a real provider before a person signs in.
+- A procedure for a person needs a test without the person. The
+  procedure runs in a pseudo-terminal and prints its steps. A robot
+  reads the link, opens it, types the answer, and reads the record.
+- A cost limit for a team needs a price first. `team_max_cents 30`
+  without `team_cents_per_million` makes each delegation fail with
+  `set team_cents_per_million before limiting estimated cost`. A script
+  that needs a limit without a price uses `team_max_tokens`.
+- A process that starts in a new session gets no SIGINT from Ctrl-C.
+  A test of Ctrl-C sends the signal to the process group with
+  `os.killpg`. A real terminal sends it to the group.
