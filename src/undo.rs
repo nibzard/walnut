@@ -88,7 +88,15 @@ impl Undo {
             && !table.eq_ignore_ascii_case("fs_blobs"))
             || table.eq_ignore_ascii_case("outbox")
         {
-            db.execute_batch(&format!("CREATE TEMP TRIGGER {prefix}{i}_guard BEFORE DELETE ON main.{t} BEGIN SELECT raise(ABORT,'delete denied'); END"))?;
+            let denied = if table.eq_ignore_ascii_case("outbox") {
+                "cannot delete from outbox. A turn can only add a pending delivery with --allow-delivery".to_string()
+            } else {
+                format!("cannot delete rows from {table}. Start a new turn with --allow-destructive")
+            };
+            db.execute_batch(&format!(
+                "CREATE TEMP TRIGGER {prefix}{i}_guard BEFORE DELETE ON main.{t} BEGIN SELECT raise(ABORT,{}); END",
+                literal(&denied)
+            ))?;
         }
         let cols = db.column::<String>("SELECT name FROM pragma_table_info(?)", [table])?;
         let alias = ["rowid", "_rowid_", "oid"]

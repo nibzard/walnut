@@ -171,6 +171,7 @@ while True:
     _ok = True
     _encoded = None
     _err_msg = None
+    _lazy_lines = set()
     sys.stdin = io.StringIO("")
     sys.stdout = _out
     sys.stderr = _err
@@ -182,6 +183,8 @@ while True:
         if _RW:
             os.chdir("/workspace")
         _tree = ast.parse(_src, "<walnut>", "exec")
+        _lazy = {t.id for n in ast.walk(_tree) for t in (*getattr(n, "targets", []), getattr(n, "target", None)) if isinstance(getattr(n, "value", None), ast.Call) and isinstance(n.value.func, ast.Name) and n.value.func.id == "request" and isinstance(t, ast.Name)}
+        _lazy_lines = {n.lineno for n in ast.walk(_tree) if isinstance(n, ast.Name) and n.id in _lazy}
         _val = None
         _has_expr = False
         if _tree.body and isinstance(_tree.body[-1], ast.Expr):
@@ -210,8 +213,8 @@ while True:
             _frame = None
         _bad = linecache.getline("<walnut>", _num).strip() if _num else ""
         _err_msg = (f"line {_num}: {_bad[:320]}\n" if _num else "") + type(_fault).__name__ + ": " + str(_fault)[:1000]
-        if "request(" in _bad:
-            _err_msg += " request() returns a descriptor. Make it the final expression, or use host()."
+        if not isinstance(_fault, SyntaxError) and ("request(" in _bad or _num in _lazy_lines):
+            _err_msg += "\nrequest() returns a descriptor. Make it the final expression, or use host()."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT
@@ -604,6 +607,7 @@ struct WarmWorker {
     writer: Option<File>,
     stderr_pipe: MemoryOutputPipe,
     deadline: Arc<Mutex<Option<Instant>>>,
+    cause: Arc<Mutex<Option<&'static str>>>,
     fuel_budget: Arc<AtomicU64>,
     reset_fuel: Arc<AtomicBool>,
     last_spent: Arc<AtomicU64>,
@@ -672,20 +676,26 @@ impl WarmWorker {
         let deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(Some(
             Instant::now() + Duration::from_secs(30),
         )));
+        let cause: Arc<Mutex<Option<&'static str>>> = Arc::new(Mutex::new(None));
         let fuel_budget = Arc::new(AtomicU64::new(WORKER_BOOT_FUEL));
         let reset_fuel = Arc::new(AtomicBool::new(false));
         let start_fuel = Arc::new(AtomicU64::new(WORKER_BOOT_FUEL));
         let last_spent = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let dl_cb = Arc::clone(&deadline);
+        let cause_cb = Arc::clone(&cause);
         let fb_cb = Arc::clone(&fuel_budget);
         let rf_cb = Arc::clone(&reset_fuel);
         let sf_cb = Arc::clone(&start_fuel);
         let ls_cb = Arc::clone(&last_spent);
         let stop_cb = Arc::clone(&stop);
         store.epoch_deadline_callback(move |cx| {
+            let stopped = |why: &'static str| {
+                *cause_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+                wasmtime::Error::msg(why)
+            };
             if stop_cb.load(Ordering::Acquire) {
-                return Err(wasmtime::Error::msg("worker stopped"));
+                return Err(stopped("worker stopped"));
             }
             let cur_dl = *dl_cb.lock().unwrap_or_else(|e| e.into_inner());
             use wasmtime::AsContext;
@@ -697,17 +707,17 @@ impl WarmWorker {
                     let spent = sf_cb.load(Ordering::Acquire).saturating_sub(rem);
                     ls_cb.store(spent, Ordering::Release);
                     if spent >= fb_cb.load(Ordering::Acquire) {
-                        return Err(wasmtime::Error::msg("out of fuel"));
+                        return Err(stopped("out of fuel"));
                     }
                 }
             }
             if cur_dl.is_some() && runtime::interrupted() {
-                return Err(wasmtime::Error::msg("interrupted"));
+                return Err(stopped("interrupted"));
             }
             if let Some(dl) = cur_dl
                 && Instant::now() >= dl
             {
-                return Err(wasmtime::Error::msg("WASM timeout"));
+                return Err(stopped("WASM timeout"));
             }
             Ok(UpdateDeadline::Continue(1))
         });
@@ -758,6 +768,7 @@ impl WarmWorker {
             writer: Some(host_write),
             stderr_pipe,
             deadline,
+            cause,
             fuel_budget,
             reset_fuel,
             last_spent,
@@ -776,6 +787,7 @@ impl WarmWorker {
         mut on_rpc: impl FnMut(&str) -> Result<String>,
     ) -> std::result::Result<CpythonOutcome, (String, bool)> {
         self.jobs += 1;
+        *self.cause.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.deadline.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + timeout);
         self.fuel_budget.store(fuel_limit, Ordering::Release);
         self.last_spent.store(0, Ordering::Release);
@@ -804,14 +816,32 @@ impl WarmWorker {
                 Ok(0) => {
                     let stderr_text =
                         String::from_utf8_lossy(&self.stderr_pipe.contents()).into_owned();
-                    let detail = match self.handle.take().map(|h| h.join()) {
-                        Some(Ok(Ok(()))) => "CPython worker exited".into(),
-                        Some(Ok(Err(e))) => match e.downcast_ref::<I32Exit>() {
-                            Some(I32Exit(c)) => format!("Python exited with code {c}"),
-                            None if stderr_text.trim().is_empty() => format!("Python trap: {e}"),
-                            None => format!("Python trap: {e}\n{}", stderr_text.trim()),
+                    let stopped = *self.cause.lock().unwrap_or_else(|e| e.into_inner());
+                    let detail = match stopped {
+                        Some("WASM timeout") => format!(
+                            "Python stopped at the time limit of {} seconds. SQL changes before the stop stay. Split the work into smaller calls",
+                            timeout.as_secs_f64()
+                        ),
+                        Some("out of fuel") => format!(
+                            "Python stopped at the fuel limit of {fuel_limit} units. SQL changes before the stop stay. Reduce the work, or ask for a higher cpython_fuel"
+                        ),
+                        Some("interrupted") => "interrupted".into(),
+                        Some(_) => "CPython worker stopped".into(),
+                        None => match self.handle.take().map(|h| h.join()) {
+                            Some(Ok(Ok(()))) => "CPython worker exited".into(),
+                            Some(Ok(Err(e))) => match e.downcast_ref::<I32Exit>() {
+                                Some(I32Exit(c)) => format!("Python exited with code {c}"),
+                                None if stderr_text.trim().is_empty() => {
+                                    format!("Python trap: {}", e.root_cause())
+                                }
+                                None => format!(
+                                    "Python trap: {}\n{}",
+                                    e.root_cause(),
+                                    stderr_text.trim()
+                                ),
+                            },
+                            _ => "CPython worker crashed".into(),
                         },
-                        _ => "CPython worker crashed".into(),
                     };
                     return Err((detail, false));
                 }

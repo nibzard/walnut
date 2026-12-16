@@ -1725,7 +1725,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
   request("read_local", {"path": "examples/meeting-notes.txt"}),
   request("read_local", {"path": "examples/travel-policy.md"})
 ]</code></pre>
-<p>This list reads two files in one step. A list can have up to eight independent reads.</p>
+<p>This list reads two files in one step. A list can have up to eight independent reads. It can also hold other values, and Walnut keeps each value in its place.</p>
+<p>A folder search with <code>search_local</code> that finds no match lists up to eight of the files that it searched.</p>
 </section>
 
 <section class="chapter" aria-labelledby="luna">
@@ -2250,6 +2251,14 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>use interactive walnut --review and approve each action</code></th><td>The model wants to edit a file or to run a command without a grant.</td><td>Start with <code>walnut --review</code> and approve the action.</td></tr>
 <tr><th scope="row"><code>Local files are read only. Use read_local and search_local.</code></th><td>The model tried to edit a file or to run a command. You started with <code>--allow-local</code>, or you chose <code>r</code> in a conversation.</td><td>Start with <code>walnut --review</code> if you want edits and commands. In a conversation, type <code>/permissions ask</code>.</td></tr>
 <tr><th scope="row"><code>this turn needs --allow-destructive permission</code></th><td>The model wants to change or delete data.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>.</td></tr>
+<tr><th scope="row"><code>cannot delete rows from TABLE</code>, <code>cannot drop table NAME</code>, <code>cannot alter table NAME</code></th><td>The model tried to delete rows or to change a table in a turn without the grant. Each message ends with <code>Start a new turn with --allow-destructive</code>.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>. Or run the statement with <code>walnut sql</code>.</td></tr>
+<tr><th scope="row"><code>cannot change outbox in SQL</code></th><td>The model tried to change or delete a queued delivery.</td><td>A turn can only add a pending delivery with <code>--allow-delivery</code>. To change a row, run the statement with <code>walnut sql</code>.</td></tr>
+<tr><th scope="row"><code>cannot read _artifacts in this SQL scope</code></th><td>The model tried to read the table of artifacts with SQL.</td><td>Do nothing. The message tells the model to call <code>list_artifacts</code>.</td></tr>
+<tr><th scope="row"><code>Python stopped at the time limit of 30 seconds</code></th><td>A Python script ran longer than 30 seconds. SQL changes before the stop stay.</td><td>Ask for smaller steps.</td></tr>
+<tr><th scope="row"><code>Python stopped at the fuel limit of N units</code></th><td>A Python script did more work than <code>cpython_fuel</code> permits. SQL changes before the stop stay.</td><td>Ask for smaller steps. Or raise the limit with <code>walnut config cpython_fuel N</code>.</td></tr>
+<tr><th scope="row"><code>Python trap: wasm trap: call stack exhausted</code></th><td>The script used all the stack of the interpreter, for example with data that is nested very deeply.</td><td>Ask for shallower data or less recursion.</td></tr>
+<tr><th scope="row"><code>skill NAME has no single executable section</code>, <code>no skill named NAME</code></th><td>The model ran a skill that has text only, several code sections, or an unknown name.</td><td>Do nothing. The message tells the model how to read the skill or how to list the names.</td></tr>
+<tr><th scope="row"><code>use a list of up to eight file or artifact reads</code></th><td>The final list of a Python script has a request that is not a file or artifact read, or it has more than eight reads.</td><td>Do nothing. The message tells the model which reads a list accepts. Other values can stay in the list.</td></tr>
 <tr><th scope="row"><code>use a relative path without hidden names or parent traversal</code></th><td>The path is absolute, hidden, or uses <code>..</code>.</td><td>Start Walnut in the folder of the file. Use a relative path.</td></tr>
 <tr><th scope="row"><code>SQL timeout</code></th><td>The query ran longer than <code>sql_timeout</code>.</td><td>Narrow the query. Or increase <code>sql_timeout</code>. The value <code>0</code> stops each call.</td></tr>
 <tr><th scope="row"><code>combined output too large, narrow the queries or use LIMIT</code></th><td>A batch returned more than <code>max_chars</code> characters.</td><td>Ask for fewer rows, or set a higher <code>max_chars</code>.</td></tr>

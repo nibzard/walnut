@@ -73,8 +73,14 @@ pub fn program(
         return Err("stale verified skill, run a fresh computation".into());
     }
     let (1, Some(language), Some(code)) = (count, language, code) else {
+        let known: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1)", [&name])?;
         return Err(
-            "the skill needs exactly one executable section named sql, reads, python, wasm, wat or wasi".into(),
+            if known {
+                format!("skill {name} has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='{name}'")
+            } else {
+                format!("no skill named {name}. List names with SELECT DISTINCT skill FROM skills")
+            }
+            .into(),
         );
     };
     let input = if proposal.is_some() {
@@ -1205,21 +1211,34 @@ impl Local<'_> {
     }
 
     fn read_many(&self, db: &mut Connection, json: &str) -> Result<String> {
-        let valid: bool = db.scalar("SELECT json_array_length(?1)<=8 AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE type!='object'
-            OR coalesce(value->>'operation','') NOT IN ('read_local','search_local','read_artifact','list_artifacts')
-            OR coalesce(json_type(value,'$.arguments'),'')!='object')",
-            [json])?;
-        if !valid || json.trim() == "[]" {
-            return Err("use up to eight file or artifact reads per list".into());
+        let valid: bool = db.scalar(
+            "SELECT (SELECT count(*) FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END)<=8
+            AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type!='object' THEN 0 WHEN json_type(value,'$.operation') IS NULL THEN 0
+            ELSE coalesce(value->>'operation','') NOT IN ('read_local','search_local','read_artifact','list_artifacts')
+            OR coalesce(json_type(value,'$.arguments'),'')!='object' END)",
+            [json],
+        )?;
+        if !valid {
+            return Err("use a list of up to eight file or artifact reads. Each request in the list is one request('read_local'|'search_local'|'read_artifact'|'list_artifacts', {...}). Other values stay as they are".into());
         }
-        let requests = db.tuples::<(String, String)>(
-            "SELECT value->>'operation',value->'arguments' FROM json_each(?) ORDER BY key",
+        let requests = db.tuples::<(bool, String, String)>(
+            "SELECT CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END,
+            CASE WHEN type='object' THEN coalesce(value->>'operation','') ELSE '' END,
+            CASE WHEN type='object' THEN CASE WHEN json_type(value,'$.operation') IS NULL THEN json_quote(value) ELSE coalesce(value->'arguments','null') END
+            ELSE json_quote(value) END FROM json_each(?) ORDER BY key",
             [json],
         )?;
         let max_chars = team::cfg(db, "max_chars", 8000)?;
-        let limit = (max_chars - 2).div_euclid(requests.len() as i64) - 4;
+        let (reads, kept) = requests.iter().fold((0i64, 0i64), |(n, size), (read, _, value)| {
+            if *read { (n + 1, size) } else { (n, size + value.chars().count() as i64 + 2) }
+        });
+        let limit = (max_chars - 2 - kept).max(0).div_euclid(reads) - 4;
         let mut outputs = Vec::new();
-        for (name, args) in requests {
+        for (read, name, args) in requests {
+            if !read {
+                outputs.push(args);
+                continue;
+            }
             let result = if name.ends_with("_local") {
                 self.run(db, &name, &args, Some(limit.max(0) as usize))
             } else {

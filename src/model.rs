@@ -450,7 +450,7 @@ fn developer(db: &Connection, session: &str, turn: i64) -> Result<String> {
             info.push("Local files are read only. Commands and edits are blocked.".into());
         }
     }
-    info.push("List SQLite /workspace paths in fs_entries.".into());
+    info.push("List SQLite /workspace paths in fs_entries. Files of the local folder and imported artifacts are not there: use read_local, search_local or list_artifacts.".into());
     if let Some(mcp) = crate::mcp::context(db, session)? {
         info.push(mcp);
     }

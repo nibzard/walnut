@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 14 in one transaction.
+Walnut upgrades existing workspaces to schema version 16 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -901,7 +901,12 @@ even with destructive access. For example, use
 
 Python can return a list of up to eight independent file or artifact reads.
 Each uses the same permissions as a single read. The results share the
-output limit. See `/skill batch`.
+output limit. See `/skill batch`. The list can also hold other values,
+such as a date that the script computes. Walnut keeps each value in its
+place.
+
+A folder search with `search_local` that finds no match lists up to
+eight of the files that it searched.
 
 ```python
 [

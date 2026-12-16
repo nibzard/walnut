@@ -606,6 +606,7 @@ struct Search<'a> {
     base: Vec<&'a str>,
     hits: Vec<Hit>,
     buf: Vec<u8>,
+    names: Option<Vec<String>>,
     scanned: usize,
     skipped: usize,
     deadline: Instant,
@@ -683,6 +684,12 @@ impl Search<'_> {
             }
             self.scanned += 1;
             let relative = make_path(&self.base, folder, name);
+            if let Some(names) = &mut self.names
+                && names.len() < 8
+                && names.iter().map(String::len).sum::<usize>() < 400
+            {
+                names.push(relative.clone());
+            }
             if contains_icase(name, &self.term, self.ascii) {
                 self.hits.push(Hit::Name(relative.clone()));
             }
@@ -721,12 +728,23 @@ impl Search<'_> {
     }
 }
 
-fn report(hits: &[Hit], skipped: usize, limited: bool, ascii: bool) -> String {
-    let matches: Vec<_> = hits.iter().map(|h| h.json(ascii)).collect();
+fn report(search: &Search, limited: bool) -> String {
+    let matches: Vec<_> = search.hits.iter().map(|h| h.json(false)).collect();
+    let scanned = match &search.names {
+        Some(names) if search.hits.is_empty() => {
+            let names: Vec<_> = names.iter().map(|name| encode(name, false)).collect();
+            format!(
+                ", \"scanned\": {}, \"files\": [{}]",
+                search.scanned,
+                names.join(", ")
+            )
+        }
+        _ => String::new(),
+    };
     format!(
-        "{{\"matches\": [{}], \"skipped\": {skipped}, \"limited\": {}}}",
+        "{{\"matches\": [{}], \"skipped\": {}, \"limited\": {limited}{scanned}}}",
         matches.join(", "),
-        if limited { "true" } else { "false" }
+        search.skipped
     )
 }
 
@@ -745,6 +763,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
         base: parts(path)?,
         hits: Vec::new(),
         buf: Vec::new(),
+        names: None,
         scanned: 0,
         skipped: 0,
         deadline: Instant::now() + Duration::from_secs(3),
@@ -793,15 +812,16 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             limited
         }
         FileType::Directory if context == 0 => {
+            search.names = Some(Vec::new());
             let stopped = search.walk(&root, &mut Vec::new())?;
             stopped || search.hits.len() >= 30
         }
         _ => return Err("use a file for context or a directory for recursive search".into()),
     };
-    let mut result = report(&search.hits, search.skipped, limited, false);
+    let mut result = report(&search, limited);
     while !search.hits.is_empty() && json_len(&result) > limit {
         search.hits.pop();
-        result = report(&search.hits, search.skipped, true, false);
+        result = report(&search, true);
     }
     Ok(result)
 }

@@ -47,12 +47,17 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
         return Authorization::Allow;
     }
     let message = match ctx.action {
+        Read {table_name,..} if table_name.eq_ignore_ascii_case("_artifacts") =>
+            "cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})".into(),
         Read {table_name,column_name} => format!("cannot read {table_name}.{column_name} in this SQL scope. Use a permitted table"),
         _ if p.replay => "operation unavailable during replay. Use a read of public data".into(),
         Insert {table_name} | Update {table_name,..} | Delete {table_name} if p.reads =>
             format!("cannot write {table_name} in read mode. Use sql for permitted changes"),
         Insert {table_name} if table_name.eq_ignore_ascii_case("outbox") && !p.delivery =>
             "cannot queue delivery. Start a new turn with --allow-delivery".into(),
+        Update {table_name,..} | Delete {table_name} | Insert {table_name}
+            if table_name.eq_ignore_ascii_case("outbox") =>
+                "cannot change outbox in SQL. A turn can only add a pending delivery with --allow-delivery".into(),
         Update {table_name,..} | Delete {table_name} | Insert {table_name} =>
             format!("cannot write protected table {table_name}. Use the workspace command for this operation"),
         DropIndex {index_name,..} if !p.destructive && !index_name.starts_with('_') =>
@@ -60,6 +65,10 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
         DropView {view_name} if !p.destructive && !view_name.starts_with('_') =>
             format!("cannot drop view {view_name}. Start a new turn with --allow-destructive"),
         _ if p.reads => "operation unavailable in read mode. Use a permitted SELECT query".into(),
+        DropTable {table_name} if !p.destructive && !table_name.starts_with('_') && !table_name.eq_ignore_ascii_case("outbox") =>
+            format!("cannot drop table {table_name}. Start a new turn with --allow-destructive"),
+        AlterTable {table_name,..} if !p.destructive && !table_name.starts_with('_') && !table_name.eq_ignore_ascii_case("outbox") =>
+            format!("cannot alter table {table_name}. Start a new turn with --allow-destructive"),
         _ => "operation unavailable in workspace SQL. Use a supported workspace command".into(),
     };
     a.denied.get_or_insert(message);
