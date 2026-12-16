@@ -1,0 +1,10 @@
+{
+  "replies": [
+    {"id": "locked", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', '-c', 'mkdir -p locked && $BINARY --db locked/w.db sql \"select 1\" >/dev/null 2>&1 && chmod 555 locked; $BINARY --db locked/w.db sql \"select 1\"; code=$?; chmod 755 locked; exit $code']})"}},
+    {"id": "bad", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', '-c', 'echo \"not a workspace\" > bad.db && $BINARY --db bad.db info']})"}},
+    {"text": "Both files gave an error."}
+  ],
+  "turns": [
+    {"flags": ["--yolo"], "prompt": "Try two workspace files that cannot open."}
+  ]
+}

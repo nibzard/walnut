@@ -1,0 +1,6 @@
+Exit 1
+Walnut · cannot open workspace "locked/w.db". The file or its folder is read only. Make it writable, or copy the workspace to a writable folder
+
+Exit 1
+Walnut · cannot open workspace "bad.db". The file is not a Walnut workspace. Check the path of --db and WALNUT_DB
+
