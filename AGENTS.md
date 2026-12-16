@@ -8,18 +8,20 @@ the runtime.
 
 ## Start
 
-1. Run `cargo run --release -- --help`.
+1. Run `cargo run --profile ci -- --help`.
 2. Read `knowledge/index.md`. Check the current code against the records.
 
 ## Verify
 
-Run these commands before you commit. CI runs the same commands.
+Run these commands before you commit. CI runs the same commands. The
+`ci` profile skips link-time optimization, so a rebuild takes seconds.
+Use `--release` only for a release or a benchmark.
 
 ```sh
 cargo fmt --check
-cargo clippy --release --locked --all-features -- -D warnings
-cargo build --release --locked
-python3 smoke/run.py
+cargo clippy --profile ci --locked --all-features -- -D warnings
+cargo build --profile ci --locked
+python3 smoke/run.py --bin target/ci/walnut
 ```
 
 Prove each behavior change with a case in `smoke/cases/<name>/`. A case
