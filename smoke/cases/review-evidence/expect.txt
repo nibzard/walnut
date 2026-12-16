@@ -1,0 +1,30 @@
+1	system	
+2	user	Read six values and report them.
+3	context	
+4	route	
+5	model	{"language": "sql", "code": "select replace(replace(hex(zero
+6	result	replace(replace(hex(zeroblob(300)), '00', 'a'), 'a', 'a' || 
+7	model	{"language": "sql", "code": "select replace(hex(zeroblob(175
+8	result	replace(hex(zeroblob(1750)), '0', 'b')
+bbbbbbbbbbbbbbbbbbbbb
+9	model	{"language": "sql", "code": "select replace(hex(zeroblob(175
+10	result	replace(hex(zeroblob(1750)), '0', 'c')
+ccccccccccccccccccccc
+11	model	{"language": "sql", "code": "select replace(hex(zeroblob(175
+12	result	replace(hex(zeroblob(1750)), '0', 'd')
+ddddddddddddddddddddd
+13	model	{"language": "sql", "code": "select replace(hex(zeroblob(175
+14	result	replace(hex(zeroblob(1750)), '0', 'e')
+eeeeeeeeeeeeeeeeeeeee
+15	model	{"language": "sql", "code": "select replace(hex(zeroblob(225
+16	result	replace(hex(zeroblob(2250)), '0', 'f')
+fffffffffffffffffffff
+17	model	Six results are read.
+18	decision	
+19	end	Six results are read.
+internal:review:8fa9ad3f72d3b456f29a8f29a6def1681f0cac56078fe88145706a4210679e0e	[{"name":"unsupported","type":"choice","instructions":"Compa	{"unsupported":{"choice":"consistent","confidence":0.9,"probabilities":[{"value":"consistent","probability":0.9}]},"continue":{"probability":0.1}}
+3539	b
+3539	c
+3539	d
+3539	e
+4000	f

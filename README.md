@@ -1150,14 +1150,18 @@ With routing off, Walnut uses fixed effort and unfiltered candidates.
 A routing failure also uses this fallback.
 
 Luna reviews drafts after team results, after at least two tool results,
-or at medium or high effort. It receives excerpts from the request and
-the last four results. For drafts longer than 6,000 characters, Luna sees
-the first and last 3,000 characters. The cache uses a digest of the entire
-draft so a change in the omitted text also triggers a separate review.
-It flags contradictions and missing deliverables. A probability of at least
-0.85 on either question asks the main model to reconsider once. This
-advice cannot grant permissions or prove an answer correct. An unavailable
-review leaves the draft unchanged.
+or at medium or high effort. It receives an excerpt of the request and
+the results of the turn. Each result is cut at 4,000 characters. Walnut
+adds the newest results first and stops at 19,000 characters in all.
+For drafts longer than 6,000 characters, Luna sees the first and last
+3,000 characters. The cache uses a digest of the entire draft so a
+change in the omitted text also triggers a separate review. Luna answers
+two questions. A choice of `contradicted` with a probability of at least
+0.7 shows a conflict with the evidence. A probability of at least 0.8 on
+the second question shows that a requested deliverable is absent. Either
+result asks the main model to reconsider once. This advice cannot grant
+permissions or prove an answer correct. An unavailable review leaves the
+draft unchanged.
 
 Use `walnut config luna_review 0` to disable automatic draft review.
 Use `1` to enable it. Direct Luna requests remain available independently.

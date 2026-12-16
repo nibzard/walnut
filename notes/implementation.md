@@ -730,6 +730,162 @@ benchmark build `7d6dcdd8` of the branch `request-cache`.
 - A real live trial was not run. It costs more, and the stand-in covers
   the changed code.
 
+### Review of drafts
+
+The review used two predicates and short evidence: the first 800
+characters of the last four results. A flag needed 0.85. In the 325
+trials of the second run, it raised 51 flags: 34 on correct drafts and
+17 on wrong drafts. Five wrong drafts became correct. This is item 3 of
+the [improvement plan](improvement-plan.md#3-give-the-reviewer-the-complete-evidence-of-a-small-turn).
+
+#### Evaluation of the questions
+
+The set `/tmp/wal-cache/luna-set2.json` holds 384 cases from saved
+trials: 120 correct drafts, 120 copies with one changed number, 120
+copies without one deliverable, and 24 refusals. Each case holds the
+request, the outputs of the turn, and the draft. The scripts call
+`/v1/decisions` with `gpt-6-luna` on 2026-12-16. They are
+`luna-eval2.py`, `luna-eval4.py`, and `luna-eval5.py` in the same folder.
+
+| Form | Correct drafts flagged | Changed numbers found | Missing deliverables found | Refusals flagged |
+| --- | ---: | ---: | ---: | ---: |
+| Shipped questions, short evidence, 0.85 | 12 of 120 | 30 of 120 | 27 of 120 | 9 of 24 |
+| Shipped questions, evidence to 16,000 characters | 5 of 120 | 26 of 120 | 24 of 120 | 11 of 24 |
+| New questions, cut results, 16,000 characters | 0 of 120 | 93 of 120 | 86 of 120 | 6 of 24 |
+| New questions, whole results, 16,000 characters | 0 of 120 | 90 of 120 | 86 of 120 | 6 of 24 |
+| New questions, a marker on a cut result, 16,000 characters | 0 of 120 | 86 of 120 | 86 of 120 | 6 of 24 |
+| New questions, whole results, 19,000 characters | 0 of 120 | 92 of 120 | 86 of 120 | 6 of 24 |
+
+- The longer evidence alone changed little. The questions were the
+  limit.
+- A flag is `contradicted` at 0.7 or higher, or `continue` at 0.8 or
+  higher. The highest value on a correct draft is 0.51 and 0.63. The
+  thresholds differ from the 0.85 of the plan for this reason.
+- The marker on a cut result found 10 changed numbers fewer and 3 more.
+  The 10 cases are drafts with a wrong limit and a cut file read. Luna
+  doubts a conflict when it sees that the evidence is cut. The choice
+  `unverifiable` covers a claim outside the evidence. I do not mark a
+  cut result.
+- A budget of 24,000 found the same 92. The mean Luna input was 2,605
+  tokens against 2,590 at 19,000.
+- Two other wordings of the second question found 59 and 60 missing
+  deliverables of 120. I keep the wording.
+- Two runs of the final form gave the same counts: 92, 86, and 6. Two
+  runs of the form with cut results gave 93, 86, and 6.
+
+#### Change
+
+- `sql/review.json` holds two questions. `unsupported` is a choice:
+  `consistent`, `contradicted`, or `unverifiable`. Walnut flags
+  `contradicted` at 0.7. `continue` is a predicate. Walnut flags it at
+  0.8. The file holds the thresholds. Walnut removes them before it
+  sends the questions, so the saved question is the text that Luna saw.
+- `src/decisions.rs` builds the evidence from all results of the turn.
+  Each result is cut at 4,000 characters. Walnut adds the newest results
+  first. The sum stops at 19,000 characters after JSON escaping. A
+  newline becomes two characters in the request. `judge()` accepts
+  50,000 characters. The request, the draft, and two team results can
+  reach 30,186 characters after escaping. 19,000 keeps the review below
+  the limit. The plan proposed 40,000 characters. That can exceed the
+  limit.
+- The recheck of a replacement and the question on a team conflict keep
+  the threshold 0.85.
+- `sql/seeds.json`. The `luna_report` skill counts a flag for the new
+  answers and for rows of the old form. `SCHEMA_VERSION` is 17. The old
+  body hash is in `sql/previous-defaults.json`.
+- `README.md` and `docs/index.html` describe the evidence and the two
+  thresholds.
+- `smoke/fake_provider.py` answers a request to `/decisions`. A case
+  gives the answers with the reply `{"answers": {"name": …}}`.
+
+#### Checks
+
+- Four smoke cases pass on build `49e3eb66`. They fail on the build
+  before the change, `d333ec1b`.
+  - `review-flags-contradiction`: Luna answers `contradicted` at 0.9.
+    The journal shows the flag `["unsupported"]` and the replacement.
+  - `review-flags-missing`: Luna answers `consistent` and `continue` at
+    0.95. The journal shows the flag `["continue"]`.
+  - `review-passes-draft`: 0.69 and 0.79. The draft passes.
+  - `review-evidence`: six results of 3,539 to 4,539 characters. Luna
+    receives the newest five. The oldest result has 674 characters and
+    975 after escaping. The room is 800, so Walnut omits it. The newest
+    result is cut at 4,000.
+- `evidence-rule.py` in `/tmp/wal-cache` compares the rule in SQLite
+  3.55, in SQLite 3.45, and in Python on 12 boundary inputs. All agree.
+  The escaped sum never passes 19,000.
+- The four upgrade cases end at version 17 with the new body of
+  `luna_report`. `upgrade-from-16` is new. Its fixture is from the build
+  `d333ec1b`.
+- Format, lint, and build pass. The smoke suite passes 13 of 13.
+- On the same build: the request layout check passes 54 of 54, the
+  message check 27 of 27, the recovery check, and the offline WebAssembly
+  suites. The upgrade matrix passes from the tags v0.1.0, v0.2.0 and
+  v0.3.0, from the builds `walnut-v15` and `d333ec1b`, from two
+  workspaces with an edited shipped skill, and from a copy of the live
+  workspace. The script is `/tmp/wal-cache/upgrade-check.py` now. It is
+  not in the repository.
+- A bare `while True: pass` loop stops at the time limit of 30 seconds,
+  also with a fuel limit of 10 million. A loop that counts and
+  `sum(range(10000000))` stop at that fuel limit. The time limit protects
+  the turn. I made no change. The script is `loop-check.py`.
+
+#### Paired runs of the review
+
+Two paired runs compare the build `7d6dcdd8` (source of `d333ec1b` with
+the benchmark feature) with the new review. Each task has six pairs. The
+first run used a form with cut results (`914a8c50`). The second run used
+the final form (`72503096`) in `agents-20261216-044552-df58abbe`. Each
+cell is the sum of six trials, except the correct answers and the cached
+share.
+
+| Task | Build | Correct | Model requests | Review flags | Flags on correct drafts | Input tokens | Luna tokens | Seconds | Cost USD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expenses | `7d6dcdd8` | 6 of 6 | 24 | 0 | 0 | 31,326 | 4,410 | 48 | 0.0668 |
+| Expenses | `72503096` | 6 of 6 | 26 | 0 | 0 | 34,217 | 4,245 | 51 | 0.0699 |
+| Files | `7d6dcdd8` | 6 of 6 | 36 | 0 | 0 | 160,155 | 11,351 | 74 | 0.1724 |
+| Files | `72503096` | 6 of 6 | 40 | 0 | 0 | 186,954 | 39,660 | 84 | 0.1989 |
+| Research | `7d6dcdd8` | 6 of 6 | 30 | 1 | 1 | 74,351 | 9,504 | 50 | 0.0896 |
+| Research | `72503096` | 6 of 6 | 24 | 0 | 0 | 54,340 | 19,932 | 40 | 0.0835 |
+| Ledger | `7d6dcdd8` | 6 of 6 | 25 | 0 | 0 | 31,857 | 3,833 | 44 | 0.0653 |
+| Ledger | `72503096` | 6 of 6 | 26 | 0 | 0 | 32,255 | 3,869 | 45 | 0.0621 |
+| Parcel | `7d6dcdd8` | 6 of 6 | 24 | 1 | 1 | 36,547 | 5,788 | 44 | 0.0527 |
+| Parcel | `72503096` | 6 of 6 | 24 | 0 | 0 | 36,354 | 5,931 | 46 | 0.0518 |
+| Retention | `7d6dcdd8` | 6 of 6 | 23 | 1 | 1 | 35,427 | 6,024 | 47 | 0.0548 |
+| Retention | `72503096` | 6 of 6 | 23 | 0 | 0 | 35,406 | 6,307 | 47 | 0.0544 |
+| All | `7d6dcdd8` | 36 of 36 | 162 | 3 | 3 | 369,663 | 64,979 | 307 | 0.5016 |
+| All | `72503096` | 36 of 36 | 163 | 0 | 0 | 379,526 | 100,872 | 313 | 0.5206 |
+
+The first run (`agents-20261216-041623-0a92d186`) in one row for each
+build:
+
+| Build | Correct | Model requests | Review flags | Flags on correct drafts | Input tokens | Luna tokens | Seconds | Cost USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `7d6dcdd8` | 36 of 36 | 170 | 3 | 3 | 438,432 | 65,515 | 326 | 0.5800 |
+| `914a8c50` | 36 of 36 | 158 | 1 | 1 | 342,872 | 100,925 | 306 | 0.4893 |
+
+- The old review flagged three correct drafts in each run. The values
+  were 0.86 to 1.0 on `unsupported`: parcel, research, and retention.
+  Each flag costs one model request and one Luna call more.
+- The new review flagged none in the second run. It flagged one in the
+  first run: `continue` at 1.0 on a complete draft of the expenses task.
+  The same draft got 0.28 in the offline test.
+- Both builds give 36 correct answers in each run. The live tasks have
+  no wrong draft, so they cannot show the main gain. The evaluation
+  shows it: 92 against 30 changed numbers found, and 86 against 27
+  deliverables.
+- Luna input per review rises from 1,136 to 2,221 tokens. That is about
+  0.0001 dollar more per review.
+- The cost is 0.5206 against 0.5016 dollars in the second run, and
+  0.4893 against 0.5800 in the first run. The files task varies: 36 to
+  44 model requests for six trials. The difference of the cost is within
+  that range. The seconds are 313 against 307. Other workloads ran on
+  the machine at the same time.
+- The two runs cost about 2.1 dollars. The evaluations cost about 0.9
+  dollars.
+
+Decision: keep the change.
+
 ### Other session in the same folder
 
 The first version of this change was in the working tree of
@@ -833,3 +989,30 @@ Later changes, checked on 2026-12-16 at 02:43 UTC:
   hold the bodies that the repaired runner sent to the stand-in.
 - The second session ran `agents-20261216-030649-a48475f8` with the
   build `88c20f4a`. The disk is 93 percent full with 14 GB free.
+
+Later changes, checked on 2026-12-16 at 04:03 UTC:
+
+- `sdlc-gates` is still at `3d04c90`. The branch `request-cache` holds the
+  two repairs in `c57f464` and `ca47399`, and the review change in the
+  commit after them. Nothing of this is pushed.
+- `~/.local/bin/walnut` still links to the build `88c20f4a` in
+  `/home/agent/wal/target`. That build has the defect of the compaction
+  request. It does not have the review change.
+- The worktree `/home/agent/wal-wt/request-cache` holds the build
+  `49e3eb66fb27b5e4…` in `target/release/walnut`. It writes workspace
+  version 17.
+- `/tmp/wal-cache/walnut-bench-review` is the benchmark build of the same
+  source (`725030967e703f92…`). `walnut-bench-request-cache`
+  (`7d6dcdd8…`) is the baseline of the paired runs.
+  `walnut-before-review` (`d333ec1b…`) is the build before the review
+  change. It writes version 16. `smoke/fixtures/schema-16.db` comes from
+  it.
+- The live workspace `~/.walnut.db` is at version 16 and has no journal
+  rows. A build with version 17 makes a backup when it opens the
+  workspace.
+- The scripts and the logs of the review checks are in `/tmp/wal-cache/`:
+  `paired-review.py`, `evidence-rule.py`, `luna-eval2.py` to
+  `luna-eval5.py`, `luna-set2.json`, `upgrade-check.py`, `loop-check.py`
+  and `checks-review.log`. None of them is in the repository.
+- The disk is 93 percent full with 15 GB free. `/home/agent/wal/target`
+  uses 15 GB.

@@ -1,0 +1,35 @@
+{
+  "prompt": "How many bolts and how many nuts are in the stock? Report both counts.",
+  "config": {
+    "luna_review": "1"
+  },
+  "setup": "CREATE TABLE stock(item TEXT, units INTEGER); INSERT INTO stock VALUES ('bolt', 7); INSERT INTO stock VALUES ('nut', 5);",
+  "replies": [
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select item, units from stock order by item"
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    }
+  ]
+}

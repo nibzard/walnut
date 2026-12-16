@@ -15,14 +15,40 @@ def item(reply):
     raise ValueError(f"reply needs text, exec or tool: {reply}")
 
 
+def decision(name, answer):
+    if isinstance(answer, (int, float)):
+        return dict(type="predicate", name=name, probability=answer)
+    return dict(type="choice", name=name, choice=answer["choice"], confidence=answer["probability"],
+                probabilities=[dict(value=answer["choice"], probability=answer["probability"])])
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def send(self, data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except BrokenPipeError:
+            pass
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         request = json.loads(data or b"{}")
         server = self.server
+        if self.path == "/decisions":
+            with server.lock:
+                server.request_bytes += len(data)
+                server.requests.append(dict(path=self.path, body=request))
+                reply = server.replies.pop(0) if server.replies else dict(answers={})
+            self.send(dict(answers=[decision(name, answer) for name, answer in reply.get("answers", {}).items()],
+                           usage=dict(input_tokens=10, output_tokens=1)))
+            return
         if self.path != "/responses":
             self.send_error(400)
             return
@@ -40,15 +66,7 @@ class Handler(BaseHTTPRequestHandler):
         if reply.get("status"):
             self.send_error(reply["status"])
             return
-        body = json.dumps(dict(output=[item(reply)], usage=dict(input_tokens=100, output_tokens=10))).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except BrokenPipeError:
-            pass
+        self.send(dict(output=[item(reply)], usage=dict(input_tokens=100, output_tokens=10)))
 
 
 @contextmanager

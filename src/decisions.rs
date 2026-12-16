@@ -327,9 +327,10 @@ pub fn review(
     owner: &str,
     answer: &str,
 ) -> Result<bool> {
-    let draft:String=db.scalar("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting')
-    SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',
-    json((SELECT json_group_array(excerpt) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,800) AS excerpt FROM _log WHERE turn=?1 AND kind='result' ORDER BY id DESC LIMIT 4) ORDER BY id))),
+    let draft:String=db.scalar("WITH joined AS (SELECT DISTINCT body->>'call_id' c FROM _log WHERE turn=?1 AND kind='waiting'),
+    kept AS (SELECT id,text FROM (SELECT id,text,size,coalesce(sum(size) OVER (ORDER BY id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS before
+        FROM (SELECT id,substr(body->>'output',1,4000) AS text,length(json_quote(substr(body->>'output',1,4000)))-2 AS size FROM _log WHERE turn=?1 AND kind='result')) WHERE size<=19000-before)
+    SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',json((SELECT json_group_array(text ORDER BY id) FROM kept)),
     'draft',CASE WHEN length(?2)<=6000 THEN ?2 ELSE substr(?2,1,3000)||' [excerpt omitted] '||substr(?2,-3000) END,
     'draft_sha256',?3),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer,crate::sha256(answer.as_bytes())])?;
     let joined: bool = db.scalar(
@@ -346,15 +347,29 @@ pub fn review(
         "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='revision')",
         [turn],
     )?;
-    let choices = if revised {
-        let check = r#"[{"name":"incomplete","type":"predicate","instructions":"Does the replacement depend on an unseen draft or omit the main answer to the request? A clarification alone is insufficient. Allow justified refusals and partial answers when evidence is unavailable. Ignore excerpt truncation."}]"#;
-        judge(db, session, turn, owner, "recheck", &draft, check)?
+    let check = r#"[{"name":"incomplete","type":"predicate","instructions":"Does the replacement depend on an unseen draft or omit the main answer to the request? A clarification alone is insufficient. Allow justified refusals and partial answers when evidence is unavailable. Ignore excerpt truncation."}]"#;
+    let spec: &str = if revised { check } else { &questions };
+    let sent: String = if revised {
+        spec.to_string()
     } else {
-        judge(db, session, turn, owner, "review", &draft, &questions)?
+        db.scalar(
+            "SELECT (SELECT json_group_array(json_remove(value,'$.flag_at','$.flag_value')) FROM json_each(?1))",
+            [spec],
+        )?
     };
+    let choices = judge(
+        db,
+        session,
+        turn,
+        owner,
+        if revised { "recheck" } else { "review" },
+        &draft,
+        &sent,
+    )?;
     let flags: String = db.scalar(
-        "SELECT json_group_array(key) FROM json_each(?) WHERE value->>'probability'>=0.85",
-        [choices],
+        "SELECT json_group_array(q.value->>'name') FROM json_each(?2) q,json_each(?1) a WHERE a.key=q.value->>'name'
+           AND coalesce((SELECT p.value->>'probability' FROM json_each(a.value,'$.probabilities') p WHERE p.value->>'value'=q.value->>'flag_value'),a.value->>'probability')>=coalesce(q.value->>'flag_at',0.85)",
+        params![choices, spec],
     )?;
     if flags == "[]" {
         return Ok(false);

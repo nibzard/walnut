@@ -1762,12 +1762,12 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </details>
 <details>
 <summary>Job 2: Review of a draft</summary>
-<p>The review runs when <code>luna_review</code> is <code>1</code>, the default. The draft is eligible after at least two results, after the results of a team, or when the effort is medium or high. Luna receives excerpts of your request and of the last four results. For drafts longer than 6,000 characters, Luna sees the first and last 3,000 characters. The review cache uses a digest of the entire draft. It answers two questions:</p>
+<p>The review runs when <code>luna_review</code> is <code>1</code>, the default. The draft is eligible after at least two results, after the results of a team, or when the effort is medium or high. Luna receives an excerpt of your request and the results of the turn. Each result is cut at 4,000 characters. Walnut adds the newest results first and stops at 19,000 characters in all. For drafts longer than 6,000 characters, Luna sees the first and last 3,000 characters. The review cache uses a digest of the entire draft. It answers two questions:</p>
 <ul>
-<li>Does the evidence contradict the draft, or does the draft claim success after a failure?</li>
-<li>Is a requested deliverable absent, and can the model supply it?</li>
+<li>Does the evidence show a different value for a number, name or statement of the draft?</li>
+<li>Is a requested deliverable absent from the draft?</li>
 </ul>
-<p>A probability of 0.85 or higher on one question sends the draft back to the model for one revision. For the results of a team, Luna also looks for conflicts between agents. A conflict causes one revision at high effort.</p>
+<p>A choice of <code>contradicted</code> with a probability of 0.7 or higher sends the draft back to the model for one revision. A probability of 0.8 or higher on the second question does the same. For the results of a team, Luna also looks for conflicts between agents. A conflict causes one revision at high effort.</p>
 <p>Run <code>walnut config luna_review 0</code> to turn the review off. The review cannot prove that an answer is correct. If Luna is not available, Walnut saves the draft without a change.</p>
 </details>
 <details>

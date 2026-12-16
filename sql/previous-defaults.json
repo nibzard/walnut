@@ -1,5 +1,6 @@
 [
   ["", "", "a1f72ed4a8aeba2f621e220e0b22fe1b08c18e1124e17443e6668ee90bcb169b"],
+  ["luna_report", "sql", "226771a4a7b3b5a61e04d66a851bf85d9b8ca3523e9dc7cb4aa3f7add14c6fb1"],
   ["artifacts", "List, read and save files with provenance", "a08abd563af4d6daea6e1e8159c8d966872cd9f3d0a663558480b02c95ec8019"],
   ["artifacts", "List, read and save files with provenance", "a943a32807121b56c7683458b665b2cfb584fd5847e71571ad191f535042899a"],
   ["batch", "Read several tables, files or artifacts together", "996cdc37dd0cf9ced6abbb2256de582fe800f83b8ae7e6672d44b53f8490ad2d"],

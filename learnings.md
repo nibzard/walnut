@@ -619,7 +619,9 @@
 - SQL changes of a script stay when the script stops or fails. A file
   that the script wrote does not stay.
 - A bare `while True: pass` loop does not use fuel. Only the limit of 30
-  seconds stops it. This is open.
+  seconds stops it. I measured this on 2026-12-16. The loop stops at that
+  limit, also with a fuel limit of 10 million. A loop that counts stops at
+  the fuel limit. The time limit protects the turn, so I changed nothing.
 - A pseudo-terminal needs `\r\n` for rustyline. Send SIGINT to the child
   process, then wait for the count of kind `model` in `_log`. The journal
   has no kind `call`.
@@ -728,3 +730,28 @@
 - An `AFTER INSERT` trigger on `_log` did not change the context of a
   `route` row. I did not find the cause. Do not use this way to add a
   snapshot to an offline test.
+
+## 2026-12-16 — Review of drafts
+
+- A predicate with one threshold for two different defects flags
+  correct drafts. The old review asked one question about a wrong value
+  and about missing work. One question for each defect, with its own
+  threshold, removed the false flags: 12 of 120 became 0 of 120.
+- Count the size of evidence after JSON escaping. A newline becomes two
+  characters in a request. `length(json_quote(text))` gives the escaped
+  size in SQLite. The limit of `judge()` is 50,000 characters.
+- Do not mark a cut result in the evidence for Luna. The marker lowered
+  the changed numbers found from 93 to 86 of 120.
+- `json()` in SQLite rejects plain text with `malformed JSON`. Use
+  `json_quote()` for one text value. `json_group_array` quotes text
+  values itself.
+- Compare variants of a question in one session. Two runs of one form
+  gave the same counts. More words are not always better. Two longer
+  wordings found 26 fewer missing deliverables of 120.
+- Read the thresholds from the complete question file. The copy that
+  goes to Luna has no thresholds. A query on the copy raised no flag.
+- Score the draft and the answer of each revision in a paired run. A
+  count of flags alone does not show whether a flag was right.
+- A live benchmark with correct drafts cannot show the gain of a review.
+  Use an offline set with copies that have one changed number and one
+  removed deliverable.
