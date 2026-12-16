@@ -54,7 +54,7 @@ FACTS = {
         ("OPS 388095 cents", [r"388[ ,._]?095"]),
     ],
     "files": [
-        ("cap 5", [r"\b5\b", r"cap|team_max_agents|limits"]),
+        ("cap 5", [r"\b5\b", r"\bcap\b|team_max_agents|limits?|team agents"]),
         ("8000 characters", [r"\b8[ ,._]?000\b", r"max_chars|character"]),
         ("20000 rows", [r"\b20[ ,._]?000\b", r"rows?\b"]),
         ("100 columns", [r"\b100\b", r"columns?"]),
