@@ -1,5 +1,8 @@
 # Walnut learnings
 
+- 2026-12-16. [Code Mode](notes/code-mode.md) already works through Python
+  `mcp()` calls. Measure tool discovery separately from execution. The
+  server summary switches from names to a count above 12 tools.
 - 2026-12-15. A [new chat](notes/guide-checks.md#boundaries-of-a-clean-slate)
   keeps the current workspace. A new workspace still uses the model
   credentials from the environment. For [workspace recovery](notes/guide-checks.md#workspace-changes-after-v030),
@@ -627,3 +630,43 @@
 - The [message check](benchmark/messages.py) has 27 cases and needs no
   model. It found the malformed JSON of a mixed list before a benchmark
   did.
+
+## 2026-12-16 — Development gates and smoke cases
+
+- The repository had no CI. 18 files did not match rustfmt, and clippy
+  gave 24 warnings. `.github/workflows/ci.yml` now runs fmt, clippy with
+  `-D warnings`, the locked build and `python3 smoke/run.py`. The
+  argument and type limits in `clippy.toml` are the current maximum,
+  because SQL row tuples are the normal style.
+- `smoke/run.py` runs scripted turns against a fake provider and
+  compares journal rows with `expect.txt`. Against the build of
+  `392fd22`, two cases failed with the defects that `1cd3299` repaired:
+  a denied DELETE named no grant, and `local_files` was not in the
+  matching skills of the retention prompt. The live benchmark found
+  these defects at a cost. The smoke cases find them in seconds.
+- With `route` 0 the matching skills still go to `_log` kind `context`.
+  Check the shortlist there without a Luna call.
+- `walnut sql` opens the workspace read-only. Write setup rows with
+  Python `sqlite3`. A view uses `walnut_sha256`, so an outside
+  connection needs a stand-in function before it reads view columns.
+- `smoke/fixtures/schema-N.db` holds a workspace from each release.
+  The upgrade cases compare the upgraded layout with a new workspace and
+  check that rows and a customized skill stay. Add a fixture with
+  `smoke/make_fixture.py` for each release that changes the schema.
+- `benchmark/provider.py` is the live client. The fake provider is
+  `smoke/fake_provider.py`. Four benchmark scripts had their own copy.
+- `WasmBranchMerge` checks `VerifiedOnlyCommits`, but `branch_commit`
+  and `walnut wasm branch commit` merge without a verification, and the
+  call passes `verified` as `true`. `use_accel` gets three constants.
+  A proof of a predicate says nothing when the caller fixes its inputs.
+
+## 2026-12-16 — Repeated reads
+
+- [Nine direct reads](notes/repeated-read-cost.md) matched the saved skill
+  answers. The model path still used 21,048 tokens. Direct owner SQL
+  measures the calculation only. A sandboxed shortcut remains untested.
+
+- The [Code Mode pilot](notes/code-mode-pilot.md) used 25% fewer tokens
+  and 29% less time across six tasks. Both paths passed all fact checks.
+  One source question accounted for 56% of the token savings. Each task
+  ran once per path.

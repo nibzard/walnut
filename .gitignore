@@ -6,3 +6,4 @@ __pycache__/
 .env
 /target
 smoke/.out
+!smoke/fixtures/*.db

@@ -94,7 +94,7 @@ def run_case(binary, case_dir, out_dir):
                 walnut(*turn.get("flags", []), "run", turn["prompt"], status=turn.get("status", 0))
             actual = rows(db, (case_dir / "expect.sql").read_text())
             if case.get("same_layout_as_new"):
-                upgraded, new = layout(db, case.get("user_tables", [])), fresh_layout(binary, tmp)
+                upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
                 if upgraded != new:
                     diff = "".join(difflib.unified_diff(new.splitlines(True), upgraded.splitlines(True), "new", "upgraded"))
                     raise RuntimeError(f"upgraded layout differs from a new workspace\n{diff}")
