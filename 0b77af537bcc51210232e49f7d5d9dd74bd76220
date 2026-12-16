@@ -1,0 +1,28 @@
+# Context
+
+## Background
+The user asked for a --version flag. Walnut printed its version in no
+command. The package version was visible only in the HTTP user agent
+and in the MCP initialize reply.
+
+## Why This Way
+- The output is "walnut 0.3.0", because the user gave no format. The
+  form is the same as that of cargo and rustc.
+- The flag is read in the position of a command only, as for --help.
+  In the position of data, the same text is the value of an argument.
+- dispatch() decides the flag before the first open of the workspace.
+  A command that opens the workspace at its start also upgrades it.
+- The case runs the binary through request('command', ...) with --yolo,
+  as help-without-workspace does. It was written before the sync with
+  origin/main, in a checkout where the runner had no key `commands`.
+
+## Gotchas
+- The case holds the exact version in expect.txt. After a version bump,
+  run `python3 smoke/run.py version-flag --update` and read the rows.
+- -V is not an alias.
+- The help page, the README command table and docs/index.html do not
+  list the flag yet.
+
+## Related
+- learnings.md, section "Version flag"
+- smoke/cases/help-without-workspace
