@@ -20,9 +20,10 @@ and in the MCP initialize reply.
 - The case holds the exact version in expect.txt. After a version bump,
   run `python3 smoke/run.py version-flag --update` and read the rows.
 - -V is not an alias.
-- The help page, the README command table and docs/index.html do not
-  list the flag yet.
+- This commit does not list the flag in the help page or in a
+  document. 375f85d does.
 
 ## Related
+- 375f85d (the listing in the help page and in the documents)
 - learnings.md, section "Version flag"
 - smoke/cases/help-without-workspace
