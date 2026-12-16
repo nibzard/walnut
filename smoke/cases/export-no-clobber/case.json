@@ -1,0 +1,32 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('save_artifact', {'name': 'note.txt', 'format': 'txt', 'content': 'hello'})"
+      }
+    },
+    {
+      "text": "Saved."
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Save a note.",
+      "session": "save"
+    }
+  ],
+  "commands": [
+    {
+      "args": ["export", "1", "out.txt"]
+    },
+    {
+      "args": ["export", "1", "out.txt"],
+      "status": 1,
+      "error": "Walnut · failed to persist temporary file: File exists (os error 17)"
+    }
+  ],
+  "files": [
+    "work/out.txt"
+  ]
+}

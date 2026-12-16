@@ -1,0 +1,5 @@
+2	2	user	Say something.
+3	2	route	{"effort":"medium","confidence":null,"context":{},"compact":false,"retain":null}
+4	2	error	{"error":"model response has no answer or tool call"}
+1
+agent-blank	1

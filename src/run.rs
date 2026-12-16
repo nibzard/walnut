@@ -118,65 +118,89 @@ fn execute(
         store::select(p)?;
     }
     let mut db = store::open()?;
-    let session = format!("agent-{id}");
-    let turn = match prompt {
-        Some(mut text) => {
-            let files = attachments
-                .into_iter()
-                .map(|p| crate::artifact::Attachment::load(p))
-                .collect::<Result<Vec<_>>>()?;
-            let tx = db.immediate()?;
-            for file in files {
-                text.push_str("\nAttached artifact ID and any table names: ");
-                text.push_str(&file.save(&tx)?);
+    let result = (|| -> Result<()> {
+        let session = format!("agent-{id}");
+        let turn = match prompt {
+            Some(mut text) => {
+                let files = attachments
+                    .into_iter()
+                    .map(|p| crate::artifact::Attachment::load(p))
+                    .collect::<Result<Vec<_>>>()?;
+                let tx = db.immediate()?;
+                for file in files {
+                    text.push_str("\nAttached artifact ID and any table names: ");
+                    text.push_str(&file.save(&tx)?);
+                }
+                let turn = runtime::start_in(&tx, &session, &text, &grants)?;
+                tx.commit()?;
+                turn
             }
-            let turn = runtime::start_in(&tx, &session, &text, &grants)?;
-            tx.commit()?;
-            turn
-        }
-        None => runtime::open_turn(&db, &session)?.ok_or_else(|| {
-            *code = 2;
-            "no open turn for this session"
-        })?,
-    };
-    reply.turn = Some(turn);
-    reply.answer = runtime::run(&mut db, &session, turn).map_err(|e| {
-        if e.to_string() == "session busy" {
-            *code = 4;
-            runtime::busy(&db, &session).into()
+            None => runtime::open_turn(&db, &session)?.ok_or_else(|| {
+                *code = 2;
+                "no open turn for this session"
+            })?,
+        };
+        reply.turn = Some(turn);
+        reply.answer = runtime::run(&mut db, &session, turn).map_err(|e| {
+            if e.to_string() == "session busy" {
+                *code = 4;
+                runtime::busy(&db, &session).into()
+            } else {
+                e
+            }
+        })?;
+        reply.artifacts = db
+            .prepare(
+                "SELECT id,name,format FROM _artifacts WHERE turn_id IN (
+                SELECT ?1 UNION SELECT t.turn FROM _team_tasks t
+                JOIN _team_budgets b ON b.id=t.budget
+                WHERE b.scope='turn:'||?1 AND t.state='done'
+            ) ORDER BY id",
+            )?
+            .query_map([turn], |r| {
+                Ok(Artifact {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    format: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let usage:String=db.scalar("WITH tasks AS (SELECT t.state,t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1),
+        turns AS (SELECT ?1 AS turn UNION SELECT turn FROM tasks)
+        SELECT json_object('calls',count(*),'tokens',coalesce(sum(tok_in+tok_out),0),'cached',coalesce(sum(cached),0),'output',coalesce(sum(tok_out),0),
+        'parent_tokens',coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),'luna_calls',coalesce(sum(kind LIKE 'luna:%'),0),
+        'agents',(SELECT count(*) FROM tasks),'completed',(SELECT count(*) FROM tasks WHERE state='done'),'artifacts',?2)
+        FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn, reply.artifacts.len() as i64])?;
+        reply.usage = Some(deser_json::from_str(&usage)?);
+        if reply.answer.is_some() {
+            reply.status = "ok";
+            *code = 0
         } else {
-            e
+            reply.status = "paused";
+            *code = 3
         }
-    })?;
-    reply.artifacts = db
-        .prepare(
-            "SELECT id,name,format FROM _artifacts WHERE turn_id IN (
-            SELECT ?1 UNION SELECT t.turn FROM _team_tasks t
-            JOIN _team_budgets b ON b.id=t.budget
-            WHERE b.scope='turn:'||?1 AND t.state='done'
-        ) ORDER BY id",
-        )?
-        .query_map([turn], |r| {
-            Ok(Artifact {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                format: r.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let usage:String=db.scalar("WITH tasks AS (SELECT t.state,t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1),
-    turns AS (SELECT ?1 AS turn UNION SELECT turn FROM tasks)
-    SELECT json_object('calls',count(*),'tokens',coalesce(sum(tok_in+tok_out),0),'cached',coalesce(sum(cached),0),'output',coalesce(sum(tok_out),0),
-    'parent_tokens',coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),'luna_calls',coalesce(sum(kind LIKE 'luna:%'),0),
-    'agents',(SELECT count(*) FROM tasks),'completed',(SELECT count(*) FROM tasks WHERE state='done'),'artifacts',?2)
-    FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",[turn, reply.artifacts.len() as i64])?;
-    reply.usage = Some(deser_json::from_str(&usage)?);
-    if reply.answer.is_some() {
-        reply.status = "ok";
-        *code = 0
-    } else {
-        reply.status = "paused";
-        *code = 3
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let text = e.to_string();
+        let open = reply.turn.is_some()
+            && !text.starts_with("session busy")
+            && text != "interrupted"
+            && runtime::open_turn(
+                &db,
+                &format!("agent-{}", reply.session.as_deref().unwrap_or_default()),
+            )
+            .ok()
+            .flatten()
+                == reply.turn;
+        if open {
+            return Err(format!(
+                "{text} · use walnut run --session {} --resume",
+                reply.session.as_deref().unwrap_or("ID")
+            )
+            .into());
+        }
+        return Err(e);
     }
     Ok(())
 }

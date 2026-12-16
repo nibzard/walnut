@@ -1204,8 +1204,9 @@ impl Local<'_> {
             } else {
                 "Walnut asks to"
             };
+            let reader = if parent.is_some() { "agent" } else { "model" };
             if !approver(&format!(
-                "{who} use MCP server {server}: {shown}?\nThe server runs with your user access. The result goes to the model."
+                "{who} use MCP server {server}: {shown}?\nThe server runs with your user access. The result goes to the {reader}."
             )) {
                 return local::denied("MCP call declined. Do not retry");
             }

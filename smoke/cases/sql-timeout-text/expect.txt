@@ -1,0 +1,11 @@
+2	2	user	Run the long query, then read the note.
+3	2	context	{"matching skills":[["local_files","Search, read and edit local files or run commands, inc
+4	2	route	{"effort":"medium","confidence":null,"context":{"matching skills":[["local_files","Search,
+5	2	model	NULL
+6	2	result	{"type":"function_call_output","call_id":"step","output":"error: batch rolled back: SQL ti
+7	2	model	NULL
+8	2	result	{"type":"function_call_output","call_id":"step","output":"[1] note\nnext query works"}
+9	2	model	The query stopped at the limit.
+10	2	end	The query stopped at the limit.
+3
+agent-limit	1

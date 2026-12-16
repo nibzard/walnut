@@ -11,6 +11,13 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
     else {
         return Ok(());
     };
+    if state != "done" {
+        db.execute(
+            "UPDATE _wasm_branches SET state='discarded',finished=unixepoch(),diff_summary=?2
+             WHERE state='active' AND id=(SELECT branch FROM _team_branches WHERE task=?1)",
+            params![task, format!("task {task} {state}")],
+        )?;
+    }
     if state != "done"
         && let Some(turn) = turn
     {

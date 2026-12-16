@@ -1,0 +1,9 @@
+{
+  "commands": [
+    {
+      "args": ["restore", "missing.db"],
+      "status": 1,
+      "error": "Walnut · no workspace file at missing.db"
+    }
+  ]
+}

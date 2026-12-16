@@ -1,0 +1,29 @@
+{
+  "replies": [
+    {
+      "pause": 20
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request(\"read_local\", {\"path\": \"notes.txt\"})"
+      }
+    },
+    {
+      "text": "The notes say alpha beta."
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Read the notes.",
+      "session": "notes",
+      "interrupt": true,
+      "status": 130
+    },
+    {
+      "session": "notes",
+      "resume": true,
+      "flags": ["--allow-local"]
+    }
+  ]
+}

@@ -222,17 +222,26 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     if output == "[]" {
         return Err("missing model output".into());
     }
-    let problem: Option<String> = tx.scalar(
+    let mut problem: Option<String> = tx.scalar(
         "SELECT CASE WHEN coalesce(?1->>'status','completed')<>'completed'
            THEN 'model response '||(?1->>'status')||coalesce(': '||(?1->>'$.incomplete_details.reason'),'')
          WHEN EXISTS(SELECT 1 FROM json_each(?2) i,json_each(i.value,'$.content') c WHERE c.value->>'type'='refusal')
-           THEN 'model refused: '||(SELECT group_concat(c.value->>'refusal',char(10)) FROM json_each(?2) i,json_each(i.value,'$.content') c WHERE c.value->>'type'='refusal')
-         WHEN NOT EXISTS(SELECT 1 FROM json_each(?2) i WHERE i.value->>'type'='function_call')
-           AND NOT EXISTS(SELECT 1 FROM json_each(?2) i,json_each(i.value,'$.content') c
-             WHERE i.value->>'type'='message' AND c.value->>'type'='output_text' AND trim(c.value->>'text')<>'')
-           THEN 'model response has no answer or tool call' END",
+           THEN 'model refused: '||(SELECT group_concat(c.value->>'refusal',char(10)) FROM json_each(?2) i,json_each(i.value,'$.content') c WHERE c.value->>'type'='refusal') END",
         params![response, output],
     )?;
+    let call: bool = tx.scalar(
+        "SELECT EXISTS(SELECT 1 FROM json_each(?1) WHERE value->>'type'='function_call')",
+        [&output],
+    )?;
+    let texts: String = tx.scalar(
+        "SELECT coalesce((SELECT json_group_array(c.value->>'text') FROM json_each(?1) i,json_each(i.value,'$.content') c
+           WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'),'[]')",
+        [&output],
+    )?;
+    let texts: Vec<Option<String>> = deser_json::from_str(&texts)?;
+    if problem.is_none() && !call && !texts.iter().flatten().any(|text| !text.trim().is_empty()) {
+        problem = Some("model response has no answer or tool call".into());
+    }
     if let Some(problem) = problem {
         usage(&tx, session, turn, "model", &model, &response, elapsed)?;
         tx.commit()?;
@@ -298,7 +307,11 @@ struct Compaction<'a> {
 impl Compaction<'_> {
     fn run(&mut self, db: &mut Connection) -> Result<bool> {
         let current: i64 = if self.has_model {
-            0
+            db.scalar(
+                "SELECT count(*) FROM _log WHERE turn=?1 AND kind IN ('mail','sources')
+                   AND id>(SELECT coalesce(max(id),0) FROM _log WHERE turn=?1 AND kind='model')",
+                [self.turn],
+            )?
         } else {
             db.scalar(
                 "SELECT count(*) FROM _log WHERE turn=? AND kind IN ('user','mail','sources')",
@@ -349,12 +362,17 @@ impl Compaction<'_> {
                 other => break other?,
             }
         };
+        let keep: Option<i64> = db.scalar(
+            "SELECT min(id) FROM _log WHERE turn=?1 AND kind IN ('mail','sources')
+               AND (NOT ?2 OR id>(SELECT coalesce(max(id),0) FROM _log WHERE turn=?1 AND kind='model'))",
+            params![self.turn, self.has_model],
+        )?;
         let tx = crate::runtime::owned(db, self.session, self.owner)?;
         let text:Option<String>=tx.scalar("SELECT group_concat(c.value->>'text',char(10)) FROM json_each(?,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[&response])?;
         let Some(text) = text.filter(|s| !s.is_empty()) else {
             return Ok(false);
         };
-        let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',coalesce(CASE WHEN NOT ?3 THEN (SELECT min(id) FROM _log WHERE turn=?2 AND kind IN ('mail','sources')) END,(SELECT max(id)+1 FROM _log WHERE turn=?2)),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn,self.has_model])?;
+        let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',coalesce(?3,(SELECT max(id)+1 FROM _log WHERE turn=?2)),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn,keep])?;
         crate::runtime::log(&tx, self.session, self.turn, "summary", &summary)?;
         usage(
             &tx,

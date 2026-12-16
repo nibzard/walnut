@@ -1,0 +1,28 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request(\"consult\", {\"question\": \"Is the sky blue?\"})"
+      }
+    },
+    {
+      "pause": 20
+    },
+    {
+      "text": "The consultant stopped."
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Ask a consultant about the sky.",
+      "session": "ask",
+      "interrupt": true,
+      "status": 130
+    },
+    {
+      "session": "ask",
+      "resume": true
+    }
+  ]
+}

@@ -169,10 +169,10 @@ pub fn replace(path: &Path, restore: Option<&str>) -> Result<()> {
             .into_iter()
             .find(|f| f.file_stem().is_some_and(|s| s == id))
             .unwrap_or(store::expand(id)?);
+        let db = read(&file)?;
         if exists && file.canonicalize()? == path.canonicalize()? {
             return Err("choose a different file to restore".into());
         }
-        let db = read(&file)?;
         db.execute_batch("BEGIN")?;
         validate(&db)?;
         if db.scalar::<String>("PRAGMA quick_check", [])? != "ok" {

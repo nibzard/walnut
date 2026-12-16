@@ -1,0 +1,19 @@
+{
+  "commands": [
+    {
+      "args": ["run", "--text", "--db"],
+      "status": 2,
+      "error": "argument --db: expected one argument"
+    },
+    {
+      "args": ["run", "--text", "--bogus"],
+      "status": 2,
+      "error": "unrecognized arguments: --bogus"
+    },
+    {
+      "args": ["run", "--text", ""],
+      "status": 2,
+      "error": "the prompt is empty"
+    }
+  ]
+}

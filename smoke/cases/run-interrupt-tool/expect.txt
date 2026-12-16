@@ -1,0 +1,10 @@
+2	2	user	Ask a consultant about the sky.
+3	2	context	{"matching skills":[["decisions","Ask Luna for a probability or a choice",null]]}
+4	2	route	{"effort":"medium","confidence":null,"context":{"matching skills":[["decisions","Ask Luna 
+5	2	model	NULL
+6	2	result	{"type":"function_call_output","call_id":"step","output":"error: interrupted"}
+7	2	error	{"error":"interrupted"}
+8	2	model	The consultant stopped.
+9	2	end	The consultant stopped.
+2
+agent-ask	1

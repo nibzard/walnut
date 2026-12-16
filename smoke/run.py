@@ -110,7 +110,7 @@ def run_case(binary, case_dir, out_dir):
             if case.get("python"):
                 env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
 
-            def walnut(*args, status=0, interrupt=False, reply=None):
+            def walnut(*args, status=0, interrupt=False, reply=None, error=None):
                 command = [binary, *selected, *args]
                 limit = case.get("timeout", 120)
                 if interrupt:
@@ -130,6 +130,8 @@ def run_case(binary, case_dir, out_dir):
                     raise RuntimeError(f"walnut {' '.join(args)} exited {done.returncode}\n{done.stdout}{done.stderr}")
                 if reply is not None and done.stdout.strip().splitlines()[-1:] != [reply]:
                     raise RuntimeError(f"walnut {' '.join(args)} printed {done.stdout.strip()[-300:]!r}")
+                if error is not None and done.stderr.strip().splitlines()[-1:] != [error]:
+                    raise RuntimeError(f"walnut {' '.join(args)} printed {done.stderr.strip()[-300:]!r} on stderr")
                 return done
 
             walnut("sql", "select 1")
@@ -145,6 +147,14 @@ def run_case(binary, case_dir, out_dir):
                 resume = ["--resume"] if turn.get("resume") else []
                 walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),
                        status=turn.get("status", 0), interrupt=turn.get("interrupt", False), reply=turn.get("reply"))
+            for command in case.get("commands", []):
+                walnut(*command["args"], status=command.get("status", 0), reply=command.get("reply"), error=command.get("error"))
+            if "files" in case:
+                base = Path(db).parent
+                left = sorted(str(path.relative_to(base)) for path in base.rglob("*")
+                              if path.is_file() and not path.name.startswith(Path(db).name))
+                if left != case["files"]:
+                    raise RuntimeError(f"files beside the workspace differ from {case['files']}: {left}")
             actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests)
             if case.get("same_layout_as_new"):
                 upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)

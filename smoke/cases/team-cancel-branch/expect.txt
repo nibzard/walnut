@@ -1,0 +1,9 @@
+task-2	discarded	task 2 cancelled
+agent-team-1	model	100	10
+agent-team-2	model	100	10
+agent-team-2	model	100	10
+1	failed	deadline reached
+2	cancelled	deadline reached
+agent-team-1	end	deadline reached
+agent-team-2	end	deadline reached
+agent-parent	end	done

@@ -507,10 +507,11 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     let heartbeat = Heartbeat::start(db, session, &owner)?;
     let assignment =
         crate::team::delegated(session) && crate::team::parent_task(db, session)?.is_some();
-    let result = (|| {
-        crate::local::resume(db, session, turn)?;
+    let result: Result<Option<String>> = (|| {
+        crate::local::resume(db, session, turn, &owner)?;
         loop {
-            if !session.starts_with("agent-") && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
+            if !crate::team::delegated(session)
+                && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err("interrupted".into());
             }
@@ -569,6 +570,14 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     })();
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;
+    }
+    if let Err(e) = &result
+        && e.to_string() != "session busy"
+        && !crate::team::delegated(session)
+        && !session.starts_with("scheduled-")
+    {
+        let body: String = db.scalar("SELECT json_object('error',?)", [e.to_string()])?;
+        crate::runtime::log(db, session, turn, "error", &body)?;
     }
     drop(heartbeat);
     db.execute(

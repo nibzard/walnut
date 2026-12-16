@@ -1,0 +1,15 @@
+1	system	
+2	user	Send yourself a note, then answer.
+3	route	
+4	model	
+5	result	
+6	mail	
+7	summary	6 Summary: the agent sent a note to itself.
+8	model	
+9	end	The note says MAILBODY-INSIDE.
+0	0
+1	0
+2	1
+model
+compact
+model

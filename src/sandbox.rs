@@ -22,6 +22,14 @@ pub struct Policy {
     pub timeout: Duration,
 }
 
+fn stopped(error: Box<dyn std::error::Error>, deadline: Instant) -> Box<dyn std::error::Error> {
+    if Instant::now() >= deadline && !crate::runtime::interrupted() {
+        "SQL timeout".into()
+    } else {
+        error
+    }
+}
+
 pub fn sql_timeout(db: &Connection) -> Result<Duration> {
     let seconds: f64 = db.scalar(
         "SELECT coalesce((SELECT CAST(v AS REAL) FROM _config WHERE k='sql_timeout'),10)",
@@ -475,7 +483,7 @@ fn run_sql(
         if let Some(message) = &a.denied {
             return Err(message.clone().into());
         }
-        let output = result?;
+        let output = result.map_err(|e| stopped(e, deadline))?;
         if p.delivery && a.outbox && db.scalar::<i64>(DIRTY, [])? != dirty {
             return Err("new outbox rows must be pending with no attempts, error or claim".into());
         }
@@ -587,5 +595,5 @@ pub fn decision_inputs(
     if let Some(message) = actions.lock().unwrap().denied.take() {
         return Err(message.into());
     }
-    result
+    result.map_err(|e| stopped(e, deadline))
 }

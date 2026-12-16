@@ -1,0 +1,11 @@
+1	0	system	"You are Walnut, a helpful AI agent. You answer concisely and to the p
+2	2	user	Read the notes.
+3	2	context	{"matching skills":[["artifacts","List, read and save files with prove
+4	2	route	{"effort":"medium","confidence":null,"context":{"matching skills":[["a
+5	2	error	{"error":"interrupted"}
+6	2	permissions	["local"]
+7	2	model	NULL
+8	2	result	{"type":"function_call_output","call_id":"step","output":"alpha beta\n
+9	2	model	The notes say alpha beta.
+10	2	end	The notes say alpha beta.
+agent-notes	1

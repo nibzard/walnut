@@ -953,18 +953,17 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             .unwrap_or_default();
         {
             let utx = db.immediate()?;
-            if !current(&utx)? {
-                return Ok(false);
-            }
-            let existing = utx
-                .scalar::<i64>("SELECT count(*) FROM _usage WHERE session=?", [&session])
-                .unwrap_or(0) as usize;
             let mut added_tokens = 0i64;
-            for (kind, model, ti, c, to, secs, at) in usage_rows.into_iter().skip(existing) {
-                utx.execute(
-                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at) VALUES(?,?,?,?,?,?,?,?)",
+            for (kind, model, ti, c, to, secs, at) in usage_rows {
+                let added = utx.execute(
+                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at)
+                     SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM _usage
+                     WHERE session=?1 AND kind=?2 AND model=?3 AND tok_in=?4 AND cached=?5 AND tok_out=?6 AND secs=?7 AND at=?8)",
                     params![&session, kind, model, ti, c, to, secs, at],
                 )?;
+                if added == 0 {
+                    continue;
+                }
                 utx.execute(
                     "INSERT INTO _usage_turns VALUES(last_insert_rowid(),?)",
                     [turn],
@@ -977,7 +976,13 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                     params![added_tokens, task],
                 )?;
             }
+            let live = current(&utx)?;
             utx.commit()?;
+            if !live {
+                drop(branch_db);
+                let _ = crate::wasm::branch::tidy(&db, &branch_id);
+                return Ok(false);
+            }
         }
         match drive_res {
             Ok(None) => {
@@ -1044,6 +1049,8 @@ fn execute(path: &str, task: i64) -> Result<bool> {
                     Err(me) => {
                         let tx = db.immediate()?;
                         if !current(&tx)? {
+                            drop(tx);
+                            let _ = crate::wasm::branch::discard(&db, &branch_id);
                             return Ok(false);
                         }
                         terminal(&tx, task, "failed", local::clip(&me.to_string(), 500))?;

@@ -58,7 +58,12 @@ class Handler(BaseHTTPRequestHandler):
             hook = server.hook
             reply = hook(request) if hook else None
             if reply is None:
-                reply = server.replies.pop(0) if server.replies else dict(text=server.final)
+                key = request.get("prompt_cache_key")
+                reply = next((r for r in server.replies if r.get("for") in (None, key)), None)
+                if reply is not None:
+                    server.replies.remove(reply)
+            if reply is None:
+                reply = dict(text=server.final)
         if reply.get("pause"):
             server.paused.set()
             server.release.wait(reply["pause"])

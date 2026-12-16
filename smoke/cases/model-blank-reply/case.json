@@ -1,0 +1,15 @@
+{
+  "replies": [
+    {
+      "text": " \n "
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Say something.",
+      "session": "blank",
+      "status": 1,
+      "reply": "{\"status\":\"error\",\"session\":\"blank\",\"turn\":2,\"answer\":null,\"artifacts\":[],\"error\":\"model response has no answer or tool call · use walnut run --session blank --resume\"}"
+    }
+  ]
+}

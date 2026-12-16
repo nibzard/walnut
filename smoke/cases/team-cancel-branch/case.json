@@ -1,0 +1,32 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request(\"delegate\", {\"tasks\": [\"Read the main table\", {\"task\": \"Write a note in a branch\", \"isolate\": True}], \"budget\": {\"deadline_seconds\": 2}})"
+      }
+    },
+    {
+      "for": "agent-team-1",
+      "pause": 3
+    },
+    {
+      "for": "agent-team-2",
+      "exec": {
+        "language": "sql",
+        "code": "CREATE TABLE note(x); INSERT INTO note VALUES ('from branch')"
+      }
+    },
+    {
+      "for": "agent-team-2",
+      "pause": 5
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Read the main table and write a note in a branch.",
+      "session": "parent"
+    }
+  ],
+  "files": []
+}

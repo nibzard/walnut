@@ -381,7 +381,7 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
             let mut file = tempfile::NamedTempFile::new_in(parent)?;
             file.write_all(&data)?;
             file.as_file().sync_all()?;
-            file.persist_noclobber(path)?;
+            file.persist_noclobber(path).map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }

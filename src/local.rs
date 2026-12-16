@@ -92,7 +92,7 @@ pub fn begin(session: &str, turn: i64) {
     })
 }
 
-pub fn resume(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<()> {
+pub fn resume(db: &mut rusqlite::Connection, session: &str, turn: i64, owner: &str) -> Result<()> {
     if crate::team::delegated(session)
         || session.starts_with("scheduled-")
         || with(|a| a.chat.is_some_and(|(t, _)| t == turn))
@@ -106,13 +106,14 @@ pub fn resume(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<()>
         )
         .optional()?;
     let logged: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value='local')",[turn])?;
+    let (read, ask, approve) = with(|a| (a.permissions.contains("local"), a.ask_local, a.approve));
     let Some((path, device, inode, interactive)) = previous else {
         if logged {
             eprintln!("{session} · local access disabled because the original folder is unknown");
         }
         return Ok(());
     };
-    if !logged && !interactive {
+    if !logged && !interactive && !read {
         return Ok(());
     }
     if root().ok().as_ref() != Some(&(path.clone(), device, inode)) {
@@ -121,9 +122,13 @@ pub fn resume(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<()>
         );
         return Ok(());
     }
-    let (read, ask, approve) = with(|a| (a.permissions.contains("local"), a.ask_local, a.approve));
-    if read && logged || ask && interactive {
+    if read || ask && interactive {
         begin(session, turn);
+        if read && !logged {
+            let tx = crate::runtime::owned(db, session, owner)?;
+            crate::runtime::log(&tx, session, turn, "permissions", "[\"local\"]")?;
+            tx.commit()?;
+        }
     } else if logged && ask {
         if approve.is_some_and(|f| f(&format!("Resume with read-only access to {path:?}?"))) {
             read_only();
