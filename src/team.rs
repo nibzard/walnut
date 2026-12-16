@@ -1521,6 +1521,10 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
 }
 
 pub fn command(args: &[String]) -> Result<()> {
+    if matches!(args.first().map(String::as_str), Some("help" | "--help")) {
+        println!("{HELP}");
+        return Ok(());
+    }
     let mut db = store::open()?;
     println!("{}", invoke(&mut db, args, "owner")?);
     Ok(())

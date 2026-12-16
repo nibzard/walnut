@@ -481,11 +481,7 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
                 url = Some(args[i + 1].clone());
                 i += 2;
             }
-            _ => {
-                return Err(
-                    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]".into(),
-                );
-            }
+            _ => return Err(INSTALL_CPYTHON_USAGE.into()),
         }
     }
     let sha = if let Some(path_str) = src_path {
@@ -517,7 +513,7 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
 
 pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
     if args.is_empty() {
-        return Err("usage: walnut wasm install-pkg <wheel_or_zip> ...".into());
+        return Err(INSTALL_PKG_USAGE.into());
     }
     let tx = db.immediate()?;
     let mut u = crate::undo::Undo::new(&tx, 0, true)?;
@@ -1526,10 +1522,15 @@ pub fn daemon_cli(db: &Connection, args: &[String]) -> Result<()> {
             }
         }
         Some("serve") => serve_daemon(db)?,
-        _ => return Err("usage: walnut wasm daemon <start|stop|status>".into()),
+        _ => return Err(DAEMON_USAGE.into()),
     }
     Ok(())
 }
+
+pub const DAEMON_USAGE: &str = "usage: walnut wasm daemon <start|stop|status>";
+pub const INSTALL_CPYTHON_USAGE: &str =
+    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]";
+pub const INSTALL_PKG_USAGE: &str = "usage: walnut wasm install-pkg <wheel_or_zip> ...";
 
 fn run_with_pool(
     pool: &Mutex<Option<WarmWorker>>,

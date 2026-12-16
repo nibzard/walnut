@@ -1111,11 +1111,11 @@ pub fn race_candidates(
     }
 }
 
+pub const USAGE: &str = "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...";
+
 pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
     let [sub, rest @ ..] = args else {
-        return Err(
-            "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...".into(),
-        );
+        return Err(USAGE.into());
     };
     match sub.as_str() {
         "list" if rest.is_empty() => {
@@ -1179,11 +1179,7 @@ pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
             let candidates: Vec<Candidate> = deser_json::from_str(&raw)?;
             println!("{}", race_candidates(db, "cli", 0, "cli", &candidates)?);
         }
-        _ => {
-            return Err(
-                "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...".into(),
-            );
-        }
+        _ => return Err(USAGE.into()),
     }
     Ok(())
 }
