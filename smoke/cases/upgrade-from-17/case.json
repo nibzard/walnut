@@ -1,0 +1,5 @@
+{
+  "workspace": "schema-17.db",
+  "same_layout_as_new": true,
+  "extra_tables": ["ledger"]
+}
