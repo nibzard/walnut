@@ -1,0 +1,8 @@
+{
+  "flags": ["--yolo"],
+  "prompt": "Start the Python daemon and stop it again.",
+  "replies": [
+    {"id": "daemon", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', 'daemon.sh', '$BINARY']})"}},
+    {"text": "The daemon ran with this workspace."}
+  ]
+}

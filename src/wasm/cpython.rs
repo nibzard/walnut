@@ -1106,6 +1106,7 @@ fn spawn_daemon_detached(sock: &Path) -> Result<()> {
     }
     let mut cmd = Command::new(exe);
     cmd.args(["wasm", "daemon", "serve"])
+        .env("WALNUT_DB", crate::store::location()?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
