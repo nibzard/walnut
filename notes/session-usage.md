@@ -61,6 +61,15 @@ command frequency or identify all interactions outside this workspace.
   reviews. Compare accuracy, latency and tokens on fresh repositories
   before saving a procedure. No scheduled jobs were recorded.
 
+Results on 2026-12-16: the end of a parent after its children has 32
+passing checks in `benchmark/team.py` and two live runs. The missing end
+of turn 133 is not reproduced. See
+[Item 10](implementation.md#item-10-a-restart-between-the-children-and-the-parent).
+In 3 of 3 live runs, the second full draft took 34 to 36 seconds, and a
+list of replacements took 2.4 to 11.0 seconds. The fact errors stayed at
+zero in 21 runs. See
+[Item 13](implementation.md#item-13-the-second-full-draft).
+
 ## Open questions
 
 Which requests were deliberate product probes? Did an interruption leave

@@ -5,13 +5,16 @@ in the [HTML guide](../docs/index.html) for 0.3.0. They first ran on the
 build of `b925434` that was installed at the time. It writes schema
 version 14. The release steps repeated them on the binary from the
 archive before the tag. See [Checks on the archive](#checks-on-the-archive).
+The checks ran again on the candidate `4a54e41` on 2026-12-16. See
+[Release checks on 4a54e41](#release-checks-on-4a54e41).
 
 ## Method
 
-Seven temporary scripts held 230 checks. They are not in the repository.
-Each script takes the path of the binary as its first argument, so one
-script runs on each build. To repeat them, write a script with these
-parts:
+Seven temporary scripts held 230 checks on 2026-12-15. They are now in
+`benchmark/guide/` as `s1.py` to `s7.py` and hold 240 checks. Run
+`python3 benchmark/guide/all.py BINARY` from the repository root to run
+all seven. Each script takes the path of the binary as its first
+argument, so one script runs on each build. Each script has these parts:
 
 - A loopback HTTP server for the model. It answers the decisions route
   and the responses route of the provider. A plan gives each reply: a
@@ -35,15 +38,15 @@ No Walnut executable opened the local workspace. The scripts used
 invented inputs. The provider reported scripted usage, so the checks
 show no cost, latency, or quality of a live model.
 
-| Script | Checks | Chapters of the guide |
-| --- | ---: | --- |
-| 1 | 64 | Where your data lives, spreadsheets, saved files, files for scripts, undo and backup, model and effort, schedules, webhooks, teams, sessions |
-| 2 | 43 | `walnut run`, its options and exit codes, permissions, webhooks |
-| 3 | 37 | Connect tool servers with MCP |
-| 4 | 22 | A conversation: start, commands, an answer, the first read of a local file |
-| 5 | 14 | A conversation: attach an MCP server and approve a call |
-| 6 | 25 | An interrupt, a crash, the lease, `/resume`, and local files in a resumed turn |
-| 7 | 25 | The question for a command and for a file edit, `r`, Enter, and `--review` |
+| Script | Checks on 2026-12-15 | Checks on 2026-12-16 | Chapters of the guide |
+| --- | ---: | ---: | --- |
+| `s1.py` | 64 | 64 | Where your data lives, spreadsheets, saved files, files for scripts, undo and backup, model and effort, schedules, webhooks, teams, sessions |
+| `s2.py` | 43 | 43 | `walnut run`, its options and exit codes, permissions, webhooks |
+| `s3.py` | 37 | 38 | Connect tool servers with MCP |
+| `s4.py` | 22 | 22 | A conversation: start, commands, an answer, the first read of a local file |
+| `s5.py` | 14 | 14 | A conversation: attach an MCP server and approve a call |
+| `s6.py` | 25 | 34 | An interrupt, a crash, the lease, `/resume`, and local files in a resumed turn |
+| `s7.py` | 25 | 25 | The question for a command and for a file edit, `r`, Enter, and `--review` |
 
 ## Verified findings
 
@@ -346,3 +349,175 @@ in an interactive terminal. Declining left the file absent.
 Open question: Should Walnut eventually offer a retention period for
 managed snapshots? For now it keeps each snapshot until the owner
 removes it.
+
+## Release checks on 4a54e41
+
+Research date: 2026-12-16. The candidate is commit `4a54e41`. It adds
+the repairs of `fd730fa` and the check scripts of `c933579` to
+`8d1992f`. `bash benchmark/package.sh 4a54e41` built it from a clean
+tree in 8 minutes and 20 seconds. The archive
+`walnut-4a54e41-x86_64-unknown-linux-gnu.tar.gz` has the SHA-256
+`a8956b4ac285d8c6fa6b929a660bd57bc6759017bb39923e9bb5bd7a8212f6e3`.
+The executable in it has the SHA-256
+`c69d8708fd92a30f89aec2ecd8638cc88d92998882696c9ca773115a6bde73f6`.
+The host has Linux `6.8.0-151-generic` on x86_64 with GLIBC 2.39.
+
+I ran each row of the
+[checklist](../benchmark/README.md#checks-before-a-release) on that
+executable. Each run had a private home folder, a new workspace, and a
+loopback server for the model. No command opened the local workspace.
+`benchmark/upgrade.py` used a copy of it. The logs are in a scratch
+folder and are not in the repository.
+
+| Row | Result on `c69d8708…` |
+| --- | --- |
+| Source and archive | Pass. The tree is clean and `sha256sum -c` passes. |
+| Upgrade | Pass: 229 of 229 checks. The old builds are `v0.1.0`, `v0.2.0`, `v0.3.0`, the build of version 16, the installed program, and `6534ab2`. Each workspace upgraded twice. The copy of a real workspace kept its user rows. |
+| Invalid old data | Pass. The upgrade gives one notice for each table with a bad row and changes no bad row. |
+| Backup and recovery | Pass: 84 of 84 checks. |
+| Folder, permission, and lease recovery | Pass in the modes `folder`, `same`, `other`, `none`, and `old`. |
+| Parent and child completion | Pass: 32 of 32 checks. Two restarts with the live model also pass. See [Item 10](implementation.md#item-10-a-restart-between-the-children-and-the-parent). |
+| Team lease and retries | Pass: `lease-one-owner`, `lease-result`, `retry-owner`, `retry-result`, `crash-retry`, and `crash-child`. |
+| Merge cancellation | Pass: the five `merge-cancel` checks. The scenario `merge_conflict` passes its two checks. The task fails, the branch is `discarded`, and no file stays. |
+| Model errors | Pass: 16 of 16 checks. |
+| Messages to the model | Pass: 31 of 31 cases. |
+| Request layout | Pass: 54 of 54 checks. |
+| Compaction | Pass: 10 of 10 checks. |
+| WebAssembly | Pass: four suites. `replay_match` and `race_winner` are true, the parity is 6 of 6, and the CPython turn reverts cleanly. |
+| Merge by primary key | Pass: 6 of 6 races. |
+| Tool servers | Pass: 33 of 33 checks. |
+| Authorization | No result. The row needs a person with a dedicated account. |
+| Skills | Pass: 34 of 34 checks. |
+| SQL limits | Pass: 5 of 5 checks. |
+| Search and imports | 45 checks pass and one is skipped offline, because Walnut refuses a private address. The live web search passes. |
+| Permissions | Pass: 49 of 49 checks. |
+| Schedules | Pass: 91 of 91 checks. |
+| Redirects and artifacts | Pass: five byte comparisons. The live redirect ends at `releases/tag/1.100.1`. |
+| Command input | Pass: 56 of 56 checks. |
+| Formal models | Pass: eight TLC models find no error, and the two expected counterexamples reproduce. Four Lean models pass. See the Anneal receipts below. |
+| Live comparison | Pass: 33 trials, each `ok`, and each answer is correct on both arms. |
+| Review | Ten defects repaired in `fd730fa`. Each repair has a check. |
+
+The smoke suite passes 35 of 35 cases and the seven guide scripts pass
+240 of 240 checks on the same executable.
+
+Anneal did not run again. Its toolchain is not installed, and a new
+setup needs 4.7 GB. The four receipts of 2026-12-13 in the `target`
+folder hold the SHA-256 of each source file. The candidate has the same
+bytes in `src/approval.rs` (`1a90cd62…`), `src/permission.rs`
+(`2f1a1746…`), `src/recovery.rs` (`ca5cd21b…`), and `src/retry.rs`
+(`02e6aeed…`). Each receipt has the status `crate_verified` and no
+taint reason. The models in `formal/anneal` did not change after that
+run.
+
+### Defects that the checks found
+
+Commit `fd730fa` repairs ten defects. Each repair has a check that
+fails on `8d1992f`:
+
+1. `walnut restore` with a file that does not exist reported an error
+   of the operating system. It names the file. Check: the smoke case
+   `restore-missing`.
+2. A resumed turn with `--allow-local` got no local grant and wrote no
+   row for the permission. Check: `run-resume-flag` and one check of
+   `benchmark/guide/s6.py`.
+3. A reply with whitespace only, a refusal, or an incomplete response
+   ended the turn as an answer with exit code 0, and the turn stayed
+   open. The turn now ends with an `error` row, and the reply names
+   `--resume`. Check: `model-blank-reply`.
+4. A query that reached its time limit reported `interrupted`. It
+   reports `SQL timeout`. Check: `sql-timeout-text`.
+5. A compaction inside a turn removed the mail after the last row of
+   the model. Check: `compact-mid-turn-mail`.
+6. Ctrl+C during a tool call did not stop a named run. It stops the run
+   with exit code 130. Check: `run-interrupt-tool` and two checks of
+   `benchmark/mcp.py`.
+7. The approval question of `walnut` for a call by an agent with a
+   grant said that the model reads the result. It names the agent.
+   Check: `agent approval` in `benchmark/mcp.py`. The question needs a
+   terminal, so the smoke runner cannot hold this case.
+8. A cancelled isolated task kept its branch and its files. The branch
+   is `discarded` and the files are gone. Check: `team-cancel-branch`.
+9. The usage of a cancelled or replaced worker was not recorded. Check:
+   `merge-cancel-usage` in `benchmark/team.py`.
+10. `walnut export` left a temporary file when the target existed.
+    Check: `export-no-clobber`.
+
+`benchmark/input.py` then found a defect in the third repair. The
+resume hint came after each error of `walnut run`, also after an error
+in the arguments. The hint now comes only after a turn that ran and
+stays open. Check: `run-argument-errors`. `benchmark/input.py` passed
+41 of 56 checks before the correction and 56 of 56 after it.
+
+On the build `e3944111…` of `8d1992f`, eight of the nine smoke cases
+fail. `benchmark/team.py` passes 30 of 32 checks, `benchmark/mcp.py`
+passes 30 of 33, and `benchmark/guide/s6.py` passes 33 of 34. The same
+scripts pass on the candidate.
+
+### Live checks
+
+The live checks used `gpt-6.2-sol` for the model and `gpt-6-luna` for
+Luna. Each run had a private home folder and a new workspace.
+
+- **Web search.** I asked for the current stable version of Rust. The
+  report names `1.100.1` and cites
+  `https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/`. The API of
+  GitHub names the same version, published on 2026-11-27. The run made
+  7 calls in 8.3 seconds.
+- **Redirect.** I asked for the final address of the page
+  `https://github.com/rust-lang/rust/releases/latest` and for the
+  version in the title of that page. The answer names
+  `https://github.com/rust-lang/rust/releases/tag/1.100.1` and
+  `1.100.1`. The run made 3 calls in 6.0 seconds.
+- **Everyday comparison.** `bash benchmark/everyday.sh` compared the
+  executable of `v0.3.0` with the candidate. Each value is the median
+  of three trials.
+
+| Task | Baseline: seconds, calls, tokens | Candidate: seconds, calls, tokens |
+| --- | --- | --- |
+| research | 9.48, 7, 12,943 | 7.39, 6, 14,992 |
+| expenses | 9.33, 6, 6,677 | 8.00, 6, 6,856 |
+| review | 12.50, 6, 11,023 | 11.44, 8, 20,723 |
+| files | 14.51, 11, 29,418 | 11.30, 8, 26,727 |
+| files with two agents | not run | 28.92, 25, 101,695 |
+| recall | 1.58, 3, 2,007 | 2.72, 4, 3,226 |
+
+The `files` task had 1, 1, and 3 tool results with `error:` on the
+baseline and none on the candidate. The `review` task has a median of
+20,723 tokens on the candidate and 11,023 on the baseline. One trial of
+the baseline used 40,958 tokens, so three trials do not separate the
+two builds. The `recall` task took one more call on the candidate. I
+changed nothing for these two differences.
+
+The estimated cost of all live calls is about 4.03 dollars at the prices
+in `benchmark/agents.py`: 826 calls and 2,642,325 tokens. The
+comparison used 0.98 dollars, the runs of item 13 used 2.88 dollars, the
+runs of item 10 used 0.13 dollars, and the two web checks used 0.03
+dollars. The candidate of the comparison used more cached input tokens
+than the baseline. Its cost is 0.24 dollars against 0.34 dollars.
+
+### Remaining limitations
+
+These behaviors are verified and not repaired:
+
+- After an interrupt, a call of a tool server that is not read-only can
+  run again with a new call ID. This is the known counterexample of
+  `McpCallRetry`. A repair needs a durable record of each call with an
+  unknown outcome.
+- A stopped isolated worker continues in its copy while the lease of its
+  copy is valid. The copy is never merged, and its usage is recorded.
+- The read-only question of a resumed turn accepts `yes` only.
+- A failed child attempt pauses the parent. Each `--resume` starts the
+  next attempt, up to three.
+- A review always asks for a complete second draft. See
+  [Item 13](implementation.md#item-13-the-second-full-draft).
+
+### Open questions
+
+- Authorization needs a person. Sign in at a real provider with a
+  dedicated account, and approve a call that an agent makes.
+- No tag was made. A release needs the decision of the owner. The
+  commits after `4a54e41` change notes and scripts under `benchmark/`
+  only. They do not change `src/` or `sql/`.
+- Should a revision use a list of replacements? Variant two of item 13
+  meets its rule and is not implemented.

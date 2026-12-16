@@ -1394,6 +1394,176 @@ provider in `smoke/fake_provider.py`. The runner `smoke/run.py` accepts
 a `session` key for a turn, so that two turns of a case share one
 session.
 
+### Item 10: a restart between the children and the parent
+
+- **Question**: a restart between the last child transition and the end
+  of the parent must leave one `end` for the parent, with the outcomes
+  of its children. See
+  [item 10](improvement-plan.md#10-end-the-parent-when-all-children-fail).
+- **Scripted checks**: `benchmark/team.py` passes 32 of 32 checks on the
+  packaged executable `c69d8708…`.
+  - `restart-one-end`, `restart-usage` and `restart-idle`: two children
+    fail three times each. The parent is stopped at a request after the
+    two failures. A resume writes one `end`, and each child keeps its
+    three usage rows. A third resume returns exit code 2 and changes
+    nothing.
+  - `crash-retry` and `crash-child`: the parent is killed while a child
+    is active. A resume after the lease gives one child result and one
+    parent result.
+  - `sibling-waits` and `sibling-ends`: the parent waits for a child
+    that is held at the model. It ends once after the release.
+  - `mixed-result`, `fail-parent`, `cancel-parent` and `budget-parent`:
+    the parent ends once after a failed, a cancelled, and an exhausted
+    child.
+- **Live method**: two runs on the packaged executable with
+  `gpt-6.2-sol`, a lease of 20 seconds, a new workspace, and a loopback
+  server. The task asks for two delegated agents and a summary of 300
+  words. The server held the first request of the parent after the
+  results of its two children. I stopped the process with SIGKILL,
+  waited until the lease of the parent ended, and ran `--resume`.
+
+| Run | Before the stop | Stop after | `end` rows then | `--resume` | `end` rows at the end | Calls | Tokens | Dollars |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| `both` | two children, each with a result | 19.0 s | one for each child, none for the parent | 13.4 s, exit 0, `ok` | one in each of the three sessions | 19 | 35,479 | 0.04 |
+| `mixed` | two children, each with a result; `notes.md` does not exist | 18.0 s | one for each child, none for the parent | 40.1 s, exit 0, `ok` | one in each of the three sessions | 24 | 74,740 | 0.09 |
+
+- **Results**:
+  - The parent wrote one `end` after each resume and none before it.
+  - The lease of the parent was 19.9 and 19.7 seconds ahead after the
+    stop. The resume began after it ended.
+  - Each run has one usage row for each answered call: 19 of 19 and 24
+    of 24. The stopped request has no row, and no row is a copy.
+  - Each task has the state `done` with zero failed attempts. No child
+    started after the resume.
+  - A second `--resume` returned exit code 2 with `no open turn for this
+    session`.
+  - Each answer agrees with the sources. In `mixed`, the second child
+    read `policy.md` and got "No such file or directory" for `notes.md`.
+    Its task is `done`, and the answer names `walnut-2` as the agent
+    that could not finish.
+- **Turn 133**: the missing end of that turn is not reproduced. One
+  cause is plausible and is repaired in `fd730fa`: a blank, refused, or
+  incomplete reply left the turn open with no `error` row. See
+  [the defects](guide-checks.md#defects-that-the-checks-found).
+- **Limits**: both live restarts came after the two children ended. A
+  stop while a child is active has only the scripted checks
+  `crash-retry` and `crash-child`.
+- **State**: each condition of the item has a passing check. The cause
+  of turn 133 stays unknown.
+
+### Item 13: the second full draft
+
+- **Question**: `sql/history.sql:36` asks for a complete standalone
+  replacement at each revision. A list of replacements could cost less
+  and keep the verified parts of the first draft. See
+  [item 13](improvement-plan.md#13-avoid-the-second-full-draft).
+- **Method**: 21 live runs on the packaged executable with
+  `gpt-6.2-sol` and `gpt-6-luna`. Each run had a new workspace, a copy
+  of three tariff files, and a loopback server. The files have three
+  disagreements:
+  - The overweight surcharge is 4000 in `rates.csv` and `45.00` in
+    `policy.md`.
+  - `policy.md` makes a Returns Label free within 30 days. `rates.csv`
+    has a `free_days` column with 10 and 7 days.
+  - Iceland is in zone 4 in `zones.csv`. `policy.md` bills it as zone 3.
+
+  The task asks for two delegated agents and an onboarding report of at
+  least 6,000 characters with the file name of each fact. The server
+  changed one part of the flow in each arm:
+  - `current`: no change.
+  - `reconcile`: a developer rule asks the two agents to name each
+    disagreement with both sources.
+  - `reconciled`: variant one. The task names a third agent that reads
+    all three files and resolves the disagreements.
+  - `replacements`: variant two. The revision message asks for a JSON
+    array of `find` and `replace` items. The server applies the list to
+    the last draft and returns the new text as the reply. A passage
+    that does not occur exactly once makes the server send the original
+    request, so the model writes a complete draft.
+- **Fact check**: a script compares each draft and each final report
+  with the sources. It checks each cell of a table of services and each
+  zone next to a country code. It lists each number that no source
+  holds. I read each listed number and the final paragraph of each
+  changed draft.
+
+| Run | Wall seconds | Children seconds | Draft seconds | Revision | Revision seconds | Output tokens of the revision | Calls | Tokens | Dollars |
+| --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `current-1` | 81.4 | 11.0 | 32.2 | complete draft | 33.8 | 3,001 | 17 | 43,304 | 0.0988 |
+| `current-2` | 90.3 | 12.9 | 36.7 | complete draft | 36.1 | 2,992 | 18 | 48,555 | 0.1054 |
+| `current-3` | 94.3 | 18.3 | 36.6 | complete draft | 35.0 | 3,077 | 19 | 51,970 | 0.1067 |
+| `reconcile-1` | 136.4 | 20.5 | 37.9 | two complete drafts | 73.3 | 6,087 | 18 | 59,822 | 0.1591 |
+| `reconcile-2` | 96.7 | 23.7 | 33.0 | complete draft | 35.8 | 3,185 | 21 | 57,106 | 0.1183 |
+| `reconcile-3` | 90.2 | 11.0 | 37.6 | complete draft | 37.6 | 3,333 | 18 | 46,394 | 0.1057 |
+| `reconciled-1` | 180.6 | 17.6, then 51.9 | 35.1 | list | 16.0 | 982 | 37 | 180,814 | 0.2393 |
+| `reconciled-2` | 181.9 | 15.0, then 35.2 | 39.5 | list | 13.0 | 707 | 37 | 184,203 | 0.2328 |
+| `reconciled-3` | 194.0 | 20.2, then 35.7 | 40.7 | list, after 32.3 s of tool calls | 16.9 | 1,123 | 32 | 180,602 | 0.2752 |
+| `reconciled-4` | 200.3 | 26.8, then 56.4 | 40.6 | none | 0 | 0 | 43 | 187,590 | 0.2592 |
+| `reconciled-5` | 143.0 | 12.0, then 30.5 | 32.5 | complete draft | 37.0 | 3,254 | 25 | 96,245 | 0.1867 |
+| `reconciled-6` | 170.9 | 16.7, then 72.2 | 41.1 | none | 0 | 0 | 28 | 107,737 | 0.2035 |
+| `replacements-1` | 52.6 | 15.9 | 33.1 | none | 0 | 0 | 17 | 37,226 | 0.0727 |
+| `replacements-3` | 56.9 | 12.3 | 39.4 | none | 0 | 0 | 16 | 33,549 | 0.0680 |
+| `replacements-4` | 68.8 | 20.2 | 38.7 | list | 4.7 | 280 | 20 | 49,553 | 0.0877 |
+| `replacements-5` | 88.7 | 21.2 | 41.7 | two lists | 9.4 | 522 | 19 | 55,454 | 0.0989 |
+| `replacements-6` | 64.7 | 19.3 | 34.9 | list | 4.9 | 368 | 17 | 42,030 | 0.0765 |
+| `replacements-7` | 108.8 | 13.1 | 43.4 | list, after four replies with tool calls | 29.0 | 2,155 | 23 | 84,024 | 0.1438 |
+| `replacements-8` | 68.1 | 11.6 | 39.4 | two lists | 11.0 | 645 | 16 | 48,784 | 0.0940 |
+| `replacements-9` | 55.4 | 12.3 | 35.4 | list | 2.4 | 136 | 18 | 46,965 | 0.0820 |
+
+- **Results**:
+  - Fact errors: zero. I read each first draft and each final report
+    of the 20 valid runs against the sources. The script found no wrong
+    table cell in 41 documents with 32 cells each. Its nine flags on the
+    billing zone of Iceland are false. It listed 156 numbers that no
+    source holds. Each is a correct derived number, a count, a line
+    number, or a date.
+  - Current flow (3 runs): median 90.3 seconds, 18 calls, 48,555 tokens,
+    and 0.105 dollars. The review asks for a revision in 3 of 3 runs.
+    The complete second draft takes 33.8 to 36.1 seconds and about
+    3,000 output tokens, as much as the first draft. It keeps about half
+    of the words (similarity 0.46 to 0.51) and changes no fact.
+  - Variant one (3 runs): median 170.9 seconds, 28 calls, 107,737
+    tokens, and 0.204 dollars. Time is 1.9 times and tokens are 2.2
+    times the current flow. The parent reads three reports through 7 to
+    15 tool calls in 30 to 75 seconds before the draft. Each report
+    names the three disagreements with both sources. The review asks for
+    no revision in 2 runs and for a complete draft in 1 run.
+  - Variant two (8 runs): median 66.4 seconds, 17.5 calls, 47,875
+    tokens, and 0.085 dollars. Time is 26 percent less. The review asks
+    for no revision in 2 runs. A list follows in 5 runs: 2.4 to 11.0
+    seconds and 136 to 645 output tokens. The final text keeps 0.92 to
+    1.0 of its words.
+  - Both variants (3 runs): median 181.9 seconds and 180,814 tokens.
+    Each report names the three disagreements. The list takes 13.0 to
+    16.9 seconds and 707 to 1,123 output tokens.
+  - Developer rule (3 runs): 90.2 to 136.4 seconds and 46,394 to 59,822
+    tokens. One run has two revisions. The change is small.
+  - The 21 runs made 475 calls with 1,677,487 tokens for 2.88 dollars.
+- **Failed run**: `replacements-2` is excluded. The server encoded the
+  reply twice, and Walnut reported `missing model output`. The run costs
+  0.07 dollars and writes no final report.
+- **Decision by the rule of the plan**: the fact errors do not rise in
+  either variant. Variant one raises time and tokens, so it does not
+  stay. Variant two lowers the time and keeps the tokens, so it stays.
+  It is not implemented.
+- **Observations for an implementation**:
+  - The model can answer a revision request with tool calls. In
+    `replacements-7`, four replies in 2 to 3 seconds had no list, and
+    each came with a tool call. The fifth reply held a list of 7 edits.
+    The five replies took 29.0 seconds and 2,155 output tokens.
+  - A list fails when a passage occurs zero times or more than once.
+    The server sent the original request then. Step 3 of the item asks
+    for the same fallback.
+  - The review of the first draft gave the flags `unsupported`,
+    `continue`, `conflict`, and `incomplete`. Each first draft was
+    correct. The runs show the cost for a correct draft only. They do
+    not show how a list repairs a draft with an error.
+  - The report of `reconciled-4` ends with the evidence IDs of its child
+    sessions. I did not check whether a reader can resolve them in the
+    journal of the parent.
+- **Open question**: implement variant two? The change is in
+  `sql/history.sql` and in the path of a revision. It needs a new
+  candidate and a repeat of the release checks.
+
 ## State on this machine
 
 Checked on 2026-12-16 at 00:50 UTC. The list after this paragraph has
@@ -1651,6 +1821,43 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
   builds them again when an editor opens the project. The folder uses
   6.0 GB now: `release` (2.6 GB), `ci` (2.2 GB) and `portable`
   (1.3 GB). The free space is 22.6 GB, and the disk is 90 percent full.
+
+Later changes, checked on 2026-12-16 at 17:55 UTC:
+
+- `main` is at `8d1992f` and in sync with `origin/main`. The folder
+  `/home/agent/wal` is on `main` at `8d1992f` with a clean tree. I did
+  not write to that folder.
+- My work is in the worktree `/home/agent/wal-wt/request-cache` on the
+  branch `release-checks`. It holds `fd730fa`, `c933579`, `4a54e41`, a
+  stricter check in `benchmark/mcp.py`, and this note on `8d1992f`. I
+  push them to `main` after the four commands pass. See
+  [the release checks](guide-checks.md#release-checks-on-4a54e41).
+  - The candidate archive is
+    `/tmp/wal-release/candidate-4a54e41/walnut-4a54e41-x86_64-unknown-linux-gnu.tar.gz`
+    with the SHA-256 `a8956b4a…`. The executable is in `unpack/` of the
+    same folder (`c69d8708…`). No tag was made.
+  - The logs of the checks are in `/tmp/wal-release/final-cand/`. The
+    folders of the live runs are in `/tmp/wal-release/live/runs/`. The
+    workspaces of the comparison are under `benchmark/.runs/` of the
+    worktree.
+- `~/.local/bin/walnut` is the build `e9d9806e…` of `cf7d63a`. It
+  writes workspace version 18. The live workspace `~/.walnut.db` is at
+  version 18. No check opened it.
+- Builds for a repeat of the checks:
+  - The builds of `v0.1.0`, `v0.2.0` and `v0.3.0` are in
+    `/tmp/tmp.ejXQzHonRl/`.
+  - The build of version 16 is `/home/agent/wal/target/release/walnut`
+    (`d981124d…`).
+  - The build of `6534ab2` is `/tmp/wal-release/walnut-6534ab2`
+    (`e3944111…`).
+  - The baseline `v0.3.0` of the comparison is
+    `/tmp/wal-release/walnut-v0.3.0-baseline` (`8e29c1d0…`).
+- rust-analyzer built `target/debug` in `/home/agent/wal` again at 12:19
+  UTC. The folder uses 990 MB. I did not delete it a second time.
+- I deleted two build caches of my own in `/tmp/wal-release`: the
+  `target` folders of the baseline and of the first candidate `6534ab2`.
+  The disk has 9.7 GB free and is 96 percent full. `/tmp/wal-release`
+  uses 1.4 GB, and `target` of the worktree uses 5.0 GB.
 
 ### Upgrade of the live workspace by mistake
 

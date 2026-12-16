@@ -142,3 +142,23 @@ The failure is a crash after the server ran a tool that is not read-only
 and before Walnut saved the result. Without the marker check, the resumed
 call runs the tool again. [`Local::mcp`](../src/tools.rs) checks
 `recovery::may_start` before such a call.
+
+## Checks on the release candidate, 2026-12-16
+
+I ran the [bounded checks](../formal/README.md) on the archived tree of
+`4a54e41` with the same TLA+ tools and Java 21. The candidate changes
+no file under `formal/`.
+
+| Configuration | Distinct states | Result |
+| --- | ---: | --- |
+| `Outbox`, `Runtime`, `RuntimeStall`, `Scheduler` | 130 / 59 / 241 / 1,372 | Each model completed with no error |
+| `WasmReplay`, `WasmReplayStall`, `WasmBranchMerge` | 89 / 397 / 546 | Each model completed with no error |
+| `McpCall` | 4,557 | Completed with no error |
+| `McpCallRetry` | 1,899 before stopping | Violated `AtMostOnce`, as expected |
+| `RuntimeWaste` | 27 before stopping | Violated `NoWaste`, as expected |
+| All 4 Lean 4 models | — | Checked with Lean 4.36.0, exit 0 |
+
+Anneal did not run again. The four receipts of 2026-12-13 hold the
+SHA-256 of each source file, and the candidate has the same bytes in the
+four modules. See the
+[release checks](guide-checks.md#release-checks-on-4a54e41).

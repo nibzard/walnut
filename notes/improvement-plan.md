@@ -35,13 +35,13 @@ I checked each item against the commits and the notes on 2026-12-16.
 | 7 | Decided | Excerpts cost 0.31 dollars and complete results 0.50 dollars in one comparison. [Excerpts stay](implementation.md#evidence-and-history). |
 | 8 | Done | Commit `9174161`. A resumed turn keeps a local grant only in its folder. `benchmark/recovery.py` passes in three modes. |
 | 9 | Done | Commit `9174161`. A blocked resume names the lease time. A resume takes the lease of an owner that exited. |
-| 10 | Open | Four scripted cases each wrote one parent end. The missing end of turn 133 is not reproduced. |
+| 10 | Done | `benchmark/team.py` passes 32 of 32 checks on `c69d8708…`, and two live restarts each wrote one parent `end` with one usage row for each call. The missing end of turn 133 is not reproduced. One plausible cause is repaired in `fd730fa`. [The record](implementation.md#item-10-a-restart-between-the-children-and-the-parent). |
 | 11 | Done | Commit `9174161`. A chat continues only in the same folder. |
 | 12 | Decided | `benchmark/reuse.py` shows the learned skill in 9 of 9 trials before each edit. No change is kept. |
-| 13 | Open | Not started. |
+| 13 | Partly done | 21 live runs show zero fact errors in the current flow and in the two variants. Variant one takes 1.9 times the time. Variant two takes 26 percent less time and is not implemented. [The record](implementation.md#item-13-the-second-full-draft). |
 | 14 | Done | Commit `9174161` adds the skill. Commit `30a515c` replaces its body. [The decision](implementation.md#item-14-the-report-skill). |
 | 15a | Done | Commit `5c4f84e` lists the [checks before a release](../benchmark/README.md#checks-before-a-release). |
-| 15b | Partly done | No release candidate exists. On build `e9d9806e75288dc2…`, seven rows of the [checklist](../benchmark/README.md#checks-before-a-release) pass: Upgrade, Folder, permission, and lease recovery, Messages to the model, Request layout, Compaction, WebAssembly, and Merge by primary key. The other rows have no result for this source. The rows Authorization and Live comparison need a person and a live model. |
+| 15b | Partly done | The candidate `4a54e41` with the executable `c69d8708…` has a passing result for 25 of the 26 rows of the [checklist](../benchmark/README.md#checks-before-a-release). The row Authorization needs a person. The review repaired ten defects in `fd730fa`. No tag was made. [The record](guide-checks.md#release-checks-on-4a54e41). |
 | 16 | Done | Commits `9174161` and `1cd3299`. `benchmark/messages.py` passes 31 of 31 cases. |
 | 17 | Done | Each message of the guide and of the plan has a reproduction and a recovery. Four more messages name the file or the next step. Commit `76ded6c` adds the next step to three errors of a Python script. [The record](implementation.md#item-17-the-messages-that-stop-a-reader). |
 | 18 | Partly done | The static build `4ba49c133ac7cefb…` of `cf7d63a` passes its checks and is not published. [The record](implementation.md#static-build-of-the-new-source). |
@@ -52,7 +52,9 @@ Two changes of 2026-12-16 are not items of the plan: the interrupt of
 `7601798`. Four more are of the same day: help before the workspace
 opens in `9e2a94c`, the workspace of the detached daemon in `a358504`,
 the next step in three Python errors in `76ded6c`, and the skip of a
-Python case without the runtime, also in `76ded6c`.
+Python case without the runtime, also in `76ded6c`. The release checks
+of 2026-12-16 repaired ten more defects in `fd730fa`. Each repair has a
+check. See [the record](guide-checks.md#defects-that-the-checks-found).
 
 ## Delivery order
 
@@ -445,6 +447,9 @@ Neither calculation establishes the effect of this change.
 - **Done when**: the parent waits for required work, records one `end`
   with accurate child outcomes, and starts no extra child after exhaustion.
   Repeat resume and confirm that usage is counted once.
+- **Result** (2026-12-16): `benchmark/team.py` passes 32 of 32 checks,
+  and two live restarts each wrote one parent `end`. See
+  [the record](implementation.md#item-10-a-restart-between-the-children-and-the-parent).
 
 ### 11. Continue the chat of the current folder
 
@@ -537,6 +542,10 @@ Neither calculation establishes the effect of this change.
 - **Done when**: the note records seconds, tokens, and fact errors for the
   current flow and for the two variants. A variant stays only when the
   fact errors do not rise and total time or token use falls.
+- **Result** (2026-12-16): 21 live runs. The fact errors stay at zero in
+  each variant. Variant one takes 1.9 times the time. Variant two takes
+  26 percent less time and is not implemented. See
+  [the record](implementation.md#item-13-the-second-full-draft).
 
 ### 14. Add a `report` skill
 
@@ -598,6 +607,9 @@ Neither calculation establishes the effect of this change.
 - **Current state** (2026-12-16): `benchmark/README.md` has the checklist.
   `benchmark/guide/` holds the seven guide scripts with 240 checks.
   `benchmark/` holds one script for each scripted row of the checklist.
+  The candidate `4a54e41` has a passing result for 25 of the 26 rows on
+  2026-12-16. The [record](guide-checks.md#release-checks-on-4a54e41)
+  holds the numbers and the open row.
 - **15a. Start in phase 1**: add a checklist to `benchmark/README.md`.
   Give each path above an entry with the command, expected result,
   executable type, digest, date, and evidence link. Track reusable guide

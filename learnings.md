@@ -973,3 +973,39 @@ script for each row now. The scripts found these defects on the build of
   draft, or it reads an old answer.
 - `continue` is a keyword of Python. Build a reply with a dict and `|`,
   not with a keyword argument of that name.
+
+The live runs of 2026-12-16 for plan items 10 and 13 add these lessons.
+See [the record](notes/implementation.md#item-13-the-second-full-draft).
+
+- Write the request log when each run ends. The harness of item 13
+  wrote it at its last line, and 14 of 21 runs lost it.
+- Change no module of a harness while runs wait on it. Six runs started
+  with a fact checker in a broken state, and one arm received the
+  change of another arm. I kept them as a separate arm.
+- Run the complete harness against a local stand-in for the model
+  provider before the paid runs. The last six runs had no failure.
+- A proxy that changes a model reply must return bytes. It encoded a
+  text reply a second time, and Walnut reported `missing model output`.
+- A rule that holds a request must name that request exactly. The
+  first rule of item 10 held the request after the first tool result.
+- A developer rule does not change a flow that the user prompt fixes.
+  The rule asked for a third agent, the prompt named two, and the model
+  delegated two agents in 3 of 3 runs.
+- The model can answer a request for a list of changes with tool calls.
+  In one run of six, four replies came with tool calls, and the list
+  came with the fifth.
+- A complete second draft costs as much as the first draft and keeps
+  about half of its words. In 3 of 3 runs, the facts did not change.
+- A list of replacements took 2.4 to 11.0 seconds and 136 to 645 output
+  tokens. A complete second draft took 34 to 36 seconds and about 3,000
+  output tokens.
+- A third agent that resolves disagreements doubles the time and the
+  tokens of a turn. The parent reads three reports before it drafts.
+- A checker of zones flags a billing zone next to a listed zone. One
+  source lists Iceland in zone 4, and another bills it as zone 3. Read
+  each flag before you count an error.
+- A diff of words cannot show a changed sentence where bold markers
+  split the words. Read the final paragraph of the changed draft.
+- The receipts of Anneal hold the SHA-256 of each source file. A
+  candidate with the same bytes in the four modules keeps the result of
+  the old run.
