@@ -60,8 +60,19 @@ def fresh_layout(binary, tmp):
     return layout(db)
 
 
+def fill(value, binary):
+    if isinstance(value, str):
+        return value.replace("$BINARY", binary)
+    if isinstance(value, list):
+        return [fill(item, binary) for item in value]
+    if isinstance(value, dict):
+        return {key: fill(item, binary) for key, item in value.items()}
+    return value
+
+
 def run_case(binary, case_dir, out_dir):
     case = json.loads((case_dir / "case.json").read_text())
+    replies = fill(case.get("replies", []), binary)
     with tempfile.TemporaryDirectory(prefix=f"walnut-smoke-{case_dir.name}-") as tmp:
         work = Path(tmp) / "work"
         if (case_dir / "files").is_dir():
@@ -72,11 +83,15 @@ def run_case(binary, case_dir, out_dir):
         if case.get("workspace"):
             shutil.copyfile(ROOT / "fixtures" / case["workspace"], db)
         log = []
-        with serve(case.get("replies", []), case.get("final", "done")) as provider:
-            env = dict(os.environ, WALNUT_DB=str(db), HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
+        with serve(replies, case.get("final", "done")) as provider:
+            selected = ["--db", str(db)] if case.get("db_flag") else []
+            env = dict(os.environ, HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
+            env.pop("WALNUT_DB", None)
+            if not case.get("db_flag"):
+                env["WALNUT_DB"] = str(db)
 
             def walnut(*args, status=0, interrupt=False, reply=None):
-                command = [binary, *args]
+                command = [binary, *selected, *args]
                 limit = case.get("timeout", 120)
                 if interrupt:
                     proc = subprocess.Popen(command, env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

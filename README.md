@@ -98,7 +98,9 @@ locally. Model requests can include imported data and file excerpts.
 Walnut creates `~/.walnut.db` on first use. Run `walnut --db ./project.db`
 to open a separate workspace for one chat. Put `--db PATH` before any
 command to override `WALNUT_DB` for one invocation. For example, run
-`walnut --db ./project.db info` to check the file.
+`walnut --db ./project.db info` to check the file. A command that the
+agent runs receives the same path in `WALNUT_DB`. For example,
+`walnut export ID PATH` in a session reads the workspace of that session.
 
 Walnut asks before creating a file at an explicit path in a terminal.
 Scripts still create it automatically. The parent directory must exist.

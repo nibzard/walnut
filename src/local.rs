@@ -1022,6 +1022,7 @@ pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -
     }
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
+    cmd.env("WALNUT_DB", crate::store::location()?);
     output(cmd)
 }
 

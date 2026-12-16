@@ -319,7 +319,7 @@ walnut --help</code></pre>
 <pre data-lang="sh"><code>export WALNUT_DB="$HOME/projects/alpha/walnut.db"
 walnut import data/expenses.csv</code></pre>
 <p>The folder must exist. Walnut creates the default workspace automatically. For an explicit path, it asks before creating the file in a terminal. Scripts still create it automatically. Creation and upgrade notices go to standard error.</p>
-<p>Use <code>walnut --db ./alpha.db</code> to open a separate workspace for one chat. Put <code>--db PATH</code> before a command to override <code>WALNUT_DB</code> for that command. For example, <code>walnut --db ./alpha.db info</code> shows the path and schema without creating or upgrading the workspace.</p>
+<p>Use <code>walnut --db ./alpha.db</code> to open a separate workspace for one chat. Put <code>--db PATH</code> before a command to override <code>WALNUT_DB</code> for that command. For example, <code>walnut --db ./alpha.db info</code> shows the path and schema without creating or upgrading the workspace. A command that the agent runs receives the same path in <code>WALNUT_DB</code>. For example, <code>walnut export ID PATH</code> in a session reads the workspace of that session.</p>
 <p>Use <code>--new</code> for a new conversation in the same workspace. Use <code>--fresh</code> to <a href="#undo-and-backup">save the old workspace and start over</a>.</p>
 <div class="table-wrap">
 <table>
