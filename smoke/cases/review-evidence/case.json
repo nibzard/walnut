@@ -1,0 +1,56 @@
+{
+  "prompt": "Read six values and report them.",
+  "config": {
+    "luna_review": "1"
+  },
+  "replies": [
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(replace(hex(zeroblob(300)), '00', 'a'), 'a', 'a' || char(10))"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(hex(zeroblob(1750)), '0', 'b')"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(hex(zeroblob(1750)), '0', 'c')"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(hex(zeroblob(1750)), '0', 'd')"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(hex(zeroblob(1750)), '0', 'e')"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select replace(hex(zeroblob(2250)), '0', 'f')"
+      }
+    },
+    {
+      "text": "Six results are read."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.1
+      }
+    }
+  ]
+}

@@ -75,7 +75,7 @@
     [
       "luna_report",
       "sql",
-      "SELECT CASE WHEN call_id LIKE 'internal:review:%' THEN 'internal:review' ELSE call_id END AS operation, count(*) AS judgments, count(answer) AS completed,\nsum(json_extract(answer,'$.unsupported.probability')>=0.85 OR json_extract(answer,'$.continue.probability')>=0.85) AS flagged\nFROM _decisions WHERE call_id IN ('internal:route','internal:review') OR call_id LIKE 'internal:review:%' GROUP BY operation"
+      "SELECT CASE WHEN call_id LIKE 'internal:review:%' THEN 'internal:review' ELSE call_id END AS operation, count(*) AS judgments, count(answer) AS completed,\nsum(CASE WHEN json_type(answer,'$.unsupported.probabilities')='array' THEN (SELECT p.probability FROM json_each(answer,'$.unsupported.probabilities') p WHERE p.value='contradicted')>=0.7 OR json_extract(answer,'$.continue.probability')>=0.8 ELSE json_extract(answer,'$.unsupported.probability')>=0.85 OR json_extract(answer,'$.continue.probability')>=0.85 END) AS flagged\nFROM _decisions WHERE call_id IN ('internal:route','internal:review') OR call_id LIKE 'internal:review:%' GROUP BY operation"
     ],
     [
       "programs",
@@ -120,7 +120,7 @@
     [
       "report",
       "Save table totals as a report and export Markdown",
-      "Use actual columns and source IDs. In Python:\nrows=host(\"reads\",{\"code\":\"SELECT project,sum(cents) FROM expenses GROUP BY project\"})\nrequest(\"save_artifact\",{\"name\":\"report.md\",\"format\":\"md\",\"content\":\"# Totals\\n\\n\"+rows,\"inputs\":[1]})\nGive the command walnut export ID report.md with the returned ID. Do not claim export without confirmation."
+      "An import is the table input_ID_1 with text columns c1, c2, …; SELECT * FROM _inputs gives table_name, artifact_id and headings. Get the totals with a reads call. Then save the Markdown table in a Python call that ends with request(\"save_artifact\",{\"name\":\"report.md\",\"format\":\"md\",\"content\":text,\"inputs\":[ID]}) and has no host() call, because request() does not run after host(). Always give the command walnut export ID report.md with the returned ID. Run it only when your context says \"Edits and commands available\": request(\"command\",{\"argv\":[\"walnut\",\"export\",ID,\"report.md\"]}). /workspace is not the local folder. Claim a file only after Exit 0."
     ],
     [
       "artifacts",

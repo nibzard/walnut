@@ -1,0 +1,11 @@
+1	system	
+2	user	How many bolts are in the stock?
+3	route	
+4	model	{"language": "sql", "code": "select item, units from stock"}
+5	result	item	units
+bolt	7
+6	model	The stock holds 7 bolts.
+7	decision	
+8	end	The stock holds 7 bolts.
+internal:review:3b1e33911857921c68a33dae6e270fa46acd44d266396f01a13082f5309aceb1	[{"name":"unsupported","type":"choice","instructions":"Compa	{"unsupported":{"choice":"contradicted","confidence":0.69,"probabilities":[{"value":"contradicted","probability":0.69}]},"continue":{"probability":0.79}}
+17

@@ -74,6 +74,12 @@
   Ctrl+C retry cancellation, compaction of unread mail, ordered MCP replay
   and MCP `isError` compile but had no end-to-end run. Branch merge still
   cannot snapshot `WITHOUT ROWID` tables.
+  - Update of 2026-12-16. Commit `9174161` added the support. A merge
+    reads a `WITHOUT ROWID` table by primary key: integer, text, binary,
+    and composite keys. A key of another type stops the merge before any
+    change. The check [benchmark/branch_keys.py](benchmark/branch_keys.py)
+    passes 6 of 6 cases on the builds after that commit, and 1 of 6 on
+    the tag v0.3.0.
 - 2026-12-14. The default [soul](sql/seeds.json) now asks for concise,
   clear answers in ASD-STE100 with 20% freedom, and a witty tone.
 - 2026-12-14. The [artifacts skill](sql/seeds.json) told the model to give
@@ -464,6 +470,18 @@
 - Build for an older glibc before you run the binary in such a
   container. The `x86_64-unknown-linux-musl` target and `musl-gcc` are
   present on this machine. A static build is not yet tested.
+  - Update of 2026-12-15. A static build passed the recovery checks and
+    started in Ubuntu 22.04. See [Three agents on everyday tasks](#2026-12-15--three-agents-on-everyday-tasks).
+    That build is older than the later repairs. The build of 2026-12-16
+    replaces it.
+  - Update of 2026-12-16. A static build of the branch `request-cache`
+    (digest `1c3a4336…`) passes 16 of 16 smoke cases, the key check and
+    the recovery check on this host. In `ubuntu:22.04` it creates a
+    workspace, downloads the CPython runtime in 15 seconds, and exits
+    with 130 on SIGINT. The copy is `/tmp/wal-cache/walnut-static` on this
+    machine. Git in Bubblewrap is not tested in a container. No artifact
+    is published. See the
+    [implementation notes](notes/implementation.md#static-build-of-the-new-source).
 
 ## 2026-12-15 — Three agents on everyday tasks
 
@@ -619,7 +637,9 @@
 - SQL changes of a script stay when the script stops or fails. A file
   that the script wrote does not stay.
 - A bare `while True: pass` loop does not use fuel. Only the limit of 30
-  seconds stops it. This is open.
+  seconds stops it. I measured this on 2026-12-16. The loop stops at that
+  limit, also with a fuel limit of 10 million. A loop that counts stops at
+  the fuel limit. The time limit protects the turn, so I changed nothing.
 - A pseudo-terminal needs `\r\n` for rustyline. Send SIGINT to the child
   process, then wait for the count of kind `model` in `_log`. The journal
   has no kind `call`.
@@ -680,3 +700,200 @@
   passed all 12 fact checks per build. Default guidance used 1.7% more
   tokens and took 1.8% less time. The larger pilot savings did not repeat.
   The model still decides when to combine reads in Python.
+
+## 2026-12-16 — Cache use of model requests
+
+- The provider does not read the `instructions` field from the cache.
+  Each request paid for the full instructions again. Walnut now sends
+  the instructions as the first message of `input`. In a
+  [paired run](notes/implementation.md#paired-run-of-the-cache-change),
+  the cost fell from 0.6716 to 0.4674 dollars for 36 trials, with the
+  same 36 correct answers and the same 160 model requests. The cached
+  share of the model input rose from 40.3 to 63.9 percent. The cost was
+  lower in 34 of 36 pairs.
+- Read `_usage` before you change a prompt. One subtraction for each
+  pair of requests showed the defect: each request read about 407
+  tokens fewer from the cache than the previous request sent. The
+  `instructions` field has 1,744 characters.
+- Capture the request bodies, then replay them. A local proxy on
+  `OPENAI_BASE_URL` saves each body. A replay of two saved requests with
+  a new `prompt_cache_key` measures one rule of the provider in two
+  seconds and costs less than 0.01 dollars. I needed seven replays to
+  find three rules. See the [rules](notes/implementation.md#finding).
+- The cache stops before an assistant message, unless a user message
+  follows it. The request after a review flag reads the draft and the
+  flag again. Keep that part short.
+- A matched part of about 1,000 tokens or fewer reads nothing. The
+  second request of a short turn gets no hit. The clock message costs
+  57 tokens in each request.
+- Two sessions in one working tree mix their changes. A second session
+  created a branch and committed my four changed files in its own
+  commit. When another session is active, work in a separate worktree.
+  Copy each binary before a paired run. Read `git status` and the branch
+  before each build.
+- `pkill -f` with a pattern that matches the command line of the shell
+  stops the shell. Use a process number from a file.
+- An empty argument is a true `Path`. `copytree` then copied the whole
+  repository to `/tmp`, and the disk went to 96 percent full. Test a
+  folder argument with `strip()`, and refuse a folder that holds `git`
+  or `target`.
+- The first version of the cache change broke the compaction request.
+  Its query used `?5` without `?4`. rusqlite binds one value for each
+  index up to the highest index, so the request stopped with an error.
+  The paired run did not show the defect, because no trial reached a
+  compaction. A change to the request layout needs a check of each path
+  that builds a request. See [Compaction
+  request](notes/implementation.md#compaction-request).
+- The same change broke the live benchmark runner. `benchmark/run.py`
+  read the field `instructions` of each request. Before you remove a
+  field, search the repository for its readers.
+- The binary embeds SQLite 3.55. Python on this machine has SQLite
+  3.45. In 3.55, `json_set` stores the text of a subquery as a string.
+  Wrap the subquery in `json()`. Test a JSON statement with `walnut sql`,
+  not only with Python.
+- Run each new check on a broken build. The prefix check passes 54 of
+  54 on the repaired build. It fails on the build before the change and
+  on the build with the defect. A check that passes everywhere proves
+  nothing.
+- An `AFTER INSERT` trigger on `_log` did not change the context of a
+  `route` row. I did not find the cause. Do not use this way to add a
+  snapshot to an offline test.
+
+## 2026-12-16 — Review of drafts
+
+- A predicate with one threshold for two different defects flags
+  correct drafts. The old review asked one question about a wrong value
+  and about missing work. One question for each defect, with its own
+  threshold, removed the false flags: 12 of 120 became 0 of 120.
+- Count the size of evidence after JSON escaping. A newline becomes two
+  characters in a request. `length(json_quote(text))` gives the escaped
+  size in SQLite. The limit of `judge()` is 50,000 characters.
+- Do not mark a cut result in the evidence for Luna. The marker lowered
+  the changed numbers found from 93 to 86 of 120.
+- `json()` in SQLite rejects plain text with `malformed JSON`. Use
+  `json_quote()` for one text value. `json_group_array` quotes text
+  values itself.
+- Compare variants of a question in one session. Two runs of one form
+  gave the same counts. More words are not always better. Two longer
+  wordings found 26 fewer missing deliverables of 120.
+- Read the thresholds from the complete question file. The copy that
+  goes to Luna has no thresholds. A query on the copy raised no flag.
+- Score the draft and the answer of each revision in a paired run. A
+  count of flags alone does not show whether a flag was right.
+- A live benchmark with correct drafts cannot show the gain of a review.
+  Use an offline set with copies that have one changed number and one
+  removed deliverable.
+
+## 2026-12-16 — Interrupt of `walnut run`
+
+- A documented exit code needs a handler for its signal. `walnut run`
+  promised 130 and had no handler for SIGINT. The process ended with the
+  status of the signal and no output.
+- Prove an exit code with a process. `smoke/run.py` starts the process,
+  sends the signal, and compares the last line of the output. Journal
+  rows alone cannot show the exit code.
+- A fake provider that replies at once can hide an interrupt. The
+  runtime polls the flag every 100 ms during a model request. Read that
+  code before you judge a turn that continues after a signal.
+- A first Python tool in a new home folder installs the runtime. The
+  install takes 12 seconds here. Send a signal in a test after a turn
+  that completes the install, or the signal stops the install.
+
+## 2026-12-16 — Development builds and the live workspace
+
+- A development build opens `~/.walnut.db` when `WALNUT_DB` is not set.
+  Each call can upgrade the workspace. The installed build then refuses
+  the workspace. Set `WALNUT_DB` and `HOME` for each call. A call with
+  `--help` is not an exception: `walnut wasm` opens the workspace before
+  it reads the arguments.
+- Compare the workspace with its managed backup before a restore. A copy
+  of the backup is the correct file when only `user_version` and a
+  shipped body differ.
+
+## 2026-12-16 — Decisions for plan items 4, 5 and 19
+
+- Luna gives the complete body of a skill to the model when it selects
+  the skill. The row of the kind `route` in `_log` holds that body. The
+  count `skill_reads` is 0 in such a trial, so that count does not show
+  what the model received.
+- "Do not guess identifier names" did not change the first search in 90
+  of 90 research trials. The sentence "In a Rust file search for fn to
+  list functions" moved the guess to a name that exists.
+- A wrapper script gives one build two arms. The wrapper changes one
+  skill body in each new workspace. Then it starts the real binary. A
+  test of a text needs no build.
+- Read the arguments of a script before you run it. The second argument
+  of `upgrade-check.py` is a workspace, not a binary.
+- A primary key of an unsupported type stops each branch race of that
+  workspace. One table is sufficient. A workspace with such a table has
+  no speculation.
+
+## 2026-12-16 — Child commands and the `report` skill
+
+- A child process does not get the path of `--db`. It opened the default
+  workspace and created it. The `command` tool now sets `WALNUT_DB` to
+  the path of the session. Prove such a change with the binary under
+  test in the command, because `walnut` on `PATH` is the installed build.
+- A final `request()` runs only in a script without `host()`. After a
+  host call, the model receives the descriptor. Nothing runs, and there
+  is no hint. Do not show `host()` and a final `request()` in one
+  example.
+- An import makes the table `input_ID_1` with the columns `c1`, `c2`, and
+  so on. `SELECT * FROM _inputs` gives the table name, the artifact ID
+  and the headings. An example with other names causes one failed call.
+- `--allow-local` blocks commands. Only `--yolo` or an approval in a
+  terminal permits `request("command", …)`. A check of an authorized run
+  needs that grant.
+- `/workspace` is a folder in the workspace. The model can write to it
+  from Python. That is not an export to the local folder.
+- A pattern for a false claim of an export can be wrong. "Not yet
+  exported" with the command is an honest answer. "No local file was
+  written" is also honest. Read each answer that the pattern marks.
+
+## 2026-12-16 — Static build in a container
+
+- A plain `ubuntu:22.04` image has no Git and no Bubblewrap. The static
+  binary works there for `--help`, SQL, the download of CPython, SIGINT
+  and `--resume`.
+- The fake provider of the smoke suite can drive a binary in a container.
+  Use `--network host`. Stop the route with `config route 0` before a
+  paused reply, because the route decision consumes the first reply.
+
+## 2026-12-16 — Messages that stop a reader
+
+- Count the error messages in the saved trials before a repair. Many
+  hits are source text of the files task. Read the call that produced
+  each result.
+- A shipped example can name a table that does not exist and still cause
+  no failure, when the skill starts with the query that finds the real
+  name. `spreadsheets` did so in 48 of 48 saved trials.
+- A smoke case can prove the message of a child command without the
+  Python runtime. With `--yolo`, the model calls
+  `request('command', …)`, and the result row holds the exit code and
+  the complete output of the command.
+- Redirect the input of each scripted call of Walnut from `/dev/null`.
+  An unknown first word starts a chat, and the process waits for input.
+- The fake provider gives each call the ID `step`. Walnut refuses a
+  second local call with an ID that it recorded in the turn. A case with
+  two commands needs the key `id` in each reply.
+- Set the workspace to an older version only with SQLite, not with the
+  build. The build refuses the workspace before it reads the statement.
+
+## 2026-12-16 — Help before the workspace opens
+
+- A command that opens the workspace at its start also upgrades it.
+  Decide help and usage before the first open. A call with `--help` is
+  not safe with a development build. `walnut wasm branch --help` caused
+  [the incident](notes/implementation.md#upgrade-of-the-live-workspace-by-mistake).
+- Prove the repair with a path of `--db` that does not exist. A child
+  command runs the help calls, and `ls` shows that the file is missing.
+- Count a help token only in the position of a command. In the position
+  of data, the same text is the value of an argument.
+- A detached child process does not receive `--db`. Set `WALNUT_DB` in
+  the environment of the child, as for a child command.
+- A smoke case can use the CPython runtime with `"python": true`. The
+  runner finds the runtime in `~/.cache/walnut/cpython-wasi` and skips
+  the case elsewhere. CI stays without a download. Run the suite on a
+  machine with the runtime before a release.
+- A check that starts a chat must close its input. In a background run
+  the input stays open, and the chat waits for a message.

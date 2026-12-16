@@ -1,0 +1,5 @@
+Exit 1
+Walnut · unknown setting nosuch; use one of 
+Exit 0
+effort = medium
+

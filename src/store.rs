@@ -56,7 +56,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 18;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -154,8 +154,12 @@ pub fn location() -> Result<std::path::PathBuf> {
 
 pub fn connect(path: &str) -> Result<Connection> {
     let file = expand(path)?;
-    let mut db =
+    let db =
         Connection::open(&file).map_err(|e| format!("cannot open workspace {:?}: {e}", file))?;
+    explain(&file, ready(db))
+}
+
+fn ready(mut db: Connection) -> Result<Connection> {
     functions(&db)?;
     let mut started = std::time::Instant::now();
     db.busy_handler(Some(move |retries: i32| {
@@ -187,6 +191,25 @@ pub fn connect(path: &str) -> Result<Connection> {
     Ok(db)
 }
 
+pub(crate) fn explain<T>(file: &std::path::Path, result: Result<T>) -> Result<T> {
+    result.map_err(|e| {
+        let code = e.downcast_ref::<rusqlite::Error>().and_then(|e| match e {
+            rusqlite::Error::SqliteFailure(err, _) => Some(err.code),
+            _ => None,
+        });
+        let step = match code {
+            Some(rusqlite::ErrorCode::ReadOnly) => {
+                ". The file or its folder is read only. Make it writable, or copy the workspace to a writable folder"
+            }
+            Some(rusqlite::ErrorCode::NotADatabase) => {
+                ". The file is not a Walnut workspace. Check the path of --db and WALNUT_DB"
+            }
+            _ => return e,
+        };
+        format!("cannot open workspace {:?}{step}", file.display()).into()
+    })
+}
+
 fn needs_upgrade(db: &Connection) -> Result<bool> {
     let version = db.scalar::<i64>("PRAGMA user_version", [])?;
     if version > SCHEMA_VERSION {
@@ -208,7 +231,7 @@ pub fn open() -> Result<Connection> {
     {
         crate::workspace::confirm(&format!("Create workspace {}?", file.display()))?;
     }
-    initialize(connect(path)?, Some(&file))
+    explain(&file, initialize(connect(path)?, Some(&file)))
 }
 
 pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<Connection> {

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +16,21 @@ sys.path.insert(0, str(ROOT))
 from fake_provider import serve
 
 DEFAULT_CONFIG = {"route": "0", "luna_review": "0"}
+
+
+def runtime():
+    valid = lambda folder: (folder / "python.wasm").is_file() and (folder / "lib").is_dir()
+    candidates = [Path.home() / ".cache" / "walnut" / "cpython-wasi"]
+    if os.environ.get("WALNUT_CPYTHON_WASM"):
+        candidates.insert(0, Path(os.environ["WALNUT_CPYTHON_WASM"]))
+    for path in candidates:
+        folder = path.parent if path.is_file() else path
+        if valid(folder):
+            return folder
+    return None
+
+
+RUNTIME = runtime()
 
 
 def connect(path):
@@ -60,8 +76,21 @@ def fresh_layout(binary, tmp):
     return layout(db)
 
 
+def fill(value, binary):
+    if isinstance(value, str):
+        return value.replace("$BINARY", binary)
+    if isinstance(value, list):
+        return [fill(item, binary) for item in value]
+    if isinstance(value, dict):
+        return {key: fill(item, binary) for key, item in value.items()}
+    return value
+
+
 def run_case(binary, case_dir, out_dir):
     case = json.loads((case_dir / "case.json").read_text())
+    if case.get("python") and not RUNTIME:
+        return None
+    replies = fill(case.get("replies", []), binary)
     with tempfile.TemporaryDirectory(prefix=f"walnut-smoke-{case_dir.name}-") as tmp:
         work = Path(tmp) / "work"
         if (case_dir / "files").is_dir():
@@ -72,15 +101,35 @@ def run_case(binary, case_dir, out_dir):
         if case.get("workspace"):
             shutil.copyfile(ROOT / "fixtures" / case["workspace"], db)
         log = []
-        with serve(case.get("replies", []), case.get("final", "done")) as provider:
-            env = dict(os.environ, WALNUT_DB=str(db), HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
+        with serve(replies, case.get("final", "done")) as provider:
+            selected = ["--db", str(db)] if case.get("db_flag") else []
+            env = dict(os.environ, HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
+            env.pop("WALNUT_DB", None)
+            if not case.get("db_flag"):
+                env["WALNUT_DB"] = str(db)
+            if case.get("python"):
+                env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
 
-            def walnut(*args, status=0):
-                done = subprocess.run([binary, *args], env=env, cwd=work, capture_output=True, text=True,
-                                      timeout=case.get("timeout", 120))
+            def walnut(*args, status=0, interrupt=False, reply=None):
+                command = [binary, *selected, *args]
+                limit = case.get("timeout", 120)
+                if interrupt:
+                    proc = subprocess.Popen(command, env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True)
+                    if not provider.paused.wait(limit):
+                        proc.kill()
+                        raise RuntimeError(f"walnut {' '.join(args)} did not wait for the model")
+                    proc.send_signal(signal.SIGINT)
+                    stdout, stderr = proc.communicate(timeout=limit)
+                    provider.release.set()
+                    done = subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+                else:
+                    done = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True, timeout=limit)
                 log.append(dict(args=list(args), status=done.returncode, stdout=done.stdout, stderr=done.stderr))
                 if status is not None and done.returncode != status:
                     raise RuntimeError(f"walnut {' '.join(args)} exited {done.returncode}\n{done.stdout}{done.stderr}")
+                if reply is not None and done.stdout.strip().splitlines()[-1:] != [reply]:
+                    raise RuntimeError(f"walnut {' '.join(args)} printed {done.stdout.strip()[-300:]!r}")
                 return done
 
             walnut("sql", "select 1")
@@ -92,7 +141,10 @@ def run_case(binary, case_dir, out_dir):
                 con.commit()
                 con.close()
             for turn in case.get("turns", [case] if "prompt" in case else []):
-                walnut(*turn.get("flags", []), "run", turn["prompt"], status=turn.get("status", 0))
+                same = ["--session", turn["session"]] if turn.get("session") else []
+                resume = ["--resume"] if turn.get("resume") else []
+                walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),
+                       status=turn.get("status", 0), interrupt=turn.get("interrupt", False), reply=turn.get("reply"))
             actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests)
             if case.get("same_layout_as_new"):
                 upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
@@ -114,7 +166,7 @@ def main():
     args = parser.parse_args()
     binary = str(Path(args.bin).resolve(strict=True))
     names = args.cases or sorted(p.name for p in (ROOT / "cases").iterdir() if (p / "case.json").exists())
-    failed = []
+    failed, skipped = [], []
     for name in names:
         case_dir = ROOT / "cases" / name
         out_dir = ROOT / ".out" / name
@@ -123,6 +175,10 @@ def main():
         except Exception as error:
             print(f"FAIL {name}: {error}")
             failed.append(name)
+            continue
+        if actual is None:
+            print(f"skip {name}")
+            skipped.append(name)
             continue
         expect_path = case_dir / "expect.txt"
         if args.update:
@@ -137,7 +193,8 @@ def main():
             sys.stdout.writelines(difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
                                                        "expect.txt", "actual"))
             failed.append(name)
-    print(f"{len(names) - len(failed)}/{len(names)} cases passed")
+    print(f"{len(names) - len(failed) - len(skipped)}/{len(names)} cases passed"
+          + (f", {len(skipped)} skipped" if skipped else ""))
     sys.exit(1 if failed else 0)
 
 

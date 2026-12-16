@@ -1,0 +1,9 @@
+{
+  "replies": [
+    {"exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', 'import', 'missing.csv']})"}},
+    {"text": "The file missing.csv does not exist."}
+  ],
+  "turns": [
+    {"flags": ["--yolo"], "prompt": "Import missing.csv with a walnut command."}
+  ]
+}

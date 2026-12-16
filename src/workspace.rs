@@ -223,7 +223,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     let usage =
         "usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh";
     match (cmd, args) {
-        ("info", []) => info(&path),
+        ("info", []) => store::explain(&path, info(&path)),
         ("backup", []) => {
             let file = managed_backup(&path)?;
             println!("{}", file.display());

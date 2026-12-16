@@ -281,7 +281,8 @@ impl Attachment {
             .and_then(|s| s.to_str())
             .ok_or("invalid filename")?;
         let mut data = Vec::new();
-        File::open(path)?
+        File::open(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?
             .take(LIMIT as u64 + 1)
             .read_to_end(&mut data)?;
         if data.len() > LIMIT {

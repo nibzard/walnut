@@ -1,0 +1,8 @@
+{
+  "flags": ["--yolo"],
+  "prompt": "Show the help of each command group.",
+  "replies": [
+    {"id": "help", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', 'help.sh', '$BINARY']})"}},
+    {"text": "Here is the help of each group."}
+  ]
+}

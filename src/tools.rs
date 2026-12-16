@@ -266,6 +266,9 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
     match op {
         "list_artifacts"=>Ok(db.scalar("SELECT py_json(json_group_array(json_array(id,name,format,source_url)),0) FROM (SELECT * FROM _artifacts ORDER BY id DESC LIMIT 50)",[])?),
         "read_artifact"=>{
+            if !db.scalar::<bool>("SELECT coalesce(?1->>'artifact_id','')<>''",[args])?{
+                return Err("read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})".into());
+            }
             let (id,offset):(i64,u32)=db.tuple("SELECT ?1->>'artifact_id',coalesce(?1->>'offset',0)",[args])?;
             let data=artifact::read(db,id)?;
             let text=String::from_utf8_lossy(&data);

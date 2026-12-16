@@ -1,0 +1,27 @@
+{
+  "prompt": "How many bolts are in the stock?",
+  "config": {
+    "luna_review": "1"
+  },
+  "setup": "CREATE TABLE stock(item TEXT, units INTEGER); INSERT INTO stock VALUES ('bolt', 7);",
+  "replies": [
+    {
+      "exec": {
+        "language": "sql",
+        "code": "select item, units from stock"
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "contradicted",
+          "probability": 0.69
+        },
+        "continue": 0.79
+      }
+    }
+  ]
+}

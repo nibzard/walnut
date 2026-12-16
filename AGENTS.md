@@ -28,7 +28,8 @@ Prove each behavior change with a case in `smoke/cases/<name>/`. A case
 scripts the model replies in `case.json` and queries the workspace in
 `expect.sql`. Run `python3 smoke/run.py <name> --update` to write
 `expect.txt`, then read the rows before you commit them. Copy the nearest
-existing case.
+existing case. A case with `"python": true` needs the CPython runtime.
+The runner skips the case where the runtime is not installed.
 
 ## Rules
 

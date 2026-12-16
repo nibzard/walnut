@@ -146,6 +146,10 @@ fn dispatch() -> Result<()> {
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
         "fs" | "wasm" => {
+            if let Some(text) = wasm::cli::help(&args[0], &args[1..]) {
+                println!("{text}");
+                return Ok(());
+            }
             let mut db = store::open()?;
             wasm::cli::command(&mut db, &args[0], &args[1..])
         }

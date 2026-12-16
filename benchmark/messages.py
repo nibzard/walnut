@@ -57,6 +57,8 @@ CASES = [
      "error: no skill named nosuchskill. List names with SELECT DISTINCT skill FROM skills", None),
     ("artifact scope", [], "reads", "select id, name from _artifacts", None,
      "error: batch rolled back: cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})", None),
+    ("read_artifact without id", [], "python", "request('read_artifact', {'id': 1})", None,
+     "error: read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})", None),
     ("search without a match", ["--allow-local"], "python",
      "request('search_local',{'path':'benchmark/fixtures/parcel','query':'no_such_word'})", None,
      '{"matches": [], "skipped": 0, "limited": false, "scanned": 2, '
@@ -92,6 +94,16 @@ CASES = [
      "error: line 2: print([1][5])\nIndexError: list index out of range", "a"),
     ("trap", [], "python", "x = []\nfor i in range(200000):\n    x = [x]\nprint(len(repr(x)))", None,
      TRAP, "a"),
+    ("host denied", [], "python", "host('list_artifacts', {})", None,
+     "error: line 1: host('list_artifacts', {})\nRuntimeError: host_call denied by capability policy. "
+     "Start a chat with walnut --allow-local", None),
+    ("sqlite3 missing", [], "python", "import sqlite3", None,
+     "error: line 1: import sqlite3\nModuleNotFoundError: No module named '_sqlite3'\n"
+     "The Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), "
+     "or change it with host('sql', {'code': SQL}).", None),
+    ("python write denied", [], "python", "host('sql', {'code': 'delete from public'})", None,
+     "error: line 1: host('sql', {'code': 'delete from public'})\n"
+     "RuntimeError: SQL write denied by capability policy. Start a new turn with --allow-destructive", "a"),
 ]
 
 

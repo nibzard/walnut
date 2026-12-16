@@ -1,0 +1,11 @@
+{
+  "db_flag": true,
+  "setup": "CREATE TABLE marker(note TEXT); INSERT INTO marker VALUES ('parent workspace');",
+  "replies": [
+    {"exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', 'sql', 'select note from marker']})"}},
+    {"text": "The child command reads the parent workspace."}
+  ],
+  "turns": [
+    {"flags": ["--yolo"], "prompt": "Read the marker table with a walnut command."}
+  ]
+}

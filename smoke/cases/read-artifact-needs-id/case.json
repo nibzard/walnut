@@ -1,0 +1,9 @@
+{
+  "prompt": "Save a note and read it again.",
+  "replies": [
+    {"exec": {"language": "python", "code": "request('save_artifact', {'name': 'note.txt', 'format': 'txt', 'content': 'hello'})"}},
+    {"exec": {"language": "python", "code": "request('read_artifact', {'id': 1})"}},
+    {"exec": {"language": "python", "code": "request('read_artifact', {'artifact_id': 1})"}},
+    {"text": "The note says hello."}
+  ]
+}

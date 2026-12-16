@@ -1,0 +1,9 @@
+{
+  "python": true,
+  "setup": "CREATE TABLE public(k TEXT); INSERT INTO public VALUES('a');",
+  "prompt": "Delete the rows of the public table.",
+  "replies": [
+    {"exec": {"language": "python", "code": "host('sql', {'code': 'delete from public'})"}},
+    {"text": "The turn has no grant for a destructive change."}
+  ]
+}

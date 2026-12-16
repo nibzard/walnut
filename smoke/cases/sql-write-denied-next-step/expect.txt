@@ -1,0 +1,3 @@
+error: line 1: host('sql', {'code': 'delete from public'})
+RuntimeError: SQL write denied by capability policy. Start a new turn with --allow-destructive
+a

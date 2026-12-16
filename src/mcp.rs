@@ -1623,8 +1623,12 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
 }
 
 pub fn command(args: &[String]) -> Result<()> {
-    let mut db = crate::store::open()?;
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if matches!(words.as_slice(), ["-h" | "--help" | "help", ..]) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut db = crate::store::open()?;
     match words.as_slice() {
         [] | ["list"] => show(&db)?,
         ["add", ..] => add(&mut db, &args[1..])?,
@@ -1716,7 +1720,6 @@ pub fn command(args: &[String]) -> Result<()> {
             println!("{}", text(&db, &result)?);
             eprintln!("{:.3} s", started.elapsed().as_secs_f64());
         }
-        ["-h" | "--help" | "help", ..] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),
     }
     Ok(())

@@ -104,8 +104,8 @@ allows 32,000 characters of Python. `run_python_outcome` gives the script
 30 seconds.
 
 The pooled arm uses the team prompt. Its broker gives main model calls
-one key per trial and moves the session identity from the instructions
-to the end of each request. This is a joint experiment. It cannot isolate
+one key per trial and moves the session identity from the first message
+of the request to its end. This is a joint experiment. It cannot isolate
 the effect of either change. Compare cached input divided by total input,
 uncached input, output, elapsed time and scores. The trace lists session,
 call type, input, cached input and output in that order. Check first calls
@@ -423,7 +423,7 @@ python3 benchmark/ranking.py
 python3 benchmark/ranking.py --journal ~/.walnut.db
 ```
 
-[Skill discovery](../sql/skills.sql) offers five candidates for each
+[Skill discovery](../sql/skills.sql) offers eight candidates for each
 request. The replay compares three rankings. Each runs with the first 12
 request terms and with all terms. It reads the stop list and the
 leading-term bound from [the shared rules](../sql/terms.txt). Both variants
@@ -578,8 +578,10 @@ for the original evidence. Never tag a candidate with a missing required result.
 | Merge cancellation | Cancel before merge. Check no partial write or delivery. | — |
 | Model errors | Return an incomplete response. Interrupt a retry. Check error reporting and prompt cancellation. | — |
 | Messages to the model | Run `python3 benchmark/messages.py PATH` from the repository root. Each denied, stopped and failed call must show its repair. | — |
-| Compaction | Force compaction with unread mail. Verify delivery once and retained history limits. | — |
+| Request layout | Run `python3 benchmark/prefix.py PATH` from the repository root. All checks must pass for steps, a compaction inside a turn and a compaction that opens a turn. | — |
+| Compaction | The smoke cases `compact-mid-turn` and `compact-next-turn` must pass. Then force compaction with unread mail. Verify delivery once and retained history limits. | — |
 | WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. | — |
+| Merge by primary key | Run `python3 benchmark/branch_keys.py --binary PATH` from the repository root. All six races must pass: a composite key, a binary key and a key of an unsupported type. | — |
 | Tool servers | Follow [the protocol notes](../notes/mcp-client.md). Check ordered replay, error results, interrupted calls and grant changes after detach. | — |
 | Authorization | Check real provider sign-in with a dedicated account and agent-mediated approval separately. | — |
 | Skills | Run a learned tool call with new inputs. Check routing, verification, and review thresholds. | — |

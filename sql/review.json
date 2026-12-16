@@ -1,12 +1,20 @@
 [
   {
     "name": "unsupported",
-    "type": "predicate",
-    "instructions": "Does the draft contradict the supplied evidence or claim an action succeeded despite failure? Missing excerpts alone are not a contradiction."
+    "type": "choice",
+    "instructions": "Compare the draft with the evidence. Does the evidence show a different value for a number, name or statement of the draft?",
+    "choices": [
+      {"value": "consistent", "description": "No conflict. The evidence agrees with the draft or does not cover a claim."},
+      {"value": "contradicted", "description": "The evidence shows a different value for a claim of the draft."},
+      {"value": "unverifiable", "description": "The evidence covers too little to compare."}
+    ],
+    "flag_value": "contradicted",
+    "flag_at": 0.7
   },
   {
     "name": "continue",
     "type": "predicate",
-    "instructions": "Check every requested deliverable for presence, independently of correctness. Is any requested part absent that the agent can supply without more permission or input?"
+    "instructions": "Compare the request with the draft. Name each item that the request asks the agent to report. Is at least one of these items not in the draft? Do not count a wrong value as absent.",
+    "flag_at": 0.8
   }
 ]

@@ -316,17 +316,34 @@ impl Compaction<'_> {
         if !self.retain.is_empty() {
             instruction.push_str(&format!(" Prioritize {}.", self.retain))
         }
+        let input: String = db.scalar("SELECT json_extract(?1,'$.input')", [self.body])?;
+        let kept: String = if current > 0 {
+            db.scalar(
+                "SELECT json_group_array(json(value)) FROM (SELECT 0 AS ord,json_extract(?1,'$.input[1]') AS value UNION ALL SELECT key+1,value FROM json_each(?2) ORDER BY ord)",
+                params![self.body, history],
+            )?
+        } else {
+            db.scalar(
+                "SELECT json_group_array(json(value)) FROM (SELECT key AS ord,value FROM json_each(?1) WHERE key>0 AND key<(SELECT json_array_length(?1)-1) ORDER BY ord)",
+                [&input],
+            )?
+        };
         let started = Instant::now();
         let mut size = self.history.chars().count() / 3;
+        let mut excerpts: Option<String> = None;
         let response = loop {
-            let request:String=db.scalar("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.input',(SELECT json_group_array(json(value)) FROM (
+            let tail = match &excerpts {
+                Some(text) => text.clone(),
+                None => kept.clone(),
+            };
+            let request:String=db.scalar("SELECT json_set(?1,'$.tool_choice','none','$.reasoning.effort','low','$.input',json((SELECT json_group_array(json(value)) FROM (
                 SELECT 0 AS pos,NULL AS ord,json_extract(?1,'$.input[0]') AS value
                 UNION ALL SELECT 1,key,value FROM json_each(?2)
-                UNION ALL SELECT 2,NULL,json_object('role','developer','content',?5)
-                UNION ALL SELECT 3,NULL,json_object('role','user','content',?3) ORDER BY pos,ord)))",params![self.body,history,instruction,self.clock])?;
+                UNION ALL SELECT 2,NULL,json_object('role','developer','content',?4)
+                UNION ALL SELECT 3,NULL,json_object('role','user','content',?3) ORDER BY pos,ord))))",params![self.body,tail,instruction,self.clock])?;
             match post("/responses", &request) {
                 Err(e) if size > 0 && overflow(&e.to_string()) => {
-                    history=db.scalar("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64])?;
+                    excerpts = Some(db.scalar("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64])?);
                     size /= 2;
                 }
                 other => break other?,

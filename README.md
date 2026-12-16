@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 16 in one transaction.
+Walnut upgrades existing workspaces to schema version 18 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -98,7 +98,10 @@ locally. Model requests can include imported data and file excerpts.
 Walnut creates `~/.walnut.db` on first use. Run `walnut --db ./project.db`
 to open a separate workspace for one chat. Put `--db PATH` before any
 command to override `WALNUT_DB` for one invocation. For example, run
-`walnut --db ./project.db info` to check the file.
+`walnut --db ./project.db info` to check the file. A command that the
+agent runs receives the same path in `WALNUT_DB`. For example,
+`walnut export ID PATH` in a session reads the workspace of that session.
+The daemon of Python receives the path too.
 
 Walnut asks before creating a file at an explicit path in a terminal.
 Scripts still create it automatically. The parent directory must exist.
@@ -527,7 +530,7 @@ pattern narrow enough to distinguish a changing input from a fixed rule.
 
 A skill is a short procedure stored in the `skills` table. Walnut matches
 request terms against skill names, section titles and short descriptions.
-It offers up to five candidates: exact name matches first, then the candidates
+It offers up to eight candidates: exact name matches first, then the candidates
 with the most matched terms. Luna can select one of them during routing.
 For a prose procedure, the main model receives up to 1,200 characters.
 For a Python or SQL procedure, it receives the skill name, execution arguments
@@ -858,6 +861,7 @@ Facts about a script:
 `walnut wasm daemon start` keeps Python workers warm in a background
 process, so that a script starts faster. The daemon stops after 120
 seconds without work. Set `cpython_daemon` to `1` to start it on first use.
+The daemon opens the workspace of the command that starts it.
 
 #### WebAssembly modules
 
@@ -1156,14 +1160,18 @@ With routing off, Walnut uses fixed effort and unfiltered candidates.
 A routing failure also uses this fallback.
 
 Luna reviews drafts after team results, after at least two tool results,
-or at medium or high effort. It receives excerpts from the request and
-the last four results. For drafts longer than 6,000 characters, Luna sees
-the first and last 3,000 characters. The cache uses a digest of the entire
-draft so a change in the omitted text also triggers a separate review.
-It flags contradictions and missing deliverables. A probability of at least
-0.85 on either question asks the main model to reconsider once. This
-advice cannot grant permissions or prove an answer correct. An unavailable
-review leaves the draft unchanged.
+or at medium or high effort. It receives an excerpt of the request and
+the results of the turn. Each result is cut at 4,000 characters. Walnut
+adds the newest results first and stops at 19,000 characters in all.
+For drafts longer than 6,000 characters, Luna sees the first and last
+3,000 characters. The cache uses a digest of the entire draft so a
+change in the omitted text also triggers a separate review. Luna answers
+two questions. A choice of `contradicted` with a probability of at least
+0.7 shows a conflict with the evidence. A probability of at least 0.8 on
+the second question shows that a requested deliverable is absent. Either
+result asks the main model to reconsider once. This advice cannot grant
+permissions or prove an answer correct. An unavailable review leaves the
+draft unchanged.
 
 Use `walnut config luna_review 0` to disable automatic draft review.
 Use `1` to enable it. Direct Luna requests remain available independently.
@@ -1243,7 +1251,8 @@ Existing scripts can still use `schedules`, `cancel-schedule ID`, and `tick`.
 ### Settings
 
 Run `walnut config` to see the current values. Run
-`walnut config KEY VALUE` to change one.
+`walnut config KEY VALUE` to change one. An unknown key stops the command
+with the list of settings.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -1305,7 +1314,7 @@ Run `walnut config` to see the current values. Run
 | 2 | Invalid input, or no open turn to resume |
 | 3 | Turn paused until its scheduled wake time |
 | 4 | Session busy or unfinished |
-| 130 | Interrupted |
+| 130 | Interrupted. The reply names the session for `--resume`. The turn stays open |
 
 ## Learn more
 

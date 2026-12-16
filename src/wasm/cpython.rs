@@ -215,6 +215,8 @@ while True:
         _err_msg = (f"line {_num}: {_bad[:320]}\n" if _num else "") + type(_fault).__name__ + ": " + str(_fault)[:1000]
         if not isinstance(_fault, SyntaxError) and ("request(" in _bad or _num in _lazy_lines):
             _err_msg += "\nrequest() returns a descriptor. Make it the final expression, or use host()."
+        if isinstance(_fault, ModuleNotFoundError) and _fault.name == "_sqlite3":
+            _err_msg += "\nThe Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), or change it with host('sql', {'code': SQL})."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT
@@ -481,11 +483,7 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
                 url = Some(args[i + 1].clone());
                 i += 2;
             }
-            _ => {
-                return Err(
-                    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]".into(),
-                );
-            }
+            _ => return Err(INSTALL_CPYTHON_USAGE.into()),
         }
     }
     let sha = if let Some(path_str) = src_path {
@@ -517,7 +515,7 @@ pub fn install_cli(_db: &Connection, args: &[String]) -> Result<()> {
 
 pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
     if args.is_empty() {
-        return Err("usage: walnut wasm install-pkg <wheel_or_zip> ...".into());
+        return Err(INSTALL_PKG_USAGE.into());
     }
     let tx = db.immediate()?;
     let mut u = crate::undo::Undo::new(&tx, 0, true)?;
@@ -1110,6 +1108,7 @@ fn spawn_daemon_detached(sock: &Path) -> Result<()> {
     }
     let mut cmd = Command::new(exe);
     cmd.args(["wasm", "daemon", "serve"])
+        .env("WALNUT_DB", crate::store::location()?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -1526,10 +1525,15 @@ pub fn daemon_cli(db: &Connection, args: &[String]) -> Result<()> {
             }
         }
         Some("serve") => serve_daemon(db)?,
-        _ => return Err("usage: walnut wasm daemon <start|stop|status>".into()),
+        _ => return Err(DAEMON_USAGE.into()),
     }
     Ok(())
 }
+
+pub const DAEMON_USAGE: &str = "usage: walnut wasm daemon <start|stop|status>";
+pub const INSTALL_CPYTHON_USAGE: &str =
+    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]";
+pub const INSTALL_PKG_USAGE: &str = "usage: walnut wasm install-pkg <wheel_or_zip> ...";
 
 fn run_with_pool(
     pool: &Mutex<Option<WarmWorker>>,
