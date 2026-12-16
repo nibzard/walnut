@@ -527,7 +527,7 @@ pattern narrow enough to distinguish a changing input from a fixed rule.
 
 A skill is a short procedure stored in the `skills` table. Walnut matches
 request terms against skill names, section titles and short descriptions.
-It offers up to five candidates: exact name matches first, then the candidates
+It offers up to eight candidates: exact name matches first, then the candidates
 with the most matched terms. Luna can select one of them during routing.
 For a prose procedure, the main model receives up to 1,200 characters.
 For a Python or SQL procedure, it receives the skill name, execution arguments
