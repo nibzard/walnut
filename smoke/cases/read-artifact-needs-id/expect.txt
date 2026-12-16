@@ -1,0 +1,3 @@
+Saved artifact 1
+error: read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})
+hello

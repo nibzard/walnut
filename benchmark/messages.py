@@ -57,6 +57,8 @@ CASES = [
      "error: no skill named nosuchskill. List names with SELECT DISTINCT skill FROM skills", None),
     ("artifact scope", [], "reads", "select id, name from _artifacts", None,
      "error: batch rolled back: cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})", None),
+    ("read_artifact without id", [], "python", "request('read_artifact', {'id': 1})", None,
+     "error: read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})", None),
     ("search without a match", ["--allow-local"], "python",
      "request('search_local',{'path':'benchmark/fixtures/parcel','query':'no_such_word'})", None,
      '{"matches": [], "skipped": 0, "limited": false, "scanned": 2, '
