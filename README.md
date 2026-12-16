@@ -1169,9 +1169,14 @@ change in the omitted text also triggers a separate review. Luna answers
 two questions. A choice of `contradicted` with a probability of at least
 0.7 shows a conflict with the evidence. A probability of at least 0.8 on
 the second question shows that a requested deliverable is absent. Either
-result asks the main model to reconsider once. This advice cannot grant
-permissions or prove an answer correct. An unavailable review leaves the
-draft unchanged.
+result asks the main model for a JSON array of changes. Each item has the
+keys `find` and `replace`. `find` is an exact copy of one passage of the
+draft. Walnut applies the list when each passage occurs one time in the
+draft. Then Luna checks the new draft. A second flag asks the model for a
+complete second draft. Walnut also asks for a complete second draft when
+it cannot apply the list, for example when a passage occurs zero times or
+more than one time. This advice cannot grant permissions or prove an
+answer correct. An unavailable review leaves the draft unchanged.
 
 Use `walnut config luna_review 0` to disable automatic draft review.
 Use `1` to enable it. Direct Luna requests remain available independently.
@@ -1260,7 +1265,7 @@ with the list of settings.
 | `model` | `gpt-6.2-sol` | Main model |
 | `luna` | `gpt-6-luna` | Decision model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
-| `luna_review` | `1` | Check substantive drafts and allow one reconsideration |
+| `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
 | `effort_mode` | `auto` | Use routing settings or select `fixed` to override Luna for main replies |
 | `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |
 | `recall` | `1` | Include relevant prior chats and preferences |

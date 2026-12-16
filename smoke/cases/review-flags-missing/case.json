@@ -24,7 +24,7 @@
       }
     },
     {
-      "text": "The stock holds 7 bolts and 5 nuts."
+      "text": "[{\"find\": \"7 bolts.\", \"replace\": \"7 bolts and 5 nuts.\"}]"
     },
     {
       "answers": {

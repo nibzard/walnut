@@ -1064,3 +1064,26 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - A process that starts in a new session gets no SIGINT from Ctrl-C.
   A test of Ctrl-C sends the signal to the process group with
   `os.killpg`. A real terminal sends it to the group.
+
+## 2026-12-16 — A list of changes after a review
+
+- Luna reviews a draft and returns flags. The first flag of a turn now
+  asks for a JSON array of changes with the keys `find` and `replace`.
+  Rust applies the list to the draft from the journal. A second flag or
+  a list that Walnut cannot apply asks for a complete second draft.
+- The review cache of Walnut (`_decisions`) gives the stored result of
+  a request that it saw before. A smoke case that repeats one prompt
+  in two turns makes the scripted replies drift. Give each turn a
+  different prompt. Then read the request order and count the lines of
+  the fake provider. A `ValueError` there shows a drift.
+- A scalar subquery returns NULL when no row matches. A plain
+  `SELECT max(id) … HAVING count(*)=1` returns no row, and the query
+  fails with `Query returned no rows` in each turn without a flag. A
+  case with a compaction found this defect in a refactor.
+- A resumed turn reads the newest row that is neither `decision` nor
+  `error`. An `error` row after an applied list must not hide the list.
+- The fake provider pauses a reply with `pause` in a scripted decision.
+  That is how a case stops a turn with Ctrl+C during a review.
+- Never rebuild a binary during a set of checks. A later check then
+  runs on another build, and the set has no result. Copy the build to a
+  stable path and run the checks on the copy.

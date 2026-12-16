@@ -38,7 +38,7 @@ I checked each item against the commits and the notes on 2026-12-16.
 | 10 | Done | `benchmark/team.py` passes 32 of 32 checks on `c69d8708…`, and two live restarts each wrote one parent `end` with one usage row for each call. The missing end of turn 133 is not reproduced. One plausible cause is repaired in `fd730fa`. [The record](implementation.md#item-10-a-restart-between-the-children-and-the-parent). |
 | 11 | Done | Commit `9174161`. A chat continues only in the same folder. |
 | 12 | Decided | `benchmark/reuse.py` shows the learned skill in 9 of 9 trials before each edit. No change is kept. |
-| 13 | Partly done | 21 live runs show zero fact errors in the current flow and in the two variants. Variant one takes 1.9 times the time. Variant two takes 26 percent less time and is not implemented. [The record](implementation.md#item-13-the-second-full-draft). |
+| 13 | Done | The runtime asks for a list of changes after the first flag of a turn. Four new cases and two changed cases hold the flow, and the smoke suite passes 40 of 40. The live runs on the candidate are in the record of the release. [The record](implementation.md#item-13-variant-two-a-list-of-changes-in-the-runtime). |
 | 14 | Done | Commit `9174161` adds the skill. Commit `30a515c` replaces its body. [The decision](implementation.md#item-14-the-report-skill). |
 | 15a | Done | Commit `5c4f84e` lists the [checks before a release](../benchmark/README.md#checks-before-a-release). |
 | 15b | Partly done | The candidate `4a54e41` with the executable `c69d8708…` has a passing result for 25 of the 26 rows of the [checklist](../benchmark/README.md#checks-before-a-release). The row Authorization needs a person. The review repaired ten defects in `fd730fa`. No tag was made. [The record](guide-checks.md#release-checks-on-4a54e41). |
@@ -544,8 +544,11 @@ Neither calculation establishes the effect of this change.
   fact errors do not rise and total time or token use falls.
 - **Result** (2026-12-16): 21 live runs. The fact errors stay at zero in
   each variant. Variant one takes 1.9 times the time. Variant two takes
-  26 percent less time and is not implemented. See
-  [the record](implementation.md#item-13-the-second-full-draft).
+  26 percent less time. See
+  [the measurement](implementation.md#item-13-the-second-full-draft).
+  The runtime implements variant two without the threshold of 6,000
+  characters. See
+  [the implementation](implementation.md#item-13-variant-two-a-list-of-changes-in-the-runtime).
 
 ### 14. Add a `report` skill
 

@@ -374,6 +374,13 @@ impl Compaction<'_> {
         };
         let summary:String=tx.scalar("SELECT json_object('text',?1,'keep_from',coalesce(?3,(SELECT max(id)+1 FROM _log WHERE turn=?2)),'request',json_extract(body,'$'),'turn',?2) FROM _log WHERE id=?2",params![text,self.turn,keep])?;
         crate::runtime::log(&tx, self.session, self.turn, "summary", &summary)?;
+        if crate::runtime::pending_list(&tx, self.session, self.turn)?.is_some() {
+            let body: String = tx.scalar(
+                "SELECT json_object('error',?)",
+                ["the history was compacted before the list arrived"],
+            )?;
+            crate::runtime::log(&tx, self.session, self.turn, "edits", &body)?;
+        }
         usage(
             &tx,
             self.session,

@@ -24,7 +24,7 @@
       }
     },
     {
-      "text": "The stock holds 7 bolts."
+      "text": "[{\"find\": \"8 bolts\", \"replace\": \"7 bolts\"}]"
     },
     {
       "answers": {

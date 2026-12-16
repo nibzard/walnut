@@ -7,9 +7,12 @@
 6	model	The stock holds 8 bolts.
 7	decision	
 8	revision	["unsupported"]
-9	model	The stock holds 7 bolts.
-10	decision	
-11	end	The stock holds 7 bolts.
+9	model	[{"find": "8 bolts", "replace": "7 bolts"}]
+10	edits	{"edits":1,"text":"The stock holds 7 bolts."}
+11	decision	
+12	end	The stock holds 7 bolts.
 internal:review:a687f1d498da937f064a1a98f5513ec54e61eb40e9fd3401024af88d0677cb92	[{"name":"unsupported","type":"choice","instructions":"Compa	{"unsupported":{"choice":"contradicted","confidence":0.9,"probabilities":[{"value":"contradicted","probability":0.9}]},"continue":{"probability":0.1}}
 internal:recheck:e840a4aaa36447bc08b7ccf50668eee1b51e3d9cda1cee688e2a254a536c9395	[{"name":"incomplete","type":"predicate","instructions":"Doe	{"incomplete":{"probability":0.1}}
-12
+The stock holds 7 bolts.
+1
+Luna flagged ['unsupported']. The draft was private. Return a JSON array of changes to your previous reply. Each item has the keys "find" and "replace

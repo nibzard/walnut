@@ -587,21 +587,21 @@ These behaviors are verified and not repaired:
 - The read-only question of a resumed turn accepts `yes` only.
 - A failed child attempt pauses the parent. Each `--resume` starts the
   next attempt, up to three.
-- A review always asks for a complete second draft. See
-  [Item 13](implementation.md#item-13-the-second-full-draft).
+
+The review of a draft asks for a complete second draft no longer. After
+the first flag of a turn, the model returns a list of changes and
+Walnut applies the list. See [variant two of Item
+13](implementation.md#item-13-variant-two-a-list-of-changes-in-the-runtime).
 
 ### Open questions
 
 - Authorization needs a person. Sign in at a real provider with a
   dedicated account, and approve a call that an agent makes.
-- No tag was made. A release needs the decision of the owner. The
-  commits after `4a54e41` change notes and scripts under `benchmark/`
-  only. They do not change `src/` or `sql/`. A tag on a later commit
-  needs a new name for the tested archive or a new archive with a new
-  set of checks.
+- No tag was made. The owner decided on 2026-12-16 to make a release
+  with the list of changes. The commits after `4a54e41` change `src/`
+  and `sql/`, so the release needs a new archive and a new set of
+  checks. The tag waits for the result of Authorization.
 - Can the build be independent of its folder? A path remap in
   `package.sh` can give one digest for one revision. It changes the
   bytes of the executable, so it needs a new candidate. I did not test
   it.
-- Should a revision use a list of replacements? Variant two of item 13
-  meets its rule and is not implemented.

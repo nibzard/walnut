@@ -46,6 +46,9 @@ class Handler(BaseHTTPRequestHandler):
                 server.request_bytes += len(data)
                 server.requests.append(dict(path=self.path, body=request))
                 reply = server.replies.pop(0) if server.replies else dict(answers={})
+            if reply.get("pause"):
+                server.paused.set()
+                server.release.wait(reply["pause"])
             self.send(dict(answers=[decision(name, answer) for name, answer in reply.get("answers", {}).items()],
                            usage=dict(input_tokens=10, output_tokens=1)))
             return

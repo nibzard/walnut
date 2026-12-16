@@ -1,0 +1,42 @@
+{
+  "config": {
+    "luna_review": "1"
+  },
+  "replies": [
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"7 bolts.\", \"replace\": \"7 bolts and 5 nuts.\"}]"
+    },
+    {
+      "pause": 20
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "How many bolts and how many nuts are in the stock? Report both counts.",
+      "session": "stock",
+      "interrupt": true,
+      "status": 130
+    },
+    {
+      "session": "stock",
+      "resume": true
+    }
+  ]
+}

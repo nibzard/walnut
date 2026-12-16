@@ -1,0 +1,18 @@
+1	system	
+2	user	
+3	context	
+4	route	
+5	model	The stock holds 7 bolts.
+6	decision	
+7	revision	["continue"]
+8	summary	Summary: the user asked for two counts. The draft names the bolts only.
+9	edits	{"error":"the history was compacted before the list arrived"}
+10	model	The stock holds 7 bolts and 5 nuts.
+11	decision	
+12	end	The stock holds 7 bolts and 5 nuts.
+model
+luna:review
+compact
+model
+luna:recheck
+The list of changes was not applied: the history was compacted before the list arrived. Return a complete standalone replacement answering the original request. Preserve verified findings. Correct uns

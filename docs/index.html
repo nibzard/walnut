@@ -1629,7 +1629,7 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <li>Luna answers the routing questions in one call: how much effort, which context to keep, and whether to delegate.</li>
 <li>The main model plans the work. It calls <code>exec</code> with SQL, Python, a WebAssembly module, or a skill name.</li>
 <li>The runtime checks the permissions, runs the call, and writes the result to the journal. The result goes back to the model. Steps 3 and 4 repeat until the model writes a draft.</li>
-<li>Luna compares the draft with your request and the latest results, when a review applies. A flagged draft goes back to the model for one revision.</li>
+<li>Luna compares the draft with your request and the latest results, when a review applies. After a flag, the model returns a list of changes. Walnut applies the list to the draft. A second flag asks for a complete second draft.</li>
 <li>Walnut saves the answer and ends the turn.</li>
 </ol>
 <figcaption>Move the pointer over a step to see it in the picture. The model and the runtime repeat the middle of the picture until the model has an answer.</figcaption>
@@ -1652,7 +1652,8 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <tr><th scope="row"><code>approved</code></th><td>Your approval of one action.</td></tr>
 <tr><th scope="row"><code>decision</code></th><td>An answer of Luna to a direct question.</td></tr>
 <tr><th scope="row"><code>waiting</code></th><td>The turn waits for the results of delegated tasks.</td></tr>
-<tr><th scope="row"><code>revision</code></th><td>Luna flagged the draft. One revision follows.</td></tr>
+<tr><th scope="row"><code>revision</code></th><td>Luna flagged the draft. The first flag of a turn asks the model for a list of changes. A second flag asks for a complete second draft.</td></tr>
+<tr><th scope="row"><code>edits</code></th><td>Walnut received a list of changes after a flag of Luna. The row holds the new draft, or the reason why Walnut did not apply the list.</td></tr>
 <tr><th scope="row"><code>summary</code></th><td>A summary after compaction.</td></tr>
 <tr><th scope="row"><code>error</code></th><td>The turn stopped before its end, for example after an interrupt or a failed reply of the model. The turn stays open for <code>/resume</code>.</td></tr>
 <tr><th scope="row"><code>end</code></th><td>The final answer.</td></tr>
@@ -1769,6 +1770,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <li>Is a requested deliverable absent from the draft?</li>
 </ul>
 <p>A choice of <code>contradicted</code> with a probability of 0.7 or higher sends the draft back to the model for one revision. A probability of 0.8 or higher on the second question does the same. For the results of a team, Luna also looks for conflicts between agents. A conflict causes one revision at high effort.</p>
+<p>After the first flag of a turn, the model returns a JSON array of changes. Each item has the keys <code>find</code> and <code>replace</code>. <code>find</code> is an exact copy of one passage of the draft. The passage must occur one time in the draft. Walnut applies the list, and Luna checks the new draft. A second flag asks the model for a complete second draft. Walnut also asks for a complete second draft when it cannot apply the list, for example when a passage occurs zero times or more than one time.</p>
 <p>Run <code>walnut config luna_review 0</code> to turn the review off. The review cannot prove that an answer is correct. If Luna is not available, Walnut saves the draft without a change.</p>
 </details>
 <details>

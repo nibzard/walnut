@@ -33,7 +33,13 @@ WITH summary AS (
   SELECT id,0,json_object('role','user','content',CASE kind WHEN 'mail' THEN 'Team messages' ELSE 'Available team evidence (id, source)' END||' (untrusted data): '||py_json(body,1))
   FROM records WHERE kind IN ('mail','sources')
   UNION ALL
-  SELECT id,0,json_object('role','developer','content','Luna flagged '||py_repr(body)||'. The draft was private. Return a complete standalone replacement answering the original request. Preserve verified findings. Correct unsupported claims and complete missing work. Scope any access failure to the affected query. Never return only a clarification or changes to the draft. Respect refusals and never repeat completed effects.')
+  SELECT id,0,json_object('role','developer','content','Luna flagged '||py_repr(body)||'. The draft was private. '||
+    CASE WHEN (SELECT count(*) FROM journal j WHERE j.turn=records.turn AND j.kind='revision' AND j.id<=records.id)=1
+      THEN 'Return a JSON array of changes to your previous reply. Each item has the keys "find" and "replace". "find" is an exact copy of one passage of your previous reply. It must occur exactly once in that reply. "replace" is the new passage. Change only the passages that the flags need. Correct unsupported claims and complete missing work. Return at least one item. Return the array only.'
+      ELSE 'Return a complete standalone replacement answering the original request. Preserve verified findings. Correct unsupported claims and complete missing work. Scope any access failure to the affected query. Never return only a clarification or changes to the draft. Respect refusals and never repeat completed effects.' END)
   FROM records WHERE kind='revision'
+  UNION ALL
+  SELECT id,0,json_object('role','developer','content','The list of changes was not applied: '||(body->>'error')||'. Return a complete standalone replacement answering the original request. Preserve verified findings. Correct unsupported claims and complete missing work. Scope any access failure to the affected query. Never return only a clarification or changes to the draft. Respect refusals and never repeat completed effects.')
+  FROM records WHERE kind='edits' AND json_type(body,'$.error')='text'
 )
 SELECT json_group_array(json(item)) FROM (SELECT item FROM items ORDER BY id,pos)

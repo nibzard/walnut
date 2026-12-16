@@ -1,0 +1,303 @@
+{
+  "config": {
+    "luna_review": "1"
+  },
+  "replies": [
+    {
+      "text": "The stock holds 7 bolts and 5 nuts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"5 nuts\", \"replace\": \"5 nuts and 2 washers\"}, {\"find\": \"7 bolts\", \"replace\": \"7 bolts and 1 screw\"}]"
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"9 bolts\", \"replace\": \"7 bolts and 5 nuts\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 2."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts. The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"7 bolts\", \"replace\": \"7 bolts and 5 nuts\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 3."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"7 bolts and\", \"replace\": \"7 bolts, 1 screw and\"}, {\"find\": \"bolts and 5\", \"replace\": \"bolts, 1 screw and 5\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 4."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"9 bolts\", \"replace\": \"7 bolts\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 5."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "No change is needed."
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 6."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 7."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"\", \"replace\": \"x\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 8."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"replace\": \"x\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 9."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[{\"find\": \"7 bolts\"}]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 10."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    },
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "[]"
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts. Case 11."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Report the stock. Case 1.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 2.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 3.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 4.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 5.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 6.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 7.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 8.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 9.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 10.",
+      "session": "stock"
+    },
+    {
+      "prompt": "Report the stock. Case 11.",
+      "session": "stock"
+    }
+  ]
+}

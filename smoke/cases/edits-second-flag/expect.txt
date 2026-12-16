@@ -1,0 +1,22 @@
+1	system	
+2	user	How many bolts are in the stock?
+3	route	
+4	model	{"language": "sql", "code": "select sum(units) from stock"}
+5	result	sum(units)
+7
+6	model	The stock holds 8 bolts.
+7	decision	
+8	revision	["continue"]
+9	model	[{"find": "8 bolts", "replace": "7 bolts"}]
+10	edits	{"edits":1,"text":"The stock holds 7 bolts."}
+11	decision	
+12	revision	["incomplete"]
+13	model	The stock holds 7 bolts.
+14	end	The stock holds 7 bolts.
+internal:review:a687f1d498da937f064a1a98f5513ec54e61eb40e9fd3401024af88d0677cb92	[{"name":"unsupported","type":"choice","instructions":"Compa	{"unsupported":{"choice":"consistent","confidence":0.9,"probabilities":[{"value":"consistent","probability":0.9}]},"continue":{"probability":0.95}}
+internal:recheck:e840a4aaa36447bc08b7ccf50668eee1b51e3d9cda1cee688e2a254a536c9395	[{"name":"incomplete","type":"predicate","instructions":"Doe	{"incomplete":{"probability":0.95}}
+The stock holds 7 bolts.
+2
+Luna flagged ['continue']. The draft was private. Return a JSON array of changes to your previous reply. Each item has the keys "find" and "replace". 
+Luna flagged ['continue']. The draft was private. Return a JSON array of changes to your previous reply. Each item has the keys "find" and "replace". 
+Luna flagged ['incomplete']. The draft was private. Return a complete standalone replacement answering the original request. Preserve verified finding

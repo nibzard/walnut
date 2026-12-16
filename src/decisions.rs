@@ -386,3 +386,58 @@ pub fn review(
     }
     Ok(true)
 }
+
+const NOT_A_LIST: &str =
+    "the reply is not a JSON array of items with the keys \"find\" and \"replace\"";
+
+#[derive(deser::Deserialize)]
+struct Change {
+    find: String,
+    replace: String,
+}
+
+pub fn apply(draft: &str, list: &str) -> std::result::Result<(usize, String), String> {
+    let list = list.trim();
+    let (start, end) = match (list.find('['), list.rfind(']')) {
+        (Some(start), Some(end)) if start < end => (start, end + 1),
+        _ => return Err(NOT_A_LIST.into()),
+    };
+    let changes: Vec<Change> =
+        deser_json::from_str(&list[start..end]).map_err(|_| NOT_A_LIST.to_string())?;
+    if changes.is_empty() {
+        return Err("the list is empty".into());
+    }
+    let mut spans = Vec::new();
+    for change in &changes {
+        if change.find.is_empty() {
+            return Err("an item has no \"find\" passage".into());
+        }
+        let mut found = draft.match_indices(&change.find);
+        let Some((at, _)) = found.next() else {
+            return Err(format!(
+                "a passage occurs zero times: {}",
+                crate::local::clip(&change.find, 60)
+            ));
+        };
+        if found.next().is_some() {
+            return Err(format!(
+                "a passage occurs more than once: {}",
+                crate::local::clip(&change.find, 60)
+            ));
+        }
+        spans.push((at, at + change.find.len(), &change.replace));
+    }
+    spans.sort();
+    if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err("two items overlap".into());
+    }
+    let mut text = String::with_capacity(draft.len());
+    let mut last = 0;
+    for (start, end, replace) in spans {
+        text.push_str(&draft[last..start]);
+        text.push_str(replace);
+        last = end;
+    }
+    text.push_str(&draft[last..]);
+    Ok((changes.len(), text))
+}

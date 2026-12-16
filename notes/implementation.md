@@ -1544,7 +1544,8 @@ session.
 - **Decision by the rule of the plan**: the fact errors do not rise in
   either variant. Variant one raises time and tokens, so it does not
   stay. Variant two lowers the time and keeps the tokens, so it stays.
-  It is not implemented.
+  The runtime implements it. See
+  [variant two](#item-13-variant-two-a-list-of-changes-in-the-runtime).
 - **Observations for an implementation**:
   - The model can answer a revision request with tool calls. In
     `replacements-7`, four replies in 2 to 3 seconds had no list, and
@@ -1560,9 +1561,61 @@ session.
   - The report of `reconciled-4` ends with the evidence IDs of its child
     sessions. I did not check whether a reader can resolve them in the
     journal of the parent.
-- **Open question**: implement variant two? The change is in
-  `sql/history.sql` and in the path of a revision. It needs a new
-  candidate and a repeat of the release checks.
+- **Consequence**: the change is in `sql/history.sql` and in the path
+  of a revision. It needs a new candidate and a repeat of the release
+  checks. See [the checks of the release](guide-checks.md).
+
+### Item 13, variant two: a list of changes in the runtime
+
+- **Change** (2026-12-16):
+  - `sql/history.sql` changes the message after a flag of Luna. The
+    first `revision` row of a turn asks for a JSON array of changes.
+    Each item has the keys `find` and `replace`. The second `revision`
+    row asks for a complete standalone replacement. That text did not
+    change.
+  - `decisions::apply` applies the list to the draft. Each passage must
+    occur one time in the draft. Two items must not overlap. The list
+    must have at least one item.
+  - `runtime::step` writes an `edits` row in one transaction and makes
+    no network call in it. The row holds `{"edits": N, "text": …}` or
+    `{"error": reason}`.
+  - After an applied list, Luna checks the new text with the
+    `incomplete` question. The turn makes no model request between the
+    list and that check. After an error, the history asks for a complete
+    second draft.
+  - A resumed turn continues with the stored text, also after an
+    `error` row.
+  - A compaction after the flag and before the list ends the wait for a
+    list. The transaction of the `summary` row writes an `edits` row
+    with an error in the same turn. The history then asks for a
+    complete second draft.
+- **Differences from step 3 of the plan**:
+  1. There is no threshold of 6,000 characters. Each first flag of a
+     turn asks for a list. One rule is simpler, and a list keeps each
+     passage that the model does not change.
+  2. Rust applies the list. SQL can apply it, but the reasons for a
+     refusal are clearer in one function of 55 lines.
+  3. The list is not bound to a digest of the draft. The runtime reads
+     the draft from the journal, so the list cannot refer to another
+     draft.
+- **Checks**: the smoke suite passes 40 of 40 cases.
+  - `edits-reject` has 11 turns in one session. The first turn applies
+    two items that are out of order. The other turns give a passage
+    that occurs zero times, a passage that occurs two times, two items
+    that overlap, a reply without a list, an item without `replace`, an
+    item without `find`, an empty `find`, and an empty list. Each turn
+    then ends with the complete second draft.
+  - `edits-second-flag` applies a list, gets a second flag, and ends
+    with the complete second draft.
+  - `edits-resume` stops the turn with Ctrl+C during the check of Luna.
+    The resumed turn ends with the stored text and makes no model
+    request.
+  - `edits-compacted` compacts the history after the flag. The journal
+    holds the error in an `edits` row, and the turn ends with a complete
+    second draft.
+  - `review-flags-missing` and `review-flags-contradiction` return a
+    list now. The check of Luna reads the new text.
+  - `smoke/fake_provider.py` accepts `pause` in a reply to a decision.
 
 ## State on this machine
 

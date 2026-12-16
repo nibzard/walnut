@@ -197,6 +197,8 @@ def text(value):
     return {"text": value}
 
 
+CHANGES = json.dumps([{"find": "7 bolts", "replace": "7 bolts and 2 nuts"}])
+
 def call(language, code, name="step"):
     return {"exec": {"language": language, "code": code}, "id": name}
 
@@ -424,9 +426,9 @@ def review_thresholds():
     with Lab({"luna_review": 1}) as lab:
         lab.write(STOCK)
 
-        def attempt(name, *decisions):
+        def attempt(name, *decisions, replies=()):
             return lab.ask(f"How many bolts are in the stock? ({name})", call("sql", COUNT, "c"),
-                           text(f"The stock holds 7 bolts. ({name})"), decisions=list(decisions), session=name)
+                           text(f"The stock holds 7 bolts. ({name})"), *replies, decisions=list(decisions), session=name)
 
         def review(change):
             return {"answers": {"unsupported": {"choice": "consistent", "probability": 0.9}, "continue": 0.1} | change}
@@ -441,20 +443,25 @@ def review_thresholds():
         check("effort medium starts the review and 0.69 contradicted and 0.79 continue stay below the thresholds",
               kinds(lab, "below") == ["decision", "model", "result", "model", "decision", "end"] and revisions(lab, "below") == []
               and questions(lab.decision_requests()[-1]) == ["unsupported", "continue"], kinds(lab, "below"))
-        attempt("edge", effort("medium"), review({"unsupported": {"choice": "contradicted", "probability": 0.7}}), recheck(0.1))
+        attempt("edge", effort("medium"), review({"unsupported": {"choice": "contradicted", "probability": 0.7}}), recheck(0.1), replies=[text(CHANGES)])
         check("0.7 contradicted is the threshold of unsupported and makes one revision",
               revisions(lab, "edge") == [["unsupported"]]
-              and kinds(lab, "edge") == ["decision", "model", "result", "model", "decision", "revision", "model", "decision", "end"],
+              and kinds(lab, "edge") == ["decision", "model", "result", "model", "decision", "revision", "model", "edits", "decision", "end"]
+              and (lab.one("SELECT body FROM _log WHERE session='agent-edge' AND kind='edits'") or "").count("7 bolts and 2 nuts") == 1
+              and "7 bolts and 2 nuts" in json.dumps(lab.decision_requests()[-1]),
               (revisions(lab, "edge"), kinds(lab, "edge")))
-        attempt("missing", effort("medium"), review({"continue": 0.8}), recheck(0.1))
+        attempt("missing", effort("medium"), review({"continue": 0.8}), recheck(0.1), replies=[text(CHANGES)])
         check("0.8 on continue is the threshold for a missing item",
-              revisions(lab, "missing") == [["continue"]], revisions(lab, "missing"))
-        attempt("twice", effort("medium"), review({"continue": 0.9}), recheck(0.9), recheck(0.1))
+              revisions(lab, "missing") == [["continue"]]
+              and kinds(lab, "missing") == ["decision", "model", "result", "model", "decision", "revision", "model", "edits", "decision", "end"],
+              (revisions(lab, "missing"), kinds(lab, "missing")))
+        attempt("twice", effort("medium"), review({"continue": 0.9}), recheck(0.9), recheck(0.1), replies=[text(CHANGES)])
         check("a turn stops after two revisions",
-              revisions(lab, "twice") == [["continue"], ["incomplete"]] and kinds(lab, "twice").count("model") == 4
-              and kinds(lab, "twice").count("decision") == 3, (revisions(lab, "twice"), kinds(lab, "twice")))
+              revisions(lab, "twice") == [["continue"], ["incomplete"]]
+              and kinds(lab, "twice") == ["decision", "model", "result", "model", "decision", "revision", "model", "edits", "decision", "revision", "model", "end"],
+              (revisions(lab, "twice"), kinds(lab, "twice")))
         ask = call("python", "request('delegate', {'tasks': ['Count the bolts in the stock']})", "d")
-        lab.ask("Count the bolts.", ask, {"for": "agent-team-1", "text": "7 bolts"}, text("The stock holds 7 bolts."),
+        lab.ask("Count the bolts.", ask, {"for": "agent-team-1", "text": "7 bolts"}, text("The stock holds 7 bolts."), text(CHANGES),
                 decisions=[effort("low"), effort("low"), review({"conflict": 0.9}), recheck(0.1)], session="team")
         sent = lab.model_requests()
         check("a waited task adds the conflict question; a conflict makes a revision and a high effort",

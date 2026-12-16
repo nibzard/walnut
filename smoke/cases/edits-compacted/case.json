@@ -1,0 +1,32 @@
+{
+  "prompt": "How many bolts and how many nuts are in the stock? Report both counts.",
+  "config": {
+    "luna_review": "1",
+    "compact_at": 100
+  },
+  "replies": [
+    {
+      "text": "The stock holds 7 bolts."
+    },
+    {
+      "answers": {
+        "unsupported": {
+          "choice": "consistent",
+          "probability": 0.9
+        },
+        "continue": 0.95
+      }
+    },
+    {
+      "text": "Summary: the user asked for two counts. The draft names the bolts only."
+    },
+    {
+      "text": "The stock holds 7 bolts and 5 nuts."
+    },
+    {
+      "answers": {
+        "incomplete": 0.1
+      }
+    }
+  ]
+}

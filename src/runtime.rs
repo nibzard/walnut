@@ -83,6 +83,23 @@ pub fn owned<'a>(
     Ok(tx)
 }
 
+pub fn pending_list(db: &Connection, session: &str, turn: i64) -> Result<Option<i64>> {
+    let Some(id) = db.scalar::<Option<i64>>(
+        "SELECT (SELECT max(id) FROM _log WHERE session=?1 AND turn=?2 AND kind='revision' HAVING count(*)=1)",
+        params![session, turn],
+    )? else {
+        return Ok(None);
+    };
+    Ok(if db.scalar::<bool>(
+        "SELECT NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind='edits' AND id>?3)",
+        params![session, turn, id],
+    )? {
+        Some(id)
+    } else {
+        None
+    })
+}
+
 pub fn check_owner(db: &Connection, session: &str, owner: &str) -> Result<()> {
     if !db.scalar::<bool>(
         "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=? AND owner=? AND until>unixepoch('subsec'))",
@@ -219,12 +236,62 @@ fn step(
     AND NOT EXISTS(SELECT 1 FROM _log WHERE turn=?2 AND session=?1 AND id>last.id AND kind='result' AND body->>'call_id'=item.value->>'call_id')
     AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind='end')
     ORDER BY item.key LIMIT 1",params![session,turn]).optional()?;
-    if assignment && (last != "model" || pending.is_some()) {
+    let settled: Option<String> = if last == "error" {
+        db.scalar(
+            "SELECT CASE WHEN kind='edits' THEN json_extract(body,'$.text') END FROM _log
+             WHERE session=?1 AND turn=?2 AND kind NOT IN ('decision','error') ORDER BY id DESC LIMIT 1",
+            params![session, turn],
+        )?
+    } else if last == "edits" {
+        db.scalar("SELECT json_extract(?1,'$.text')", [&body])?
+    } else {
+        None
+    };
+    if assignment && (last != "model" && settled.is_none() || pending.is_some()) {
         crate::team::check(db, turn, crate::team::Phase::Work)?;
     }
     let Some((id, name, args)) = pending else {
-        if last == "model" {
-            let answer:String=db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[body])?;
+        if last == "model" || settled.is_some() {
+            let mut answer: String = if let Some(text) = settled {
+                text
+            } else {
+                db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[&body])?
+            };
+            if let Some(flag) = pending_list(db, session, turn)? {
+                let draft: String = db.scalar(
+                            "SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM _log l,json_each(l.body) i,json_each(i.value,'$.content') c
+                             WHERE l.id=(SELECT max(id) FROM _log WHERE session=?1 AND turn=?2 AND kind='model' AND id<?3)
+                               AND i.value->>'type'='message' AND c.value->>'type'='output_text'",
+                            params![session, turn, flag],
+                        )?;
+                let applied = crate::decisions::apply(&draft, &answer);
+                let tx = owned(db, session, owner)?;
+                let logged: String = match &applied {
+                    Ok((count, text)) => tx.scalar(
+                        "SELECT json_object('edits',?1,'text',?2)",
+                        params![*count as i64, text],
+                    )?,
+                    Err(error) => tx.scalar("SELECT json_object('error',?1)", [error])?,
+                };
+                crate::runtime::log(&tx, session, turn, "edits", &logged)?;
+                tx.commit()?;
+                match applied {
+                    Ok((count, text)) => {
+                        crate::runtime::say(
+                            session,
+                            &format!("  changes applied to the draft: {count}"),
+                        );
+                        answer = text;
+                    }
+                    Err(error) => {
+                        crate::runtime::say(
+                            session,
+                            &format!("  the list of changes was not applied: {error}"),
+                        );
+                        return Ok(Next::Continue);
+                    }
+                }
+            }
             let review:bool=db.scalar("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
             AND (SELECT count(*) FROM _log WHERE turn=?1 AND kind='revision')<2
             AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?;
