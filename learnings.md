@@ -897,3 +897,15 @@
   machine with the runtime before a release.
 - A check that starts a chat must close its input. In a background run
   the input stays open, and the chat waits for a message.
+
+## 2026-12-16 — Old builds on a full disk
+
+- Read `df` when a session makes many builds. Eight copies of one
+  build under new names used 3.6 GB. A trial toolchain in `/tmp` used
+  4.7 GB. See [State on this machine](notes/implementation.md#state-on-this-machine).
+- Keep an old build as a link (`ln`), not as a copy. One build has
+  0.43 GB.
+- Delete the build parts only: a toolchain, a bundle, generated test
+  databases. Keep receipts, evidence and logs in the same folder.
+- Name each candidate for a deletion with its path, its size and the
+  session that made it. Delete after the owner agrees.

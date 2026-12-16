@@ -44,7 +44,8 @@ merged disjoint updates, an insertion, a deletion, and a new table.
 A key change passed the race command. Concurrent changes to the same key
 and a late unique constraint failure left main unchanged. A nonbinary
 collation identified the unsupported table. These checks used
-`target/plan-recovery`. Repeat them on the packaged binary.
+`target/plan-recovery`, a build that is deleted now. Repeat them on the
+packaged binary.
 
 ## Evidence and history
 
@@ -1424,7 +1425,8 @@ the later changes.
   It is not in the repository.
 - The static build in `target/portable/…` and the copy
   `target/plan-recovery` are from 2026-12-15 at 22:30 UTC. They are
-  older than the repairs. I did not build the static build again.
+  older than the repairs. I did not build the static build again. The
+  copy is deleted. See [State on this machine](#state-on-this-machine).
 - A chat without a row in `_turn_roots` is not continued and not
   recalled. The old workspace in the backup has 40 such chats. The loss
   of continuation and of recall for those chats is an open decision.
@@ -1433,9 +1435,9 @@ the later changes.
   experiment is `benchmark/.runs/wording-20261216.log`. The answers of
   that experiment and of the test of the shortlist are in
   `benchmark/.runs/experiment-answers-20261216.tgz`.
-- `target/plan-*` holds eight folders of 431 MB each and one build of
-  26 MB. The folder `/tmp/tmp.ejXQzHonRl` holds 1.1 GB of builds of the
-  old tags. The disk is 90 percent full.
+- `target/plan-*` held eight files of 431 MB each and one build of
+  26 MB. I deleted them on 2026-12-16. The folder `/tmp/tmp.ejXQzHonRl`
+  holds 1.1 GB of builds of the old tags. The disk is 90 percent full.
 
 Later changes, checked on 2026-12-16 at 01:55 UTC:
 
@@ -1622,10 +1624,26 @@ Later changes, checked on 2026-12-16 at 08:22 UTC:
   in `target/portable` of the worktree and are not in a release. The
   older copies `walnut-static` and `walnut-static-bench` are from the
   source of `3c74ed8`.
-- The files `target/plan-*` in `/home/agent/wal/target` are nine builds
-  of 2026-12-15 at 21:26 to 21:38 UTC. They use 3.9 GB. An earlier
-  session made them, so I did not delete them. The disk is 96 percent
-  full with 9.7 GB free.
+- The files `target/plan-*` in `/home/agent/wal/target` were nine builds
+  of 2026-12-15 at 21:26 to 21:38 UTC with 3.6 GB. An earlier session
+  made them. The disk was 96 percent full with 9.7 GB free at 08:22
+  UTC.
+- Update at 10:06 UTC. The owner allowed the deletion of old builds.
+  The free space went from 8.0 GB to 16.8 GB, and the disk is 92
+  percent full.
+  - The nine files `target/plan-*` are gone.
+  - In `/tmp/wal-anneal.F2l8zqB4`, the toolchain of Anneal (3.8 GB) and
+    its bundle (0.9 GB) are gone. The records of the verification stay
+    in that folder: `evidence`, `theory`, `negative`, `receipt.json`, the
+    logs and the command in `bin`. A new verification needs
+    `cargo anneal setup` again. See
+    [Verify four runtime decisions](../formal/README.md#verify-four-runtime-decisions).
+  - In `/tmp/wal-rv-sweep/perf`, three generated test databases are
+    gone (0.4 GB). The three scripts and the folders `ev` and `h` stay.
+- `/home/agent/wal/target` uses 13 GB. I did not delete its builds:
+  `debug` (6.9 GB, a debug build of 2026-12-15; rust-analyzer writes
+  its check results there), `release` (2.6 GB), `ci` (2.2 GB) and
+  `portable` (1.3 GB).
 
 ### Upgrade of the live workspace by mistake
 
