@@ -871,3 +871,22 @@
   two commands needs the key `id` in each reply.
 - Set the workspace to an older version only with SQLite, not with the
   build. The build refuses the workspace before it reads the statement.
+
+## 2026-12-16 — Help before the workspace opens
+
+- A command that opens the workspace at its start also upgrades it.
+  Decide help and usage before the first open. A call with `--help` is
+  not safe with a development build. `walnut wasm branch --help` caused
+  [the incident](notes/implementation.md#upgrade-of-the-live-workspace-by-mistake).
+- Prove the repair with a path of `--db` that does not exist. A child
+  command runs the help calls, and `ls` shows that the file is missing.
+- Count a help token only in the position of a command. In the position
+  of data, the same text is the value of an argument.
+- A detached child process does not receive `--db`. Set `WALNUT_DB` in
+  the environment of the child, as for a child command.
+- A smoke case can use the CPython runtime with `"python": true`. The
+  runner finds the runtime in `~/.cache/walnut/cpython-wasi` and skips
+  the case elsewhere. CI stays without a download. Run the suite on a
+  machine with the runtime before a release.
+- A check that starts a chat must close its input. In a background run
+  the input stays open, and the chat waits for a message.

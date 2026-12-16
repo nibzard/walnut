@@ -1192,9 +1192,8 @@ Remaining risks:
 - Check of the runner: with `WALNUT_DB` set to
   `/tmp/wal-cache/should-not-be-used.db`, `python3 smoke/run.py` passes
   16 of 16 cases. That file is not created.
-- Open: the detached daemon of CPython (`walnut wasm daemon serve`) also
-  opens the default workspace when `--db` is set. The daemon is off by
-  default.
+- The detached daemon of CPython had the same defect. The repair is in
+  [help and the daemon](#help-and-the-daemon-before-the-workspace-opens).
 
 ### Static build of the new source
 
@@ -1224,6 +1223,10 @@ Remaining risks:
   passes in the modes solo, natural and team. Calls and tokens are equal
   to those of the build `72503096`: `python3 benchmark/run.py --native
   /tmp/wal-cache/walnut-static-bench --case finance`.
+- Update of 2026-12-16 at 08:22 UTC. Both static builds are from the
+  source of `cf7d63a` now. They have the four message repairs, the help
+  before the workspace opens, and the next steps of the Python errors.
+  See [the state on this machine](#state-on-this-machine).
 - Open: Git in Bubblewrap and the steps of the guide need an image with
   Git and Bubblewrap. The plain image has neither. No artifact is
   published.
@@ -1239,9 +1242,9 @@ workspaces under `benchmark/.runs/` on 2026-12-16.
 | --- | ---: | --- |
 | `no such table: expenses` | 27 | Repaired by the new body of `report` in `30a515c`. |
 | `start chat with walnut --allow-local` | 22 | The message names the next step. |
-| `host_call denied by capability policy` | 12 | No next step. A trial calls `host()` without a grant. Open. |
+| `host_call denied by capability policy` | 12 | Repaired in `76ded6c`. The message ends with the flag to add. [The record](#three-python-errors-name-the-next-step). |
 | `Invalid column type Null at index: 0, name: ?1->>'artifact_id'` | 4 | Repaired below. |
-| `No module named '_sqlite3'` | 3 | The interpreter has no `sqlite3` module. Open. |
+| `No module named '_sqlite3'` | 3 | Repaired in `76ded6c`. The result names `host()` for SQL. |
 | `No such file or directory (os error 2)` | 1 | The file was not named. Repaired below. |
 
 The other errors in the trials name the next step. Many hits of the
@@ -1279,10 +1282,9 @@ troubleshooting table.
 
 Remaining observations of the same session:
 
-- `host()` needs a grant of `local` or `ask`. The message of the denial
-  names no next step. The repair needs a script that runs in Python, so
-  a smoke case needs the Python runtime. The same holds for a hint after
-  `import sqlite3`.
+- `host()` needs a grant of `local` or `ask`. The repair needs a script
+  that runs in Python. It is in
+  [three Python errors](#three-python-errors-name-the-next-step).
 - An unknown first word starts a chat with that text. I typed
   `walnut confg model x`. The process waited for input of the next
   message. Its workspace log has no row, so no model call ran. Redirect
@@ -1291,9 +1293,83 @@ Remaining observations of the same session:
   option. `walnut backup --bogus` writes a backup to a file of that name.
   `walnut restore --bogus` saves a managed backup, and then asks for a
   confirmation.
-- `walnut wasm` and `walnut mcp` open the workspace before they read the
-  arguments. A call with `--help` also opens it. See
+- `walnut wasm` and `walnut mcp` opened the workspace before they read
+  the arguments. A call with `--help` also opened it. See
+  [the incident](#upgrade-of-the-live-workspace-by-mistake). The repair
+  is in `9e2a94c`.
+
+### Help and the daemon before the workspace opens
+
+- Defect: `walnut fs` and `walnut wasm` opened the workspace before they
+  read the arguments. `walnut mcp` and `walnut team` printed their help
+  after the open. A call with `--help` from a development build created
+  or upgraded the default workspace. This caused
   [the incident](#upgrade-of-the-live-workspace-by-mistake).
+- Change in `9e2a94c`: a help token in the position of a command makes
+  the command print its usage line and exit with code 0. The tokens are
+  `-h`, `--help` and `help`. `wasm::cli::help` in `src/wasm/cli.rs`
+  selects the line before `store::open()` runs. `walnut mcp --help` and
+  `walnut team --help` also print before the open. Each usage line is
+  one constant that the usage error and the help share.
+- A help token in the position of data keeps its meaning.
+  `walnut fs write notes.txt --help` writes the text `--help`.
+- Result on the build `e9d9806e75288dc2…`: nine help calls print their
+  line. The path of `--db` is not created. On the build
+  `ab1e1a6e62e3430a…`, that file exists after the calls, and six calls
+  exit with code 1.
+- Check: `smoke/cases/help-without-workspace` runs the nine calls in a
+  child command. `walnut wasm install-pkg --help` on the old build gave
+  `No such file or directory (os error 2)`, because it read `--help` as
+  the name of a package.
+- Defect: `walnut --db PATH wasm daemon start` started the daemon
+  without `--db`. The daemon opened the default workspace.
+- Change in `a358504`: the started process receives `WALNUT_DB` with the
+  path that `store::location()` returns. That is the rule for a child
+  command.
+- Check: `smoke/cases/daemon-keeps-workspace` starts and stops the
+  daemon with `--db d.db` and without `WALNUT_DB`. The socket is in the
+  folder of the case, so the daemon of a person is not touched. The
+  file `$HOME/.walnut.db` is not created. On the build `ab1e1a6e…`, the
+  daemon created it.
+- Remaining risk: the other command groups still open the workspace
+  before they print a usage error. One example is `walnut import` with
+  a missing file. The upgrade on open writes a managed backup.
+- Keep or revert: keep both changes. Each has a smoke case that fails on
+  the build before it.
+
+### Three Python errors name the next step
+
+- A Python script without a grant that called `host()` got
+  `RuntimeError: host_call denied by capability policy`. The message
+  named no next step. Twelve saved trials contain it.
+- Change in `76ded6c`: the message is now
+  `host_call denied by capability policy. Start a chat with walnut
+  --allow-local`. After the owner declines the access, the message is
+  `local access declined for this turn`. That is the text of the tools.
+- `import sqlite3` gave `ModuleNotFoundError: No module named
+  '_sqlite3'` in three saved trials. The worker of Python adds one line
+  now: `The Python runtime has no sqlite3 module. Read the workspace
+  with host('reads', {'code': SQL}), or change it with host('sql',
+  {'code': SQL}).`
+- A destructive statement through `host('sql', …)` without the grant
+  gave `SQL write denied by capability policy`. The message now ends
+  with `Start a new turn with --allow-destructive`. `reads_only` of the
+  kernel is always false, so the missing grant is the only cause.
+- The smoke runner runs a case with `"python": true` only when the
+  CPython runtime is installed. It looks in `WALNUT_CPYTHON_WASM` and in
+  `~/.cache/walnut/cpython-wasi`, and it passes the folder to the case.
+  Without a runtime, the runner prints `skip` and counts no failure.
+  CI has no runtime, so the three cases run only on a machine with the
+  runtime.
+- Cases: `host-denied-next-step`, `python-sqlite-hint` and
+  `sql-write-denied-next-step`. Each fails on the build `ab1e1a6e…` and
+  passes on the build `e9d9806e…`. `benchmark/messages.py` has the three
+  messages and passes 31 of 31.
+- The guide lists the three messages in its troubleshooting table.
+- Open: a declined `host()` call has no smoke case, because a decline
+  needs a person in an interactive chat.
+- Keep or revert: keep. Each message names a next step that the
+  existing code accepts.
 
 ### Other session in the same folder
 
@@ -1490,6 +1566,67 @@ Later changes, checked on 2026-12-16 at 06:05 UTC:
   `benchmark/.runs/`. The reproduction of the errors used the folder
   `/tmp/wal-cache/msgs/`.
 
+Later changes, checked on 2026-12-16 at 08:22 UTC:
+
+- `main` is at `cf7d63a` and in sync with `origin/main`. Two merges hold
+  both lines. `325371e` merges `request-cache` with `b7ca9a0` of
+  `sdlc-gates`. `cf7d63a` merges `34eca32` of `sdlc-gates`. Each merge
+  has no conflict. The branch `request-cache` is complete in `main`.
+  Two commits with the README and this note come after `cf7d63a`.
+- Five commits after the first merge are `9e2a94c`, `a358504`,
+  `76ded6c`, `ade23d4` and `ed6ac18`. They are
+  [help and the daemon](#help-and-the-daemon-before-the-workspace-opens),
+  [three Python errors](#three-python-errors-name-the-next-step), the
+  version 5 of `actions/checkout`, and the closed input of
+  `benchmark/recovery.py`. The first two commits passed the four
+  commands on their own trees. The other three and the second merge
+  passed together.
+- CI on GitHub passed twice: run `49745618899` in 5 minutes 27 seconds,
+  and run `49749090166` in 1 minute 31 seconds. The first run showed a
+  warning about Node.js 20. The second run has no warning.
+- `sdlc-gates` is at `34eca32`. The second session still works in
+  `/home/agent/wal` with changes that are not committed. I did not write
+  to that folder. I sent a notice about these changes to that session.
+- The build `e9d9806e75288dc2…` is the release build of `cf7d63a` in the
+  worktree. It writes workspace version 18. These checks pass on it:
+  format, lint, build, 25 of 25 smoke cases, 31 of 31 messages, the
+  recovery check, 54 of 54 prefixes, the WebAssembly suites, 6 of 6 key
+  races and the upgrade matrix from eleven sources with 143 passes. The
+  logs are `/tmp/wal-cache/m19r-*.log`.
+- `~/.local/bin/walnut` is a regular file now. It is a copy of the build
+  `e9d9806e…`. Before, it was a link to `/home/agent/wal/target/release/walnut`
+  (the build `88c20f4a` with workspace version 16). That file is
+  unchanged.
+- The live workspace `~/.walnut.db` is at version 18 since 08:08 UTC. I
+  upgraded it with the installed build. The managed backup is
+  `~/.walnut.db.backups/20261216-080819-672331889.db` at version 16. My
+  copy of version 16 is `/tmp/wal-cache/live-v16-before-18-20261216-0810.db`.
+  - `walnut info` reports "Schema 18 (supported 18)" with 0
+    conversations. The integrity check passes, and the journal has 0
+    rows.
+  - The two files have the same 67 tables. Only `skills` changed: the
+    sections of `luna_report` and `report` have the new shipped bodies.
+- A build with workspace version 16 refuses the live workspace now. The
+  branch `sdlc-gates` and the old build `88c20f4a` write version 16.
+  Set `WALNUT_DB` for each call of such a build.
+- The smoke runner skips a case with `"python": true` where the CPython
+  runtime is not installed. CI passed 22 of 22 cases and skipped 3. This
+  machine has the runtime and passed 25 of 25.
+- The static builds of `cf7d63a` are `4ba49c133ac7cefb…` without the
+  benchmark transport and `bb0f71108348dad2…` with it. Copies are
+  `/tmp/wal-cache/walnut-static-cf7d63a` and
+  `/tmp/wal-cache/walnut-static-bench-cf7d63a`. The plain build passes
+  the same checks as the release build. The logs are
+  `/tmp/wal-cache/ms-*.log`. The recorded case `finance` passes on the
+  benchmark build in the modes solo, natural and team. The builds are
+  in `target/portable` of the worktree and are not in a release. The
+  older copies `walnut-static` and `walnut-static-bench` are from the
+  source of `3c74ed8`.
+- The files `target/plan-*` in `/home/agent/wal/target` are nine builds
+  of 2026-12-15 at 21:26 to 21:38 UTC. They use 3.9 GB. An earlier
+  session made them, so I did not delete them. The disk is 96 percent
+  full with 9.7 GB free.
+
 ### Upgrade of the live workspace by mistake
 
 At 04:28 UTC on 2026-12-16, I ran `walnut wasm branch --help` and
@@ -1515,3 +1652,8 @@ and changed it from version 16 to version 17. It saved the managed backup
   file is the latest backup of the workspace.
 - Rule: each call of a development build sets `WALNUT_DB` and `HOME`
   explicitly. A call with `--help` is not an exception.
+- Repair: commit `9e2a94c` prints the help of `walnut fs`, `walnut wasm`,
+  `walnut mcp` and `walnut team` before the workspace opens. See
+  [help and the daemon](#help-and-the-daemon-before-the-workspace-opens).
+- The live workspace is at version 18 since 08:08 UTC on 2026-12-16. See
+  [the state on this machine](#state-on-this-machine).

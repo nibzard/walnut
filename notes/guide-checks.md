@@ -198,6 +198,13 @@ changes no code for them:
   has a reproduction and a recovery. `walnut schedule retry ID` keeps
   its message. See
   [Item 17](implementation.md#item-17-the-messages-that-stop-a-reader).
+- Update of 2026-12-16 at 08:22 UTC. `walnut fs`, `walnut wasm`,
+  `walnut mcp` and `walnut team` print their help without a workspace
+  now. Three errors of a Python script name the next step:
+  `host_call denied by capability policy`, `SQL write denied by
+  capability policy` and `No module named '_sqlite3'`. The guide lists
+  each one. See [help and the daemon](implementation.md#help-and-the-daemon-before-the-workspace-opens)
+  and [three Python errors](implementation.md#three-python-errors-name-the-next-step).
 
 Not repeated for 0.3.0: a sign-in at a real provider of OAuth 2.1, the
 approval of an MCP call that an agent makes, the recovery after a stop
