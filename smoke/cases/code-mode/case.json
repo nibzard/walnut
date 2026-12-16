@@ -1,0 +1,8 @@
+{
+  "setup": "CREATE TABLE sales(amount INTEGER); INSERT INTO sales VALUES (17), (25);",
+  "prompt": "What is the total sales amount?",
+  "replies": [
+    {"exec": {"language": "reads", "code": "SELECT sum(amount) FROM sales"}},
+    {"text": "42"}
+  ]
+}

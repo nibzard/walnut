@@ -24,9 +24,10 @@ def connect(path):
     return con
 
 
-def rows(path, sql):
+def rows(path, sql, requests):
     con = connect(path)
     try:
+        con.create_function("walnut_requests", 0, lambda: json.dumps(requests))
         out = []
         for statement in filter(str.strip, sql.split(";\n")):
             for row in con.execute(statement):
@@ -92,7 +93,7 @@ def run_case(binary, case_dir, out_dir):
                 con.close()
             for turn in case.get("turns", [case] if "prompt" in case else []):
                 walnut(*turn.get("flags", []), "run", turn["prompt"], status=turn.get("status", 0))
-            actual = rows(db, (case_dir / "expect.sql").read_text())
+            actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests)
             if case.get("same_layout_as_new"):
                 upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
                 if upgraded != new:

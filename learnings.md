@@ -673,3 +673,10 @@
   and 29% less time across six tasks. Both paths passed all fact checks.
   One source question accounted for 56% of the token savings. Each task
   ran once per path.
+
+## 2026-12-16 — Code Mode in the default prompt
+
+- The [paired release check](notes/code-mode-pilot.md#default-prompt-check-on-2026-12-16)
+  passed all 12 fact checks per build. Default guidance used 1.7% more
+  tokens and took 1.8% less time. The larger pilot savings did not repeat.
+  The model still decides when to combine reads in Python.

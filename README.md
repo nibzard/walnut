@@ -805,6 +805,12 @@ in `_log`. Output limits still apply when Walnut records a tool result.
 
 #### Python in the sandbox
 
+When a task needs several lookups, Walnut asks the model to gather and
+filter evidence in one Python program when practical. For example, a
+program can read several files and return only the matching lines with
+their paths. The model reviews the evidence and can request more. For
+simple totals and counts, Walnut recommends a direct SQL query.
+
 Python runs on CPython 3.15 inside a WebAssembly sandbox. Walnut downloads
 the interpreter on first use and stores it in `~/.cache/walnut/cpython-wasi`.
 If the download fails, Walnut reports `invalid Zip archive`. In that case,

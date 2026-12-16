@@ -9,6 +9,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [How Walnut checks reusable SQL and Python calculations](../notes/futamura.md)
 - [WebAssembly runtime](../notes/wasm-runtime.md): CPython in WASM, effects, branches, and compiled skills
 - [MCP client](../notes/mcp-client.md): optional servers, attached for each chat
+- [Code Mode for agents](../notes/code-mode.md) and how to measure it
 - [Runtime decisions](topics/sqlite-runtime.md)
 - [Project intent](projects/walnut/intent.md)
 - [Research notes](../notes/sqlite-runtime.md) and [implementation learnings](../learnings.md)
