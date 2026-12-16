@@ -1031,3 +1031,14 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
   A global flag such as `--version` goes in the footer in
   `src/terminal.rs`, not in a section of `HELP`. The case holds the
   line of the help page.
+
+## 2026-12-16 — Install a build on this machine
+
+- `bash benchmark/package.sh REVISION FOLDER` builds in a temporary
+  folder and deletes that folder at the end. A build that way leaves no
+  cache and does not replace `target/release/walnut`. Install
+  `FOLDER/unpack/walnut` as `~/.local/bin/walnut`.
+- Compare two versions before an install. `walnut info` gives the schema
+  of the live workspace. A call of `walnut sql 'select 1'` in a scratch
+  home gives the schema that the new build writes. The two were 18 here,
+  so the first open of the live workspace did not need an upgrade.

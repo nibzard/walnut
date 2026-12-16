@@ -1877,6 +1877,33 @@ Later changes, checked on 2026-12-16 at 18:25 UTC:
   free and is 96 percent full. Other sessions change the free space
   fast: it was 6.7 GB one minute before.
 
+Later changes, checked on 2026-12-16 at 19:41 UTC:
+
+- `~/.local/bin/walnut` is the build `a628fd2affdb7de5…` of `375f85d` since
+  19:39 UTC. It prints `walnut 0.3.0` for `--version`. It writes
+  workspace version 18.
+  - `bash benchmark/package.sh 375f85d /tmp/wal-install/package-375f85d`
+    built it in 6 minutes 26 seconds. The archive is `21c3ece5…` in that
+    folder. The script builds in a temporary folder and deletes that
+    folder at the end. `target/release/walnut` in `/home/agent/wal` is
+    still the build `d981124d…` of version 16.
+  - These checks pass on the unpacked executable. It has the same digest
+    as the installed file. `--version` and the help page print the flag
+    in a scratch home. A scratch workspace is at "Schema 18 (supported
+    18)". The smoke suite passes 36 of 36 cases.
+  - The installed build before it was `e9d9806e…` of `cf7d63a`. A copy
+    is `/tmp/wal-cache/walnut-cf7d63a`. To go back, copy that file over
+    `~/.local/bin/walnut`.
+- The commits from `cf7d63a` to `375f85d` change 11 files in `src/`:
+  the repairs of the release checks and the flag `--version`. The files
+  in `src/` and `sql/` of `375f85d` differ from `4a54e41`, the revision
+  of the [tested archive](guide-checks.md#release-checks-on-4a54e41),
+  by the flag only. CI passed on `375f85d`.
+- The live workspace `~/.walnut.db` is at version 18 with 0
+  conversations. `walnut info` reports "Schema 18 (supported 18)" before
+  and after the install. The size and the modification time of the file
+  did not change. The new build does not upgrade the workspace.
+
 ### Upgrade of the live workspace by mistake
 
 At 04:28 UTC on 2026-12-16, I ran `walnut wasm branch --help` and
