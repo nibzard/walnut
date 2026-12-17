@@ -1,0 +1,34 @@
+{
+  "turns": [
+    {
+      "prompt": "Check",
+      "session": "here",
+      "interrupt": true,
+      "status": 130
+    }
+  ],
+  "replies": [
+    {
+      "id": "x",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 1"
+      }
+    },
+    {
+      "pause": 30
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "show",
+        "2"
+      ],
+      "contains": [
+        "turn\tunfinished",
+        "reads\treturned"
+      ]
+    }
+  ]
+}

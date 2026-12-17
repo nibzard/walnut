@@ -1,0 +1,40 @@
+{
+  "python": true,
+  "prompt": "Study the result",
+  "config": {
+    "context_mode": 2
+  },
+  "replies": [
+    {
+      "id": "a",
+      "exec": {
+        "code": "SELECT 42",
+        "language": "reads"
+      }
+    },
+    {
+      "id": "compact",
+      "exec": {
+        "code": "request('compact', {})",
+        "language": "python"
+      }
+    },
+    {
+      "text": "Read complete."
+    },
+    {
+      "id": "index",
+      "exec": {
+        "code": "context_index",
+        "language": "skill"
+      }
+    },
+    {
+      "id": "second",
+      "exec": {
+        "code": "request('compact', {})",
+        "language": "python"
+      }
+    }
+  ]
+}

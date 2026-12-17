@@ -148,7 +148,10 @@ def run_case(binary, case_dir, out_dir):
                 walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),
                        status=turn.get("status", 0), interrupt=turn.get("interrupt", False), reply=turn.get("reply"))
             for command in case.get("commands", []):
-                walnut(*command["args"], status=command.get("status", 0), reply=command.get("reply"), error=command.get("error"))
+                result = walnut(*command["args"], status=command.get("status", 0), reply=command.get("reply"), error=command.get("error"))
+                if any(text not in result.stdout for text in command.get("contains", [])) or any(
+                        text in result.stdout for text in command.get("excludes", [])):
+                    raise RuntimeError(f"unexpected output for {command['args']}")
             if "files" in case:
                 base = Path(db).parent
                 left = sorted(str(path.relative_to(base)) for path in base.rglob("*")

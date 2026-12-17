@@ -322,12 +322,16 @@ Neither calculation establishes the effect of this change.
 
 ### 7. Compare excerpts with complete active results
 
+Update of 2026-12-17. The [offline replay](history-replay.md) found
+25 changes to earlier history. Walnut now keeps recorded results until
+compaction. The comparison of provider costs below remains open.
+
 - **Evidence**: Measured: in pass 2 of the files task, the last model call
   read no cached tokens. Its prompt had 7,230 tokens. Estimated: about
   0.018 USD, 27 percent of that run. The turn had nine results. The third
   result, with 2,208 characters, became the seventh most recent result
   before that call. The history then changed in the middle.
-- **Current state**: `sql/history.sql:24` replaces a long result with an
+- **Before the change**, `sql/history.sql:24` replaced a long result with an
   excerpt. A result is long when it has more than 2,000 characters. The
   rule applies when the result is older than the six most recent results.
   The [remediation note](remediation.md#timing-and-history-size) measured
@@ -336,7 +340,7 @@ Neither calculation establishes the effect of this change.
 - **Hypothesis**: retaining complete active results may improve cache use.
   The observed zero cache read does not establish its cause.
 - **Change**: after item 2, compare the current excerpts with complete
-  active results until compaction. Keep the current rule by default.
+  active results until compaction. Use `ef097c4` as the baseline.
 - **Check**: replay the same 20 calls with results of 3,000 to 6,000
   characters. Inspect requests around the sixth and seventh results and
   across compaction. Include a task that needs an early fact. Measure

@@ -12,6 +12,7 @@
     },
     {
       "for": "agent-team-2",
+      "usage": {"input_tokens": 100, "output_tokens": 10, "input_tokens_details": {"cache_write_tokens": 42}},
       "exec": {
         "language": "sql",
         "code": "CREATE TABLE note(x); INSERT INTO note VALUES ('from branch')"

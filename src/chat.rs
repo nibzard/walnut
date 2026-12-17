@@ -51,6 +51,7 @@ const MORE: &[(&str, &str)] = &[
     ("/memory", "Show saved preferences"),
     ("/remember TEXT", "Save a preference"),
     ("/forget ID", "Remove a saved preference"),
+    ("/show TURN", "Inspect calls, results and usage"),
     ("/history", "Show recent turns"),
     ("/files [PATH]", "List saved files or inspect a local path"),
     ("/mcp", "Choose MCP servers for this chat"),
@@ -891,6 +892,7 @@ impl Chat<'_> {
             ("/mcp", _) => self.mcp(None)?,
             (_, "/mcp") => self.mcp(Some(value.trim()))?,
             ("/clock", _) => println!("{}", crate::model::clock()?),
+            (_, "/show") => crate::owner::show_turn(&self.db,value.trim(),Some(&self.session))?,
             ("/history", _) => Output::Table.show(&self.db, "SELECT turn AS Turn,datetime(at,'unixepoch','localtime') AS [Local time],substr(json_extract(body,'$'),1,120) AS Question FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20", [&self.session])?,
             ("/memory", _) => Output::Table.show(&self.db, "SELECT id AS ID,fact AS Preference FROM walnut_memory ORDER BY id DESC", [])?,
             (_, "/remember") if !value.trim().is_empty() => {
@@ -935,7 +937,7 @@ impl Chat<'_> {
                 if local::allow_reads() {
                     println!(
                         "{}",
-                        terminal::show(&local::read_local(if value.is_empty() { "." } else { value }, 0, 40000)?)
+                        terminal::show(&local::read_local(if value.is_empty() { "." } else { value }, 0, 40000, None)?)
                     );
                 }
             }

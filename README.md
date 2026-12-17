@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 18 in one transaction.
+Walnut upgrades existing workspaces to schema version 20 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -157,6 +157,7 @@ Inside the chat, these commands are available:
 | `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
 | `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
+| `/show TURN` | Inspect calls, result IDs, errors and usage in this chat |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
 | `/model` | Choose a model from the two newest available versions of each GPT family and set reasoning effort |
 | `/exit` | Leave the chat |
@@ -803,8 +804,38 @@ later operations depend on earlier results. Return the facts and source
 identifiers that the model needs to check the answer.
 
 Completed turns send only the user request and final answer in subsequent
-model history, while active turns retain tool outputs. The full journal stays
-in `_log`. Output limits still apply when Walnut records a tool result.
+model history. Active turns keep recorded tool outputs until compaction.
+The full journal stays in `_log`. Output limits still apply when Walnut
+records a tool result.
+
+#### Inspect a turn and recover evidence
+
+Use `/history` to find the turn number. Run `/show 42` in the same chat.
+The workspace owner can run `walnut show 42` across sessions. Both commands
+work after an interruption. They show call types, result IDs, sizes and
+model usage. They omit prompts, arguments and output text. An error
+label means that the recorded output starts with `error:`.
+
+The model can run two editable skills with `language` set to `skill`.
+
+- `context_index` lists the 30 largest active results in this turn.
+  It estimates one token per four output characters. It excludes
+  instructions, summaries and other messages.
+- `recover_result 57` reads up to 2,000 stored characters from result 57
+  in this session. A result ID differs from a turn number. Use the
+  journal to read another range. Never repeat a write to recover output.
+
+In ordinary `reads` queries, Walnut binds `:turn` to the active turn ID.
+A read skill can also bind its integer argument to `:value`. These skills
+filter journal rows. Sessions still share a workspace and direct SQL
+access to `_log`.
+
+The default `walnut config context_mode 0` keeps automatic compaction.
+Mode `1` adds up to 12 recent result IDs to each new summary. Mode `2`
+also lets the model request compaction once per turn with the final
+Python expression `request("compact", {})`. Both modes retain the
+automatic limit. See the [experiment](notes/advent-of-harnesses.md)
+before enabling either mode.
 
 #### Python in the sandbox
 
@@ -915,8 +946,17 @@ output limit. See `/skill batch`. The list can also hold other values,
 such as a date that the script computes. Walnut keeps each value in its
 place.
 
-A folder search with `search_local` that finds no match lists up to
-eight of the files that it searched.
+For `read_local`, supply a relative `path`. The optional `offset` starts
+at zero. A positive `limit` sets the maximum page size. Files use bytes
+(up to 6,000) and folders use entries (up to 100). Follow the returned
+byte offset to continue a file without splitting a character.
+
+For `search_local`, supply either a literal `query` or a regular expression
+in `pattern`. Both ignore case by default. For example, `"plan|region"`
+matches either word as a substring with `pattern`. With `query`, it
+matches the literal text including the vertical bar. For a file, set
+`context` to 0 through 5 lines. Folder searches require zero context.
+A folder search with no match lists up to eight files that it searched.
 
 ```python
 [
@@ -1148,6 +1188,8 @@ SELECT item, answer FROM _decisions WHERE turn = 2 AND call_id = 'example';
   [Decisions prompt caching](https://developers.openai.com/api/docs/guides/decisions#reuse-shared-input-with-prompt-caching)
   starts at 1,024 shared tokens. Check `_usage.cached` for reads and
   `cache_write_tokens` in the decision journal entry for writes.
+  For model calls, check `_usage.cache_write_tokens`. A null value means
+  that Walnut has no write count for that call.
 - Walnut saves the inputs before it calls Luna. It commits each answer with
   its journal entry. Recovery skips completed rows. An interrupted group
   can repeat requests that it did not commit.

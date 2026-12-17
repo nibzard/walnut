@@ -1,0 +1,13 @@
+{
+  "python": true,
+  "prompt": "Study the result",
+  "replies": [
+    {
+      "id": "compact",
+      "exec": {
+        "code": "request('compact', {})",
+        "language": "python"
+      }
+    }
+  ]
+}

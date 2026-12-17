@@ -11,6 +11,11 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         return Ok(());
     }
     let words = text.to_lowercase();
+    let words = if crate::team::delegated(session) {
+        words.trim_start().strip_prefix("luna:").unwrap_or(&words)
+    } else {
+        &words
+    };
     let mut terms = Vec::new();
     let mut seen = HashSet::new();
     static STOP: std::sync::LazyLock<HashSet<&str>> = std::sync::LazyLock::new(|| {
@@ -61,8 +66,8 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         }
         return Ok(());
     }
-    let recent = RECENT.is_match(&words);
-    let period = PERIOD.find(&words).map(|m| m.as_str());
+    let recent = RECENT.is_match(words);
+    let period = PERIOD.find(words).map(|m| m.as_str());
     let search = terms
         .iter()
         .take(earlier_terms)

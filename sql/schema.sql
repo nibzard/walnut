@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS _wakeups (
     due_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _wakeups_due ON _wakeups(due_at,turn_id);
-CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL);
+CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL, cache_write_tokens INT);
 CREATE INDEX IF NOT EXISTS _usage_session_kind ON _usage (session, kind, id);
 CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS _undo_turn ON _undo (turn, id);

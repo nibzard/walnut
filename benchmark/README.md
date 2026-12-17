@@ -600,3 +600,21 @@ digests, the numbers, and the remaining limitations. The results of
 | Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | Pass: eight TLC models and four Lean models. The two expected counterexamples reproduce. The four Anneal receipts of 2026-12-13 hold the digests of the unchanged modules. |
 | Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | Pass: 33 trials on `c06bcaa8…`, all `ok`, all facts correct on both arms. The candidate used more cached input tokens and cost less. |
 | Review | Verify each finding against the candidate. Record remaining limitations. | Done. Commit `fd730fa` repairs ten defects from the review of `4a54e41`. Each repair has a check. The checks on `c06bcaa8…` found no defect in the runtime and two defects in check scripts. |
+
+## Context and recovery
+
+Run `python3 benchmark/prefix.py target/ci/walnut` from the repository
+root with the Python runtime installed. This uses a scripted provider.
+The checks cover long results, team mail, permission changes between
+turns, workspace snapshots and both kinds of automatic compaction.
+
+Run `python3 benchmark/context.py target/ci/walnut` for nine paid model
+runs in temporary workspaces. Add `--routed` to enable Luna routing and
+draft review. Use `--rounds 1` for one run per mode. The script rotates
+mode order and uses the same ledger size in each group of three runs.
+It checks the receipt count and final answer against the database.
+Repeated reads count exact repeated read commands after normalization.
+The recovery flag detects references to the journal or recovery skill.
+It does not prove which evidence the model used. The cost estimate uses
+the rates in [agents.py](agents.py) for all calls, including summaries.
+See the [results and limits](../notes/advent-of-harnesses.md).

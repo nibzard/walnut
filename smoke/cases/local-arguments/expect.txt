@@ -1,0 +1,12 @@
+"\njoin_code\nregion\na|b\n"
+Next byte offset 1
+a
+Next byte offset 3
+é
+error: use a positive limit
+"{\"matches\": [[\"sample.txt\", 1, \"a\\u00e9x\"], [\"sample.txt\", 2, \"join_code\"], [\"sample.txt\", 3, \"region\"], [\"sample.txt\", 4, \"a|b\"]], \"skipped\": 0, \"limited\": false}"
+{"matches": [["sample.txt", 2, "join_code"], ["sample.txt", 3, "region"]], "skipped": 0, "limited": false}
+{"matches": [["sample.txt", 4, "a|b"]], "skipped": 0, "limited": false}
+error: give either query for literal text or pattern for a regular expression
+{"total": 2, "entries": ["sample.txt"]}
+error: increase limit to fit a complete UTF-8 character or check the byte offset

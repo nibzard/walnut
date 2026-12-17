@@ -138,7 +138,7 @@ fn dispatch() -> Result<()> {
         return runtime::resume();
     }
     match args[0].as_str() {
-        "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
+        "show" | "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
             owner::run(&args[0], &args[1..])
         }
         "info" | "backup" | "backups" | "restore" | "--fresh" => {

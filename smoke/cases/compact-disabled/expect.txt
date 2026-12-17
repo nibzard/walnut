@@ -1,0 +1,2 @@
+error: model compaction is disabled
+0

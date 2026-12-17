@@ -245,6 +245,7 @@ pub enum Binding<'a> {
 }
 
 fn query(
+    turn: i64,
     db: &Connection,
     sql: &str,
     p: Policy,
@@ -259,6 +260,23 @@ fn query(
     let n = stmt.column_count();
     let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
     let mut rows = match input {
+        None if p.reads
+            && !p.replay
+            && stmt.parameter_count() == 1
+            && stmt.parameter_name(1) == Some(":turn") =>
+        {
+            stmt.query([turn])?
+        }
+        Some(Binding::Integer(value))
+            if p.reads
+                && !p.replay
+                && stmt.parameter_count() == 2
+                && stmt.parameter_index(":turn")?.is_some()
+                && stmt.parameter_index(":value")?.is_some() =>
+        {
+            *bound = true;
+            stmt.query(rusqlite::named_params! {":turn":turn,":value":value})?
+        }
         Some(Binding::Json(json))
             if p.reads
                 && stmt.parameter_count() == 1
@@ -472,7 +490,7 @@ fn run_sql(
         )?;
         let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
         db.set_db_config(triggers, true)?;
-        let result = query(db, part, p, input, &mut bound, verify);
+        let result = query(turn, db, part, p, input, &mut bound, verify);
         db.set_db_config(triggers, false)?;
         db.progress_handler(0, None::<fn() -> bool>)?;
         db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;

@@ -15,7 +15,7 @@ WITH selected AS (
     json_array(skill,section,substr(body,1,1200))) END FROM selected),'{}')),
     json_object('import tables and headings (c1,c2,... in order)',
       CASE WHEN coalesce(?2->>'$.schema.probability',1)>=0.4 THEN json(?1->'imports') END,
-    'Luna delegation suggestion',nullif(?2->>'$.delegation.choice','solo'))) AS data
+    'Luna delegation suggestion',?2->>'$.delegation.choice')) AS data
   FROM filtered
 )
 SELECT json_object('effort',coalesce(?2->>'$.effort.choice',(SELECT v FROM _config WHERE k='effort'),'medium'),

@@ -7,3 +7,4 @@ agent-team-2	model	100	10
 agent-team-1	end	deadline reached
 agent-team-2	end	deadline reached
 agent-parent	end	done
+agent-team-2	42

@@ -34,6 +34,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
                 "Run one turn for another agent · JSON or --text",
             ),
             ("walnut sessions", "Browse recent conversations"),
+            ("walnut show TURN", "Inspect calls, results and usage"),
             ("walnut log [session]", "Read a transcript"),
         ],
     ),

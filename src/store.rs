@@ -56,7 +56,7 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 20;
 
 #[derive(Deserialize)]
 pub struct Seeds {
@@ -117,6 +117,27 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
             db.execute(
                 "INSERT OR IGNORE INTO skills VALUES(?,?,?)",
                 params![skill, section, body],
+            )?;
+        }
+    }
+    for (name, description, code) in [
+        (
+            "context_index",
+            "List active result IDs and approximate token counts for this turn.",
+            include_str!("../sql/context-index.sql"),
+        ),
+        (
+            "recover_result",
+            "Recover stored evidence after compaction. Append a result ID for the first 2000 characters.",
+            include_str!("../sql/recover-result.sql"),
+        ),
+    ] {
+        if claim(db, name)?
+            && !db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?)", [name])?
+        {
+            db.execute(
+                "INSERT INTO skills VALUES(?1,'description',?2),(?1,'reads',?3)",
+                params![name, description, code],
             )?;
         }
     }
@@ -276,6 +297,7 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
                 ("_wasm_artifacts", "precompiled_key TEXT"),
                 ("_wasm_branches", "diff_summary TEXT"),
                 ("_wasm_branches", "path TEXT"),
+                ("_usage", "cache_write_tokens INT"),
             ] {
                 let name = column.split(' ').next().unwrap_or_default();
                 if !tx.scalar::<bool>(

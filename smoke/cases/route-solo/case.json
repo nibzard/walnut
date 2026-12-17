@@ -1,0 +1,8 @@
+{
+  "prompt": "Review project for bugs.",
+  "config": {"route": 1},
+  "replies": [
+    {"answers": {"delegation": {"choice": "solo", "probability": 0.92}}},
+    {"text": "done"}
+  ]
+}

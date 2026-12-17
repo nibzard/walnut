@@ -460,9 +460,13 @@ pub fn read_bytes(path: &str, offset: i64, size: Option<i64>, limit: usize) -> R
     Ok(format!("bytes:{}", STANDARD.encode(data)))
 }
 
-pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
+pub fn read_local(path: &str, offset: i64, limit: usize, requested: Option<i64>) -> Result<String> {
     if offset < 0 {
         return Err("use a non-negative offset within the file".into());
+    }
+    let requested = requested.unwrap_or(i64::MAX);
+    if requested <= 0 {
+        return Err("use a positive limit".into());
     }
     let fd = opened(path)?;
     let info = fs::fstat(&fd).map_err(std::io::Error::from)?;
@@ -472,7 +476,7 @@ pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
             let page: Vec<_> = names
                 .iter()
                 .skip(offset as usize)
-                .take(100)
+                .take(requested.min(100) as usize)
                 .map(|(n, _)| py(n))
                 .collect();
             Ok(format!(
@@ -482,14 +486,21 @@ pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
             ))
         }
         FileType::RegularFile => {
-            let data = read_upto(&File::from(fd), offset as u64, 6001)?;
+            let size = requested.min(6000) as usize;
+            let data = read_upto(&File::from(fd), offset as u64, size + 1)?;
             if data.contains(&0) {
                 return Err("use a UTF-8 text file".into());
             }
-            if data.len() > 6000 {
-                let mut end = 6000;
-                while end > 5996 && data[end] & 0xC0 == 0x80 {
+            if data.len() > size {
+                let mut end = size;
+                while end > size.saturating_sub(4) && data[end] & 0xC0 == 0x80 {
                     end -= 1;
+                }
+                if end == 0 {
+                    return Err(
+                        "increase limit to fit a complete UTF-8 character or check the byte offset"
+                            .into(),
+                    );
                 }
                 return fit_page(
                     std::str::from_utf8(&data[..end])?,
@@ -605,9 +616,22 @@ fn read_into(file: &File, offset: u64, size: usize, buf: &mut Vec<u8>) -> Result
     Ok(())
 }
 
+enum Matcher {
+    Literal { term: String, ascii: bool },
+    Pattern(regex::Regex),
+}
+
+impl Matcher {
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Literal { term, ascii } => contains_icase(text, term, *ascii),
+            Self::Pattern(pattern) => pattern.is_match(text),
+        }
+    }
+}
+
 struct Search<'a> {
-    term: String,
-    ascii: bool,
+    matcher: Matcher,
     base: Vec<&'a str>,
     hits: Vec<Hit>,
     buf: Vec<u8>,
@@ -637,7 +661,7 @@ impl Search<'_> {
         }
         let text = std::str::from_utf8(&self.buf)?;
         for (number, line) in lines(text).iter().enumerate() {
-            if contains_icase(line, &self.term, self.ascii) {
+            if self.matcher.matches(line) {
                 self.hits.push(Hit::Line(
                     relative.into(),
                     number + 1,
@@ -678,7 +702,7 @@ impl Search<'_> {
             joined(base, &rest)
         };
         for name in &dirs {
-            if contains_icase(name, &self.term, self.ascii) && self.hits.len() < 30 {
+            if self.matcher.matches(name) && self.hits.len() < 30 {
                 self.hits
                     .push(Hit::Name(make_path(&self.base, folder, name) + "/"));
             }
@@ -695,7 +719,7 @@ impl Search<'_> {
             {
                 names.push(relative.clone());
             }
-            if contains_icase(name, &self.term, self.ascii) {
+            if self.matcher.matches(name) {
                 self.hits.push(Hit::Name(relative.clone()));
             }
             let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
@@ -753,18 +777,44 @@ fn report(search: &Search, limited: bool) -> String {
     )
 }
 
-pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Result<String> {
-    if query.trim().is_empty() {
-        return Err("give a literal search term".into());
-    }
+pub fn search_local(
+    query: Option<&str>,
+    pattern: Option<&str>,
+    path: &str,
+    context: i64,
+    limit: usize,
+) -> Result<String> {
+    let matcher = match (query, pattern) {
+        (Some(query), None) if query.trim().is_empty() => {
+            return Err("give a literal search term".into());
+        }
+        (Some(query), None) => {
+            let term = query.to_lowercase();
+            Matcher::Literal {
+                ascii: term.is_ascii(),
+                term,
+            }
+        }
+        (None, Some(pattern)) if pattern.trim().is_empty() => {
+            return Err("give a nonempty search pattern".into());
+        }
+        (None, Some(pattern)) => Matcher::Pattern(
+            regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .size_limit(1 << 20)
+                .build()?,
+        ),
+        _ => {
+            return Err(
+                "give either query for literal text or pattern for a regular expression".into(),
+            );
+        }
+    };
     if !(0..=5).contains(&context) {
         return Err("use zero to five lines of context".into());
     }
-    let term = query.to_lowercase();
-    let ascii = term.is_ascii();
     let mut search = Search {
-        term,
-        ascii,
+        matcher,
         base: parts(path)?,
         hits: Vec::new(),
         buf: Vec::new(),
@@ -792,7 +842,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             let context = context as usize;
             let mut limited = false;
             'outer: for (index, line) in lines.iter().enumerate() {
-                if contains_icase(line, &search.term, search.ascii) {
+                if search.matcher.matches(line) {
                     let last = match search.hits.last() {
                         Some(Hit::Line(_, n, _)) => *n,
                         _ => 0,

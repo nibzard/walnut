@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         if reply.get("status"):
             self.send_error(reply["status"])
             return
-        self.send(dict(output=[item(reply)], usage=dict(input_tokens=100, output_tokens=10)))
+        self.send(dict(output=[item(reply)], usage=reply.get("usage", dict(input_tokens=100, output_tokens=10))))
 
 
 @contextmanager

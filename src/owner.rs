@@ -35,6 +35,9 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
                 v.parse::<i64>().ok().map(|n| n as f64)
             };
             match number {
+                Some(n) if k == "context_mode" && n > 2.0 => {
+                    return Err("context_mode must be 0, 1 or 2".into());
+                }
                 Some(n) if k == "lease" && n < 10.0 => {
                     return Err("lease must be at least 10 seconds".into());
                 }
@@ -208,9 +211,21 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
     Ok((turn, statements.len()))
 }
 
+pub fn show_turn(db: &Connection, value: &str, session: Option<&str>) -> Result<()> {
+    let turn = value
+        .parse::<i64>()
+        .map_err(|_| "use show TURN with a numeric turn ID")?;
+    Output::Report.show(
+        db,
+        include_str!("../sql/show.sql"),
+        rusqlite::params![turn, session],
+    )
+}
+
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     let mut db = store::open()?;
     match cmd {
+        "show" if args.len()==1 => show_turn(&db,&args[0],None)?,
         "log" if args.len() <= 1 => transcript(&db, args.first())?,
         "sql" if !args.is_empty() => {
             db.set_db_config(

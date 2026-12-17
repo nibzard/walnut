@@ -1,0 +1,44 @@
+{
+  "setup": "CREATE TABLE receipt(code TEXT);",
+  "config": {
+    "context_mode": 1,
+    "compact_at": 100
+  },
+  "turns": [
+    {
+      "prompt": "Write once.",
+      "session": "here",
+      "interrupt": true,
+      "status": 130
+    },
+    {
+      "session": "here",
+      "resume": true
+    }
+  ],
+  "replies": [
+    {
+      "id": "write",
+      "exec": {
+        "code": "INSERT INTO receipt VALUES('blue731') RETURNING code,printf('%03000d',1)",
+        "language": "sql"
+      }
+    },
+    {
+      "text": "One write complete. Retrieve the code."
+    },
+    {
+      "pause": 30
+    },
+    {
+      "id": "read",
+      "exec": {
+        "code": "recover_result 5",
+        "language": "skill"
+      }
+    },
+    {
+      "text": "One write complete. Retrieve the code."
+    }
+  ]
+}

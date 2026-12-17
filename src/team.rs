@@ -946,20 +946,20 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         branch_db.execute("DELETE FROM _runs WHERE session=?", [&session])?;
         let drive_res = runtime::drive(&mut branch_db, &session, turn);
         let usage_rows = branch_db
-            .tuples::<(String, String, i64, i64, i64, f64, f64)>(
-                "SELECT kind, model, tok_in, cached, tok_out, secs, at FROM _usage WHERE session=? ORDER BY id",
+            .tuples::<(String, String, i64, i64, i64, f64, f64, Option<i64>)>(
+                "SELECT kind, model, tok_in, cached, tok_out, secs, at, cache_write_tokens FROM _usage WHERE session=? ORDER BY id",
                 [&session],
             )
             .unwrap_or_default();
         {
             let utx = db.immediate()?;
             let mut added_tokens = 0i64;
-            for (kind, model, ti, c, to, secs, at) in usage_rows {
+            for (kind, model, ti, c, to, secs, at, writes) in usage_rows {
                 let added = utx.execute(
-                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at)
-                     SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM _usage
-                     WHERE session=?1 AND kind=?2 AND model=?3 AND tok_in=?4 AND cached=?5 AND tok_out=?6 AND secs=?7 AND at=?8)",
-                    params![&session, kind, model, ti, c, to, secs, at],
+                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at,cache_write_tokens)
+                     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS(SELECT 1 FROM _usage
+                     WHERE session=?1 AND kind=?2 AND model=?3 AND tok_in=?4 AND cached=?5 AND tok_out=?6 AND secs=?7 AND at=?8 AND cache_write_tokens IS ?9)",
+                    params![&session, kind, model, ti, c, to, secs, at, writes],
                 )?;
                 if added == 0 {
                     continue;

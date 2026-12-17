@@ -664,6 +664,29 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
     let args = arguments.as_deref().unwrap_or("null");
     let mut usage = None;
     let result = match op.as_str() {
+        "compact" => {
+            if team::cfg(db, "context_mode", 0)? != 2 {
+                return done(db, Err("model compaction is disabled".into()));
+            }
+            if db.scalar::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='compact_request')",
+                [turn],
+            )? {
+                return done(db, Err("already requested compaction this turn".into()));
+            }
+            let tx = runtime::owned(db, session, owner)?;
+            runtime::log(&tx, session, turn, "compact_request", "{}")?;
+            record(
+                &tx,
+                session,
+                turn,
+                id,
+                Ok("Compaction requested".into()),
+                started,
+            )?;
+            tx.commit()?;
+            return Ok(false);
+        }
         "sql" | "reads" => {
             let Some(code) = field::<String>(db, args, "code", "text")? else {
                 return done(db, Err("missing SQL code".into()));
@@ -937,7 +960,7 @@ impl Local<'_> {
                 let optional: &[&str] = if bytes {
                     &["offset", "size"]
                 } else {
-                    &["offset"]
+                    &["offset", "limit"]
                 };
                 fields(db, args, &["path"], optional)?;
                 let path: String = field(db, args, "path", "text")?.ok_or(if bytes {
@@ -950,7 +973,12 @@ impl Local<'_> {
                     let size = field(db, args, "size", "integer")?;
                     local::read_bytes(&path, offset, size, max_chars()?)?
                 } else {
-                    local::read_local(&path, offset, limit.map_or_else(max_chars, Ok)?)?
+                    local::read_local(
+                        &path,
+                        offset,
+                        limit.map_or_else(max_chars, Ok)?,
+                        field(db, args, "limit", "integer")?,
+                    )?
                 })
             }
             "repository" => {
@@ -965,13 +993,14 @@ impl Local<'_> {
                 Some(local::repository(&view, path.as_deref())?)
             }
             "search_local" => {
-                fields(db, args, &["query"], &["path", "context"])?;
-                let query: String =
-                    field(db, args, "query", "text")?.ok_or("missing argument query")?;
+                fields(db, args, &[], &["query", "pattern", "path", "context"])?;
+                let query: Option<String> = field(db, args, "query", "text")?;
+                let pattern: Option<String> = field(db, args, "pattern", "text")?;
                 let path: String = field(db, args, "path", "text")?.unwrap_or_else(|| ".".into());
                 let context = field(db, args, "context", "integer")?.unwrap_or(0);
                 Some(local::search_local(
-                    &query,
+                    query.as_deref(),
+                    pattern.as_deref(),
                     &path,
                     context,
                     limit.map_or_else(max_chars, Ok)?,

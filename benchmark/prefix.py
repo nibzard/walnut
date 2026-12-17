@@ -11,6 +11,8 @@ from fake_provider import serve
 START = "You are Walnut"
 SUMMARY = "(From the harness.)"
 ACTIONS = [
+    dict(language="reads", code="select printf('%06000d',1)"),
+    dict(language="python", code="""request("send", {"recipient":"agent-main","body":"prefix-mail"})"""),
     dict(language="python", code="request('search_local', {'path': 'sql', 'query': 'history'})"),
     dict(language="reads", code="select skill, section from skills order by skill limit 3"),
     dict(language="sql", code="select count(*) from skills"),
@@ -40,6 +42,13 @@ def size(items):
     return len(json.dumps(items, ensure_ascii=False))
 
 
+def difference(previous, body, kept):
+    for index, item in enumerate(previous["input"][:kept]):
+        if index >= len(body["input"]) or item != body["input"][index]:
+            return f"first difference at input[{index}] ({item.get('role', item.get('type'))})"
+    return f"{size(body['input'][:kept])} of {size(previous['input'])} characters"
+
+
 def common(requests):
     results, previous, summarized = [], None, False
     for body in requests:
@@ -47,14 +56,14 @@ def common(requests):
             if previous is not None:
                 kept = len(previous["input"]) - 1
                 same = body["input"][:kept] == previous["input"][:kept] and len(body["input"]) > kept + 2
-                results.append(("compaction keeps the start of the step before it", same, f"{size(body['input'][:kept])} of {size(previous['input'])} characters"))
+                results.append(("compaction keeps the start of the step before it", same, difference(previous, body, kept)))
             summarized = True
             continue
         if previous is not None:
             kept = 2 if summarized else len(previous["input"]) - 1
             same = body["input"][:kept] == previous["input"][:kept] and (summarized or body["input"][kept] != previous["input"][-1])
             label = "step keeps the instructions after a compaction" if summarized else "step keeps the start of the request"
-            results.append((label, same, f"{size(body['input'][:kept])} of {size(previous['input'])} characters"))
+            results.append((label, same, difference(previous, body, kept)))
         previous, summarized = body, False
     return results
 
@@ -87,12 +96,17 @@ def exercise(binary, env, home, name, compact_at, prompts):
         subprocess.run([binary, *words], env=scope, cwd=home, check=True, capture_output=True, timeout=120)
     step, turns = [0], []
     with serve(final="done", hook=script(step)) as server:
-        for prompt in prompts:
+        for index, prompt in enumerate(prompts):
+            flags = [] if index else ["--allow-local"]
             server.requests = []
-            done = subprocess.run([binary, "run", "--session", "main", "--allow-local", prompt], env=dict(scope, **server.env), cwd=Path.cwd(),
+            done = subprocess.run([binary, "run", "--session", "main", *flags, prompt], env=dict(scope, **server.env), cwd=Path.cwd(),
                                   capture_output=True, text=True, timeout=200)
             turns.append(([entry["body"] for entry in server.requests], json.loads(done.stdout or "{}")))
     checked = []
+    if not compact_at:
+        items = [item for body in regular(turns[0][0]) for item in body["input"]]
+        checked.append(("long result reaches the model", any(len(item.get("output", "")) >= 6000 for item in items), ""))
+        checked.append(("mail reaches the model", any("prefix-mail" in item.get("content", "") for item in items if item.get("role") == "user"), ""))
     for n, (requests, answer) in enumerate(turns):
         steps = len(ACTIONS) + 1 if n == 0 else 1
         summaries = len(ACTIONS) if compact_at and n == 0 else int(bool(compact_at))
@@ -107,6 +121,7 @@ def opening(turns, prompts):
     first, step = requests[0], requests[-1]
     texts = [json.dumps(item, ensure_ascii=False) for item in first["input"]]
     return [
+        ("permissions change between turns", turns[0][0][0]["input"][1] != step["input"][1], ""),
         ("turn 2 opens with a compaction request", first.get("tool_choice") == "none" and len(requests) == 2, f"{len(requests)} requests"),
         ("the opening compaction request omits the new prompt", not any(prompts[1] in text for text in texts), ""),
         ("the opening compaction request holds the earlier prompt", any(prompts[0] in text for text in texts), ""),
@@ -119,7 +134,7 @@ def main():
     if not {"README.md", "Cargo.toml"} <= {p.name for p in Path.cwd().iterdir()}:
         sys.exit("run from the repository root")
     results = []
-    scenarios = (("steps", 0, ["one"]), ("compaction", 100, ["one"]), ("next turn", 100, ["first request", "second request"]))
+    scenarios = (("steps", 0, ["one"]), ("compaction", 100, ["one"]), ("next turn", 100, ["recover_result first request", "second request"]))
     with tempfile.TemporaryDirectory(prefix="wal-prefix-") as home:
         for name, compact_at, prompts in scenarios:
             turns, checked = exercise(binary, os.environ, home, name.replace(" ", "-"), compact_at, prompts)

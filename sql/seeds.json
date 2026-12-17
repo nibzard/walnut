@@ -245,6 +245,11 @@
       false
     ],
     [
+      "context_mode",
+      "0",
+      true
+    ],
+    [
       "compact_at",
       "0",
       true

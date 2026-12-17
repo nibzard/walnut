@@ -1,5 +1,53 @@
 # Walnut learnings
 
+- 2026-12-17. Both failed calls from the [paired review](notes/2026-12-17-paired-review.md#local-tool-replay-on-2026-12-17)
+  passed on replay. `read_local` accepts a positive `limit` within the
+  existing page caps. `search_local` accepts a regular expression in
+  `pattern`. The original `query` still treats vertical bars literally.
+
+- 2026-12-17. In a [paired review](notes/2026-12-17-paired-review.md),
+  Walnut and Pi each reported six issues. Five overlapped. Walnut ran
+  solo, reused 85.5% of main input and cost about $0.445 versus $0.367
+  for Pi. Two Walnut lookups used invalid arguments. Both recovered.
+
+- 2026-12-17. [History replay](notes/history-replay.md) confirmed 25
+  changes to earlier history across 61 follow-up requests. Keeping recorded
+  results until compaction reduced that count to zero. This increases the
+  size of long requests. Provider savings remain unmeasured.
+  - Schema 19 records reported cache writes in `_usage.cache_write_tokens`.
+  - Workers ignore a leading `Luna:` when matching skills. The model now
+    sees the solo suggestion and the limits for local searches.
+
+- 2026-12-17. A [bug review against Pi](/notes/2026-12-17-walnut-vs-pi-bug-review.md)
+  used 11 times more tokens than Pi for one prompt. The two reports
+  share 4 findings.
+  - The excerpt rule of `sql/history.sql` rewrote the history before 25
+    of 61 follow-up requests. The provider then reused at most the first
+    prompt of the turn, and only for about 30 seconds. The review estimated
+    the cost at 67 to 70 percent of the main model cost. Workers made 17
+    calls that read earlier results again from `_team_evidence`.
+  - Each model response is one Python snippet. A worker that sent one
+    request in each snippet used 41 calls. A worker that sent two to
+    four requests used 13 calls.
+  - A task that starts with `Luna: ` gets `luna`, `decide_batch`, and
+    `decisions` in its skill shortlist, and `local_files` falls out. An
+    offline replay of `sql/skills.sql` confirms it. The worker spent 6
+    of its first 8 calls on the tools.
+  - The clock message now costs 57 cached tokens in each call. The note
+    of 2026-12-15 measured about 620.
+- 2026-12-16. A comparison with `bare` (research note in
+  `/notes/2026-12-16-bare-vs-walnut-learnings.md`) found two gaps and one
+  test gap. No code changed.
+  - A local command and an MCP server inherit `OPENAI_API_KEY`
+    (`src/local.rs`, `src/mcp.rs`). `record` writes each output to `_log`
+    with no mask. The Git views already use `bwrap --clearenv`.
+  - A scheduled job has no time limit or step limit. The systemd unit
+    sets no `TimeoutStartSec=`. A job that stops after 3 attempts reports
+    one time, and each later tick exits 0.
+  - CI sets 4 of the 34 settings through `walnut config`: `route`,
+    `luna_review`, `compact_at`, and `sql_timeout`.
+  - Measure before you adopt a guard from another agent. The completion
+    guard of `bare` matches 0 of 416 benchmark turns.
 - 2026-12-16. [Code Mode](notes/code-mode.md) already works through Python
   `mcp()` calls. Measure tool discovery separately from execution. The
   server summary switches from names to a count above 12 tools.
@@ -1110,3 +1158,29 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
   needs its own target folder, or the strings hold the shared path.
 - The digest still depends on the toolchain and on the folder of the
   Cargo home. Do not claim more than one machine.
+
+## 2026-12-17 — Check the request after history assembly
+
+The [series review](notes/advent-of-harnesses.md) identifies a limit of
+history replay. It excludes the instructions and the workspace snapshot
+added during request assembly. Compare captured requests up to the old
+clock before drawing conclusions about prefix stability.
+The existing [prefix benchmark](benchmark/prefix.py) does this comparison
+for scripted requests. Use it alongside replay.
+
+## 2026-12-17 — Keep the workspace snapshot during compaction
+
+The [expanded prefix check](benchmark/prefix.py) caught a missing snapshot
+when the agent received mail after a tool call. Remove pending mail
+from the assembled input during a turn. At the start of a new turn,
+exclude the new request and its snapshot from the previous summary.
+
+A skill description that mentioned “first” selected recovery for an
+unrelated request. Limit automatic discovery of the two context skills
+to relevant terms and exact names. Schema 20 adds the skills without
+replacing existing names. A scratch upgrade from version 19 preserved
+a custom recovery query and installed the missing index skill.
+
+The [recovery experiment](notes/advent-of-harnesses.md) did not meet
+the 10% cost target. Keep context mode 0 as the default. A correct
+answer alone cannot establish that the model used a recovery skill.
