@@ -1,0 +1,40 @@
+# Context
+
+## Background
+Two Codex sessions on 2026-12-17 changed the working tree of main and
+committed nothing. The first session compared Walnut with Pi in a
+paired bug review and repaired the two calls that failed. The second
+session read the series "Advent of Harnesses" and measured three
+context modes. The user then asked Claude Code to commit all and push.
+
+## Why This Way
+- One commit holds the work of both sessions. The user asked to commit
+  all. A split by topic needs a selection of hunks, because the two
+  sessions changed the same files.
+- The commit is on branch context-recovery and not on main, because
+  the working tree was on main. The branch is on 69e4935, the tip of
+  origin/main. Local main was six commits behind that tip.
+- The rebase had conflicts in learnings.md and benchmark/README.md
+  only. Both sides add text at the end of each file. The result keeps
+  the text of both sides, with the upstream text first.
+- context_mode stays 0 by default. The two other modes did not lower
+  the estimated cost. See notes/advent-of-harnesses.md.
+
+## Gotchas
+- notes/2026-12-17-paired-review.md is not in the commit. It lists
+  seven defects of another project with file and line. The repository
+  is public, and no committed file named that project before. The file
+  stayed untracked in the working tree. Two links in learnings.md point
+  to it.
+- The commit moves the schema from version 18 to 20. Version 19
+  existed in the working tree only.
+- benchmark/context.py makes nine paid model runs.
+- The four commands of CI pass on 4932c2d, with 52 of 52 smoke cases.
+  They also passed on the tree before the rebase, with 48 of 48.
+
+## Related
+- notes/advent-of-harnesses.md
+- notes/history-replay.md
+- learnings.md, the entries of 2026-12-17
+- ohya sessions codex:05b0ff2c233cb6a22d24cb1722f9204f:01a283b5-07b0-7d81-9622-7fbd4e3dc18f
+  and codex:05b0ff2c233cb6a22d24cb1722f9204f:01a2840a-56fb-7f90-980d-031b8fa76168
