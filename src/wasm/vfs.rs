@@ -395,7 +395,7 @@ pub fn commit_diff(
             return Err(format!("filesystem journal mismatch at sequence {seq}").into());
         }
     } else {
-        undo::track(&tx, turn, true, &undo::FS, |db| {
+        undo::track(&tx, turn, &undo::FS, |db| {
             for path in &diff.deletes {
                 delete_path(db, path, true)?;
             }

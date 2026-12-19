@@ -1,16 +1,9 @@
-agent-plain	CREATE TABLE plan(day TEXT) => ok, 1 rows changed
+agent-plain	CREATE TABLE plan(day TEXT) => ok, 0 rows changed
 INSERT INTO diary VALUES (2, '2 drops agave'), (3, 'Walter deleted truncate') => ok, 2 rows changed
 INSERT INTO diary VALUES (4, replace('alpha-beta', '-', ' ')) => ok, 1 rows changed
-DELETE FROM diary WHERE id = 2 => denied: SQL write denied by capability policy. Start a new turn with --allow-destructive
-DROP TABLE plan => denied: SQL write denied by capability policy. Start a new turn with --allow-destructive
-ALTER TABLE diary ADD COLUMN grams INTEGER => denied: SQL write denied by capability policy. Start a new turn with --allow-destructive
-REPLACE INTO diary VALUES (1, 'replaced') => error: cannot delete rows from diary. Start a new turn with --allow-destructive
-agent-owner	REPLACE INTO diary VALUES (1, 'final') => ok, 1 rows changed
+REPLACE INTO diary VALUES (1, 'replaced') => ok, 1 rows changed
 DELETE FROM diary WHERE id = 2 => ok, 1 rows changed
 DROP TABLE plan => ok, 0 rows changed
-(not undoable: plan)
 ALTER TABLE diary ADD COLUMN grams INTEGER => ok, 0 rows changed
-(not undoable: diary)
-1	final	NULL
-3	Walter deleted truncate	NULL
-4	alpha beta	NULL
+1	old
+0

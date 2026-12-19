@@ -1,0 +1,6 @@
+ok, 1 rows changed
+1	one
+2	two
+1	one
+2	two
+0

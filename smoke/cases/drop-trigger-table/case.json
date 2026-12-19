@@ -1,0 +1,44 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id), w TEXT);\nINSERT INTO c VALUES(10,1,'x'),(11,2,'y');\nCREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END;\n",
+ "prompt": "Remove the child table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP TABLE c"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name='c_add'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "CREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END | INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (10,10,1,'x') | INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (11,11,2,'y') | CREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id), w TEXT)"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 4 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "INSERT INTO c VALUES(12,1,'z')"
+   ]
+  }
+ ]
+}

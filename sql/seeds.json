@@ -95,7 +95,7 @@
     [
       "sql",
       "Inspect tables and run atomic batches",
-      "Find tables and views with SELECT name, sql FROM sqlite_schema WHERE type IN ('table','view') AND substr(name,1,1) <> '_'.\nSeparate statements with semicolons. Omit BEGIN and COMMIT. Only the last result returns. An error rolls back the batch. Updates and deletes require --allow-destructive.\nExample: CREATE TABLE IF NOT EXISTS notes(text); INSERT INTO notes VALUES ('draft'); SELECT * FROM notes LIMIT 10;"
+      "Find tables and views with SELECT name, sql FROM sqlite_schema WHERE type IN ('table','view') AND substr(name,1,1) <> '_'.\nSeparate statements with semicolons. Omit BEGIN and COMMIT. Only the last result returns. An error rolls back the batch. Each change gets an undo. The owner reverts a turn with walnut undo. A change that has no undo needs --allow-destructive, for example a dropped column, a row of sqlite_sequence, a shadow table, or the drop of a virtual table.\nExample: CREATE TABLE IF NOT EXISTS notes(text); INSERT INTO notes VALUES ('draft'); SELECT * FROM notes LIMIT 10;"
     ],
     [
       "python",

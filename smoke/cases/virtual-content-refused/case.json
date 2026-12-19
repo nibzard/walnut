@@ -1,0 +1,61 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO docs VALUES(1,'one'),(2,'two');\nCREATE VIRTUAL TABLE e USING fts5(body, content='docs', content_rowid='id');\nINSERT INTO e(rowid, body) SELECT id, body FROM docs;\nCREATE VIRTUAL TABLE z USING fts5(body, content='');\nINSERT INTO z(rowid, body) VALUES(1, 'silent');\nCREATE VIRTUAL TABLE d USING fts5(body, content='', contentless_delete=1);\nINSERT INTO d(rowid, body) VALUES(1, 'deletable');\n",
+ "prompt": "Try the special search tables.",
+ "flags": [],
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in [\"INSERT INTO e(rowid, body) VALUES(3, 'three')\", \"INSERT INTO z(rowid, body) VALUES(2, 'more')\", 'DELETE FROM z WHERE rowid = 1', \"INSERT INTO d(rowid, body) VALUES(2, 'more')\", 'DELETE FROM d WHERE rowid = 1', 'DELETE FROM d WHERE rowid = 2']:\n    try:\n        print(code, '=>', host('sql', {'code': code}))\n    except RuntimeError as error:\n        print(code, '=> error:', error)\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT rowid FROM e ORDER BY rowid"
+   ],
+   "reply": "2"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM z"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid FROM d ORDER BY rowid"
+   ],
+   "reply": "2"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "DELETE FROM \"d\" WHERE rowid>1"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 1 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid FROM d ORDER BY rowid"
+   ],
+   "reply": "1"
+  }
+ ]
+}

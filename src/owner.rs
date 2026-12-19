@@ -155,13 +155,46 @@ fn conflict(path: &str, mine: &[String], later: &[(i64, String)]) -> Result<Opti
     Ok(None)
 }
 
-pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize)> {
+type Left = Vec<String>;
+
+fn generic(error: &rusqlite::Error) -> Option<String> {
+    match error {
+        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::Unknown => {
+            Some(error.to_string())
+        }
+        rusqlite::Error::SqlInputError { error, msg, .. }
+            if error.code == rusqlite::ErrorCode::Unknown =>
+        {
+            Some(msg.clone())
+        }
+        _ => None,
+    }
+}
+
+pub fn remaining(turn: Option<i64>, left: &Left) -> Option<String> {
+    (!left.is_empty()).then(|| {
+        let many = left.len() > 1;
+        format!(
+            "{} change{} of turn {} cannot run. {} in the journal. Restore what {}, or delete {} from _undo. Then run undo again. First error: {}",
+            left.len(),
+            if many { "s" } else { "" },
+            turn.unwrap_or_default(),
+            if many { "They stay" } else { "It stays" },
+            if many { "they need" } else { "it needs" },
+            if many { "their rows" } else { "its row" },
+            left[0]
+        )
+    })
+}
+
+pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize, Left)> {
     let tx = db.immediate()?;
     let turn: Option<i64> = tx.scalar("SELECT coalesce(?,max(turn)) FROM _undo", [requested])?;
-    let statements = tx.column::<String>(
-        "SELECT sql FROM _undo WHERE turn=? ORDER BY id DESC",
+    let rows = tx.tuples::<(i64, String)>(
+        "SELECT id,sql FROM _undo WHERE turn=? ORDER BY id DESC",
         [turn],
     )?;
+    let statements: Vec<String> = rows.iter().map(|(_, sql)| sql.clone()).collect();
     let later = tx.tuples::<(i64, String)>(
         "SELECT turn,sql FROM _undo WHERE turn<>?1 AND id>(SELECT min(id) FROM _undo WHERE turn=?1) ORDER BY id",
         [turn],
@@ -178,7 +211,9 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
         }
     }
     let mut blobs = Vec::new();
-    for sql in &statements {
+    let mut done = 0usize;
+    let mut left = Vec::new();
+    for (id, sql) in &rows {
         match target(sql) {
             Some((table, row)) if table == "fs_blobs" && sql.starts_with("DELETE") => blobs.push(row),
             Some((table, row))
@@ -194,9 +229,13 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
                 )
                 .into());
             }
-            _ => {
-                tx.execute(sql, [])?;
-            }
+            _ => match tx.execute(sql, []) {
+                Ok(_) => done += 1,
+                Err(e) => match generic(&e) {
+                    Some(message) => left.push((*id, message)),
+                    None => return Err(e.into()),
+                },
+            },
         }
     }
     for row in blobs {
@@ -204,10 +243,19 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
             "DELETE FROM fs_blobs WHERE rowid=?1 AND NOT EXISTS(SELECT 1 FROM fs_entries WHERE blob_sha256=fs_blobs.sha256)",
             [row],
         )?;
+        done += 1;
     }
-    tx.execute("DELETE FROM _undo WHERE turn=?", [turn])?;
+    if left.is_empty() {
+        tx.execute("DELETE FROM _undo WHERE turn=?", [turn])?;
+    } else {
+        let ids: Vec<i64> = left.iter().map(|(id, _)| *id).collect();
+        tx.execute(
+            "DELETE FROM _undo WHERE turn=?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+            rusqlite::params![turn, deser_json::to_string(&ids)?],
+        )?;
+    }
     tx.commit()?;
-    Ok((turn, statements.len()))
+    Ok((turn, done, left.into_iter().map(|(_, e)| e).collect()))
 }
 
 pub fn show_turn(db: &Connection, value: &str, session: Option<&str>) -> Result<()> {
@@ -243,9 +291,16 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         )?,
         "config" if args.len() <= 2 => config(&db, args)?,
         "undo" if args.len() <= 1 => {
-            match undo(&mut db, args.first().map(|s| s.parse()).transpose()?)? {
-                (Some(id), n) if n > 0 => println!("undid turn {id}: {n} changes"),
-                _ => println!("nothing to undo"),
+            let requested = args.first().map(|s| s.parse()).transpose()?;
+            let (turn, n, left) = undo(&mut db, requested)?;
+            if let Some(id) = turn.filter(|_| n > 0) {
+                println!("undid turn {id}: {n} changes");
+            }
+            if let Some(note) = remaining(turn, &left) {
+                return Err(note.into());
+            }
+            if n == 0 {
+                println!("nothing to undo");
             }
         }
         "secret" if args.len() == 2 => {

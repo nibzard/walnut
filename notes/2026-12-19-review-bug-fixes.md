@@ -224,3 +224,17 @@ returns the value of its last expression.
 - Why does Python report one changed row for a `CREATE` statement?
 - Does a real model pass `local: True` to `spawn` now that the skill text
   names it? Measure it on a task with a local file.
+
+## Update of 2026-12-19
+
+The [gate on reversibility](2026-12-19-reversibility-gate.md) replaces
+the classifier of Bug 1. `sandbox::destructive` is gone. The sandbox now
+checks each statement for an inverse. A turn without the grant runs an
+`UPDATE`, a `DELETE`, a `DROP`, and an `ALTER` that have an inverse. The
+cases `sql-write-denied-next-step` and `delete-needs-grant` have the new
+names `python-row-writes` and `row-writes-without-grant`.
+
+The change also answers the two open questions of this note. The count
+after a `CREATE` came from the journal row, because the old code read the
+count after it wrote that row. The grant is now necessary only for a
+change that has no inverse.

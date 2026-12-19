@@ -551,7 +551,7 @@ pub fn install_pkg_cli(db: &mut Connection, args: &[String]) -> Result<()> {
         return Err(INSTALL_PKG_USAGE.into());
     }
     let tx = db.immediate()?;
-    let (installed, total_bytes) = crate::undo::track(&tx, 0, true, &crate::undo::FS, |tx| {
+    let (installed, total_bytes) = crate::undo::track(&tx, 0, &crate::undo::FS, |tx| {
         let mut installed = 0usize;
         let mut total_bytes = 0usize;
         for arg in args {

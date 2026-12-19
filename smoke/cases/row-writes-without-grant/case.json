@@ -1,0 +1,38 @@
+{
+ "setup": "CREATE TABLE notes(id INTEGER PRIMARY KEY, t TEXT); INSERT INTO notes VALUES (1,'a'),(2,'b');",
+ "prompt": "Rewrite the notes.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "UPDATE notes SET t = 'B' WHERE id = 2; DELETE FROM notes WHERE id = 1"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT id, t FROM notes ORDER BY id"
+   ],
+   "reply": "2\tB"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "UPDATE \"notes\" SET \"id\" = 2, \"t\" = 'b', rowid = 2 WHERE rowid = 2 | INSERT INTO \"notes\" (rowid, \"id\", \"t\") VALUES (1,1,'a')"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 2 changes"
+  }
+ ]
+}

@@ -1,11 +1,11 @@
 {
- "setup": "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\n",
+ "setup": "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\nCREATE VIRTUAL TABLE ft USING fts5(content);\n",
  "replies": [
   {
    "id": "del",
    "exec": {
     "language": "wat",
-    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"DELETE FROM t\\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 60) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"DROP TABLE ft\\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 60) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
    }
   },
   {
@@ -16,7 +16,7 @@
    }
   },
   {
-   "text": "The turn has no grant for a destructive change."
+   "text": "The turn has no grant for a change that has no undo."
   }
  ],
  "turns": [
@@ -94,9 +94,9 @@
   {
    "args": [
     "sql",
-    "SELECT id, v FROM t"
+    "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'ft*'"
    ],
-   "reply": "1\tone"
+   "reply": "6"
   }
  ]
 }

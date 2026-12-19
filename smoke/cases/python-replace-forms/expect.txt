@@ -1,0 +1,8 @@
+INSERT OR REPLACE INTO p(id, v) VALUES(1, 'uno') => ok, 1 rows changed
+REPLACE INTO p VALUES(2, 'dos') => ok, 1 rows changed
+INSERT INTO p VALUES(2, 'two again') ON CONFLICT(id) DO UPDATE SET v = 'dos dos' => ok, 1 rows changed
+INSERT INTO c VALUES(10, 1, 'x') => ok, 1 rows changed
+INSERT OR IGNORE INTO p VALUES(1, 'ignored') => ok, 0 rows changed
+1	one
+2	two
+0

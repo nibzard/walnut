@@ -1998,3 +1998,14 @@ and changed it from version 16 to version 17. It saved the managed backup
   [help and the daemon](#help-and-the-daemon-before-the-workspace-opens).
 - The live workspace is at version 18 since 08:08 UTC on 2026-12-16. See
   [the state on this machine](#state-on-this-machine).
+
+## Gate on reversibility (2026-12-19)
+
+The sandbox no longer refuses an `UPDATE`, a `DELETE`, a `DROP`, or an
+`ALTER` by the name of the statement. A change needs `--allow-destructive`
+only when it has no inverse. The records above that name the messages
+`this turn needs --allow-destructive permission` and `cannot delete rows
+from …` describe the build of their date. The
+[note](2026-12-19-reversibility-gate.md) holds the current rule and its
+cases. The case `delete-needs-grant` is now `row-writes-without-grant`.
+The case `sql-write-denied-next-step` is now `python-row-writes`.

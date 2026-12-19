@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 21 in one transaction.
+Walnut upgrades existing workspaces to schema version 22 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -309,7 +309,9 @@ walnut backup snapshot.db
 
 - `undo [turn]` reverses the tracked changes of the latest turn, or of the
   turn that you give. This includes the changes of `/workspace` that the
-  model made in that turn. It also reverses `walnut import`, `walnut fs
+  model made in that turn. It restores a dropped table, view, index, or
+  trigger. It reverses an `ALTER TABLE` that adds or renames a column, or
+  that renames a table. It also reverses `walnut import`, `walnut fs
   write`, `walnut fs rm`, and `walnut fs import`. Each of these owner
   commands gets its own turn number. Other shell commands are not tracked.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
@@ -349,18 +351,25 @@ the next normal command upgrades it again.
 
 ### Give extra permissions
 
-By default, Walnut blocks destructive SQL and webhook requests. To grant
-access for a single request, put the flag before the prompt.
+Walnut records an undo for each SQL change of the model, and `walnut undo`
+reverses a turn. By default, Walnut blocks webhook requests and SQL changes
+that have no undo. To permit them for a single request, put the flag before
+the prompt.
 
 ```sh
-walnut --allow-destructive "Remove duplicate rows from expenses."
+walnut --allow-destructive "Drop the column notes.extra."
 walnut --allow-delivery "Post the weekly summary to our webhook."
 ```
+
+A change has no undo when Walnut cannot build its inverse. Examples are a
+dropped column, a change of `sqlite_sequence`, a change of a shadow table,
+and the drop of a virtual table. With the grant, Walnut runs the change and
+prints `(not undoable: TABLE)`.
 
 In interactive chat, these flags apply to each new turn. Both grants
 persist when Walnut recovers a turn. Delivery also permits messages to
 configured peers. Children do not inherit the delivery grant. A child can
-run destructive SQL only when the process that starts its turn has
+run SQL that has no undo only when the process that starts its turn has
 `--allow-destructive` or `--yolo`. A task from a model turn also needs that
 grant in the delegating turn.
 
@@ -373,7 +382,8 @@ walnut run --yolo "List the files in examples"
 ```
 
 **Use `--yolo` only with trusted content.** It enables local reads, edits,
-commands, schedules, destructive SQL, and chat undo without confirmation.
+commands, schedules, SQL changes that have no undo, and chat undo without
+confirmation.
 Commands have your full account access. They can delete files or send data
 over the network. The built-in webhook queue still requires `--allow-delivery`.
 
@@ -577,7 +587,7 @@ Facts about skills:
 - Each section describes when to use the procedure.
 - Walnut installs each starter skill one time per database. Your edits and
   deletions survive restarts.
-- The model needs `--allow-destructive` to update or delete a section.
+- The model can update or delete a section. `walnut undo` reverses the change.
 - Skills give instructions. They grant no permissions.
 
 The model also saves knowledge during a turn. It creates its own tables,
@@ -711,8 +721,8 @@ run `walnut worker` with the same database. Children share workspace
 data. Direct delegates and verifiers inherit approved local reads for the
 same directory. A background assignment gets them only with `local: true`
 in the `spawn` call. Nested assignments do not. Children receive
-no command, edit, or delivery grant. A child can run destructive SQL only
-when the process that starts its turn has `--allow-destructive` or `--yolo`.
+no command, edit, or delivery grant. A child can run SQL that has no undo
+only when the process that starts its turn has `--allow-destructive` or `--yolo`.
 A task from a model turn also needs that grant in the delegating turn.
 
 Add `isolate: true` to a task to run that worker in a copy of the
@@ -772,7 +782,8 @@ A typical response:
 - Without `--session`, each call starts a new conversation and returns its
   ID. Pass that ID to continue.
 - `--resume` recovers an unfinished turn without a new message. It keeps the
-  explicit destructive SQL and delivery grants. Automatic approval expires.
+  explicit grants for SQL changes that have no undo and for delivery.
+  Automatic approval expires.
   To renew a previous read grant, add `--allow-local` in the same folder.
 - `walnut log agent-review` shows the journal for `--session review`.
 - `--non-interactive` and `--json` at the top level are aliases for `run`.
@@ -938,7 +949,7 @@ ends without a trap.
 
 Use `reads` for several read-only SQL statements. Each result gets a
 number. The batch shares the output and time limits. It rejects writes
-even with destructive access. For example, use
+in each turn, also with `--allow-destructive`. For example, use
 `SELECT count(*) FROM skills; SELECT count(*) FROM walnut_memory;`.
 
 Python can return a list of up to eight independent file or artifact reads.
@@ -1127,8 +1138,8 @@ own tables and some harness tables, such as `_log`, `_usage`,
 `_decisions`, `_wasm_artifacts`, and `_wasm_branches`. It cannot read
 `_wasm_effects` or `_secrets`. It cannot attach databases, open
 transactions, or create temporary objects. It can only add rows to
-`outbox`. Destructive SQL and webhook delivery need the flags in
-[Give extra permissions](#give-extra-permissions).
+`outbox`. SQL changes that have no undo and webhook delivery need the
+flags in [Give extra permissions](#give-extra-permissions).
 
 ### Recovery
 

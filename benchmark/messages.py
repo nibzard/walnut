@@ -41,14 +41,12 @@ LIST = (
 )
 READ = "request('read_local',{'path':'Cargo.toml','offset':0})"
 CASES = [
-    ("delete denied", [], "sql", "delete from public", None,
-     "error: batch rolled back: cannot delete rows from public. Start a new turn with --allow-destructive", "a"),
+    ("drop column denied", [], "sql", "alter table public add column extra; alter table public drop column k", None,
+     "error: batch rolled back: cannot drop a column from public. The column data has no undo. Copy the other columns into a new table, or start a new turn with --allow-destructive", "a"),
     ("delete granted", ["--allow-destructive"], "sql", "delete from public", None,
      ("start", "ok, 1 rows changed"), ""),
-    ("drop denied", [], "sql", "drop table public", None,
-     "error: batch rolled back: cannot drop table public. Start a new turn with --allow-destructive", "a"),
-    ("alter denied", [], "sql", "alter table public add column x", None,
-     "error: batch rolled back: cannot alter table public. Start a new turn with --allow-destructive", "a"),
+    ("alter with undo", [], "sql", "alter table public add column x", None,
+     ("start", "ok, 0 rows changed"), "a"),
     ("outbox delete", [], "sql", "delete from outbox", None, OUTBOX, None),
     ("outbox update", [], "sql", "update outbox set status='sent'", None, OUTBOX, None),
     ("outbox insert", [], "sql", "insert into outbox(kind,prc) values('webhook','{}')", None,
@@ -101,9 +99,10 @@ CASES = [
      "error: line 1: import sqlite3\nModuleNotFoundError: No module named '_sqlite3'\n"
      "The Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), "
      "or change it with host('sql', {'code': SQL}).", None),
-    ("python write denied", [], "python", "host('sql', {'code': 'delete from public'})", None,
-     "error: line 1: host('sql', {'code': 'delete from public'})\n"
-     "RuntimeError: SQL write denied by capability policy. Start a new turn with --allow-destructive", "a"),
+    ("python delete with undo", [], "python", "host('sql', {'code': 'delete from public'})", None,
+     '"ok, 1 rows changed"', ""),
+    ("python drop column denied", [], "python", "host('sql', {'code': 'alter table public add column extra; alter table public drop column k'})", None,
+     '"error: cannot drop a column from public. The column data has no undo. Copy the other columns into a new table, or start a new turn with --allow-destructive"', "a"),
 ]
 
 

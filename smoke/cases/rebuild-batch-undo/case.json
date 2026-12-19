@@ -1,0 +1,58 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id) ON DELETE CASCADE, w TEXT);\nINSERT INTO c VALUES(10,1,'x'),(11,2,'y');\nCREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1;\nCREATE INDEX p_v ON p(v);\nCREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END;\n",
+ "prompt": "Rebuild the tables.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP TABLE p; DROP TABLE c; CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id), w TEXT); INSERT INTO p VALUES(1,'new'); INSERT INTO c VALUES(1,1,'new')"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT v FROM p"
+   ],
+   "reply": "new"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT w FROM c"
+   ],
+   "reply": "new"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name IN ('p_v','pv','c_add')"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (10,10,1,'x') | INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (11,11,2,'y') | INSERT INTO \"p\" (rowid, \"id\", \"v\") VALUES (1,1,'one') | INSERT INTO \"p\" (rowid, \"id\", \"v\") VALUES (2,2,'two') | CREATE INDEX p_v ON p(v) | CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT) | CREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END | CREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id) ON DELETE CASCADE, w TEXT) | DROP TABLE IF EXISTS \"p\" | DROP TABLE IF EXISTS \"c\" | DELETE FROM \"p\" WHERE rowid = 1 | DELETE FROM \"c\" WHERE rowid = 1"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 12 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "INSERT INTO c VALUES(12,1,'z')"
+   ]
+  }
+ ]
+}

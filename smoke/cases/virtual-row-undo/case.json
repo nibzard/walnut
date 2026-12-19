@@ -1,0 +1,73 @@
+{
+ "setup": "CREATE VIRTUAL TABLE f USING fts5(title, body);\nINSERT INTO f(rowid,title,body) VALUES(1,'a','alpha beta'),(2,'b','beta gamma');\n",
+ "prompt": "Fill the search index.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "INSERT INTO f(title, body) VALUES('c', 'gamma delta');\nINSERT INTO f(rowid, body) VALUES(9, 'nine');\nDELETE FROM f WHERE rowid = 9;\nINSERT INTO f(rowid, title, body) VALUES(4, NULL, 'delta four');\nUPDATE f SET title = 'B' WHERE rowid = 2;\nDELETE FROM f WHERE rowid = 1;\nINSERT INTO f(rowid, body) VALUES(0, 'zero below');\nINSERT OR REPLACE INTO f(rowid, title, body) VALUES(4, 'D', 'replaced four');\nINSERT INTO f(f) VALUES('optimize')"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, title, body FROM f ORDER BY rowid"
+   ],
+   "reply": "4\tD\treplaced four"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(rowid, ' ') FROM f WHERE f MATCH 'delta'"
+   ],
+   "reply": "3"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "DELETE FROM \"f\" WHERE rowid>2 | DELETE FROM \"f\" WHERE rowid>3 | INSERT INTO \"f\" (rowid, \"title\", \"body\") VALUES (9,NULL,'nine') | DELETE FROM \"f\" WHERE rowid>3 | UPDATE \"f\" SET \"title\" = 'b', \"body\" = 'beta gamma' WHERE rowid = 2 | INSERT INTO \"f\" (rowid, \"title\", \"body\") VALUES (1,'a','alpha beta') | DELETE FROM \"f\" WHERE rowid = 0 | UPDATE \"f\" SET \"title\" = NULL, \"body\" = 'delta four' WHERE rowid = 4"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 8 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, title, body FROM f ORDER BY rowid"
+   ],
+   "reply": "2\tb\tbeta gamma"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT ifnull(group_concat(rowid, ' '), 'none') FROM f WHERE f MATCH 'delta'"
+   ],
+   "reply": "none"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(rowid, ' ') FROM f WHERE f MATCH 'beta'"
+   ],
+   "reply": "1 2"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM _undo"
+   ],
+   "reply": "0"
+  }
+ ]
+}

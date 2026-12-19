@@ -1,0 +1,51 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);\nINSERT INTO p(v) VALUES('one'),('two');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id) ON DELETE CASCADE, w TEXT);\nINSERT INTO c VALUES(10,1,'x'),(11,2,'y');\nCREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1;\nCREATE INDEX p_v ON p(v);\n",
+ "prompt": "Remove the parent table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP TABLE p"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name IN ('p','p_v','pv')"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM c"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (10,10,1,'x') | INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (11,11,2,'y') | INSERT INTO sqlite_sequence(name,seq) SELECT 'p',2 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='p') | UPDATE sqlite_sequence SET seq=2 WHERE name='p' | INSERT INTO \"p\" (rowid, \"id\", \"v\") VALUES (1,1,'one') | INSERT INTO \"p\" (rowid, \"id\", \"v\") VALUES (2,2,'two') | CREATE INDEX p_v ON p(v) | CREATE TABLE p(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 8 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "INSERT INTO p(v) VALUES('three')"
+   ]
+  }
+ ]
+}

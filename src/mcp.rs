@@ -762,7 +762,7 @@ pub fn shown(
             slug(&target),
             crate::sha256(raw)
         );
-        crate::undo::track(db, turn, true, &crate::undo::FS, |db| {
+        crate::undo::track(db, turn, &crate::undo::FS, |db| {
             crate::wasm::vfs::write_bytes(db, &path, raw.as_bytes())
         })?;
         format!(

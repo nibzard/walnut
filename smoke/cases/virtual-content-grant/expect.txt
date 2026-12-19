@@ -1,0 +1,14 @@
+INSERT INTO e(rowid, body) VALUES(3, 'three') => ok, 1 rows changed
+(not undoable: e)
+INSERT INTO z(rowid, body) VALUES(2, 'more') => ok, 1 rows changed
+(not undoable: z)
+DELETE FROM z WHERE rowid = 1 => error: cannot DELETE from contentless fts5 table: z
+INSERT INTO d(rowid, body) VALUES(2, 'more') => ok, 1 rows changed
+DELETE FROM d WHERE rowid = 1 => ok, 1 rows changed
+(not undoable: d)
+DELETE FROM d WHERE rowid = 2 => ok, 1 rows changed
+(not undoable: d)
+1
+2
+2
+0

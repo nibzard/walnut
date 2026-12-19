@@ -1,0 +1,11 @@
+error: batch rolled back: cannot drop the virtual table fts. The drop has no undo. Start a new turn with --allow-destructive
+ALTER TABLE p DROP COLUMN w => error: cannot drop a column from p. The column data has no undo. Copy the other columns into a new table, or start a new turn with --allow-destructive
+UPDATE sqlite_sequence SET seq = 1 WHERE name = 'seq' => error: cannot change rows of sqlite_sequence: the change has no undo. Start a new turn with --allow-destructive
+INSERT INTO fts(body) VALUES('more text') => ok, 1 rows changed
+DELETE FROM fts_data WHERE id = 10 => error: cannot change rows of fts_data: the change has no undo. Start a new turn with --allow-destructive
+DROP TABLE fts => error: SQL write denied by capability policy. Start a new turn with --allow-destructive
+id,v,w
+seq	2
+hello world
+0
+0

@@ -1,2 +1,0 @@
-error: batch rolled back: cannot delete rows from notes. Start a new turn with --allow-destructive
-1

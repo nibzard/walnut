@@ -1430,3 +1430,68 @@ keyword check in Python SQL writes, and `spawn` without the local grant.
   the sha256 of the last build before the fixes. Compare two builds from
   scratch. Compare a build with a recorded sha256 only after
   `cargo clean -p walnut --profile ci`.
+
+## 2026-12-19 — Gate on reversibility
+
+The [note](notes/2026-12-19-reversibility-gate.md) lists each change and
+each proof. A turn without `--allow-destructive` now runs each SQL change
+that has an inverse in `_undo`. The grant is necessary only for a change
+without an inverse.
+
+- Gate on the inverse, not on the name of a statement. The sandbox
+  writes the inverse first. Then it compares the plan of the statement
+  with `_undo`. A changed table without an inverse stops the batch.
+- The SQLite authorizer reports the plan of a statement at prepare.
+  `rusqlite::Batch::next()` only prepares. Prepare once to read the
+  plan, stage the inverse, then prepare again and step.
+- A pre-pass prepare with triggers disabled does not report the tables
+  of trigger bodies and of foreign key actions. Use the real prepare
+  with the triggers on. It is the exact source for the tables to cover.
+- `db.authorizer()` takes `&mut Connection` in this rusqlite version. A
+  statement cannot stay alive when the authorizer is lifted. Walnut's
+  own pragmas need the authorizer lifted, because `pragma_table_list`
+  reads protected views under the policy.
+- In SQLite 3.55.0, the prepare of `DROP TABLE` on an fts5 table reports
+  a row-change action on the virtual table and `DropTable` on each
+  shadow table. Do not copy a table that the statement drops. Remove
+  the journal rows of the turn that target it, or `walnut undo` fails
+  on a table that no longer exists.
+- SQLite 3.45.1 of the host reports no action on the virtual table for
+  the same statement. Check a question about the authorizer on the
+  bundled version of SQLite, not on the version of the host.
+- A virtual table accepts no trigger. An fts5 table has no primary key
+  that SQLite reports. For a direct insert, read the largest rowid
+  first and record `DELETE … WHERE rowid>N`. For any other change, copy
+  the table before the statement and record the difference for each row.
+  If the count of new rows differs from the count of changed rows, roll
+  back to a savepoint and use the copy.
+- Shadow tables have the type "shadow" in `pragma_table_list`. They are
+  not ordinary tables. A change of a shadow table needs the grant.
+- An external-content table keeps its rows in another table, and a
+  contentless table keeps no content. Both have no cheap inverse. A
+  contentless table with `contentless_delete=1` accepts the direct
+  inverse for an insert.
+- The sandbox removes the undo triggers before a statement that alters
+  a table. Then it records the inverse from the column lists: an added
+  column, a renamed column, or a renamed table.
+- `DROP TABLE` removes a temporary trigger on the table without firing
+  it. Stage the rows and the definition before the statement. A delete
+  with a cascade fires the triggers of the child tables.
+- A failed batch rolls back with its journal rows. Read the count of
+  changed rows before you write a journal row. The old code read the
+  count after the insert into `_undo`, so a `CREATE` reported one
+  changed row.
+- A table without a primary key and without an alias of the rowid has
+  no inverse for a row change. The sandbox refuses the change with or
+  without the grant. A drop of that table has an inverse, because the
+  sandbox copies the rows.
+- `seed()` in `src/store.rs` runs only when the workspace version
+  differs from `SCHEMA_VERSION`. Schema 22 ships the new `sql` body.
+- A benchmark script that holds a message of the sandbox fails when the
+  message changes. `benchmark/messages.py` and `benchmark/guide/s2.py`
+  now hold the new contract.
+- Open limits: a merge that makes a unit grow gets no inverse. The drop
+  of a virtual table and a command of fts5 that changes its
+  configuration get no inverse. The model cannot use `pragma_table_list`
+  in a turn. The copy path costs time in proportion to the number of
+  rows.

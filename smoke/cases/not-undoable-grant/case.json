@@ -1,0 +1,28 @@
+{
+ "python": true,
+ "flags": [
+  "--allow-destructive"
+ ],
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT, w TEXT);\nINSERT INTO p VALUES(1,'a','aw');\nCREATE INDEX p_v ON p(v);\nCREATE TABLE seq(id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT);\nINSERT INTO seq(x) VALUES('s1'),('s2');\nCREATE VIRTUAL TABLE fts USING fts5(body);\nINSERT INTO fts(body) VALUES('hello world');\n",
+ "prompt": "Try the changes that have no undo.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in ['ALTER TABLE p DROP COLUMN w', \"UPDATE sqlite_sequence SET seq = 1 WHERE name = 'seq'\", \"INSERT INTO fts(body) VALUES('more text')\", 'DELETE FROM fts_data WHERE id = 10', 'DROP TABLE fts']:\n    try:\n        print(code, '=>', host('sql', {'code': code}))\n    except RuntimeError as error:\n        print(code, '=> error:', error)\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM _undo"
+   ],
+   "reply": "0"
+  }
+ ]
+}

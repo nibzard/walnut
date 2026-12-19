@@ -313,7 +313,7 @@ impl Attachment {
         }
         .save(tx, None, None)?;
         record(tx, turn, &format!("DELETE FROM _artifacts WHERE id={id}"))?;
-        track(tx, turn, true, &FS, |tx| {
+        track(tx, turn, &FS, |tx| {
             crate::wasm::vfs::write_bytes(tx, &format!("/{name}"), &data)
         })?;
         let mut result = vec![id.to_string()];

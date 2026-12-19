@@ -1,0 +1,38 @@
+{
+ "python": true,
+ "prompt": "Add a search index.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "print(host('sql', {'code': 'CREATE VIRTUAL TABLE fts2 USING fts5(body)'}))\nprint(host('sql', {'code': \"INSERT INTO fts2(body) VALUES('hello world')\"}))\nprint(host('sql', {'code': \"UPDATE fts2 SET body = 'changed' WHERE rowid = 1\"}))\nprint(host('sql', {'code': 'DELETE FROM fts2 WHERE rowid = 1'}))\nprint(host('sql', {'code': \"INSERT INTO fts2(body) VALUES('hello again')\"}))\nprint(host('sql', {'code': 'ALTER TABLE fts2 RENAME TO fts3'}))"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM fts3 WHERE fts3 MATCH 'hello'"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "DROP TABLE IF EXISTS \"fts2\" | ALTER TABLE \"fts3\" RENAME TO \"fts2\""
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 2 changes"
+  }
+ ]
+}

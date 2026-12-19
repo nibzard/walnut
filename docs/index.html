@@ -134,7 +134,7 @@ export OPENAI_API_KEY="your-key"
 <li><h4>Two models</h4><p>The main model does the work. Luna, a cheap decision model, answers small questions. Examples are how much effort to use and whether a draft fits the evidence.</p><p><a href="#luna">Luna's three jobs</a></p></li>
 <li><h4>Skills</h4><p>A skill is a short procedure that is saved in the workspace. Walnut ships with starter skills. You can write your own. Walnut can also learn skills from work that you repeat.</p><p><a href="#teach-walnut">Teach Walnut</a></p></li>
 <li><h4>A journal with recovery</h4><p>Walnut commits each step with its result. After a crash or an interrupt, it continues from the last committed step.</p><p><a href="#recovery">Recovery after an interruption</a></p></li>
-<li><h4>Permissions in the runtime</h4><p>The model requests an action, and the runtime decides if it runs. Local reads, edits, commands, destructive SQL, and webhooks each need a grant from you. A skill grants nothing.</p><p><a href="#permissions">Permissions</a></p></li>
+<li><h4>Permissions in the runtime</h4><p>The model requests an action, and the runtime decides if it runs. Local reads, edits, commands, SQL changes that have no undo, and webhooks each need a grant from you. A skill grants nothing.</p><p><a href="#permissions">Permissions</a></p></li>
 </ul>
 </section>
 
@@ -183,7 +183,7 @@ export OPENAI_API_KEY="your-key"
 <tr><th scope="row">Runtime</th><td>Enforces permissions. Runs each step. Writes the journal. Resumes work.</td><td>It cannot judge whether an answer is right.</td></tr>
 <tr><th scope="row">Python sandbox</th><td>Runs Python calculations. Asks the runtime for data.</td><td>It cannot open your local files or network connections by itself.</td></tr>
 <tr><th scope="row">Skills</th><td>Guide the model with a procedure, or run as a program.</td><td>A skill grants no permissions.</td></tr>
-<tr><th scope="row">Agents</th><td>Run one assignment each in a team, in their own conversation.</td><td>They do not inherit your approval for commands, edits, or delivery. They can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</td></tr>
+<tr><th scope="row">Agents</th><td>Run one assignment each in a team, in their own conversation.</td><td>They do not inherit your approval for commands, edits, or delivery. They can run SQL that has no undo only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</td></tr>
 </tbody>
 </table>
 </div>
@@ -464,7 +464,7 @@ walnut import data/expenses.csv</code></pre>
 <div class="table-wrap wide">
 <table>
 <caption>Access for each starting flag</caption>
-<thead><tr><th scope="col">You start with</th><th scope="col">Reads local files</th><th scope="col">Edits and commands</th><th scope="col">Destructive SQL</th><th scope="col">Makes schedules</th></tr></thead>
+<thead><tr><th scope="col">You start with</th><th scope="col">Reads local files</th><th scope="col">Edits and commands</th><th scope="col">SQL that has no undo</th><th scope="col">Makes schedules</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>walnut</code></th><td>After one approval for the conversation.</td><td>Asks each time.</td><td>No.</td><td>Asks each time.</td></tr>
 <tr><th scope="row"><code>walnut</code> <code>--allow-local</code></th><td>Yes, without a question.</td><td>No.</td><td>No.</td><td>Asks each time.</td></tr>
@@ -475,7 +475,7 @@ walnut import data/expenses.csv</code></pre>
 </div>
 <ul>
 <li><code>--review</code> needs an interactive conversation without a prompt.</li>
-<li><code>--allow-destructive</code> permits <code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>, and <code>ALTER</code> by the model.</li>
+<li><code>--allow-destructive</code> permits a SQL change that has no undo. Walnut records an undo for each other change of the model, and <code>walnut undo</code> reverses a turn.</li>
 <li><code>--allow-delivery</code> permits webhooks and messages to peers.</li>
 </ul>
 <aside class="callout caution">
@@ -1089,7 +1089,7 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <li>Keep a procedure short. Walnut sends at most 1,200 characters of it to the model.</li>
 <li>Add a row with the section name <code>description</code> to each program. Write the purpose, the inputs, and the output in it. Luna reads this text to select a skill. Keep secrets out of it.</li>
 <li>A skill gives instructions. It grants no permissions. A program runs with the same limits and permissions as direct code.</li>
-<li>The model needs <code>--allow-destructive</code> to change or delete a section.</li>
+<li>The model can change or delete a section. <code>walnut undo</code> reverses the change.</li>
 </ul>
 </section>
 
@@ -1507,7 +1507,7 @@ walnut team budget</code></pre>
 <ul>
 <li>Agents in one workspace share the tables, the skills, and the saved files. A name identifies a role. It does not isolate data.</li>
 <li>Children of a direct <code>delegate</code> call, and the verifier, can use the local reads that you approved for the same folder. Work in the background gets them only when the <code>spawn</code> call has <code>{"local": true}</code> in its arguments. Nested delegation cannot use them.</li>
-<li>Children never inherit your approval for commands, file edits, delivery, or <code>--yolo</code>. A child can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
+<li>Children never inherit your approval for commands, file edits, delivery, or <code>--yolo</code>. A child can run SQL that has no undo only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
 <li>A child gets no MCP server. Walnut asks you before a child first uses a server of your conversation. See <a href="#mcp-agents">Agents of a team</a> under MCP.</li>
 </ul>
 <h4>Run a child in a copy of the workspace</h4>
@@ -1688,7 +1688,7 @@ SELECT sum(total) FROM totals;</code></pre>
 <li>The model can read the tables that it creates. It can also read some tables of Walnut, for example <code>_log</code>, <code>_usage</code>, <code>_config</code>, <code>_inputs</code>, and <code>_decisions</code>.</li>
 <li>It can create its own tables, views, and indexes. It can add rows only to its own tables, and to <code>outbox</code> with the delivery grant.</li>
 <li>It cannot read <code>_secrets</code>, <code>_wasm_effects</code>, or <code>_mcp_oauth</code>. It cannot attach a database, open a transaction, or create a trigger or a temporary object.</li>
-<li><code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>, and <code>ALTER</code> need <code>--allow-destructive</code>.</li>
+<li>It can change rows only in its own tables. Walnut records an undo for each change of rows or of table structure, and <code>walnut undo</code> reverses a turn. A change that has no undo needs <code>--allow-destructive</code>, for example a dropped column, a row of <code>sqlite_sequence</code>, a shadow table, or the drop of a virtual table.</li>
 <li>The model does not write <code>BEGIN</code> or <code>COMMIT</code>. Walnut commits the changes together with the journal entry.</li>
 </ul>
 <p>Your command <code>walnut sql</code> is different. It runs outside the sandbox, with all permissions.</p>
@@ -1818,8 +1818,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tbody>
 <tr><th scope="row"><code>local</code></th><td>Reads of local files.</td><td>Your <code>yes</code> in a conversation. Also <code>--allow-local</code>, <code>--review</code>, or <code>--yolo</code>.</td></tr>
 <tr><th scope="row"><code>review</code></th><td>Edits and commands, each with your approval.</td><td><code>--review</code>.</td></tr>
-<tr><th scope="row"><code>yolo</code></th><td>Edits, commands, schedules, destructive SQL, undo in a conversation, and calls of attached MCP servers, without a question.</td><td><code>--yolo</code>.</td></tr>
-<tr><th scope="row"><code>destructive</code></th><td><code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>, and <code>ALTER</code> by the model.</td><td><code>--allow-destructive</code> or <code>--yolo</code>.</td></tr>
+<tr><th scope="row"><code>yolo</code></th><td>Edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td><code>--yolo</code>.</td></tr>
+<tr><th scope="row"><code>destructive</code></th><td>SQL changes that have no undo, by the model.</td><td><code>--allow-destructive</code> or <code>--yolo</code>.</td></tr>
 <tr><th scope="row"><code>delivery</code></th><td>Webhooks and messages to peers.</td><td><code>--allow-delivery</code>.</td></tr>
 </tbody>
 </table>
@@ -1828,9 +1828,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <ul>
 <li>A skill, an answer of a model, and advice from Luna grant nothing.</li>
 <li>A new conversation, a switch to another conversation, or an exit clears the grant that you gave in the conversation.</li>
-<li>A resumed turn needs fresh local access. Automatic approval expires. It keeps the explicit grants for destructive SQL and delivery.</li>
+<li>A resumed turn needs fresh local access. Automatic approval expires. It keeps the explicit grants <code>destructive</code> and <code>delivery</code>.</li>
 <li>A call of an MCP tool needs the policy of its server. With the policy <code>ask</code>, a conversation asks you for each call. See <a href="#mcp">Connect tool servers with MCP</a>.</li>
-<li>Agents in a team never inherit the approval for commands, file edits, delivery, or <code>--yolo</code>. They can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
+<li>Agents in a team never inherit the approval for commands, file edits, delivery, or <code>--yolo</code>. They can run SQL that has no undo only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
 <li><code>--review</code> and <code>--yolo</code> cannot combine. <code>--yolo</code> does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, and <code>run --resume</code>.</li>
 </ul>
 </section>
@@ -2031,8 +2031,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tbody>
 <tr><th scope="row"><code>--allow-local</code></th><td>Reads of local files from the start.</td><td>Edits and commands are off.</td></tr>
 <tr><th scope="row"><code>--review</code></th><td>Reads. Edits and commands, each with your approval.</td><td>Only in an interactive conversation without a prompt.</td></tr>
-<tr><th scope="row"><code>--yolo</code></th><td>Reads, edits, commands, schedules, destructive SQL, undo in a conversation, and calls of attached MCP servers, without a question.</td><td>Use only with trusted content. It does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, or <code>run --resume</code>.</td></tr>
-<tr><th scope="row"><code>--allow-destructive</code></th><td><code>UPDATE</code>, <code>DELETE</code>, <code>DROP</code>, and <code>ALTER</code> by the model.</td><td>It does not permit commands or file edits.</td></tr>
+<tr><th scope="row"><code>--yolo</code></th><td>Reads, edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td>Use only with trusted content. It does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, or <code>run --resume</code>.</td></tr>
+<tr><th scope="row"><code>--allow-destructive</code></th><td>SQL changes that have no undo, by the model.</td><td>It does not permit commands or file edits.</td></tr>
 <tr><th scope="row"><code>--allow-delivery</code></th><td>Webhooks and messages to peers.</td><td><code>--yolo</code> does not include this grant.</td></tr>
 </tbody>
 </table>
@@ -2264,9 +2264,9 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>host_call denied by capability policy</code></th><td>A Python script called <code>host()</code> in a turn without a grant to read local files.</td><td>Add <code>--allow-local</code> to the next turn, or approve the access in a conversation. The message names the step.</td></tr>
 <tr><th scope="row"><code>use interactive walnut --review and approve each action</code></th><td>The model wants to edit a file or to run a command without a grant.</td><td>Start with <code>walnut --review</code> and approve the action.</td></tr>
 <tr><th scope="row"><code>Local files are read only. Use read_local and search_local.</code></th><td>The model tried to edit a file or to run a command. You started with <code>--allow-local</code>, or you chose <code>r</code> in a conversation.</td><td>Start with <code>walnut --review</code> if you want edits and commands. In a conversation, type <code>/permissions ask</code>.</td></tr>
-<tr><th scope="row"><code>this turn needs --allow-destructive permission</code></th><td>The model wants to change or delete data.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>.</td></tr>
-<tr><th scope="row"><code>cannot delete rows from TABLE</code>, <code>cannot drop table NAME</code>, <code>cannot alter table NAME</code></th><td>The model tried to delete rows or to change a table in a turn without the grant. Each message ends with <code>Start a new turn with --allow-destructive</code>.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>. Or run the statement with <code>walnut sql</code>.</td></tr>
-<tr><th scope="row"><code>SQL write denied by capability policy</code></th><td>A Python script ran a statement that deletes or changes data in a turn without the grant.</td><td>Check the request. Then start a new turn with <code>--allow-destructive</code>.</td></tr>
+<tr><th scope="row"><code>this turn needs --allow-destructive permission</code></th><td>A branch merge changes or removes data of a table. The merge has no undo.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>.</td></tr>
+<tr><th scope="row"><code>cannot change rows of TABLE</code>, <code>cannot drop a column from TABLE</code>, <code>cannot drop the virtual table NAME</code></th><td>The model tried a change that has no undo in a turn without the grant. Each message ends with <code>Start a new turn with --allow-destructive</code>.</td><td>Check the request. Then start with <code>walnut --allow-destructive</code>. Or run the statement with <code>walnut sql</code>.</td></tr>
+<tr><th scope="row"><code>SQL write denied by capability policy</code></th><td>A Python script ran a statement that drops a virtual table in a turn without the grant.</td><td>Check the request. Then start a new turn with <code>--allow-destructive</code>.</td></tr>
 <tr><th scope="row"><code>cannot change outbox in SQL</code></th><td>The model tried to change or delete a queued delivery.</td><td>A turn can only add a pending delivery with <code>--allow-delivery</code>. To change a row, run the statement with <code>walnut sql</code>.</td></tr>
 <tr><th scope="row"><code>cannot read _artifacts in this SQL scope</code></th><td>The model tried to read the table of artifacts with SQL.</td><td>Do nothing. The message tells the model to call <code>list_artifacts</code>.</td></tr>
 <tr><th scope="row"><code>read_artifact needs artifact_id</code></th><td>The model called <code>read_artifact</code> without the ID of an artifact.</td><td>Do nothing. The message tells the model to call <code>list_artifacts</code>.</td></tr>

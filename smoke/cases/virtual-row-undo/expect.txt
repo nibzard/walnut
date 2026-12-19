@@ -1,0 +1,4 @@
+ok, 1 rows changed
+1	a	alpha beta
+2	b	beta gamma
+0

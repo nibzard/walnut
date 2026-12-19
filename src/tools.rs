@@ -297,13 +297,13 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
         "fs_write"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let content=crate::store::json_text(db,args,"$.content")?.ok_or("missing content")?;
-            let n=crate::undo::track(db,turn,true,&crate::undo::FS,|db| crate::wasm::vfs::write_bytes(db,&path,content.as_bytes()))?;
+            let n=crate::undo::track(db,turn,&crate::undo::FS,|db| crate::wasm::vfs::write_bytes(db,&path,content.as_bytes()))?;
             Ok(format!("wrote {n} bytes to {path}"))
         }
         "fs_delete"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let recursive:bool=db.scalar("SELECT coalesce(?->>'recursive',0)",[args])?;
-            let n=crate::undo::track(db,turn,true,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
+            let n=crate::undo::track(db,turn,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
         _=>Err(format!("unknown tool {op}").into())

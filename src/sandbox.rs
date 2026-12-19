@@ -6,6 +6,7 @@ use rusqlite::{
     types::ValueRef,
 };
 use std::{
+    cell::Cell,
     ffi::CString,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -62,11 +63,87 @@ struct Actions {
     created: Vec<String>,
     virtual_ddl: bool,
     lost: Vec<String>,
-    destructive: bool,
+    plan: Plan,
     write: bool,
     outbox: bool,
     ddl: Vec<String>,
     denied: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Plan {
+    tables: Vec<String>,
+    edits: Vec<String>,
+    inserts: Vec<String>,
+    drops: Vec<String>,
+    keeps: Vec<(String, String)>,
+    alters: Vec<String>,
+    virtual_drops: Vec<String>,
+}
+
+struct Virtual {
+    name: String,
+    content: undo::Content,
+    direct: bool,
+    top: i64,
+    snap: Option<String>,
+}
+
+impl Virtual {
+    fn lost(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            content: undo::Content::External,
+            direct: false,
+            top: 0,
+            snap: None,
+        }
+    }
+}
+
+fn vchange(db: &Connection, name: &str, plan: &Plan, again: bool) -> Result<Virtual> {
+    let content = undo::content(db, name)?;
+    let direct = undo::keyed(db, name)?
+        && !again
+        && matches!(
+            content,
+            undo::Content::Regular | undo::Content::Contentless(true)
+        )
+        && plan
+            .tables
+            .first()
+            .is_some_and(|first| first.as_str() == name)
+        && plan.inserts.iter().any(|t| t == name)
+        && !plan.edits.iter().any(|t| t == name);
+    let top = if direct {
+        db.scalar(
+            &format!(
+                "SELECT coalesce(max(rowid),0) FROM main.{}",
+                undo::ident(name)
+            ),
+            [],
+        )?
+    } else {
+        0
+    };
+    Ok(Virtual {
+        name: name.to_string(),
+        content,
+        direct,
+        top,
+        snap: if direct || content != undo::Content::Regular {
+            None
+        } else {
+            undo::snapshot(db, name)?
+        },
+    })
+}
+
+fn once(list: &mut Vec<String>) -> Vec<String> {
+    let mut items = std::mem::take(list);
+    items.sort();
+    items.dedup();
+    items
 }
 
 fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Authorization {
@@ -87,21 +164,16 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
                 "cannot change outbox in SQL. A turn can only add a pending delivery with --allow-delivery".into(),
         Update {table_name,..} | Delete {table_name} | Insert {table_name} =>
             format!("cannot write protected table {table_name}. Use the workspace command for this operation"),
-        DropIndex {index_name,..} if !p.destructive && !index_name.starts_with('_') =>
-            format!("cannot drop index {index_name}. Start a new turn with --allow-destructive"),
-        DropView {view_name} if !p.destructive && !view_name.starts_with('_') =>
-            format!("cannot drop view {view_name}. Start a new turn with --allow-destructive"),
         _ if p.reads => "operation unavailable in read mode. Use a permitted SELECT query".into(),
-        DropTable {table_name} if !p.destructive && !table_name.starts_with('_') && !table_name.eq_ignore_ascii_case("outbox") =>
-            format!("cannot drop table {table_name}. Start a new turn with --allow-destructive"),
-        AlterTable {table_name,..} if !p.destructive && !table_name.starts_with('_') && !table_name.eq_ignore_ascii_case("outbox") =>
-            format!("cannot alter table {table_name}. Start a new turn with --allow-destructive"),
         Transaction {..} | Savepoint {..} =>
             "cannot open or change a transaction in workspace SQL. Walnut commits each effect as one transaction".into(),
         CreateTrigger {trigger_name,..} =>
             format!("cannot create trigger {trigger_name}. A trigger is not available in workspace SQL"),
         Analyze {..} | Reindex {..} =>
             "cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql".into(),
+        DropVtable { table_name, .. } if public(table_name) => format!(
+            "cannot drop the virtual table {table_name}. The drop has no undo. Start a new turn with --allow-destructive"
+        ),
         _ => "operation unavailable in workspace SQL. Use a supported workspace command".into(),
     };
     a.denied.get_or_insert(message);
@@ -197,6 +269,8 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         ),
         _ if p.reads => false,
         Insert { table_name } => {
+            a.plan.tables.push(table_name.to_string());
+            a.plan.inserts.push(table_name.to_string());
             a.write = true;
             let outbox = table_name.eq_ignore_ascii_case("outbox");
             a.outbox |= outbox;
@@ -204,7 +278,8 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         }
         Update { table_name, .. } | Delete { table_name } => {
             if table_name != "sqlite_master" && table_name != "sqlite_schema" {
-                a.destructive = true;
+                a.plan.tables.push(table_name.to_string());
+                a.plan.edits.push(table_name.to_string());
                 a.write = true;
             }
             public(table_name)
@@ -212,19 +287,19 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         CreateVtable {
             table_name,
             module_name,
-        }
-        | DropVtable {
-            table_name,
-            module_name,
         } => {
-            if !p.destructive || !public(table_name) || !module_name.eq_ignore_ascii_case("fts5") {
+            let ok = public(table_name)
+                && module_name.eq_ignore_ascii_case("fts5")
+                && create("TABLE", table_name);
+            a.virtual_ddl = true;
+            ok
+        }
+        DropVtable { table_name, .. } => {
+            if !p.destructive || !public(table_name) {
                 return false;
             }
-            if matches!(ctx.action, CreateVtable { .. }) {
-                create("TABLE", table_name);
-            } else {
-                a.lost.push(table_name.into());
-            }
+            a.lost.push(table_name.into());
+            a.plan.virtual_drops.push(table_name.to_string());
             a.virtual_ddl = true;
             true
         }
@@ -238,24 +313,34 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                 && (index_name.starts_with("sqlite_autoindex_") || create("INDEX", index_name))
         }
         DropTable { table_name } | AlterTable { table_name, .. } => {
-            if !a.virtual_ddl {
-                a.lost.push(table_name.into());
+            a.ddl.push(table_name.to_ascii_lowercase());
+            if let DropTable { .. } = ctx.action {
+                a.plan.drops.push(table_name.to_string());
+            } else {
+                a.plan.alters.push(table_name.to_string());
             }
-            let allowed = p.destructive && public(table_name);
-            if allowed {
-                a.ddl.push(table_name.to_ascii_lowercase());
-            }
-            allowed
+            public(table_name)
         }
-        DropView { view_name } => p.destructive && public(view_name),
+        DropView { view_name } => {
+            a.plan.keeps.push(("view".into(), view_name.to_string()));
+            public(view_name)
+        }
         DropIndex {
             index_name,
             table_name,
-        } => p.destructive && public(index_name) && public(table_name),
+        } => {
+            a.plan.keeps.push(("index".into(), index_name.to_string()));
+            public(index_name) && public(table_name)
+        }
         DropTrigger {
             trigger_name,
             table_name,
-        } => p.destructive && public(trigger_name) && public(table_name),
+        } => {
+            a.plan
+                .keeps
+                .push(("trigger".into(), trigger_name.to_string()));
+            public(trigger_name) && public(table_name)
+        }
         Reindex { index_name } => public(index_name),
         _ => false,
     }
@@ -288,15 +373,22 @@ pub enum Binding<'a> {
 
 fn query(
     turn: i64,
-    db: &Connection,
+    db: &mut Connection,
     sql: &str,
     p: Policy,
     input: Option<Binding<'_>>,
     bound: &mut bool,
     verify: bool,
+    between: &mut dyn FnMut(&mut Connection) -> Result<()>,
 ) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
-    let Some(mut stmt) = rusqlite::Batch::new(db, sql).next()? else {
+    let mut stmt = rusqlite::Batch::new(db, sql).next()?;
+    if !p.reads && stmt.is_some() {
+        drop(stmt);
+        between(db)?;
+        stmt = rusqlite::Batch::new(db, sql).next()?;
+    }
+    let Some(mut stmt) = stmt else {
         return Ok(StatementOutput::Empty);
     };
     let n = stmt.column_count();
@@ -400,61 +492,128 @@ fn query(
 const TRIGGERS: rusqlite::config::DbConfig =
     rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
 
-fn written(db: &mut Connection, sql: &str) -> Result<Vec<String>> {
-    use rusqlite::fallible_iterator::FallibleIterator;
-    let tables = Arc::new(Mutex::new(Vec::new()));
-    let seen = tables.clone();
-    db.authorizer(Some(move |ctx: AuthContext<'_>| {
-        if ctx.database_name.is_none_or(|d| d == "main") {
-            match ctx.action {
-                Insert { table_name } | Update { table_name, .. } | Delete { table_name } => {
-                    seen.lock().unwrap().push(table_name.to_string())
-                }
-                _ => (),
+type Column = (String, String, i64, Option<String>, i64);
+
+#[derive(PartialEq)]
+struct Object {
+    virtual_table: bool,
+    columns: Vec<Column>,
+}
+
+type Objects = std::collections::BTreeMap<String, Object>;
+
+fn objects(db: &Connection) -> Result<Objects> {
+    let mut out = Objects::new();
+    for (name, kind) in db.tuples::<(String, String)>(
+        "SELECT name,type FROM pragma_table_list WHERE schema='main' AND type IN ('table','view','virtual') AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+        [],
+    )? {
+        let columns = db.tuples(
+            "SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info(?)",
+            [&name],
+        )?;
+        out.insert(
+            name,
+            Object {
+                virtual_table: kind == "virtual",
+                columns,
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn same_column(a: &Column, b: &Column) -> bool {
+    a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4
+}
+
+fn altered(
+    db: &Connection,
+    turn: i64,
+    name: &str,
+    before: &Objects,
+    granted: bool,
+    lost: &mut Vec<String>,
+) -> Result<()> {
+    let after = objects(db)?;
+    let Some(old) = before.get(name) else {
+        return Ok(());
+    };
+    let mut added = None;
+    let mut column = None;
+    if let Some(now) = after.get(name) {
+        if now.columns.len() == old.columns.len() + 1
+            && now.columns[..old.columns.len()] == old.columns[..]
+        {
+            added = Some(format!(
+                "ALTER TABLE {} DROP COLUMN {}",
+                undo::ident(name),
+                undo::ident(&now.columns[old.columns.len()].0)
+            ));
+        } else if now.columns.len() == old.columns.len() {
+            let moved: Vec<usize> = now
+                .columns
+                .iter()
+                .zip(&old.columns)
+                .enumerate()
+                .filter(|(_, (a, b))| a.0 != b.0)
+                .map(|(i, _)| i)
+                .collect();
+            if let [i] = moved[..]
+                && same_column(&now.columns[i], &old.columns[i])
+            {
+                column = Some(format!(
+                    "ALTER TABLE {} RENAME COLUMN {} TO {}",
+                    undo::ident(name),
+                    undo::ident(&now.columns[i].0),
+                    undo::ident(&old.columns[i].0)
+                ));
             }
         }
-        Authorization::Allow
-    }))?;
-    db.set_db_config(TRIGGERS, true)?;
-    let prepared = rusqlite::Batch::new(db, sql).next().map(|_| ());
-    db.set_db_config(TRIGGERS, false)?;
-    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    drop(prepared);
-    let mut names = std::mem::take(&mut *tables.lock().unwrap());
-    names.sort();
-    names.dedup();
-    Ok(names)
-}
-
-fn data(name: &str) -> bool {
-    public(name) && !name.starts_with("sqlite_")
-}
-
-fn removes(action: AuthAction<'_>) -> bool {
-    match action {
-        Delete { table_name } => data(table_name),
-        DropTable { table_name }
-        | DropVtable { table_name, .. }
-        | AlterTable { table_name, .. } => public(table_name),
-        DropView { view_name } => public(view_name),
-        DropIndex {
-            index_name,
-            table_name,
-        } => public(index_name) && public(table_name),
-        DropTrigger {
-            trigger_name,
-            table_name,
-        } => public(trigger_name) && public(table_name),
-        _ => false,
     }
+    let fresh: Vec<&String> = after
+        .keys()
+        .filter(|key| !before.contains_key(*key))
+        .collect();
+    let table = (!after.contains_key(name) && fresh.len() == 1).then(|| {
+        format!(
+            "ALTER TABLE {} RENAME TO {}",
+            undo::ident(fresh[0]),
+            undo::ident(name)
+        )
+    });
+    let inverse = if old.virtual_table { None } else { added }
+        .or(column)
+        .or(table);
+    if let Some(inverse) = inverse {
+        return undo::record(db, turn, &inverse);
+    }
+    if granted {
+        lost.push(name.to_string());
+        return Ok(());
+    }
+    if old.virtual_table {
+        return Err(format!(
+            "cannot alter the virtual table {name}. Start a new turn with --allow-destructive"
+        )
+        .into());
+    }
+    Err(format!(
+        "cannot drop a column from {name}. The column data has no undo. Copy the other columns into a new table, or start a new turn with --allow-destructive"
+    )
+    .into())
 }
 
-pub fn destructive(db: &mut Connection, sql: &str) -> Result<bool> {
+fn virtual_ddl(action: AuthAction<'_>) -> bool {
+    matches!(action, DropVtable { .. })
+}
+
+pub fn irreversible(db: &mut Connection, sql: &str) -> Result<bool> {
     use rusqlite::fallible_iterator::FallibleIterator;
-    let hit = Arc::new(Mutex::new(false));
-    let seen = hit.clone();
+    let found = Arc::new(Mutex::new(false));
+    let seen = found.clone();
     db.authorizer(Some(move |ctx: AuthContext<'_>| {
-        if removes(ctx.action) {
+        if virtual_ddl(ctx.action) {
             *seen.lock().unwrap() = true;
         }
         Authorization::Allow
@@ -464,7 +623,7 @@ pub fn destructive(db: &mut Connection, sql: &str) -> Result<bool> {
         drop(statement);
     }
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    Ok(*hit.lock().unwrap())
+    Ok(std::mem::take(&mut *found.lock().unwrap()))
 }
 
 pub fn run(
@@ -491,7 +650,7 @@ fn run_sql(
     verify: bool,
 ) -> Result<String> {
     crate::wasm::sync_registry(db)?;
-    let branch = p.delivery && crate::wasm::branch::is_branch(db);
+    let branch = crate::wasm::branch::is_branch(db);
     let p = Policy {
         delivery: p.delivery && !branch,
         ..p
@@ -503,7 +662,7 @@ fn run_sql(
     let mut undo = if p.reads {
         None
     } else {
-        Some(undo::Undo::new(db, turn, p.destructive)?)
+        Some(undo::Undo::new(db, turn)?)
     };
     let mut bound = false;
     let mut size = 0;
@@ -532,49 +691,203 @@ fn run_sql(
         }
         let version = |db: &Connection| db.scalar::<i64>("PRAGMA schema_version", []);
         let before = if p.reads { 0 } else { version(db)? };
-        if let Some(undo) = undo.as_mut() {
-            let tables = written(db, part)?;
-            undo.cover(db, &tables)?;
-        }
-        let changes = db.total_changes();
         let dirty = if p.delivery {
             db.scalar::<i64>(DIRTY, [])?
         } else {
             0
         };
-        let trusted = undo
-            .as_ref()
-            .map_or_else(|| "\0".to_string(), |u| u.prefix().to_string());
-        let (result, a) = guarded(db, p, &trusted, deadline, |db| {
-            db.set_db_config(TRIGGERS, true)?;
-            let result = query(turn, db, part, p, input, &mut bound, verify);
-            db.set_db_config(TRIGGERS, false)?;
-            result
-        })?;
-        if branch && a.outbox && result.is_err() {
-            return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
-        }
-        if let Some(message) = &a.denied {
-            return Err(message.clone().into());
-        }
-        let output = result.map_err(|e| stopped(e, deadline))?;
-        if p.delivery && a.outbox && db.scalar::<i64>(DIRTY, [])? != dirty {
-            return Err("new outbox rows must be pending with no attempts, error or claim".into());
-        }
-        if a.destructive && !p.destructive && changes != db.total_changes() {
-            return Err("this turn needs --allow-destructive permission".into());
+        let created = |db: &Connection, table: &str| -> Result<bool> {
+            db.scalar(
+                "SELECT EXISTS(SELECT 1 FROM _undo WHERE turn=?1 AND sql=?2 COLLATE NOCASE)",
+                rusqlite::params![turn, format!("DROP TABLE IF EXISTS {}", undo::ident(table))],
+            )
+            .map_err(Into::into)
+        };
+        let mut shapes = Vec::new();
+        let mut virtuals = Vec::new();
+        let mut plan = Plan::default();
+        let mut undoable = Vec::new();
+        let base = Cell::new(0);
+        let mut again = false;
+        let (output, rows, mut a) = 'attempt: loop {
+            shapes.clear();
+            virtuals.clear();
+            undoable.clear();
+            base.set(db.total_changes());
+            let trusted = undo
+                .as_ref()
+                .map_or_else(|| "\0".to_string(), |u| u.prefix().to_string());
+            let (result, a) = guarded(db, p, &trusted, deadline, |db, seen| {
+                db.set_db_config(TRIGGERS, true)?;
+                let result = query(
+                    turn,
+                    db,
+                    part,
+                    p,
+                    input,
+                    &mut bound,
+                    verify,
+                    &mut |db: &mut Connection| {
+                        plan = seen.snapshot();
+                        let undo = undo.as_mut();
+                        seen.plain(db, |db| {
+                            if !branch {
+                                for name in &plan.drops {
+                                    undo::restore(db, name)?;
+                                }
+                                for (kind, name) in &plan.keeps {
+                                    undo::keep(db, turn, kind, name, &plan.drops)?;
+                                }
+                                for name in &plan.alters {
+                                    shapes.push((name.clone(), objects(db)?));
+                                }
+                                for name in &plan.tables {
+                                    if !undo::virtual_table(db, name)?
+                                        || created(db, name.as_str())?
+                                        || plan.virtual_drops.iter().any(|d| d == name)
+                                        || virtuals.iter().any(|v: &Virtual| v.name == *name)
+                                    {
+                                        continue;
+                                    }
+                                    virtuals.push(vchange(db, name, &plan, again)?);
+                                }
+                                if virtuals.iter().any(|v| v.direct || v.snap.is_some()) {
+                                    db.execute_batch("SAVEPOINT walnut_rows")?;
+                                }
+                            } else {
+                                for name in &plan.tables {
+                                    if undo::virtual_table(db, name)? {
+                                        virtuals.push(Virtual::lost(name));
+                                    }
+                                }
+                            }
+                            let out = match undo {
+                                Some(undo) if plan.alters.is_empty() => {
+                                    undo.cover(db, &plan.tables)
+                                }
+                                Some(undo) => undo.reset(db),
+                                None => Ok(()),
+                            };
+                            base.set(db.total_changes());
+                            out
+                        })
+                    },
+                );
+                db.set_db_config(TRIGGERS, false)?;
+                result
+            })?;
+            if branch && a.outbox && result.is_err() {
+                return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
+            }
+            if result.is_err() && !branch && !plan.drops.is_empty() {
+                let _ = undo::discard(db);
+            }
+            if let Some(message) = &a.denied {
+                return Err(message.clone().into());
+            }
+            let output = result.map_err(|e| stopped(e, deadline))?;
+            if p.delivery && a.outbox && db.scalar::<i64>(DIRTY, [])? != dirty {
+                return Err(
+                    "new outbox rows must be pending with no attempts, error or claim".into(),
+                );
+            }
+            let rows = db.changes();
+            let changes = i64::try_from(rows)?;
+            let mut retry = false;
+            for v in &virtuals {
+                if v.direct {
+                    let fresh: i64 = db.scalar(
+                        &format!(
+                            "SELECT count(rowid) FROM main.{} WHERE rowid>{}",
+                            undo::ident(&v.name),
+                            v.top
+                        ),
+                        [],
+                    )?;
+                    if changes > 0 && fresh == changes {
+                        undo::record(
+                            db,
+                            turn,
+                            &format!("DELETE FROM {} WHERE rowid>{}", undo::ident(&v.name), v.top),
+                        )?;
+                        undoable.push(v.name.clone());
+                    } else if v.content == undo::Content::Regular {
+                        retry = true;
+                    }
+                } else if let Some(snap) = &v.snap {
+                    if undo::virtual_table(db, &v.name)? {
+                        for sql in undo::rediff(db, &v.name, snap)? {
+                            undo::record(db, turn, &sql)?;
+                        }
+                        undoable.push(v.name.clone());
+                    }
+                    db.execute_batch(&format!("DROP TABLE temp.{}", undo::ident(snap)))?;
+                }
+            }
+            if retry {
+                db.execute_batch("ROLLBACK TO SAVEPOINT walnut_rows")?;
+                again = true;
+                continue 'attempt;
+            }
+            if virtuals.iter().any(|v| v.direct || v.snap.is_some()) {
+                db.execute_batch("RELEASE SAVEPOINT walnut_rows")?;
+            }
+            if !branch {
+                if !plan.drops.is_empty() {
+                    undo::flush(db, turn)?;
+                }
+                for name in &plan.virtual_drops {
+                    undo::forget(db, turn, name)?;
+                }
+            }
+            break (output, rows, a);
+        };
+        let changed = base.get() != db.total_changes();
+        let dropped = !plan.drops.is_empty() || !plan.virtual_drops.is_empty();
+        let tracked = |table: &str| {
+            undo.as_ref().is_some_and(|u| u.covers(table))
+                || dropped && table.eq_ignore_ascii_case("sqlite_sequence")
+        };
+        if changed {
+            let mut untracked = Vec::new();
+            for table in plan
+                .edits
+                .iter()
+                .chain(virtuals.iter().map(|v| &v.name))
+                .filter(|table| !tracked(table) && !undoable.iter().any(|u| u == *table))
+            {
+                if !created(db, table)? {
+                    untracked.push(table.clone());
+                }
+            }
+            for table in untracked {
+                if !p.destructive {
+                    return Err(format!(
+                        "cannot change rows of {table}: the change has no undo. Start a new turn with --allow-destructive"
+                    )
+                    .into());
+                }
+                a.lost.push(table);
+            }
         }
         if !p.reads && before != version(db)? {
-            for inverse in &a.created {
-                undo::record(db, turn, inverse)?;
+            for (name, shape) in &shapes {
+                altered(db, turn, name, shape, p.destructive, &mut a.lost)?;
             }
-            warnings.extend(a.lost.iter().cloned());
+            for inverse in once(&mut a.created) {
+                undo::record(db, turn, &inverse)?;
+            }
+            if branch {
+                warnings.extend(once(&mut plan.drops));
+                warnings.extend(once(&mut plan.alters));
+            }
             if let Some(undo) = undo.as_mut() {
                 undo.reset(db)?;
             }
         }
-        let changed = if a.write && changes != db.total_changes() {
-            db.changes()
+        warnings.extend(once(&mut a.lost));
+        let changed = if a.write && changed && !dropped {
+            rows
         } else {
             0
         };
@@ -613,27 +926,58 @@ fn run_sql(
     Ok(outputs.join("\n"))
 }
 
+#[derive(Clone)]
+struct Guard {
+    p: Policy,
+    trusted: String,
+    actions: Arc<Mutex<Actions>>,
+}
+
+impl Guard {
+    fn snapshot(&self) -> Plan {
+        self.actions.lock().unwrap().plan.clone()
+    }
+
+    fn arm(&self, db: &mut Connection) -> rusqlite::Result<()> {
+        let (p, trusted, seen) = (self.p, self.trusted.clone(), self.actions.clone());
+        db.authorizer(Some(move |ctx: AuthContext<'_>| {
+            authorize(ctx, p, &trusted, &mut seen.lock().unwrap())
+        }))
+    }
+
+    fn plain(
+        &self,
+        db: &mut Connection,
+        run: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
+        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        let out = run(db);
+        self.arm(db)?;
+        out
+    }
+}
+
 fn guarded<T>(
     db: &mut Connection,
     p: Policy,
     trusted: &str,
     deadline: Instant,
-    run: impl FnOnce(&mut Connection) -> Result<T>,
+    run: impl FnOnce(&mut Connection, &Guard) -> Result<T>,
 ) -> Result<(Result<T>, Actions)> {
-    let actions = Arc::new(Mutex::new(Actions::default()));
-    let seen = actions.clone();
-    let trusted = trusted.to_string();
-    db.authorizer(Some(move |ctx: AuthContext<'_>| {
-        authorize(ctx, p, &trusted, &mut seen.lock().unwrap())
-    }))?;
+    let guard = Guard {
+        p,
+        trusted: trusted.to_string(),
+        actions: Arc::new(Mutex::new(Actions::default())),
+    };
+    guard.arm(db)?;
     db.progress_handler(
         10000,
         Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
     )?;
-    let result = run(db);
+    let result = run(db, &guard);
     db.progress_handler(0, None::<fn() -> bool>)?;
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    let actions = actions.lock().unwrap();
+    let actions = guard.actions.lock().unwrap();
     Ok((result, actions.clone()))
 }
 
@@ -647,7 +991,7 @@ pub fn decision_inputs(
         .checked_add(timeout)
         .ok_or("invalid timeout")?;
     let policy = Policy::read_only(100, 50000, timeout);
-    let (result, a) = guarded(db, policy, "\0", deadline, |db| {
+    let (result, a) = guarded(db, policy, "\0", deadline, |db, _| {
         let mut batch = rusqlite::Batch::new(db, sql);
         let mut stmt = batch.next()?.ok_or("select an ID and text")?;
         if batch.next()?.is_some() || stmt.column_count() != 2 || !stmt.readonly() {

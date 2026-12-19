@@ -209,7 +209,7 @@ impl Kernel {
                     && !wasm_policy::may_sql_write(
                         false,
                         false,
-                        sandbox::destructive(db, &sql)?,
+                        sandbox::irreversible(db, &sql)?,
                         grants.contains("destructive"),
                     )
                 {
@@ -294,7 +294,7 @@ impl Kernel {
                     })
                 };
                 let (ok, resp) = if is_write {
-                    undo::track(&tx, turn, grants.contains("destructive"), &undo::FS, run)?
+                    undo::track(&tx, turn, &undo::FS, run)?
                 } else {
                     run(&tx)?
                 };
@@ -321,7 +321,7 @@ impl Kernel {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| format!("walnut-wasm-{turn}-{call_id}-{seq}"));
                 let tx = runtime::owned(db, &session, &owner)?;
-                let (id, key_json) = undo::track(&tx, turn, false, &["outbox"], |tx| {
+                let (id, key_json) = undo::track(&tx, turn, &["outbox"], |tx| {
                     tx.execute(
                         "INSERT INTO outbox(kind,payload,key) VALUES(?,json(?),?)",
                         params![out_kind, payload, key],

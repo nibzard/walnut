@@ -81,7 +81,7 @@ reads. A background `spawn` receives the grant only when its arguments set
 `local` to `True`. The call then requests access in the same way. Without
 `local`, the helper gets no local reads. Nested delegation and message
 subscriptions receive no such grant. Children never inherit command approval, local edits,
-webhook delivery or `--yolo`. A child can run destructive SQL only when the
+webhook delivery or `--yolo`. A child can run SQL that has no undo only when the
 process that starts its turn has `--allow-destructive` or `--yolo`. A task
 from a model turn also needs that grant in the delegating turn. The same
 rules apply to a child in an isolated copy.

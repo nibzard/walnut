@@ -1,0 +1,9 @@
+ok, 0 rows changed
+(not undoable: p)
+ok, 0 rows changed
+(not undoable: q)
+1	a	aw
+2	b	bw
+1	x	NULL
+index	q_n
+0

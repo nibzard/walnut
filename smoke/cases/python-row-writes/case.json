@@ -1,0 +1,39 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE public(k TEXT); INSERT INTO public VALUES('a');",
+ "prompt": "Rewrite the public table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "print(host('sql', {'code': 'delete from public'}))\nprint(host('sql', {'code': \"insert into public values('b')\"}))\nprint(host('sql', {'code': 'update public set k = upper(k)'}))"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, k FROM public ORDER BY rowid"
+   ],
+   "reply": "1\tB"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "INSERT INTO \"public\" (rowid, \"k\") VALUES (1,'a') | DELETE FROM \"public\" WHERE rowid = 1 | UPDATE \"public\" SET \"k\" = 'b', rowid = 1 WHERE rowid = 1"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 3 changes"
+  }
+ ]
+}

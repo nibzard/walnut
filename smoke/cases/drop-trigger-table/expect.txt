@@ -1,0 +1,8 @@
+ok, 0 rows changed
+1	one+
+2	two
+10	1	x
+11	2	y
+12	1	z
+c
+0
