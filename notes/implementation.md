@@ -2031,3 +2031,14 @@ reads of the session that queues it at any depth, unless the call sets
 date. The [note](2026-12-19-one-fork-primitive.md) holds the rule, the
 case `delegate-local-read`, and the benchmark checks. The case
 `spawn-local-read` is removed. The schema version is 23.
+
+## SQLite access for Python (2026-12-19)
+
+`import sqlite3` works in the sandbox. `sqlite3.connect()` opens the
+workspace. The statements run in Rust as effects `db_query`, with typed
+values, parameters, an undo for each change and the gate of the turn.
+The case `python-sqlite-hint` is removed. The records above that name
+`No module named '_sqlite3'` describe the build of their date. The
+[note](2026-12-19-python-sqlite3.md) holds the design, the differences
+from CPython and the six cases. Replay returns the printed text of a
+Python program without a final expression. The schema version is 24.

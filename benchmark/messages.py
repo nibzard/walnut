@@ -54,7 +54,8 @@ CASES = [
     ("unknown skill", [], "skill", "nosuchskill", None,
      "error: no skill named nosuchskill. List names with SELECT DISTINCT skill FROM skills", None),
     ("artifact scope", [], "reads", "select id, name from _artifacts", None,
-     "error: batch rolled back: cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})", None),
+     "error: batch rolled back: cannot read _artifacts in this SQL scope. List the artifacts with "
+     "request('list_artifacts', {}) or host('list_artifacts', {})", None),
     ("read_artifact without id", [], "python", "request('read_artifact', {'id': 1})", None,
      "error: read_artifact needs artifact_id. List the IDs with request('list_artifacts', {})", None),
     ("search without a match", ["--allow-local"], "python",
@@ -95,10 +96,17 @@ CASES = [
     ("host denied", [], "python", "host('list_artifacts', {})", None,
      "error: line 1: host('list_artifacts', {})\nRuntimeError: host_call denied by capability policy. "
      "Start a chat with walnut --allow-local", None),
-    ("sqlite3 missing", [], "python", "import sqlite3", None,
-     "error: line 1: import sqlite3\nModuleNotFoundError: No module named '_sqlite3'\n"
-     "The Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), "
-     "or change it with host('sql', {'code': SQL}).", None),
+    ("sqlite3 rows", [], "python",
+     "import sqlite3\ndb = sqlite3.connect()\n"
+     "db.execute(\"insert into public(k) values ('b')\")\n"
+     "print(db.execute('select k from public order by rowid').fetchall())", None,
+     "[('a',), ('b',)]", "a,b"),
+    ("sqlite3 rollback", [], "python", "import sqlite3\nsqlite3.connect().rollback()", None,
+     "error: line 2: sqlite3.connect().rollback()\nOperationalError: cannot roll back. Walnut commits "
+     "each statement when it runs. Use executescript(sql) for statements that must succeed together", None),
+    ("sqlite3 write stays after error", [], "python",
+     "import sqlite3\nsqlite3.connect().execute(\"insert into public(k) values ('b')\")\nprint([1][5])", None,
+     "error: line 3: print([1][5])\nIndexError: list index out of range", "a,b"),
     ("python delete with undo", [], "python", "host('sql', {'code': 'delete from public'})", None,
      '"ok, 1 rows changed"', ""),
     ("python drop column denied", [], "python", "host('sql', {'code': 'alter table public add column extra; alter table public drop column k'})", None,

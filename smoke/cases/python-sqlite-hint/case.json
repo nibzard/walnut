@@ -1,8 +1,0 @@
-{
-  "python": true,
-  "prompt": "Read the workspace with sqlite3.",
-  "replies": [
-    {"exec": {"language": "python", "code": "import sqlite3"}},
-    {"text": "The runtime has no sqlite3 module."}
-  ]
-}

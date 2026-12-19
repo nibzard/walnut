@@ -216,8 +216,6 @@ while True:
         _err_msg = (f"line {_num}: {_bad[:320]}\n" if _num else "") + type(_fault).__name__ + ": " + str(_fault)[:1000]
         if not isinstance(_fault, SyntaxError) and ("request(" in _bad or _num in _lazy_lines):
             _err_msg += "\nrequest() returns a descriptor. Make it the final expression, or use host()."
-        if isinstance(_fault, ModuleNotFoundError) and _fault.name == "_sqlite3":
-            _err_msg += "\nThe Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), or change it with host('sql', {'code': SQL})."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT
@@ -234,6 +232,482 @@ while True:
     _resp = {"ok": _ok, "stdout": _out.getvalue(), "stderr": _err.getvalue(), "result": _encoded, "error": _err_msg}
     _RAW_OUT.write("\x1eWALNUT_DONE:" + json.dumps(_resp, ensure_ascii=False, separators=(",", ":")) + "\n")
     _RAW_OUT.flush()
+"#;
+
+const SQLITE3_PY: &str = r#"import base64 as _base64
+import datetime as _datetime
+import math as _math
+import os as _os
+import re as _re
+import warnings as _warnings
+import walnut as _walnut
+
+apilevel = "2.0"
+paramstyle = "qmark"
+threadsafety = 1
+version = "Walnut sqlite3 1.0"
+version_info = (1, 0)
+sqlite_version = _os.environ.get("WALNUT_SQLITE_VERSION", "")
+sqlite_version_info = tuple(int(_part) for _part in sqlite_version.split(".") if _part.isdigit())
+PARSE_DECLTYPES = 1
+PARSE_COLNAMES = 2
+
+
+class Warning(Exception):
+    pass
+
+
+class Error(Exception):
+    pass
+
+
+class InterfaceError(Error):
+    pass
+
+
+class DatabaseError(Error):
+    pass
+
+
+class DataError(DatabaseError):
+    pass
+
+
+class OperationalError(DatabaseError):
+    pass
+
+
+class IntegrityError(DatabaseError):
+    pass
+
+
+class InternalError(DatabaseError):
+    pass
+
+
+class ProgrammingError(DatabaseError):
+    pass
+
+
+class NotSupportedError(DatabaseError):
+    pass
+
+
+_CLASSES = {
+    "ProgrammingError": ProgrammingError,
+    "IntegrityError": IntegrityError,
+    "OperationalError": OperationalError,
+}
+_CONSTRAINT = _re.compile(r"constraint failed|PRIMARY KEY must be unique")
+_TX = _re.compile(r"\s*(?:BEGIN|COMMIT|END)(?:\s+(?:TRANSACTION|WORK))?(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*$", _re.I)
+_ROLLBACK = _re.compile(r"\s*ROLLBACK\b", _re.I)
+_WORDS = {"create": 4, "trigger": 6, "temp": 5, "temporary": 5, "end": 7, "explain": 3}
+_STEPS = ((1, 0, 2, 3, 4, 2, 2, 2), (1, 1, 2, 3, 4, 2, 2, 2), (1, 2, 2, 2, 2, 2, 2, 2), (1, 3, 3, 2, 4, 2, 2, 2), (1, 4, 2, 2, 2, 4, 5, 2), (6, 5, 5, 5, 5, 5, 5, 5), (6, 6, 5, 5, 5, 5, 5, 7), (1, 7, 5, 5, 5, 5, 5, 5))
+
+
+def _statements(script):
+    parts = []
+    state = 0
+    start = 0
+    seen = False
+    i = 0
+    n = len(script)
+    while i < n:
+        c = script[i]
+        end = -1
+        if c == ";":
+            token = 0
+        elif c.isspace():
+            token = 1
+        elif script.startswith("--", i):
+            token = 1
+            end = script.find("\n", i)
+        elif script.startswith("/*", i):
+            token = 1
+            end = script.find("*/", i + 2)
+            end = end + 2 if end >= 0 else -1
+        elif c in "'\"`[":
+            token = 2
+            end = script.find("]" if c == "[" else c, i + 1)
+            end = end + 1 if end >= 0 else -1
+        elif c.isalnum() or c in "_$" or ord(c) > 127:
+            end = i + 1
+            while end < n and (script[end].isalnum() or script[end] in "_$" or ord(script[end]) > 127):
+                end += 1
+            word = script[i:end].lower()
+            token = _WORDS.get(word, 2)
+        else:
+            token = 2
+        state = _STEPS[state][token]
+        i = end if end >= 0 else i + 1
+        if token > 1:
+            seen = True
+        if token == 0 and state == 1:
+            if seen:
+                parts.append(script[start:i - 1])
+            start = i
+            seen = False
+    if seen:
+        parts.append(script[start:])
+    return parts
+
+
+_INT_MIN = -(1 << 63)
+_INT_MAX = (1 << 63) - 1
+adapters = {}
+converters = {}
+
+
+def register_adapter(type_, adapter, *, adapter_origin=None):
+    if not isinstance(type_, type) or not callable(adapter):
+        raise TypeError("register_adapter takes a type and a callable")
+    adapters[type_] = adapter
+
+
+def register_converter(unicodename, converter):
+    converters[unicodename.lower()] = converter
+
+
+adapters[_datetime.date] = lambda value: value.isoformat()
+adapters[_datetime.datetime] = lambda value: value.isoformat(" ")
+
+
+def _encode(value, place):
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        if not _INT_MIN <= value <= _INT_MAX:
+            raise OverflowError("Python int too large to convert to SQLite INTEGER")
+        return value
+    if isinstance(value, float):
+        return value if _math.isfinite(value) else None
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"$blob": _base64.b64encode(bytes(value)).decode("ascii")}
+    adapter = adapters.get(type(value))
+    if adapter is not None:
+        adapted = adapter(value)
+        if isinstance(adapted, (type(None), int, float, str, bytes, bytearray, memoryview)):
+            return _encode(adapted, place)
+        raise ProgrammingError(
+            f"Error binding parameter {place}: the adapter of {type(value).__name__} returned "
+            f"{type(adapted).__name__}, which SQLite cannot bind"
+        )
+    raise ProgrammingError(
+        f"Error binding parameter {place}: type '{type(value).__name__}' is not supported. "
+        "Bind None, int, float, str or bytes, or use json.dumps(value)"
+    )
+
+
+def _bind(parameters):
+    if isinstance(parameters, dict):
+        bound = {}
+        for key, value in parameters.items():
+            if not isinstance(key, str):
+                raise TypeError("binding names must be strings")
+            bound[key] = _encode(value, key)
+        return bound
+    if isinstance(parameters, (list, tuple)):
+        return [_encode(value, index + 1) for index, value in enumerate(parameters)]
+    raise ProgrammingError(
+        f"parameters are of unsupported type '{type(parameters).__name__}' (expected list, tuple or dict)"
+    )
+
+
+def _exchange(arguments):
+    try:
+        response = _walnut._call("db_query", arguments=arguments)
+    except RuntimeError as error:
+        raise OperationalError(str(error)) from None
+    if "error" in response:
+        raise _CLASSES.get(response.get("class"), OperationalError)(response["error"])
+    return response
+
+
+def _convert(value, text_factory):
+    if isinstance(value, dict):
+        if "$blob" in value:
+            return _base64.b64decode(value["$blob"])
+        return _math.inf * value.get("$inf", 0)
+    if type(value) is str and text_factory is not str:
+        return text_factory(value, "utf-8") if text_factory is bytes else text_factory(value)
+    return value
+
+
+class Row:
+    def __init__(self, cursor, row):
+        self.description = cursor.description
+        self._names = tuple(item[0] for item in self.description)
+        self._row = tuple(row)
+
+    def __len__(self):
+        return len(self._row)
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, slice)):
+            return self._row[key]
+        try:
+            index = self._names.index(key)
+        except ValueError:
+            raise IndexError("No item with that key") from None
+        return self._row[index]
+
+    def keys(self):
+        return list(self._names)
+
+    def __iter__(self):
+        return iter(self._row)
+
+    def __repr__(self):
+        return f"<Row {tuple(self._row)!r}>"
+
+
+class Cursor:
+    def __init__(self, connection):
+        if not isinstance(connection, Connection):
+            raise TypeError(f"Cursor() argument 1 must be sqlite3.Connection, not {type(connection).__name__}")
+        self.connection = connection
+        self.arraysize = 1
+        self.description = None
+        self.lastrowid = None
+        self.row_factory = None
+        self.rowcount = -1
+        self._rows = ()
+        self._pos = 0
+        self._closed = False
+
+    def _load(self, response):
+        if self._closed:
+            raise ProgrammingError("Cannot operate on a closed cursor.")
+        columns = response["columns"]
+        self.description = [(name, None, None, None, None, None, None) for name in columns] or None
+        self.lastrowid = response["lastrowid"]
+        self.rowcount = response["rowcount"]
+        self._rows = response["rows"]
+        self._pos = 0
+        self.connection._changes += max(self.rowcount, 0)
+        for table in response["warnings"]:
+            _warnings.warn(f"the change of {table} has no undo")
+
+    def execute(self, sql, parameters=()):
+        if not isinstance(sql, str):
+            raise TypeError(f"execute() argument 1 must be str, not {type(sql).__name__}")
+        if not sql.strip():
+            self.description = None
+            self.rowcount = -1
+            self._rows = ()
+            self._pos = 0
+            return self
+        self._load(_exchange({"sql": sql, "params": [_bind(parameters)], "many": False}))
+        return self
+
+    def executemany(self, sql, seq_of_parameters):
+        if self._closed:
+            raise ProgrammingError("Cannot operate on a closed cursor.")
+        if not isinstance(sql, str):
+            raise TypeError(f"executemany() argument 1 must be str, not {type(sql).__name__}")
+        rows = [_bind(parameters) for parameters in seq_of_parameters]
+        if not rows:
+            self.description = None
+            self.rowcount = 0
+            self._rows = ()
+            self._pos = 0
+            return self
+        self._load(_exchange({"sql": sql, "params": rows, "many": True}))
+        return self
+
+    def _make(self, row):
+        text_factory = self.connection.text_factory
+        row = [_convert(value, text_factory) for value in row]
+        row_factory = self.row_factory or self.connection.row_factory
+        if row_factory is None:
+            return tuple(row)
+        return row_factory(self, tuple(row))
+
+    def fetchone(self):
+        if self._pos >= len(self._rows):
+            return None
+        row = self._rows[self._pos]
+        self._pos += 1
+        return self._make(row)
+
+    def fetchmany(self, size=None):
+        if size is None:
+            size = self.arraysize
+        if size < 0:
+            raise ProgrammingError("size must be nonnegative")
+        rows = []
+        while len(rows) < size:
+            row = self.fetchone()
+            if row is None:
+                break
+            rows.append(row)
+        return rows
+
+    def fetchall(self):
+        return list(self)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        row = self.fetchone()
+        if row is None:
+            raise StopIteration
+        return row
+
+    def close(self):
+        self._closed = True
+        self.description = None
+        self._rows = ()
+        self._pos = 0
+
+    def setinputsizes(self, sizes):
+        pass
+
+    def setoutputsize(self, size, column=None):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+        return False
+
+
+class Connection:
+    def __init__(self, database="workspace", *args, **kwargs):
+        if str(database).lower() not in ("workspace", ":workspace:", "walnut"):
+            raise NotSupportedError(
+                f"connect() opens only the workspace of Walnut. It does not open {database!r}. "
+                "Keep temporary data in a table of the workspace"
+            )
+        if kwargs.get("detect_types"):
+            raise NotSupportedError("detect_types is not available. Values come back in the class that SQLite holds")
+        self.row_factory = None
+        self.text_factory = str
+        self.isolation_level = None
+        self._changes = 0
+
+    def cursor(self, factory=None):
+        return (factory or Cursor)(self)
+
+    def execute(self, sql, parameters=()):
+        return self.cursor().execute(sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self.cursor().executemany(sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        if not isinstance(sql_script, str):
+            raise TypeError(f"executescript() argument must be str, not {type(sql_script).__name__}")
+        parts = [part for part in _statements(sql_script) if not _TX.match(part)]
+        if any(_ROLLBACK.match(part) for part in parts):
+            raise OperationalError("cannot roll back. Walnut commits each effect as one transaction")
+        if not parts:
+            return self.cursor()
+        script = ";\n".join(parts)
+        text = _walnut.sql(script)
+        if text.startswith("error: "):
+            error = text[7:]
+            if _CONSTRAINT.search(error):
+                raise IntegrityError(error)
+            raise OperationalError(error)
+        return self.cursor()
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        raise OperationalError(
+            "cannot roll back. Walnut commits each statement when it runs. "
+            "Use executescript(sql) for statements that must succeed together"
+        )
+
+    def close(self):
+        pass
+
+    @property
+    def in_transaction(self):
+        return False
+
+    @property
+    def total_changes(self):
+        return self._changes
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def create_function(self, *args, **kwargs):
+        raise NotSupportedError("create_function is not available. Put the logic in Python")
+
+    def create_aggregate(self, *args, **kwargs):
+        raise NotSupportedError("create_aggregate is not available. Put the logic in Python")
+
+    def create_collation(self, *args, **kwargs):
+        raise NotSupportedError("create_collation is not available")
+
+    def create_window_function(self, *args, **kwargs):
+        raise NotSupportedError("create_window_function is not available")
+
+    def backup(self, *args, **kwargs):
+        raise NotSupportedError("backup is not available")
+
+    def load_extension(self, *args, **kwargs):
+        raise NotSupportedError("load_extension is not available")
+
+    def iterdump(self):
+        raise NotSupportedError("iterdump is not available")
+
+    def serialize(self, *args, **kwargs):
+        raise NotSupportedError("serialize is not available")
+
+    def setlimit(self, *args, **kwargs):
+        raise NotSupportedError("setlimit is not available")
+
+
+def connect(database="workspace", *args, **kwargs):
+    factory = kwargs.pop("factory", None) or Connection
+    return factory(database, *args, **kwargs)
+
+
+__all__ = [
+    "adapters",
+    "apilevel",
+    "connect",
+    "Connection",
+    "converters",
+    "Cursor",
+    "DataError",
+    "DatabaseError",
+    "Error",
+    "IntegrityError",
+    "InterfaceError",
+    "InternalError",
+    "NotSupportedError",
+    "OperationalError",
+    "paramstyle",
+    "PARSE_COLNAMES",
+    "PARSE_DECLTYPES",
+    "ProgrammingError",
+    "register_adapter",
+    "register_converter",
+    "Row",
+    "sqlite_version",
+    "sqlite_version_info",
+    "threadsafety",
+    "version",
+    "version_info",
+    "Warning",
+]
+"#;
+
+const SQLITE3_DBAPI2_PY: &str = r#"from sqlite3 import *
 "#;
 
 static CPYTHON_CACHE: LazyLock<Mutex<Option<(String, Module)>>> = LazyLock::new(Default::default);
@@ -668,6 +1142,10 @@ impl WarmWorker {
         let prelude = tempfile::TempDir::new()?;
         fs::write(prelude.path().join("walnut.py"), WALNUT_PY)?;
         fs::write(prelude.path().join("_run.py"), WORKER_PY)?;
+        let package = prelude.path().join("sqlite3");
+        fs::create_dir_all(&package)?;
+        fs::write(package.join("__init__.py"), SQLITE3_PY)?;
+        fs::write(package.join("dbapi2.py"), SQLITE3_DBAPI2_PY)?;
         let workspace = tempfile::TempDir::new()?;
         let (host_read, guest_write) = os_pipe()?;
         let (guest_read, host_write) = os_pipe()?;
@@ -689,6 +1167,7 @@ impl WarmWorker {
                 ("HOME", "/workspace"),
                 ("PYTHONNOUSERSITE", "1"),
                 ("WALNUT_RW", if rw_workspace { "1" } else { "0" }),
+                ("WALNUT_SQLITE_VERSION", rusqlite::version()),
             ])
             .preopened_dir(bundle.join("lib"), "/lib", FsPerms::ReadOnly)?
             .preopened_dir(prelude.path(), "/walnut_prelude", FsPerms::ReadOnly)?
@@ -1703,11 +2182,16 @@ pub fn run_replay(
             effect(conn, req_json)
         },
     )?;
-    let json = outcome.result_json.unwrap_or_else(|| "null".into());
-    if calls == 0 && crate::tools::is_request_json(db, &json)? {
-        return Err("replay cannot dispatch requests".into());
-    }
-    let output = local::dumps(&json, false, false)?;
+    let output = match outcome.result_json {
+        Some(json) => {
+            if calls == 0 && crate::tools::is_request_json(db, &json)? {
+                return Err("replay cannot dispatch requests".into());
+            }
+            local::dumps(&json, false, false)?
+        }
+        None if outcome.stdout.trim().is_empty() => "null".to_owned(),
+        None => outcome.stdout.clone(),
+    };
     if output.chars().count() > max_chars {
         return Err("replay output too large".into());
     }

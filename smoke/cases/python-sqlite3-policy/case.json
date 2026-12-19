@@ -1,0 +1,39 @@
+{
+ "python": true,
+ "setup": "CREATE VIRTUAL TABLE notes USING fts5(body); INSERT INTO notes(body) VALUES ('the first note'), ('second note');",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nconn = sqlite3.connect()\ntry:\n    conn.execute(\"DROP TABLE notes\")\n    print(\"dropped\")\nexcept sqlite3.Error as error:\n    print(type(error).__name__, error)\nprint(\"after\", conn.execute(\"SELECT count(*) FROM notes WHERE notes MATCH 'note'\").fetchone())\n"
+   }
+  },
+  {
+   "text": "kept"
+  },
+  {
+   "id": "grant",
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nimport warnings\nconn = sqlite3.connect()\nwith warnings.catch_warnings(record=True) as seen:\n    warnings.simplefilter(\"always\")\n    cur = conn.execute(\"DROP TABLE notes\")\nprint([str(w.message) for w in seen], cur.rowcount, conn.execute(\"SELECT count(*) FROM sqlite_schema WHERE name LIKE 'notes%'\").fetchone())\n"
+   }
+  },
+  {
+   "id": "done",
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "session": "plain",
+   "prompt": "Drop the full text index."
+  },
+  {
+   "session": "granted",
+   "prompt": "Drop the full text index.",
+   "flags": [
+    "--allow-destructive"
+   ]
+  }
+ ]
+}

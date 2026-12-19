@@ -18,6 +18,7 @@
   ["python", "Calculate values and request host operations", "02b0a66346dd4f6d611157f2fcf85abeda3d0022825ecf6695e1e8882f97034d"],
   ["python", "Calculate values and request host operations", "7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "10773c5aae9871a8418bf92c6ade2d14afb227f2b4c33d69406f97a5237c56c4"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "8dfec89460387463753e4508684260c063ff9519a4b190a7a4aa87ad7246c4d0"],
   ["report", "Save table totals as a report and export Markdown", "788bb2a6930daf6d93f4c47629120a0af7257fa7d3ed3b26a128bdbbf6533e4f"],
   ["research", "Search the web, fetch sources and cite evidence", "f6643ca7bf2ef17aed0ebdbdef11c7a5458111317f89fa972955f638ab738e90"],
   ["scheduling", "Pause a turn or explain recurring jobs", "4fdf2f168c1baee1adfd6dd72f8196cda993968b102bcd2390a154cc57b3c92d"],

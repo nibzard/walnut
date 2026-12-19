@@ -1555,3 +1555,38 @@ cases.
   `have` with a type. `simp` on `a && b && c = true` gives `(a ∧ b) ∧
   c`, and `∧` parses from the right. `local` is a keyword, so a
   constructor cannot have that name.
+
+## 2026-12-19 — SQLite access for Python
+
+`import sqlite3` works in the sandbox over the effect `db_query`. The
+[note](notes/2026-12-19-python-sqlite3.md) has the design, the
+differences from CPython and the cases.
+
+- A fake host of a differential test can hide a defect of the real
+  host. The fake host tolerated `BEGIN; …; COMMIT;` on one line. The
+  kernel refused it. Run each script in the real guest before you
+  write the case.
+- A regex on lines cannot split the statements of a SQL script. Use
+  the state machine of `sqlite3_complete`. It skips strings and
+  comments, and it keeps the body of a trigger whole.
+- `warnings.warn(message, Warning)` raises `TypeError` when the module
+  has its own class `Warning` that is not a subclass of the class of
+  Python. Keep the default category.
+- A replay that returns only the final expression makes print-style
+  code vacuous: the original and each candidate give `null`. Fall back
+  to the printed text.
+- After a ceiling or the budget stops a script, each further effect of
+  that script fails with the same error. Catch the first error and
+  stop.
+- A Python job that ends with an error loses its printed text. Catch
+  the error and print it.
+- There is no schema `public`. The tables of the owner live in `main`.
+  A public table is a table of `main` whose name does not start with
+  an underscore.
+- `WALNUT_CPYTHON_DAEMON=1` makes a turn start the daemon. A turn
+  connects without the flag when the socket exists. The key `daemon`
+  of a smoke case sets the flag and a socket in its scratch directory.
+  Stop the daemon in `commands`. Without a stop, it stops after 120
+  seconds without work.
+- `import sqlite3` costs 11 to 14 ms in a job. Four rows of 6,000,000
+  characters pass through the daemon in one script in 0.32 seconds.

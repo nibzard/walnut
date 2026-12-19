@@ -1710,11 +1710,15 @@ SELECT sum(total) FROM totals;</code></pre>
 <figcaption>The main model plans the work and learns from it. It calls <code>exec</code>. SQL and Python store their inputs and their results in SQLite. The main model can also give repeated judgments to Luna, the cheap decision model.</figcaption>
 </figure>
 <p>Walnut runs a full Python interpreter, CPython, inside a WebAssembly sandbox. WebAssembly is a format that runs a compiled program with no access to your files. The script has no direct access to your local files or to the network. It reads and writes <code>/workspace</code>.</p>
-<pre data-lang="python"><code>rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
-rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
+<pre data-lang="python"><code>import sqlite3
+
+db = sqlite3.connect()
+db.execute("INSERT INTO notes(body) VALUES (?)", ("draft",))
+print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
+<p>The module <code>sqlite3</code> reads and changes the workspace. <code>execute(sql, params)</code> runs one statement with <code>?</code> parameters and returns typed values. <code>executemany(sql, rows)</code> runs one statement for many rows. <code>executescript(sql)</code> runs several statements in one transaction. Each statement commits when it runs, so <code>rollback()</code> raises an error. A statement returns at most 100,000 rows and 8 MiB. A script moves at most 32 MiB of SQL data.</p>
 <ul>
 <li>A script can have up to 32,000 characters and 30 seconds.</li>
-<li>The function <code>host(operation, arguments)</code> asks the runtime, for example for a SQL run. Each call uses the current permissions. A script can make up to 64 calls. Walnut saves each call with its result in the table <code>_wasm_effects</code>.</li>
+<li>The function <code>host(operation, arguments)</code> asks the runtime, for example for a SQL run. Each call uses the current permissions. A script can make up to 64 calls. A statement through <code>sqlite3</code> is also a call. A script can run up to 4,096 statements. Walnut saves each call with its result in the table <code>_wasm_effects</code>.</li>
 <li>The functions <code>mcp()</code> and <code>mcp_read()</code> call a tool or read a resource of an attached MCP server. See <a href="#mcp">Connect tool servers with MCP</a>.</li>
 <li>A script without a call to the runtime can end with <code>request(operation, arguments)</code>. Walnut checks the permissions and runs the operation after the script ends.</li>
 <li>The result holds the printed text and then the value of the final expression. If the final expression is <code>None</code>, the result is the printed text.</li>
@@ -2273,7 +2277,8 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 <tr><th scope="row"><code>Python stopped at the time limit of 30 seconds</code></th><td>A Python script ran longer than 30 seconds. SQL changes before the stop stay.</td><td>Ask for smaller steps.</td></tr>
 <tr><th scope="row"><code>Python stopped at the fuel limit of N units</code></th><td>A Python script did more work than <code>cpython_fuel</code> permits. SQL changes before the stop stay.</td><td>Ask for smaller steps. Or raise the limit with <code>walnut config cpython_fuel N</code>.</td></tr>
 <tr><th scope="row"><code>Python trap: wasm trap: call stack exhausted</code></th><td>The script used all the stack of the interpreter, for example with data that is nested very deeply.</td><td>Ask for shallower data or less recursion.</td></tr>
-<tr><th scope="row"><code>No module named '_sqlite3'</code></th><td>A Python script imported <code>sqlite3</code>. The interpreter of Walnut has no such module.</td><td>Do nothing. The message tells the model to use <code>host()</code> for SQL.</td></tr>
+<tr><th scope="row"><code>the statement returns more than 100000 rows</code>, <code>the statement returns more than 8 MiB</code>, <code>more than 32 MiB of SQL data in one WASM call</code></th><td>A Python script read more data than <code>sqlite3</code> returns in one statement or in one script.</td><td>Do nothing. The message tells the model to add <code>LIMIT</code> and <code>OFFSET</code>, or to aggregate.</td></tr>
+<tr><th scope="row"><code>cannot roll back. Walnut commits each statement when it runs</code></th><td>A Python script called <code>rollback()</code>. An earlier statement of the script is already committed.</td><td>Do nothing. The message tells the model to use <code>executescript(sql)</code> for statements that must succeed together. The owner reverts a turn with <code>walnut undo</code>.</td></tr>
 <tr><th scope="row"><code>skill NAME has no single executable section</code>, <code>no skill named NAME</code></th><td>The model ran a skill that has text only, several code sections, or an unknown name.</td><td>Do nothing. The message tells the model how to read the skill or how to list the names.</td></tr>
 <tr><th scope="row"><code>use a list of up to eight file or artifact reads</code></th><td>The final list of a Python script has a request that is not a file or artifact read, or it has more than eight reads.</td><td>Do nothing. The message tells the model which reads a list accepts. Other values can stay in the list.</td></tr>
 <tr><th scope="row"><code>use a relative path without hidden names or parent traversal</code></th><td>The path is absolute, hidden, or uses <code>..</code>.</td><td>Start Walnut in the folder of the file. Use a relative path.</td></tr>

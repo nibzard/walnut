@@ -1,0 +1,16 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE public(k TEXT PRIMARY KEY, v REAL); INSERT INTO public VALUES('a', 1.5), ('b', NULL); CREATE TABLE many(id INTEGER PRIMARY KEY); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 60) INSERT INTO many SELECT x FROM c;",
+ "prompt": "Read and change the workspace with sqlite3.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nprint(sqlite3.sqlite_version, sqlite3.paramstyle)\nconn = sqlite3.connect()\ncur = conn.execute(\"SELECT rowid AS a, v FROM public WHERE k = :b\", {\"b\": \"a\"})\nprint(cur.description, cur.rowcount, cur.fetchall())\nrows = conn.execute(\"SELECT id FROM many ORDER BY id\").fetchall()\nprint(len(rows), rows[0], rows[-1])\nconn.row_factory = sqlite3.Row\nprint(dict(conn.execute(\"SELECT k, v FROM public WHERE k = 'b'\").fetchone()))\nconn.row_factory = None\ncur = conn.executemany(\"INSERT INTO public(k, v) VALUES (?, ?)\", [(\"c\", 3.5), (\"d\", None)])\nprint(cur.rowcount, cur.lastrowid)\nfor sql, params in [(\"INSERT INTO public(k) VALUES ('c')\", ()), (\"SELECT 1; SELECT 2\", ()), (\"SELECT ?\", ([1],)), (\"SELECT ?\", ()), (\"SELECT ?\", (10**30,))]:\n    try:\n        print(\"no error\", conn.execute(sql, params).fetchall())\n    except (sqlite3.Error, OverflowError) as error:\n        print(type(error).__name__, error)\ncur = conn.execute(\"INSERT INTO public(k) VALUES (?) RETURNING rowid, k\", (\"e\",))\nprint(cur.rowcount, cur.lastrowid, cur.fetchall())\ncur = conn.execute(\"UPDATE public SET v = 1 WHERE k = 'a'\")\nprint(cur.rowcount, cur.lastrowid)\nconn.execute(\"CREATE TABLE extra(id INTEGER PRIMARY KEY, data BLOB)\")\ncur = conn.execute(\"INSERT INTO extra(data) VALUES (?)\", (b\"\\x00\\xff\",))\nprint(cur.lastrowid, conn.execute(\"SELECT data, typeof(data) FROM extra\").fetchone())\ntry:\n    sqlite3.connect(\":memory:\")\nexcept sqlite3.NotSupportedError as error:\n    print(\"NotSupportedError\", error)\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ]
+}

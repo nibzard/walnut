@@ -5,4 +5,5 @@ SELECT body FROM skills WHERE skill = 'research';
 SELECT count(*) FROM _log WHERE kind = 'end';
 SELECT walnut_sha256(body) FROM skills WHERE skill = 'luna_report';
 SELECT walnut_sha256(body) FROM skills WHERE skill = 'report';
-SELECT walnut_sha256(body) FROM skills WHERE skill = 'team'
+SELECT walnut_sha256(body) FROM skills WHERE skill = 'team';
+SELECT walnut_sha256(body) FROM skills WHERE skill = 'python'

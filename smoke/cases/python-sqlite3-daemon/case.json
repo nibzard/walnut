@@ -1,0 +1,14 @@
+{
+  "python": true,
+  "daemon": true,
+  "prompt": "Read and change the workspace through the warm daemon.",
+  "replies": [
+    {"exec": {"language": "python", "code": "import sqlite3\ndb = sqlite3.connect()\nprint(db.execute('select count(*) from public').fetchone())\ndb.execute(\"insert into public(k, v) values (?, ?)\", ('d', 4))\ndb.execute(\"update public set v = ? where k = 'a'\", (2.5,))\nprint(db.execute('select k, v from public order by rowid').fetchall())"}},
+    {"text": "done"}
+  ],
+  "commands": [
+    {"args": ["wasm", "daemon", "status"], "contains": ["cpython-daemon running at"]},
+    {"args": ["wasm", "daemon", "stop"], "reply": "cpython-daemon stopped"}
+  ],
+  "setup": "CREATE TABLE public(k TEXT PRIMARY KEY, v REAL);\nINSERT INTO public VALUES('a', 1.5), ('b', NULL);"
+}

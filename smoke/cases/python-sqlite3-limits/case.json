@@ -1,0 +1,16 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE big(x INTEGER PRIMARY KEY); WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 100001) INSERT INTO big SELECT n FROM c;",
+ "prompt": "Read a large table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nconn = sqlite3.connect()\ndef attempt(label, call):\n    try:\n        call()\n    except sqlite3.Error as error:\n        print(label, type(error).__name__, error)\nattempt(\"rows\", lambda: conn.execute(\"SELECT x FROM big\").fetchall())\nrows = conn.execute(\"SELECT x FROM big WHERE x <= 100000 ORDER BY x\").fetchall()\nprint(\"exact\", len(rows), rows[0], rows[-1])\nattempt(\"bytes\", lambda: conn.execute(\"SELECT printf('%.*c', 9000000, 'x')\").fetchone())\nsizes = []\ndef more():\n    sizes.append(len(conn.execute(\"SELECT printf('%.*c', 6000000, 'x')\").fetchone()[0]))\nfor _ in range(6):\n    attempt(\"budget\", more)\nprint(\"sizes\", sizes)\nattempt(\"effects\", lambda: [conn.execute(\"SELECT 1\").fetchone() for _ in range(5000)])\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ]
+}

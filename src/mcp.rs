@@ -802,7 +802,10 @@ pub fn read_only(db: &Connection, request: &str) -> Result<()> {
                 .into())
             }
         }
-        _ => Err("verified skills call only host('reads', ...), mcp() and mcp_read()".into()),
+        _ => Err(
+            "verified skills call only sqlite3 reads, host('reads', ...), mcp() and mcp_read()"
+                .into(),
+        ),
     }
 }
 

@@ -8,7 +8,7 @@ use crate::wasm::{
 use crate::{decisions, local, runtime, tools, undo, wasm_policy};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
@@ -18,6 +18,8 @@ use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder};
 
 const MAX_EFFECTS: i64 = 64;
+const MAX_DB_EFFECTS: i64 = 4096;
+const MAX_DB_BYTES: usize = 32 << 20;
 const LOG: &str = "INSERT INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,?,?)";
 const LOG_IGNORE: &str = "INSERT OR IGNORE INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,?,?)";
 const LOG_FATAL: &str = "INSERT INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used) VALUES(?,?,?,?,?,?,?,0,?)
@@ -51,6 +53,7 @@ pub(crate) struct Kernel {
     rng_seed: String,
     rng_counter: u64,
     fuel_budget: u64,
+    db_bytes: usize,
     pub(crate) logged: BTreeMap<i64, LoggedEffect>,
 }
 
@@ -121,6 +124,7 @@ impl Kernel {
             rng_seed: crate::sha256(format!("{session}\0{turn}\0{call_id}")),
             rng_counter: 0,
             fuel_budget,
+            db_bytes: 0,
             logged,
         })
     }
@@ -133,9 +137,6 @@ impl Kernel {
         let mut k = cell.borrow_mut();
         k.seq += 1;
         let seq = k.seq;
-        if seq > MAX_EFFECTS {
-            return Err("exceeded 64 host effects per WASM call".into());
-        }
         let fuel_used = k.fuel_budget.saturating_sub(fuel_left) as i64;
         let db = unsafe { &mut *k.db };
         let (kind, args): (String, String) = db
@@ -144,6 +145,19 @@ impl Kernel {
                 [req_json],
             )
             .map_err(|_| "effect request must be valid JSON with kind or operation")?;
+        if seq
+            > if kind == "db_query" {
+                MAX_DB_EFFECTS
+            } else {
+                MAX_EFFECTS
+            }
+        {
+            return Err(if kind == "db_query" {
+                format!("exceeded {MAX_DB_EFFECTS} db_query effects per WASM call. Use executemany(sql, rows) for many rows").into()
+            } else {
+                "exceeded 64 host effects per WASM call".into()
+            });
+        }
         let req_hash = hash_request(&kind, req_json);
         let mixed: bool = db.scalar(
             "SELECT json_type(?1,'$.arguments') IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(?1) WHERE key NOT IN ('arguments','kind','operation','seq'))",
@@ -176,7 +190,9 @@ impl Kernel {
             k.call_id.clone(),
             k.grants.clone(),
         );
+        let db_bytes = k.db_bytes;
         drop(k);
+        let db_used = Cell::new(0);
         let log = |db: &Connection, sql: &str, resp: Option<&str>, ok: Option<i64>| -> Result<()> {
             db.execute(
                 sql,
@@ -247,6 +263,82 @@ impl Kernel {
                             db.execute_batch("ROLLBACK TO wasm_effect; RELEASE wasm_effect")?;
                         }
                         (false, store::json_err(db, &e.to_string())?)
+                    }
+                };
+                undo::clear(db)?;
+                log(db, LOG, Some(&resp), Some(ok as i64))?;
+                db.execute_batch("COMMIT")?;
+                Ok((ok, resp))
+            }
+            "db_query" => {
+                let over = |db: &Connection| {
+                    store::json_err(
+                        db,
+                        &format!(
+                            "more than {} MiB of SQL data in one WASM call. Aggregate or filter the reads",
+                            MAX_DB_BYTES >> 20
+                        ),
+                    )
+                };
+                if db_bytes + args.len() > MAX_DB_BYTES {
+                    return Err(format!(
+                        "more than {} MiB of SQL data in one WASM call. Send less data",
+                        MAX_DB_BYTES >> 20
+                    )
+                    .into());
+                }
+                let parsed = sandbox::typed(db, &args);
+                if let Ok(typed) = &parsed
+                    && !typed.readonly
+                    && !wasm_policy::may_sql_write(
+                        false,
+                        false,
+                        sandbox::irreversible(db, &typed.sql)?,
+                        grants.contains("destructive"),
+                    )
+                {
+                    return Err(
+                        "SQL write denied by capability policy. Start a new turn with --allow-destructive"
+                            .into(),
+                    );
+                }
+                db.execute_batch("BEGIN IMMEDIATE")?;
+                runtime::renew(db, &session, &owner)?;
+                db.execute_batch("SAVEPOINT wasm_effect")?;
+                let out = match parsed {
+                    Err(e) => Err(e),
+                    Ok(typed) => {
+                        let policy = Policy {
+                            replay: false,
+                            destructive: grants.contains("destructive"),
+                            delivery: grants.contains("delivery"),
+                            reads: typed.readonly,
+                            max_rows: 0,
+                            max_chars: 0,
+                            timeout: sandbox::sql_timeout(db)?,
+                        };
+                        sandbox::run_typed(db, turn, &typed, policy).and_then(|out| out.response())
+                    }
+                };
+                let size = args.len();
+                let (ok, resp) = match out {
+                    Ok(resp) if db_bytes + size + resp.len() > MAX_DB_BYTES => {
+                        db.execute_batch("ROLLBACK TO wasm_effect; RELEASE wasm_effect")?;
+                        (false, over(db)?)
+                    }
+                    Ok(resp) => {
+                        db.execute_batch("RELEASE wasm_effect")?;
+                        db_used.set(size + resp.len());
+                        (true, resp)
+                    }
+                    Err(e) => {
+                        if db.is_autocommit() {
+                            db.execute_batch("BEGIN IMMEDIATE")?;
+                            runtime::renew(db, &session, &owner)?;
+                        } else {
+                            db.execute_batch("ROLLBACK TO wasm_effect; RELEASE wasm_effect")?;
+                        }
+                        (false, sandbox::error_response(e.as_ref())?)
                     }
                 };
                 undo::clear(db)?;
@@ -472,6 +564,7 @@ impl Kernel {
         if kind == "rand_u64" {
             k.rng_counter += 1;
         }
+        k.db_bytes += db_used.get();
         k.logged.insert(
             seq,
             LoggedEffect {

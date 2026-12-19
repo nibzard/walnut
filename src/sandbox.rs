@@ -3,7 +3,7 @@ use crate::{Result, undo};
 use rusqlite::{
     Connection,
     hooks::{AuthAction, AuthAction::*, AuthContext, Authorization},
-    types::ValueRef,
+    types::{Value, ValueRef},
 };
 use std::{
     cell::Cell,
@@ -154,7 +154,7 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
     }
     let message = match ctx.action {
         Read {table_name,..} if table_name.eq_ignore_ascii_case("_artifacts") =>
-            "cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})".into(),
+            "cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {}) or host('list_artifacts', {})".into(),
         Read {table_name,column_name} => format!("cannot read {table_name}.{column_name} in this SQL scope. Use a permitted table"),
         _ if p.replay => "operation unavailable during replay. Use a read of public data".into(),
         Insert {table_name} | Update {table_name,..} | Delete {table_name} if p.reads =>
@@ -370,12 +370,314 @@ enum StatementOutput {
     Empty,
     Mutation,
     Rows(String),
+    Typed(TypedOutput),
+}
+
+pub const MAX_TYPED_ROWS: usize = 100_000;
+pub const MAX_TYPED_BYTES: usize = 8 << 20;
+
+#[derive(Debug)]
+pub struct Usage(pub String);
+
+impl std::fmt::Display for Usage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Usage {}
+
+fn usage<T>(text: impl Into<String>) -> Result<T> {
+    Err(Box::new(Usage(text.into())))
+}
+
+const CONSTRAINTS: [&str; 5] = [
+    "UNIQUE constraint failed",
+    "NOT NULL constraint failed",
+    "FOREIGN KEY constraint failed",
+    "CHECK constraint failed",
+    "PRIMARY KEY must be unique",
+];
+
+pub fn error_response(error: &(dyn std::error::Error + 'static)) -> Result<String> {
+    let text = error.to_string();
+    let class = if error.is::<Usage>() {
+        "ProgrammingError"
+    } else if CONSTRAINTS.iter().any(|m| text.contains(m)) {
+        "IntegrityError"
+    } else {
+        "OperationalError"
+    };
+    Ok(format!(
+        "{{\"error\":{},\"class\":\"{class}\"}}",
+        deser_json::to_string(&text)?
+    ))
+}
+
+pub struct Typed {
+    pub sql: String,
+    pub readonly: bool,
+    pub many: bool,
+    pub rows: Vec<Vec<(Option<String>, Value)>>,
+}
+
+#[derive(Default)]
+pub struct TypedOutput {
+    pub columns: Vec<String>,
+    pub rows: Vec<String>,
+    pub rowcount: i64,
+    pub lastrowid: Option<i64>,
+    pub warnings: Vec<String>,
+}
+
+impl TypedOutput {
+    pub fn response(&self) -> Result<String> {
+        let list = |items: &[String]| -> Result<String> {
+            let items = items
+                .iter()
+                .map(deser_json::to_string)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(items.join(","))
+        };
+        Ok(format!(
+            "{{\"columns\":[{}],\"rows\":[{}],\"rowcount\":{},\"lastrowid\":{},\"warnings\":[{}]}}",
+            list(&self.columns)?,
+            self.rows.join(","),
+            self.rowcount,
+            self.lastrowid.map_or("null".into(), |id| id.to_string()),
+            list(&self.warnings)?
+        ))
+    }
 }
 
 #[derive(Clone, Copy)]
 pub enum Binding<'a> {
     Integer(i64),
     Json(&'a str),
+    Typed(&'a Typed),
+}
+
+pub fn typed(db: &mut Connection, args: &str) -> Result<Typed> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    crate::wasm::sync_registry(db)?;
+    let sql: String = crate::store::json_text(db, args, "$.sql")?.ok_or("missing sql")?;
+    let many: bool = db.scalar("SELECT coalesce(?1->>'many',0)", [args])?;
+    let params: String = db.scalar("SELECT coalesce(?1->'params','[]')", [args])?;
+    const HINT: &str =
+        "bind null, a number, text or bytes. Use json.dumps(value) for a list or a dictionary";
+    let mut rows = Vec::new();
+    let mut named: Option<bool> = None;
+    for (kind, row) in
+        db.tuples::<(String, Value)>("SELECT type, value FROM json_each(?1)", [params])?
+    {
+        let is_named = match (kind.as_str(), &row) {
+            ("array", Value::Text(_)) => false,
+            ("object", Value::Text(_)) => true,
+            _ => return usage("pass a list, a tuple or a dictionary for the parameters"),
+        };
+        if rows.len() == MAX_TYPED_ROWS {
+            return usage(format!(
+                "executemany takes at most {MAX_TYPED_ROWS} rows in one call. Split the rows into batches"
+            ));
+        }
+        if named.is_some_and(|named| named != is_named) {
+            return usage("pass the same form of parameters for each row");
+        }
+        named = Some(is_named);
+        let mut cells = Vec::new();
+        for (key, kind, cell) in db.tuples::<(Option<String>, String, Value)>(
+            "SELECT CASE WHEN json_type(?1)='object' THEN key END, type, value FROM json_each(?1)",
+            [&row],
+        )? {
+            let cell = match (kind.as_str(), cell) {
+                ("null", _) => Value::Null,
+                ("integer", Value::Integer(n)) => Value::Integer(n),
+                ("real", Value::Real(f)) => Value::Real(f),
+                ("true", _) => Value::Integer(1),
+                ("false", _) => Value::Integer(0),
+                ("text", Value::Text(text)) => Value::Text(text),
+                ("object", Value::Text(object)) => {
+                    let path = "$.\"$blob\"";
+                    let blob: Option<String> = db.scalar(
+                        "SELECT CASE WHEN (SELECT group_concat(key) FROM json_each(?1))=?2 AND json_type(?1,?3)='text' THEN json_extract(?1,?3) END",
+                        rusqlite::params![object, "$blob", path],
+                    )?;
+                    Value::Blob(match blob {
+                        Some(text) => {
+                            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, text)
+                                .map_err(|_| Usage("a $blob value must hold base64 text".into()))?
+                        }
+                        None => return usage(HINT),
+                    })
+                }
+                _ => return usage(HINT),
+            };
+            cells.push((key, cell));
+        }
+        rows.push(cells);
+    }
+    let mut batch = rusqlite::Batch::new(db, &sql);
+    let first = batch.next()?;
+    let readonly = match &first {
+        Some(stmt) => stmt.readonly(),
+        None => return usage("cannot execute an empty statement"),
+    };
+    let more = batch.next()?.is_some();
+    drop(first);
+    if more {
+        return usage("execute takes one statement. Use executescript(sql) for several statements");
+    }
+    if !many && rows.is_empty() {
+        rows.push(Vec::new());
+    }
+    Ok(Typed {
+        sql,
+        readonly,
+        many,
+        rows,
+    })
+}
+
+fn bind(stmt: &mut rusqlite::Statement<'_>, params: &[(Option<String>, Value)]) -> Result<()> {
+    let count = stmt.parameter_count();
+    if let Some((None, _)) = params.first() {
+        if params.len() != count {
+            return usage(format!(
+                "Incorrect number of bindings supplied. The current statement uses {count}, and there are {} supplied",
+                params.len()
+            ));
+        }
+        for (i, (_, value)) in params.iter().enumerate() {
+            stmt.raw_bind_parameter(i + 1, value)?;
+        }
+        return Ok(());
+    }
+    for (name, value) in params {
+        let Some(name) = name.as_deref().filter(|name| !name.is_empty()) else {
+            return usage("use text keys for named parameters");
+        };
+        let Some(index) = stmt.parameter_index(&format!(":{name}"))? else {
+            return usage(format!("the statement has no parameter :{name}"));
+        };
+        stmt.raw_bind_parameter(index, value)?;
+    }
+    for i in 1..=count {
+        if let Some(name) = stmt.parameter_name(i)
+            && !params
+                .iter()
+                .any(|(param, _)| param.as_deref() == Some(&name[1..]))
+        {
+            return usage(format!(
+                "You did not supply a value for binding parameter {name}."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn json_cell(value: ValueRef) -> String {
+    match value {
+        ValueRef::Null => "null".into(),
+        ValueRef::Integer(n) => n.to_string(),
+        ValueRef::Real(n) if n.is_finite() => format!("{n:?}"),
+        ValueRef::Real(n) => format!(
+            "{{\"$inf\":{}}}",
+            if n > 0.0 {
+                1
+            } else if n < 0.0 {
+                -1
+            } else {
+                0
+            }
+        ),
+        ValueRef::Text(s) => {
+            deser_json::to_string(&String::from_utf8_lossy(s)).unwrap_or_else(|_| "\"\"".into())
+        }
+        ValueRef::Blob(b) => format!(
+            "{{\"$blob\":\"{}\"}}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
+        ),
+    }
+}
+
+fn typed_query(
+    db: &mut Connection,
+    typed: &Typed,
+    between: &mut dyn FnMut(&mut Connection) -> Result<()>,
+    step: &dyn Fn(),
+) -> Result<StatementOutput> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    if typed.many && typed.readonly {
+        return usage("executemany takes only INSERT, UPDATE, DELETE or REPLACE");
+    }
+    let mut stmt = rusqlite::Batch::new(db, &typed.sql)
+        .next()?
+        .ok_or("cannot execute an empty statement")?;
+    if !typed.readonly {
+        drop(stmt);
+        between(db)?;
+        stmt = rusqlite::Batch::new(db, &typed.sql)
+            .next()?
+            .ok_or("cannot execute an empty statement")?;
+    }
+    step();
+    let n = stmt.column_count();
+    let returning = n > 0 && !typed.many;
+    let mut out = TypedOutput {
+        columns: if returning || typed.readonly {
+            stmt.column_names().map(|name| name.to_string()).collect()
+        } else {
+            Vec::new()
+        },
+        ..TypedOutput::default()
+    };
+    for params in &typed.rows {
+        stmt.clear_bindings();
+        bind(&mut stmt, params)?;
+        if !typed.readonly && !returning {
+            let changed = if n == 0 {
+                stmt.raw_execute()? as u64
+            } else {
+                let mut rows = stmt.raw_query();
+                while rows.next()?.is_some() {}
+                db.changes()
+            };
+            out.rowcount += i64::try_from(changed)?;
+            continue;
+        }
+        let mut rows = stmt.raw_query();
+        let mut bytes = 0;
+        while let Some(row) = rows.next()? {
+            if out.rows.len() == MAX_TYPED_ROWS {
+                return Err(format!(
+                    "the statement returns more than {MAX_TYPED_ROWS} rows. Add LIMIT and OFFSET, or aggregate"
+                )
+                .into());
+            }
+            let mut json = String::with_capacity(2 + 8 * n);
+            json.push('[');
+            for i in 0..n {
+                if i != 0 {
+                    json.push(',');
+                }
+                json.push_str(&json_cell(row.get_ref(i)?));
+            }
+            json.push(']');
+            bytes += json.len();
+            if bytes > MAX_TYPED_BYTES {
+                return Err(format!(
+                    "the statement returns more than {} MiB. Select fewer columns or shorter text",
+                    MAX_TYPED_BYTES >> 20
+                )
+                .into());
+            }
+            out.rows.push(json);
+        }
+        if !typed.readonly {
+            out.rowcount += i64::try_from(db.changes())?;
+        }
+    }
+    Ok(StatementOutput::Typed(out))
 }
 
 fn query(
@@ -390,6 +692,9 @@ fn query(
     step: &dyn Fn(),
 ) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
+    if let Some(Binding::Typed(typed)) = input {
+        return typed_query(db, typed, between, step);
+    }
     let mut stmt = rusqlite::Batch::new(db, sql).next()?;
     if !p.reads && stmt.is_some() {
         drop(stmt);
@@ -650,6 +955,8 @@ pub fn verify(db: &mut Connection, turn: i64, sql: &str) -> Result<()> {
     run_sql(db, turn, sql, policy, None, true).map(|_| ())
 }
 
+const DIRTY: &str = "SELECT count(*) FROM outbox WHERE NOT (status='pending' AND attempts=0 AND error IS NULL AND claim IS NULL AND claimed_until IS NULL)";
+
 fn run_sql(
     db: &mut Connection,
     turn: i64,
@@ -664,20 +971,26 @@ fn run_sql(
         delivery: p.delivery && !branch,
         ..p
     };
-    const DIRTY: &str = "SELECT count(*) FROM outbox WHERE NOT (status='pending' AND attempts=0 AND error IS NULL AND claim IS NULL AND claimed_until IS NULL)";
-    let deadline = Instant::now()
-        .checked_add(p.timeout)
-        .ok_or("invalid timeout")?;
-    let mut undo = if p.reads {
-        None
-    } else {
-        Some(undo::Undo::new(db, turn)?)
+    let mut attempt = Attempt {
+        turn,
+        p,
+        input,
+        verify,
+        branch,
+        deadline: Instant::now()
+            .checked_add(p.timeout)
+            .ok_or("invalid timeout")?,
+        undo: if p.reads {
+            None
+        } else {
+            Some(undo::Undo::new(db, turn)?)
+        },
+        bound: false,
+        warnings: Vec::new(),
     };
-    let mut bound = false;
     let mut size = 0;
     let mut start = 0;
     let mut outputs = Vec::new();
-    let mut warnings = Vec::new();
     for end in sql
         .match_indices(';')
         .map(|(i, _)| i + 1)
@@ -692,12 +1005,67 @@ fn run_sql(
         if part.trim().is_empty() {
             continue;
         }
+        let Some(Outcome::Text(output)) = attempt.statement(db, part)? else {
+            continue;
+        };
+        if verify && !outputs.is_empty() {
+            return Err("verification requires one query".into());
+        }
+        if p.reads {
+            let item = format!("[{}] {output}", outputs.len() + 1);
+            size += item.chars().count();
+            outputs.push(item);
+            if size >= p.max_chars {
+                return Err("combined output too large, narrow the queries or use LIMIT".into());
+            }
+        } else {
+            outputs.clear();
+            outputs.push(output)
+        }
+    }
+    if matches!(input, Some(Binding::Json(_))) && !attempt.bound {
+        return Err("use :input for the JSON argument".into());
+    }
+    if input.is_some() && !attempt.bound {
+        return Err("only reads skills with :value accept an integer".into());
+    }
+    if outputs.is_empty() {
+        return Err("empty SQL".into());
+    }
+    if !attempt.warnings.is_empty() {
+        outputs.push(format!("(not undoable: {})", attempt.warnings.join(", ")))
+    }
+    Ok(outputs.join("\n"))
+}
+
+enum Outcome {
+    Text(String),
+    Typed(TypedOutput),
+}
+
+struct Attempt<'a> {
+    turn: i64,
+    p: Policy,
+    input: Option<Binding<'a>>,
+    verify: bool,
+    branch: bool,
+    deadline: Instant,
+    undo: Option<undo::Undo>,
+    bound: bool,
+    warnings: Vec<String>,
+}
+
+impl Attempt<'_> {
+    fn statement(&mut self, db: &mut Connection, part: &str) -> Result<Option<Outcome>> {
         if crate::runtime::interrupted() {
             return Err("interrupted".into());
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= self.deadline {
             return Err("SQL timeout".into());
         }
+        let (turn, p, branch, deadline) = (self.turn, self.p, self.branch, self.deadline);
+        let (input, verify) = (self.input, self.verify);
+        let (undo, bound, warnings) = (&mut self.undo, &mut self.bound, &mut self.warnings);
         let version = |db: &Connection| db.scalar::<i64>("PRAGMA schema_version", []);
         let before = if p.reads { 0 } else { version(db)? };
         let dirty = if p.delivery {
@@ -718,7 +1086,7 @@ fn run_sql(
         let mut undoable = Vec::new();
         let base = Cell::new(0);
         let mut again = false;
-        let (output, rows, mut a) = 'attempt: loop {
+        let (output, rows, lastrowid, mut a) = 'attempt: loop {
             shapes.clear();
             virtuals.clear();
             undoable.clear();
@@ -734,7 +1102,7 @@ fn run_sql(
                     part,
                     p,
                     input,
-                    &mut bound,
+                    bound,
                     verify,
                     &mut |db: &mut Connection| {
                         plan = seen.snapshot();
@@ -802,6 +1170,7 @@ fn run_sql(
                 );
             }
             let rows = db.changes();
+            let lastrowid = (!plan.inserts.is_empty() && rows > 0).then(|| db.last_insert_rowid());
             let changes = i64::try_from(rows)?;
             let mut retry = false;
             for v in &virtuals {
@@ -850,7 +1219,7 @@ fn run_sql(
                     undo::forget(db, turn, name)?;
                 }
             }
-            break (output, rows, a);
+            break (output, rows, lastrowid, a);
         };
         let changed = base.get() != db.total_changes();
         let dropped = !plan.drops.is_empty() || !plan.virtual_drops.is_empty();
@@ -902,38 +1271,52 @@ fn run_sql(
             0
         };
         let output = match output {
-            StatementOutput::Empty => continue,
-            StatementOutput::Rows(text) => text,
-            StatementOutput::Mutation => format!("ok, {changed} rows changed"),
-        };
-        if verify && !outputs.is_empty() {
-            return Err("verification requires one query".into());
-        }
-        if p.reads {
-            let item = format!("[{}] {output}", outputs.len() + 1);
-            size += item.chars().count();
-            outputs.push(item);
-            if size >= p.max_chars {
-                return Err("combined output too large, narrow the queries or use LIMIT".into());
+            StatementOutput::Empty => return Ok(None),
+            StatementOutput::Typed(mut typed) => {
+                typed.rowcount = if a.write { typed.rowcount } else { -1 };
+                typed.lastrowid = lastrowid;
+                Outcome::Typed(typed)
             }
+            StatementOutput::Rows(text) => Outcome::Text(text),
+            StatementOutput::Mutation => Outcome::Text(format!("ok, {changed} rows changed")),
+        };
+        Ok(Some(output))
+    }
+}
+
+pub fn run_typed(db: &mut Connection, turn: i64, typed: &Typed, p: Policy) -> Result<TypedOutput> {
+    crate::wasm::sync_registry(db)?;
+    let branch = crate::wasm::branch::is_branch(db);
+    let p = Policy {
+        destructive: p.destructive && !typed.readonly,
+        delivery: p.delivery && !typed.readonly && !branch,
+        reads: typed.readonly,
+        ..p
+    };
+    let mut attempt = Attempt {
+        turn,
+        p,
+        input: Some(Binding::Typed(typed)),
+        verify: false,
+        branch,
+        deadline: Instant::now()
+            .checked_add(p.timeout)
+            .ok_or("invalid timeout")?,
+        undo: if typed.readonly {
+            None
         } else {
-            outputs.clear();
-            outputs.push(output)
+            Some(undo::Undo::new(db, turn)?)
+        },
+        bound: false,
+        warnings: Vec::new(),
+    };
+    match attempt.statement(db, &typed.sql)? {
+        Some(Outcome::Typed(mut output)) => {
+            output.warnings = attempt.warnings;
+            Ok(output)
         }
+        _ => usage("cannot execute an empty statement"),
     }
-    if matches!(input, Some(Binding::Json(_))) && !bound {
-        return Err("use :input for the JSON argument".into());
-    }
-    if input.is_some() && !bound {
-        return Err("only reads skills with :value accept an integer".into());
-    }
-    if outputs.is_empty() {
-        return Err("empty SQL".into());
-    }
-    if !warnings.is_empty() {
-        outputs.push(format!("(not undoable: {})", warnings.join(", ")))
-    }
-    Ok(outputs.join("\n"))
 }
 
 #[derive(Clone)]

@@ -482,7 +482,8 @@ request("replay", {"proposal": 1, "cases": [[88, ["west", 40]]]})
 Call the verified procedure with language `skill` and code
 `regional-total ["east", 25]`. SQL receives one JSON text parameter
 named `:input`. Python receives the decoded argument as `value`.
-Only `host("reads", {"code": sql})` is available inside replayed Python.
+Reads with `sqlite3` and `host("reads", {"code": sql})` run inside replayed
+Python.
 To rerun one old computation without proposing a skill, use
 `request("replay", {"result": 35})`.
 
@@ -875,8 +876,38 @@ Then install the file with `walnut wasm install-cpython --path PATH`.
 
 The interpreter has no direct access to your files or to the network. It
 reads and writes `/workspace`, a file store inside the workspace database.
-See [/workspace files](#workspace-files). A script calls the runtime with
-the functions below. Each call uses the current permissions.
+See [/workspace files](#workspace-files).
+
+The module `sqlite3` gives a script the workspace. `sqlite3.connect()`
+opens it. For example, run this script with the Python language.
+
+```python
+import sqlite3
+
+db = sqlite3.connect()
+db.execute("INSERT INTO notes(body) VALUES (?)", ("draft",))
+print(db.execute("SELECT count(*) FROM notes").fetchone()[0])
+```
+
+- `execute(sql, params)` runs one statement with `?` parameters. A read
+  returns typed values: integers, real numbers, text, bytes or `NULL`.
+- `executemany(sql, rows)` runs one statement for up to 100,000 rows.
+- `executescript(sql)` runs several statements in one transaction. An
+  error rolls back the whole script.
+- Each statement commits when it runs. A later error does not undo it, and
+  `rollback()` raises an error.
+- A statement returns at most 100,000 rows and 8 MiB. A script moves at
+  most 32 MiB of SQL data. These ceilings replace the limits `max_rows`
+  and `max_chars` for reads into Python.
+- Each statement uses the current permissions. A statement that a
+  permission denies raises `OperationalError`.
+
+The module is a package of pure Python over the runtime of Walnut. It
+does not open `:memory:` or another database file. `detect_types` is not
+available.
+
+A script can also call the runtime with the functions below. Each call
+uses the current permissions.
 
 | Function | It does |
 | --- | --- |
@@ -888,19 +919,14 @@ the functions below. Each call uses the current permissions.
 | `walnut.rand_u64()` | Get a random number |
 
 The SQL functions return text. Text that starts with `error:` is a failed
-query. A call that a permission denies raises `RuntimeError`. For example,
-run this script with the Python language.
-
-```python
-rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
-rows if rows.startswith("error:") else int(rows.splitlines()[1])
-```
+query. A call that a permission denies raises `RuntimeError`.
 
 Facts about a script:
 
 - A script can have up to 32,000 characters and 30 seconds.
 - A script can make up to 64 calls to the runtime. Each call is an effect.
-  Each SQL change commits at once. A later error does not undo it.
+  A statement through `sqlite3` is also an effect. A script can run up to
+  4,096 statements.
 - Files that the script writes in `/workspace` are saved when the script
   ends without an error. An error discards them.
 - The final expression must be JSON-compatible. If it is `None`, the result

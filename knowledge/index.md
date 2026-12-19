@@ -19,6 +19,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [Bug fixes from a workspace review](../notes/2026-12-19-review-bug-fixes.md): the authorizer for Python SQL writes, and local reads for a spawned helper
 - [Gate on reversibility](../notes/2026-12-19-reversibility-gate.md): the undo of each SQL change of the model, and the grant only for a change without an inverse
 - [One fork primitive](../notes/2026-12-19-one-fork-primitive.md): `delegate` with `wait: false` in the place of `spawn`, and the grants of a helper at any depth
+- [SQLite access for Python](../notes/2026-12-19-python-sqlite3.md): the package `sqlite3` over the effect `db_query`, typed values, the ceilings, and the differences from CPython
 
 Start here to find context. Read records as history, references as current
 understanding, and specs as intended behavior. Verify current state in its
