@@ -1,0 +1,131 @@
+0	POST	/mcp		{}	NULL
+1	GET	/prm			NULL
+2	POST	/mcp		{}	NULL
+3	GET	/prm			NULL
+4	GET	/.well-known/oauth-authorization-server			NULL
+5	POST	/mcp		{}	NULL
+6	GET	/prm			NULL
+7	GET	/.well-known/oauth-authorization-server			NULL
+8	POST	/mcp		{}	NULL
+9	GET	/prm			NULL
+10	GET	/.well-known/oauth-authorization-server			NULL
+11	POST	/mcp		{}	NULL
+12	GET	/prm			NULL
+13	GET	/.well-known/oauth-authorization-server			NULL
+14	POST	/mcp		{}	NULL
+15	GET	/prm			NULL
+16	GET	/.well-known/oauth-authorization-server			NULL
+17	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
+18	POST	/mcp		{}	NULL
+19	GET	/prm			NULL
+20	GET	/.well-known/oauth-authorization-server			NULL
+21	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
+22	POST	/mcp		{}	NULL
+23	GET	/prm			NULL
+24	GET	/.well-known/oauth-authorization-server			NULL
+25	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
+26	POST	/mcp		{}	NULL
+27	GET	/prm			NULL
+28	GET	/.well-known/oauth-authorization-server			NULL
+29	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
+31	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-1&code_verifier=...&resource=$URL%2Fres&client_secret=csec-1	NULL
+32	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-authorization_code
+33	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
+34	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
+35	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
+36	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-authorization_code
+37	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-authorization_code
+38	DELETE	/mcp			Bearer at-authorization_code
+39	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-authorization_code
+40	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
+41	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-authorization_code
+42	DELETE	/mcp			Bearer at-authorization_code
+43	POST	/mcp		{}	NULL
+44	GET	/prm			NULL
+45	GET	/.well-known/oauth-authorization-server			NULL
+47	POST	/token		grant_type=authorization_code&code=%2F&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
+48	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-2
+49	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-2
+50	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-2
+51	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-2
+52	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-2
+53	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-2
+54	DELETE	/mcp			Bearer at-2
+55	POST	/mcp		{}	NULL
+56	GET	/prm			NULL
+57	GET	/.well-known/oauth-authorization-server			NULL
+59	POST	/mcp		{}	NULL
+60	GET	/prm			NULL
+61	GET	/.well-known/oauth-authorization-server			NULL
+63	POST	/mcp		{}	NULL
+64	GET	/prm			NULL
+65	GET	/.well-known/oauth-authorization-server			NULL
+67	POST	/mcp		{}	NULL
+68	GET	/prm			NULL
+69	GET	/.well-known/oauth-authorization-server			NULL
+70	GET	/.well-known/openid-configuration			NULL
+72	POST	/token		grant_type=authorization_code&code=c2&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
+73	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-authorization_code
+74	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
+75	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
+76	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
+77	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-authorization_code
+78	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-authorization_code
+79	DELETE	/mcp			Bearer at-authorization_code
+80	POST	/mcp		{}	NULL
+81	GET	/prm			NULL
+82	GET	/.well-known/oauth-authorization-server			NULL
+84	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
+85	POST	/mcp		{}	NULL
+86	GET	/prm			NULL
+87	GET	/.well-known/oauth-authorization-server			NULL
+89	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
+90	POST	/mcp		{}	NULL
+91	GET	/.well-known/oauth-authorization-server			NULL
+93	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fmcp	NULL
+94	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-authorization_code
+95	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
+96	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
+97	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
+98	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-authorization_code
+99	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-authorization_code
+100	DELETE	/mcp			Bearer at-authorization_code
+101	POST	/mcp		{}	NULL
+102	GET	/prm			NULL
+103	GET	/.well-known/oauth-authorization-server			NULL
+104	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
+106	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-5&code_verifier=...&resource=$URL%2Fres	NULL
+107	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-5
+108	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-5
+109	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-5
+110	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-5
+111	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-5
+112	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-5
+113	DELETE	/mcp			Bearer at-5
+114	POST	/mcp		{}	NULL
+115	GET	/.well-known/oauth-protected-resource			NULL
+116	GET	/.well-known/oauth-authorization-server			NULL
+118	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-5&code_verifier=...&resource=$URL%2Fmcp	NULL
+119	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	Bearer at-authorization_code
+120	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
+121	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
+122	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
+123	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-authorization_code
+124	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-authorization_code
+125	DELETE	/mcp			Bearer at-authorization_code
+30	response_type=code&client_id=cid-1&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+46	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+58	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=x%20y
+62	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+66	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+71	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+83	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+88	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+92	response_type=code&client_id=my%20id&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fmcp
+105	response_type=code&client_id=cid-5&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fres&scope=read%20write
+117	response_type=code&client_id=cid-5&redirect_uri=...&code_challenge=...&code_challenge_method=S256&state=...&resource=$URL%2Fmcp
+oauth	$URL	$URL/authorize	$URL/token	cid-5	NULL	NULL	at-authorization_code	rt-1	1
+mcp-oauth-review	review	Imported from the MCP prompt review on server oauth. Attach oauth with /mcp before you use its tools. Walnut keeps your edits when the server refreshes.
+Optional arguments: path.
+
+Review {path}

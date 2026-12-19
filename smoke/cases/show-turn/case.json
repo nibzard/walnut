@@ -1,0 +1,44 @@
+{
+  "prompt": "Private",
+  "replies": [
+    {
+      "id": "x",
+      "exec": {
+        "code": "SELECT 'private'",
+        "language": "reads"
+      }
+    },
+    {
+      "id": "y",
+      "exec": {
+        "code": "SELECT * FROM absent",
+        "language": "reads"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "show",
+        "2"
+      ],
+      "contains": [
+        "turn\tcomplete",
+        "2 calls, 330 tokens",
+        "reads\treturned\tresult 5",
+        "reads\terror\tresult 7"
+      ],
+      "excludes": [
+        "private",
+        "absent"
+      ]
+    },
+    {
+      "args": [
+        "show",
+        "999"
+      ],
+      "reply": "[]"
+    }
+  ]
+}

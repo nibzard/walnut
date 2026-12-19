@@ -1,0 +1,33 @@
+{
+ "python": true,
+ "turns": [
+  {
+   "session": "r",
+   "prompt": "Run it."
+  },
+  {
+   "session": "r2",
+   "prompt": "Replay it."
+  }
+ ],
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "{'operation': 123}"
+   }
+  },
+  {
+   "text": "Done."
+  },
+  {
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {'result': 6})"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ]
+}

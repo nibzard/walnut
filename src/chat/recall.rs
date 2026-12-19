@@ -3,23 +3,25 @@ use rusqlite::{Connection, params};
 use std::collections::HashSet;
 
 pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<()> {
-    let recall = !session.starts_with("agent-")
-        && !session.starts_with("scheduled-")
-        && crate::team::cfg(db, "recall", 1)? != 0;
-    let discover = crate::team::cfg(db, "skill_discovery", 1)? != 0;
+    let recall = runtime::is_chat(session) && crate::store::cfg(db, "recall", 1)? != 0;
+    let discover = crate::store::cfg(db, "skill_discovery", 1)? != 0;
     if !recall && !discover {
         return Ok(());
     }
     let words = text.to_lowercase();
+    let words = if crate::team::delegated(session) {
+        words.trim_start().strip_prefix("luna:").unwrap_or(&words)
+    } else {
+        &words
+    };
     let mut terms = Vec::new();
     let mut seen = HashSet::new();
-    static STOP: std::sync::LazyLock<HashSet<&str>> = std::sync::LazyLock::new(|| {
-        include_str!("../../sql/terms.txt")
-            .lines()
-            .nth(1)
-            .unwrap()
-            .split_whitespace()
-            .collect()
+    static TERMS: std::sync::LazyLock<(usize, HashSet<&str>)> = std::sync::LazyLock::new(|| {
+        let mut lines = include_str!("../../sql/terms.txt").lines();
+        (
+            lines.next().unwrap().parse().unwrap(),
+            lines.next().unwrap().split_whitespace().collect(),
+        )
     });
     static RECENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b").unwrap()
@@ -27,15 +29,11 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     static PERIOD: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap());
     for term in words.split(|c: char| !c.is_alphanumeric()) {
-        if (3..=48).contains(&term.chars().count()) && !STOP.contains(term) && seen.insert(term) {
+        if (3..=48).contains(&term.chars().count()) && !TERMS.1.contains(term) && seen.insert(term)
+        {
             terms.push(term)
         }
     }
-    let earlier_terms: usize = include_str!("../../sql/terms.txt")
-        .lines()
-        .next()
-        .unwrap()
-        .parse()?;
     let mut identifiers = words
         .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_'))
         .filter(|s| s.contains(['-', '_']) && s.len() <= 160 && seen.insert(s))
@@ -44,7 +42,7 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         identifiers.extend_from_slice(&terms);
         db.scalar(
             include_str!("../../sql/skills.sql"),
-            params![deser_json::to_string(&identifiers)?, earlier_terms as i64],
+            params![deser_json::to_string(&identifiers)?, TERMS.0 as i64],
         )?
     } else {
         "[]".into()
@@ -61,11 +59,11 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         }
         return Ok(());
     }
-    let recent = RECENT.is_match(&words);
-    let period = PERIOD.find(&words).map(|m| m.as_str());
+    let recent = RECENT.is_match(words);
+    let period = PERIOD.find(words).map(|m| m.as_str());
     let search = terms
         .iter()
-        .take(earlier_terms)
+        .take(TERMS.0)
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>()
         .join(" OR ");

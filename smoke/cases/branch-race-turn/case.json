@@ -1,0 +1,8 @@
+{
+  "python": true,
+  "prompt": "Group the expenses.",
+  "replies": [
+    {"id": "race", "exec": {"language": "python", "code": "request('branch_race', {'candidates': [{\"label\": \"by-wat\", \"language\": \"wat\", \"code\": \"(module\\n  (import \\\"walnut\\\" \\\"effect\\\" (func $effect (param i32 i32 i32 i32) (result i32)))\\n  (memory (export \\\"memory\\\") 1)\\n  (data (i32.const 1024) \\\"{\\\\\\\"kind\\\\\\\":\\\\\\\"sql_exec\\\\\\\",\\\\\\\"query\\\\\\\":\\\\\\\"CREATE TABLE totals AS SELECT 1 AS n\\\\\\\"}\\\")\\n  (func (export \\\"run\\\") (result i64)\\n    (drop (call $effect (i32.const 1024) (i32.const 66) (i32.const 4096) (i32.const 1024)))\\n    (i64.const 7)))\\n\", \"verify_sql\": \"SELECT count(*) > 0 FROM totals\"}, {\"label\": \"second\", \"language\": \"sql\", \"code\": \"CREATE TABLE other AS SELECT 2 AS n\", \"verify_sql\": \"SELECT count(*) > 0 FROM other\"}]})"}},
+    {"text": "Done."}
+  ]
+}

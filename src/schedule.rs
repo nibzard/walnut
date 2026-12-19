@@ -14,50 +14,32 @@ struct Schedule {
 
 impl Schedule {
     fn occurrence(&self, now: i64) -> Result<(i64, Option<i64>)> {
-        let calendar = [self.zone.is_some(), self.wall.is_some()];
-        let valid = match (self.every, &self.cadence) {
-            (None, None) => calendar == [false, false],
-            (Some(n), None) => n > 0 && calendar == [false, false],
-            (None, Some(c)) => matches!(c.as_str(), "daily" | "weekly") && calendar == [true, true],
-            _ => false,
-        };
-        if !valid {
-            return Err("invalid schedule shape; use one time, an interval, or a calendar cadence with zone and wall time".into());
-        }
-        if let Some(cadence) = &self.cadence {
-            let zone = self.zone.as_deref().ok_or("missing zone")?;
-            let anchor: DateTime = self.wall.as_deref().ok_or("missing wall time")?.parse()?;
-            let today = Timestamp::from_second(now)?.in_tz(zone)?.date();
-            let days = anchor.date().until(today)?.get_days().max(0);
-            let period = match cadence.as_str() {
-                "daily" => 1,
-                "weekly" => 7,
-                _ => return Err("invalid cadence".into()),
-            };
-            let mut steps = days / period;
-            let at = |n: i32| -> Result<i64> {
-                Ok(anchor
-                    .checked_add((n * period).days())?
-                    .in_tz(zone)?
-                    .timestamp()
-                    .as_second())
-            };
-            if at(steps)? > now {
-                steps -= 1
+        match (self.every, self.cadence.as_deref(), self.zone.as_deref(), self.wall.as_deref()) {
+            (None, None, None, None) => Ok((self.due, None)),
+            (Some(every), None, None, None) if every > 0 => {
+                let due = now - (now.checked_sub(self.due).ok_or("invalid due time")? % every);
+                Ok((due, Some(due.checked_add(every).ok_or("interval overflow")?)))
             }
-            return Ok((at(steps)?, Some(at(steps + 1)?)));
-        }
-        if let Some(every) = self.every {
-            if every <= 0 {
-                return Err("invalid interval".into());
+            (None, Some(cadence @ ("daily" | "weekly")), Some(zone), Some(wall)) => {
+                let anchor: DateTime = wall.parse()?;
+                let today = Timestamp::from_second(now)?.in_tz(zone)?.date();
+                let days = anchor.date().until(today)?.get_days().max(0);
+                let period = if cadence == "daily" { 1 } else { 7 };
+                let mut steps = days / period;
+                let at = |n: i32| -> Result<i64> {
+                    Ok(anchor
+                        .checked_add((n * period).days())?
+                        .in_tz(zone)?
+                        .timestamp()
+                        .as_second())
+                };
+                if at(steps)? > now {
+                    steps -= 1
+                }
+                Ok((at(steps)?, Some(at(steps + 1)?)))
             }
-            let due = now - (now.checked_sub(self.due).ok_or("invalid due time")? % every);
-            return Ok((
-                due,
-                Some(due.checked_add(every).ok_or("interval overflow")?),
-            ));
+            _ => Err("invalid schedule shape; use one time, an interval, or a calendar cadence with zone and wall time".into()),
         }
-        Ok((self.due, None))
     }
 }
 
@@ -70,13 +52,11 @@ pub fn install(db: &mut Connection) -> Result<()> {
 
 pub fn install_in(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("../sql/schedule.sql"))?;
-    if !db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('_schedules') WHERE name='closed')",
-        [],
-    )? {
-        db.execute_batch("ALTER TABLE _schedules ADD COLUMN closed TEXT CHECK (closed IN ('finished','cancelled'))")?;
-    }
-    Ok(())
+    store::add_column(
+        db,
+        "_schedules",
+        "closed TEXT CHECK (closed IN ('finished','cancelled'))",
+    )
 }
 
 fn add(db: &Connection, args: &[String]) -> Result<i64> {
@@ -135,12 +115,12 @@ pub fn validate(prompt: &str, every: Option<i64>, due: i64) -> Result<()> {
         return Err("the prompt must contain text".into());
     }
     if let Some(n) = every {
-        due.max(jiff::Timestamp::now().as_second())
+        due.max(Timestamp::now().as_second())
             .checked_add(n)
             .ok_or("interval exceeds the supported schedule range")?;
-    }
-    if every.is_some_and(|n| n <= 0) {
-        return Err("the interval must be positive".into());
+        if n <= 0 {
+            return Err("the interval must be positive".into());
+        }
     }
     Ok(())
 }
@@ -168,49 +148,37 @@ fn occurrence(
 fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
     let mut failed = false;
     let mut tx = db.immediate()?;
-    let due=tx.prepare("SELECT id,due_at,repeat_seconds,cadence,zone,wall FROM _schedules WHERE due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_schedules WHERE schedule=_schedules.id) ORDER BY due_at,id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let assigned=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,s.prompt,t.agent FROM _schedules s JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=?1 AND NOT EXISTS(SELECT 1 FROM _schedule_retries r WHERE r.schedule=s.id AND (r.retry_at IS NULL OR r.retry_at>?1)) ORDER BY s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, schedule, prompt, agent) in assigned {
+    let due=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,CASE WHEN t.schedule IS NULL THEN NULL ELSE json_object('agent',t.agent,'task',s.prompt) END FROM _schedules s LEFT JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=?1 AND (t.schedule IS NULL OR NOT EXISTS(SELECT 1 FROM _schedule_retries r WHERE r.schedule=s.id AND (r.retry_at IS NULL OR r.retry_at>?1))) ORDER BY t.schedule IS NULL,s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,Option<String>>(6)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, schedule, args) in due {
         let Some((occurrence, next)) = occurrence(&tx, id, &schedule, now)? else {
             failed = true;
             continue;
         };
-        let args: String = tx.scalar(
-            "SELECT json_object('agent',?,'task',?)",
-            params![agent, prompt],
-        )?;
-        let point = tx.savepoint()?;
-        if let Err(error) = crate::team::spawn(
-            &point,
-            "owner",
-            &format!("schedule:{id}:{occurrence}"),
-            &args,
-            None,
-        ) {
-            point.finish()?;
-            failed = true;
-            tx.execute("INSERT INTO _schedule_retries(schedule,attempts,retry_at) VALUES(?1,1,?2+30)
-                ON CONFLICT(schedule) DO UPDATE SET attempts=attempts+1,retry_at=CASE WHEN attempts=1 THEN ?2+120 END", params![id,now])?;
-            tx.execute(
-                "UPDATE _schedules SET error=substr(?,1,500) WHERE id=?",
-                params![error.to_string(), id],
-            )?;
-            eprintln!("team schedule {id} failed: {error}");
-            continue;
+        if let Some(args) = args {
+            let point = tx.savepoint()?;
+            if let Err(error) = crate::team::spawn(
+                &point,
+                "owner",
+                &format!("schedule:{id}:{occurrence}"),
+                &args,
+                None,
+            ) {
+                point.finish()?;
+                failed = true;
+                tx.execute("INSERT INTO _schedule_retries(schedule,attempts,retry_at) VALUES(?1,1,?2+30)
+                    ON CONFLICT(schedule) DO UPDATE SET attempts=attempts+1,retry_at=CASE WHEN attempts=1 THEN ?2+120 END", params![id,now])?;
+                tx.execute(
+                    "UPDATE _schedules SET error=substr(?,1,500) WHERE id=?",
+                    params![error.to_string(), id],
+                )?;
+                eprintln!("team schedule {id} failed: {error}");
+                continue;
+            }
+            point.commit()?;
+            tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
+        } else {
+            tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])?;
         }
-        point.commit()?;
-        tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
-        tx.execute(
-            "UPDATE _schedules SET due_at=?1,error=NULL,closed=CASE WHEN ?1 IS NULL THEN 'finished' END WHERE id=?2",
-            params![next, id],
-        )?;
-    }
-    for (id, schedule) in due {
-        let Some((occurrence, next)) = occurrence(&tx, id, &schedule, now)? else {
-            failed = true;
-            continue;
-        };
-        tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])?;
         tx.execute(
             "UPDATE _schedules SET due_at=?1,error=NULL,closed=CASE WHEN ?1 IS NULL THEN 'finished' END WHERE id=?2",
             params![next, id],
@@ -266,10 +234,8 @@ fn fail(db: &mut Connection, id: i64, error: &str) -> Result<()> {
             let session = format!("scheduled-{id}");
             tx.execute("DELETE FROM _wakeups WHERE turn_id=?", [turn])?;
             if runtime::open_turn(&tx, &session)? == Some(turn) {
-                let end: String = tx.scalar(
-                    "SELECT json_object('answer','Job failed after 3 attempts: '||?)",
-                    [error],
-                )?;
+                let end =
+                    store::json_answer(&tx, &format!("Job failed after 3 attempts: {error}"))?;
                 runtime::log(&tx, &session, turn, "end", &end)?;
             }
         }

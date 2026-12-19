@@ -1,14 +1,16 @@
 use crate::Result;
-use crate::store::Query;
+use crate::store::{self, Query};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
+    path::Path,
     sync::{Arc, LazyLock, Mutex, RwLock, Weak},
     time::{Duration, Instant},
 };
 use wasmtime::{
-    Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline,
+    Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    UpdateDeadline,
 };
 
 pub mod branch;
@@ -25,6 +27,55 @@ pub const DEFAULT_MEMORY: usize = 33_554_432;
 pub const MAX_MEMORY: usize = 268_435_456;
 pub const MAX_OUTPUT: usize = 256_000;
 const MODULE_CACHE_CAP: usize = 64;
+
+pub(crate) struct Cursor<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    pub(crate) fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    pub(crate) fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    pub(crate) fn eat(&mut self, lit: &[u8]) -> bool {
+        self.skip_ws();
+        if self.bytes[self.pos..].starts_with(lit) {
+            self.pos += lit.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn ident(&mut self) -> Option<&'a str> {
+        self.skip_ws();
+        let start = self.pos;
+        if self.pos < self.bytes.len()
+            && (self.bytes[self.pos].is_ascii_alphabetic() || self.bytes[self.pos] == b'_')
+        {
+            self.pos += 1;
+            while self.pos < self.bytes.len()
+                && (self.bytes[self.pos].is_ascii_alphanumeric() || self.bytes[self.pos] == b'_')
+            {
+                self.pos += 1;
+            }
+            return std::str::from_utf8(&self.bytes[start..self.pos]).ok();
+        }
+        None
+    }
+}
 
 #[derive(Clone)]
 pub struct ArtifactEntry {
@@ -46,8 +97,7 @@ static TICKER: LazyLock<()> = LazyLock::new(|| {
         }
     });
 });
-
-pub static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
+static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
     cfg.epoch_interruption(true);
@@ -61,27 +111,31 @@ pub fn engine() -> &'static Engine {
 
 pub fn attach_registry(db: &Connection) -> Registry {
     let registry = Arc::new(RwLock::new(HashMap::new()));
-    let key = unsafe { db.handle() as usize };
-    let mut map = REGISTRIES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = store::lock(&REGISTRIES);
     map.retain(|_, v| v.strong_count() > 0);
-    map.insert(key, Arc::downgrade(&registry));
+    map.insert(unsafe { db.handle() } as usize, Arc::downgrade(&registry));
     registry
 }
 
+fn registry(db: &Connection) -> Option<Registry> {
+    let map = store::lock(&REGISTRIES);
+    map.get(&(unsafe { db.handle() } as usize))
+        .and_then(Weak::upgrade)
+}
+
+pub fn entry(registry: &Registry, name: &str) -> Option<ArtifactEntry> {
+    registry
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(name)
+        .cloned()
+}
+
 pub fn sync_registry(db: &Connection) -> Result<()> {
-    let key = unsafe { db.handle() as usize };
-    let target = {
-        let map = REGISTRIES.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&key).and_then(Weak::upgrade)
-    };
-    let Some(registry) = target else {
+    let Some(registry) = registry(db) else {
         return Ok(());
     };
-    let exists: bool = db.scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_wasm_artifacts')",
-        [],
-    )?;
-    if !exists {
+    if !db.table_exists(None, "_wasm_artifacts")? {
         return Ok(());
     }
     let rows = db.tuples::<(String, Vec<u8>, Option<String>, Option<Vec<u8>>)>(
@@ -102,19 +156,8 @@ pub fn sync_registry(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn lookup_registry(db: &Connection, name: &str) -> Result<Option<ArtifactEntry>> {
-    let key = unsafe { db.handle() as usize };
-    let target = {
-        let map = REGISTRIES.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&key).and_then(Weak::upgrade)
-    };
-    if let Some(registry) = target {
-        let guard = registry.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.get(name) {
-            return Ok(Some(entry.clone()));
-        }
-    }
-    Ok(None)
+pub fn lookup(db: &Connection, name: &str) -> Option<ArtifactEntry> {
+    registry(db).and_then(|registry| entry(&registry, name))
 }
 
 pub fn host_precompile_key() -> String {
@@ -125,17 +168,15 @@ pub fn host_precompile_key() -> String {
     )
 }
 
-pub fn precompile_wasm(wasm: &[u8]) -> (Option<String>, Option<Vec<u8>>) {
-    match engine().precompile_module(wasm) {
-        Ok(bytes) => (Some(host_precompile_key()), Some(bytes)),
-        Err(_) => (None, None),
-    }
+pub fn precompile_wasm(wasm: &[u8]) -> Option<(String, Vec<u8>)> {
+    engine()
+        .precompile_module(wasm)
+        .ok()
+        .map(|bytes| (host_precompile_key(), bytes))
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher.finalize().into()
+    Sha256::digest(bytes).into()
 }
 
 pub fn compile_wat_or_wasm(input: &[u8]) -> Result<Vec<u8>> {
@@ -146,33 +187,36 @@ pub fn compile_wat_or_wasm(input: &[u8]) -> Result<Vec<u8>> {
     Ok(parsed.into_owned())
 }
 
-pub fn compile_module(wasm: &[u8]) -> Result<Module> {
-    compile_module_with_cache(wasm, None)
+pub(crate) fn read_or_inline(arg: &str) -> Result<String> {
+    if Path::new(arg).exists() {
+        Ok(std::fs::read_to_string(arg)?)
+    } else {
+        Ok(arg.to_owned())
+    }
 }
 
 pub fn compile_module_with_cache(
     wasm: &[u8],
-    precompiled: Option<(&str, &[u8])>,
+    precompiled: Option<&(String, Vec<u8>)>,
 ) -> Result<Module> {
     let digest = sha256_bytes(wasm);
     {
-        let mut cache = MODULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = store::lock(&MODULE_CACHE);
         if let Some(pos) = cache.iter().position(|(k, _)| *k == digest) {
             let item = cache.remove(pos).unwrap();
-            let module = item.1.clone();
-            cache.push_back(item);
-            return Ok(module);
+            cache.push_back(item.clone());
+            return Ok(item.1);
         }
     }
     let module = if let Some((key, bytes)) = precompiled
-        && key == host_precompile_key()
+        && *key == host_precompile_key()
         && let Ok(m) = unsafe { Module::deserialize(engine(), bytes) }
     {
         m
     } else {
-        Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e}"))?
+        Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e:#}"))?
     };
-    let mut cache = MODULE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = store::lock(&MODULE_CACHE);
     if cache.len() >= MODULE_CACHE_CAP {
         cache.pop_front();
     }
@@ -198,45 +242,69 @@ pub fn configure_deadline<T: 'static>(store: &mut Store<T>, timeout: Duration) {
     });
 }
 
-pub fn run_pure_json(
-    wasm_or_wat: &[u8],
-    func: &str,
-    input_json: &str,
-    fuel: u64,
-    memory_bytes: usize,
+pub(crate) fn call_json_abi<T>(
+    store: &mut Store<T>,
+    instance: &Instance,
+    memory: Memory,
+    alloc: TypedFunc<i32, i32>,
+    run: TypedFunc<(i32, i32), i64>,
+    input: &[u8],
 ) -> Result<String> {
-    run_pure_json_cached(wasm_or_wat, None, func, input_json, fuel, memory_bytes)
+    let trap = |e: wasmtime::Error| format!("WASM trap: {e:#}");
+    let len = i32::try_from(input.len()).map_err(|_| "input too large")?;
+    let in_ptr = alloc.call(&mut *store, len).map_err(trap)?;
+    let offset = usize::try_from(in_ptr).map_err(|_| "invalid alloc pointer")?;
+    memory
+        .write(&mut *store, offset, input)
+        .map_err(|_| "WASM memory write out of bounds")?;
+    let packed = run.call(&mut *store, (in_ptr, len)).map_err(trap)?;
+    let out_ptr = ((packed as u64) >> 32) as u32 as usize;
+    let out_len = ((packed as u64) & 0xffff_ffff) as u32 as usize;
+    if out_len > MAX_OUTPUT {
+        return Err("WASM output exceeds 256000 bytes".into());
+    }
+    let mut buf = vec![0u8; out_len];
+    memory
+        .read(&*store, out_ptr, &mut buf)
+        .map_err(|_| "WASM output slice out of bounds")?;
+    if let Ok(dealloc) = instance.get_typed_func::<(i32, i32), ()>(&mut *store, "dealloc") {
+        let _ = dealloc.call(&mut *store, (in_ptr, len));
+        let _ = dealloc.call(&mut *store, (out_ptr as i32, out_len as i32));
+    }
+    Ok(String::from_utf8(buf)?)
+}
+
+pub fn run_pure_json(wasm_or_wat: &[u8], func: &str, input_json: &str) -> Result<String> {
+    run_pure_json_cached(wasm_or_wat, None, func, input_json)
 }
 
 pub fn run_pure_json_cached(
     wasm_or_wat: &[u8],
-    precompiled: Option<(&str, &[u8])>,
+    precompiled: Option<&(String, Vec<u8>)>,
     func: &str,
     input_json: &str,
-    fuel: u64,
-    memory_bytes: usize,
 ) -> Result<String> {
     if input_json.len() > MAX_OUTPUT {
         return Err("WASM input exceeds 256000 bytes".into());
     }
     let wasm = compile_wat_or_wasm(wasm_or_wat)?;
     let module = compile_module_with_cache(&wasm, precompiled)?;
-    let mem_cap = memory_bytes.clamp(65_536, MAX_MEMORY);
     let mut store = Store::new(
         engine(),
         PureState {
             limits: StoreLimitsBuilder::new()
-                .memory_size(mem_cap)
+                .memory_size(DEFAULT_MEMORY.clamp(65_536, MAX_MEMORY))
                 .table_elements(1024)
                 .instances(1)
                 .build(),
         },
     );
     store.limiter(|s| &mut s.limits);
-    store.set_fuel(fuel)?;
+    store.set_fuel(DEFAULT_FUEL)?;
     configure_deadline(&mut store, Duration::from_secs(2));
     let instance = Instance::new(&mut store, &module, &[])
-        .map_err(|e| format!("WASM instantiation failed: {e}"))?;
+        .map_err(|e| format!("WASM instantiation failed: {e:#}"))?;
+    let trap = |e: wasmtime::Error| format!("WASM trap: {e:#}");
     if let Ok(f) = instance.get_typed_func::<(i32, i32), i64>(&mut store, func) {
         let memory = instance
             .get_memory(&mut store, "memory")
@@ -244,42 +312,21 @@ pub fn run_pure_json_cached(
         let alloc = instance
             .get_typed_func::<i32, i32>(&mut store, "alloc")
             .map_err(|_| "WASM module missing exported alloc(i32) -> i32")?;
-        let bytes = input_json.as_bytes();
-        let len = i32::try_from(bytes.len()).map_err(|_| "input too large")?;
-        let in_ptr = alloc
-            .call(&mut store, len)
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        let offset = usize::try_from(in_ptr).map_err(|_| "invalid alloc pointer")?;
-        memory
-            .write(&mut store, offset, bytes)
-            .map_err(|_| "WASM memory write out of bounds")?;
-        let packed = f
-            .call(&mut store, (in_ptr, len))
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        let out_ptr = ((packed as u64) >> 32) as u32 as usize;
-        let out_len = ((packed as u64) & 0xffff_ffff) as u32 as usize;
-        if out_len > MAX_OUTPUT {
-            return Err("WASM output exceeds 256000 bytes".into());
-        }
-        let mut buf = vec![0u8; out_len];
-        memory
-            .read(&store, out_ptr, &mut buf)
-            .map_err(|_| "WASM output slice out of bounds")?;
-        if let Ok(dealloc) = instance.get_typed_func::<(i32, i32), ()>(&mut store, "dealloc") {
-            let _ = dealloc.call(&mut store, (in_ptr, len));
-            let _ = dealloc.call(&mut store, (out_ptr as i32, out_len as i32));
-        }
-        return Ok(String::from_utf8(buf)?);
+        return call_json_abi(
+            &mut store,
+            &instance,
+            memory,
+            alloc,
+            f,
+            input_json.as_bytes(),
+        );
     }
     if let Ok(f) = instance.get_typed_func::<i64, i64>(&mut store, func) {
         let arg: i64 = input_json
             .trim()
             .parse()
             .map_err(|_| "expected signed integer JSON input")?;
-        let res = f
-            .call(&mut store, arg)
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        return Ok(res.to_string());
+        return Ok(f.call(&mut store, arg).map_err(trap)?.to_string());
     }
     if let Ok(f) = instance.get_typed_func::<(i64, i64), i64>(&mut store, func) {
         let pair: Vec<i64> = deser_json::from_str(input_json)
@@ -287,19 +334,17 @@ pub fn run_pure_json_cached(
         if pair.len() != 2 {
             return Err("expected 2-element integer JSON array".into());
         }
-        let res = f
+        return Ok(f
             .call(&mut store, (pair[0], pair[1]))
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        return Ok(res.to_string());
+            .map_err(trap)?
+            .to_string());
     }
     if let Ok(f) = instance.get_typed_func::<f64, f64>(&mut store, func) {
         let arg: f64 = input_json
             .trim()
             .parse()
             .map_err(|_| "expected numeric JSON input")?;
-        let res = f
-            .call(&mut store, arg)
-            .map_err(|e| format!("WASM trap: {e}"))?;
+        let res = f.call(&mut store, arg).map_err(trap)?;
         if !res.is_finite() {
             return Err("WASM returned non-finite float".into());
         }
@@ -310,22 +355,13 @@ pub fn run_pure_json_cached(
             .trim()
             .parse()
             .map_err(|_| "expected 32-bit integer JSON input")?;
-        let res = f
-            .call(&mut store, arg)
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        return Ok(res.to_string());
+        return Ok(f.call(&mut store, arg).map_err(trap)?.to_string());
     }
     if let Ok(f) = instance.get_typed_func::<(), i64>(&mut store, func) {
-        let res = f
-            .call(&mut store, ())
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        return Ok(res.to_string());
+        return Ok(f.call(&mut store, ()).map_err(trap)?.to_string());
     }
     if let Ok(f) = instance.get_typed_func::<(), i32>(&mut store, func) {
-        let res = f
-            .call(&mut store, ())
-            .map_err(|e| format!("WASM trap: {e}"))?;
-        return Ok(res.to_string());
+        return Ok(f.call(&mut store, ()).map_err(trap)?.to_string());
     }
     Err(format!("unsupported or missing WASM export '{func}'").into())
 }

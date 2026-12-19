@@ -1,0 +1,24 @@
+agent-s	2	result	[["https://a.test/1", "A again"], ["https://b.test/2", "B two"], ["https://c.test/3", "C three"]]
+agent-t	10	result	[]
+agent-u	18	result	[["https://c.test/3", "C again"], ["https://d.test/4", ""]]
+agent-s	2	end	Done.
+agent-t	10	end	Done.
+agent-u	18	end	Done.
+agent-s	model	11	0	3
+agent-s	search	321	100	7
+agent-s	model	11	0	3
+agent-t	model	11	0	3
+agent-t	search	60	0	1
+agent-t	model	11	0	3
+agent-u	model	11	0	3
+agent-u	search	50	0	2
+agent-u	model	11	0	3
+agent-s	function
+-	web_search
+agent-s	function
+agent-t	function
+-	web_search
+agent-t	function
+agent-u	function
+-	web_search
+agent-u	function

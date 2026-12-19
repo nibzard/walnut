@@ -1,8 +1,5 @@
 use crate::Result;
-use crate::wasm::{
-    DEFAULT_FUEL, DEFAULT_MEMORY, Registry, compile_wat_or_wasm, run_pure_json,
-    run_pure_json_cached,
-};
+use crate::wasm::{Registry, compile_wat_or_wasm, entry, run_pure_json, run_pure_json_cached};
 use rusqlite::{
     Connection, Result as SqlResult,
     functions::FunctionFlags,
@@ -15,7 +12,22 @@ use rusqlite::{
 use std::{
     borrow::Cow,
     ffi::{CStr, c_int},
+    fmt,
 };
+
+fn user_err(e: impl fmt::Display) -> rusqlite::Error {
+    rusqlite::Error::UserFunctionError(e.to_string().into())
+}
+
+fn scalar_input_json(val: ValueRef<'_>) -> SqlResult<String> {
+    Ok(match val {
+        ValueRef::Null => "null".to_string(),
+        ValueRef::Integer(n) => n.to_string(),
+        ValueRef::Real(n) => n.to_string(),
+        ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
+        ValueRef::Blob(_) => return Err(user_err("expected JSON/scalar input")),
+    })
+}
 
 fn arg_bytes(val: ValueRef<'_>) -> Result<Vec<u8>> {
     match val {
@@ -92,62 +104,26 @@ pub fn register(db: &Connection, registry: Registry) -> Result<()> {
         flags | FunctionFlags::SQLITE_INNOCUOUS,
         |ctx| {
             let text = ctx.get::<String>(0)?;
-            compile_wat_or_wasm(text.as_bytes())
-                .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+            compile_wat_or_wasm(text.as_bytes()).map_err(user_err)
         },
     )?;
     db.create_scalar_function("wasm_eval", 3, flags, |ctx| {
-        let module = arg_bytes(ctx.get_raw(0))
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))?;
-        let func = ctx.get::<String>(1)?;
-        let input = match ctx.get_raw(2) {
-            ValueRef::Null => "null".to_string(),
-            ValueRef::Integer(n) => n.to_string(),
-            ValueRef::Real(n) => n.to_string(),
-            ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
-            ValueRef::Blob(_) => {
-                return Err(rusqlite::Error::UserFunctionError(
-                    "expected JSON/scalar input".into(),
-                ));
-            }
-        };
-        run_pure_json(&module, &func, &input, DEFAULT_FUEL, DEFAULT_MEMORY)
-            .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+        run_pure_json(
+            &arg_bytes(ctx.get_raw(0)).map_err(user_err)?,
+            &ctx.get::<String>(1)?,
+            &scalar_input_json(ctx.get_raw(2))?,
+        )
+        .map_err(user_err)
     })?;
-    let reg_scalar = registry.clone();
+    let scalar = registry.clone();
     db.create_scalar_function("wasm_call", 3, flags, move |ctx| {
         let name = ctx.get::<String>(0)?;
         let func = ctx.get::<String>(1)?;
-        let input = match ctx.get_raw(2) {
-            ValueRef::Null => "null".to_string(),
-            ValueRef::Integer(n) => n.to_string(),
-            ValueRef::Real(n) => n.to_string(),
-            ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned(),
-            ValueRef::Blob(_) => {
-                return Err(rusqlite::Error::UserFunctionError(
-                    "expected JSON/scalar input".into(),
-                ));
-            }
-        };
-        let entry = {
-            let guard = reg_scalar.read().unwrap_or_else(|e| e.into_inner());
-            guard.get(&name).cloned()
-        }
-        .ok_or_else(|| {
-            rusqlite::Error::UserFunctionError(format!("unknown WASM module {name}").into())
-        })?;
-        run_pure_json_cached(
-            &entry.wasm,
-            entry
-                .precompiled
-                .as_ref()
-                .map(|(k, b)| (k.as_str(), b.as_slice())),
-            &func,
-            &input,
-            DEFAULT_FUEL,
-            DEFAULT_MEMORY,
-        )
-        .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))
+        let input = scalar_input_json(ctx.get_raw(2))?;
+        let found =
+            entry(&scalar, &name).ok_or_else(|| user_err(format!("unknown WASM module {name}")))?;
+        run_pure_json_cached(&found.wasm, found.precompiled.as_ref(), &func, &input)
+            .map_err(user_err)
     })?;
     const VTAB: Module<WasmTab> = Module::eponymous_only_module();
     db.create_module("wasm_vtab", &VTAB, Some(registry))?;
@@ -193,36 +169,27 @@ unsafe impl VTab for WasmTab {
     }
 
     fn best_index(&self, info: &mut IndexInfo) -> SqlResult<bool> {
-        let mut mod_ok = false;
-        let mut fn_ok = false;
-        let mut in_ok = false;
+        let mut used = [false; 3];
         for (constraint, mut usage) in info.constraints_and_usages() {
             if !constraint.is_usable()
                 || constraint.operator() != IndexConstraintOp::SQLITE_INDEX_CONSTRAINT_EQ
             {
                 continue;
             }
-            match constraint.column() {
-                COL_MODULE if !mod_ok => {
-                    mod_ok = true;
-                    usage.set_argv_index(1);
-                    usage.set_omit(true);
-                }
-                COL_FUNC if !fn_ok => {
-                    fn_ok = true;
-                    usage.set_argv_index(2);
-                    usage.set_omit(true);
-                }
-                COL_INPUT if !in_ok => {
-                    in_ok = true;
-                    usage.set_argv_index(3);
-                    usage.set_omit(true);
-                }
-                _ => {}
+            let slot = match constraint.column() {
+                COL_MODULE => 0,
+                COL_FUNC => 1,
+                COL_INPUT => 2,
+                _ => continue,
+            };
+            if !used[slot] {
+                used[slot] = true;
+                usage.set_argv_index(slot as c_int + 1);
+                usage.set_omit(true);
             }
         }
-        if mod_ok && fn_ok {
-            info.set_idx_num(if in_ok { 3 } else { 2 });
+        if used[0] && used[1] {
+            info.set_idx_num(if used[2] { 3 } else { 2 });
             info.set_estimated_cost(10.0);
             info.set_estimated_rows(50);
             Ok(true)
@@ -265,39 +232,24 @@ unsafe impl VTabCursor for WasmTabCursor {
         self.pos = 0;
         let (module_bytes, precompiled) = match args.get::<Value>(0)? {
             Value::Blob(b) => (b, None),
-            Value::Text(name_or_wat) => {
-                let maybe_reg = {
-                    let guard = self.registry.read().unwrap_or_else(|e| e.into_inner());
-                    guard.get(&name_or_wat).cloned()
-                };
-                match maybe_reg {
-                    Some(entry) => (entry.wasm, entry.precompiled),
-                    None => (name_or_wat.into_bytes(), None),
-                }
-            }
-            _ => {
-                return Err(rusqlite::Error::UserFunctionError(
-                    "wasm_vtab requires module BLOB/name/WAT".into(),
-                ));
-            }
+            Value::Text(name_or_wat) => match entry(&self.registry, &name_or_wat) {
+                Some(found) => (found.wasm, found.precompiled),
+                None => (name_or_wat.into_bytes(), None),
+            },
+            _ => return Err(user_err("wasm_vtab requires module BLOB/name/WAT")),
         };
-        let func = args.get::<String>(1)?;
         let input = if idx_num >= 3 {
             value_to_json(args, 2)
         } else {
-            "null".into()
+            "null".to_string()
         };
         let out = run_pure_json_cached(
             &module_bytes,
-            precompiled
-                .as_ref()
-                .map(|(k, b)| (k.as_str(), b.as_slice())),
-            &func,
+            precompiled.as_ref(),
+            &args.get::<String>(1)?,
             &input,
-            DEFAULT_FUEL,
-            DEFAULT_MEMORY,
         )
-        .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))?;
+        .map_err(user_err)?;
         self.rows = json_elements(&out);
         Ok(())
     }

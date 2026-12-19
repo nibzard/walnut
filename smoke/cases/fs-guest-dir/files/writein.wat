@@ -1,0 +1,16 @@
+(module
+  (import "wasi_snapshot_preview1" "path_open" (func $path_open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 1024) "made/new.txt")
+  (data (i32.const 1100) "made by a guest")
+  (func (export "run") (result i64)
+    (local $o i32)
+    (local.set $o (call $path_open (i32.const 3) (i32.const 1) (i32.const 1024) (i32.const 12)
+                        (i32.const 1) (i64.const 64) (i64.const 0) (i32.const 0) (i32.const 0)))
+    (if (i32.eqz (local.get $o))
+      (then
+        (i32.store (i32.const 64) (i32.const 1100))
+        (i32.store (i32.const 68) (i32.const 15))
+        (drop (call $fd_write (i32.load (i32.const 0)) (i32.const 64) (i32.const 1) (i32.const 32)))))
+    (i64.extend_i32_u (local.get $o))))

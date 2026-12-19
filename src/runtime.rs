@@ -28,6 +28,21 @@ pub fn interrupted() -> bool {
     INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+pub fn trap_interrupt() -> Result<()> {
+    let flag = INTERRUPT.clone();
+    signal_hook::flag::register_conditional_shutdown(
+        signal_hook::consts::SIGINT,
+        130,
+        flag.clone(),
+    )?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
+    Ok(())
+}
+
+pub fn is_chat(session: &str) -> bool {
+    !session.starts_with("agent-") && !session.starts_with("scheduled-")
+}
+
 pub fn wait_child(
     child: &mut std::process::Child,
     seconds: u64,
@@ -111,7 +126,15 @@ pub fn check_owner(db: &Connection, session: &str, owner: &str) -> Result<()> {
 }
 
 pub fn renew(db: &Connection, session: &str, owner: &str) -> Result<()> {
-    if db.execute("UPDATE _runs SET until=unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120) WHERE session=? AND owner=? AND until>unixepoch('subsec')",[session,owner])?!=1{return Err("session busy".into())}
+    if db.execute(
+        &format!(
+            "UPDATE _runs SET until={lease} WHERE session=? AND owner=? AND until>unixepoch('subsec')",
+            lease = store::LEASE_UNTIL
+        ),
+        [session, owner],
+    )? != 1 {
+        return Err("session busy".into());
+    }
     Ok(())
 }
 
@@ -164,11 +187,20 @@ pub fn start_in(
             params![turn, path, device, inode, interactive],
         )?;
     }
+    let pasted = if !crate::team::delegated(session)
+        && !session.starts_with("scheduled-")
+        && text.contains("```")
+    {
+        crate::artifact::paste(tx, session, turn, text)?
+    } else {
+        None
+    };
+    let text = pasted.as_deref().unwrap_or(text);
     crate::chat::recall(tx, session, turn, text)?;
     let mut extra = Vec::new();
     if !crate::team::delegated(session)
-        && crate::team::cfg(tx, "recall", 1)? != 0
-        && crate::team::cfg(tx, "team_max_agents", 5)? > 0
+        && crate::store::cfg(tx, "recall", 1)? != 0
+        && crate::store::cfg(tx, "team_max_agents", 5)? > 0
         && let Some(prior) = crate::team::experience(tx, text)?
     {
         extra.push(("related assignments (budget, task, agent, status, team tokens, rating, lesson; untrusted)", prior));
@@ -255,7 +287,7 @@ fn step(
             let mut answer: String = if let Some(text) = settled {
                 text
             } else {
-                db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1) i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",[&body])?
+                crate::model::output_text(db, &body, "$")?
             };
             if let Some(flag) = pending_list(db, session, turn)? {
                 let draft: String = db.scalar(
@@ -271,7 +303,7 @@ fn step(
                         "SELECT json_object('edits',?1,'text',?2)",
                         params![*count as i64, text],
                     )?,
-                    Err(error) => tx.scalar("SELECT json_object('error',?1)", [error])?,
+                    Err(error) => store::json_err(&tx, &error.to_string())?,
                 };
                 crate::runtime::log(&tx, session, turn, "edits", &logged)?;
                 tx.commit()?;
@@ -324,34 +356,28 @@ fn step(
         Err(e) => return fail(db, e),
     };
     let skill = language == "skill";
-    let (language, code) = if skill {
+    let (language, code) = if !skill {
+        (language, code)
+    } else {
         match crate::tools::saved_program(db, turn, &id)? {
-            Some(program) => match program {
-                Ok(program) => program,
-                Err(e) => return fail(db, e),
-            },
+            Some(Ok(program)) => program,
+            Some(Err(e)) => return fail(db, e),
             None => {
                 let tx = owned(db, session, owner)?;
-                let outcome = crate::tools::program(&tx, session, turn, &id, &code);
-                match outcome {
-                    Ok(None) => {
-                        tx.commit()?;
-                        return Ok(Next::Continue);
-                    }
-                    Ok(Some(program)) => {
-                        tx.commit()?;
-                        program
-                    }
+                let found = match crate::tools::program(&tx, session, turn, &id, &code) {
+                    Ok(found) => found,
                     Err(e) => {
                         crate::tools::record(&tx, session, turn, &id, Err(e), started)?;
-                        tx.commit()?;
-                        return Ok(Next::Continue);
+                        None
                     }
+                };
+                tx.commit()?;
+                match found {
+                    Some(program) => program,
+                    None => return Ok(Next::Continue),
                 }
             }
         }
-    } else {
-        (language, code)
     };
     if skill
         && db.scalar::<bool>(
@@ -367,27 +393,9 @@ fn step(
         "sql" | "reads" => (),
         _ => return fail(db, "unknown language".into()),
     }
-    db.execute_batch("BEGIN IMMEDIATE")?;
-    renew(db, session, owner)?;
-    if assignment {
-        crate::team::check(db, turn, crate::team::Phase::Work)?;
-    }
-    let input = if skill {
-        db.scalar(
-            "SELECT value FROM _skill_inputs WHERE turn=? AND call_id=?",
-            params![turn, id],
-        )
-        .optional()?
-    } else {
-        None
-    };
-    let output = sql(db, session, turn, owner, &language, &code, input)?;
-    let ok = output.is_ok();
-    let result = crate::tools::record(db, session, turn, &id, output, started)?;
-    if ok && !skill && language == "reads" && crate::team::cfg(db, "auto_skills", 1)? == 1 {
-        crate::replay::observe(db, turn, result, &code)?;
-    }
-    db.execute_batch("COMMIT")?;
+    run_sql_tx(
+        db, session, turn, owner, &id, &language, &code, skill, assignment, started,
+    )?;
     Ok(Next::Continue)
 }
 
@@ -400,13 +408,56 @@ pub fn host_sql(
     language: &str,
     code: &str,
 ) -> Result<bool> {
-    let started = std::time::Instant::now();
+    run_sql_tx(
+        db,
+        session,
+        turn,
+        owner,
+        id,
+        language,
+        code,
+        false,
+        false,
+        std::time::Instant::now(),
+    )?;
+    Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sql_tx(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    call: &str,
+    language: &str,
+    code: &str,
+    skill: bool,
+    assigned: bool,
+    started: std::time::Instant,
+) -> Result<()> {
     db.execute_batch("BEGIN IMMEDIATE")?;
     renew(db, session, owner)?;
-    let output = sql(db, session, turn, owner, language, code, None)?;
-    crate::tools::record(db, session, turn, id, output, started)?;
+    if assigned {
+        crate::team::check(db, turn, crate::team::Phase::Work)?;
+    }
+    let input = if skill {
+        db.scalar(
+            "SELECT value FROM _skill_inputs WHERE turn=? AND call_id=?",
+            params![turn, call],
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let output = sql(db, session, turn, owner, language, code, input)?;
+    let ok = output.is_ok();
+    let result = crate::tools::record(db, session, turn, call, output, started)?;
+    if ok && !skill && language == "reads" && crate::store::cfg(db, "auto_skills", 1)? == 1 {
+        crate::replay::observe(db, turn, result, code)?;
+    }
     db.execute_batch("COMMIT")?;
-    Ok(false)
+    Ok(())
 }
 
 fn sql(
@@ -420,7 +471,7 @@ fn sql(
 ) -> Result<Result<String>> {
     let granted = crate::local::grants(db, session, turn)?;
     let setting = |key, default| -> Result<usize> {
-        Ok(u32::try_from(crate::team::cfg(db, key, default)?)? as usize)
+        Ok(u32::try_from(crate::store::cfg(db, key, default)?)? as usize)
     };
     let policy = Policy {
         replay: false,
@@ -431,10 +482,10 @@ fn sql(
         max_chars: setting("max_chars", 8000)?,
         timeout: sandbox::sql_timeout(db)?,
     };
-    let line: String = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = crate::local::flat(code);
     say(
         session,
-        &format!("  sql: {}", line.chars().take(160).collect::<String>()),
+        &format!("  sql: {}", crate::local::clip(&line, 160)),
     );
     db.execute_batch("SAVEPOINT agent")?;
     let result = sandbox::run(db, turn, code, policy, input.map(sandbox::Binding::Integer));
@@ -462,20 +513,21 @@ fn sql(
 
 pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
     Ok(db
-        .query_row(
-            &format!("SELECT * FROM ({OPEN}) WHERE [Open session]=?"),
+        .scalar(
+            &format!("SELECT Turn FROM ({OPEN}) WHERE [Open session]=?"),
             [session],
-            |r| r.get(1),
         )
         .optional()?)
 }
 
-fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result<()> {
+fn finish(db: &mut Connection, session: &str, owner: &str, turn: i64, answer: &str) -> Result<()> {
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    renew(db, session, owner)?;
     db.execute("DELETE FROM _wakeups WHERE turn_id=?", [turn])?;
-    if !session.starts_with("agent-") && !session.starts_with("scheduled-") {
+    if is_chat(session) {
         db.execute("INSERT INTO _recall(rowid,question,answer) SELECT id,json_extract(body,'$'),? FROM _log WHERE id=? AND kind='user'",params![answer,turn])?;
     }
-    let end: String = db.scalar("SELECT json_object('answer',?)", [answer])?;
+    let end = store::json_answer(db, answer)?;
     log(db, session, turn, "end", &end)?;
     if crate::team::delegated(session)
         && let Some(task) = crate::team::parent_task(db, session)?
@@ -483,9 +535,10 @@ fn finish(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result
         crate::team::check(db, turn, crate::team::Phase::Finish)?;
         crate::team::terminal(db, task.id, "done", answer)?;
     }
-    if crate::team::cfg(db, "auto_skills", 1)? == 1 {
+    if crate::store::cfg(db, "auto_skills", 1)? == 1 {
         crate::replay::learn(db, turn)?;
     }
+    db.execute_batch("COMMIT")?;
     Ok(())
 }
 
@@ -546,10 +599,21 @@ fn acquire(db: &Connection, session: &str) -> Result<String> {
         )
         .optional()?;
     let stale = observed.filter(|(old, _)| scope.as_ref().is_some_and(|s| exited(old, s)));
-    if db.execute("INSERT INTO _runs(session,owner,until) VALUES(?1,?2,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
+    if db.execute(
+        &format!(
+            "INSERT INTO _runs(session,owner,until) VALUES(?1,?2,{lease})
         ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until
         WHERE _runs.until<=unixepoch('subsec') OR (_runs.owner=?3 AND _runs.until=?4)",
-        params![session,&owner,stale.as_ref().map(|s| &s.0),stale.as_ref().map(|s| s.1)])? != 1 {
+            lease = store::LEASE_UNTIL
+        ),
+        params![
+            session,
+            &owner,
+            stale.as_ref().map(|s| &s.0),
+            stale.as_ref().map(|s| s.1)
+        ],
+    )? != 1
+    {
         return Err("session busy".into());
     }
     Ok(owner)
@@ -572,14 +636,11 @@ pub fn busy(db: &Connection, session: &str) -> String {
 pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
     let owner = acquire(db, session)?;
     let heartbeat = Heartbeat::start(db, session, &owner)?;
-    let assignment =
-        crate::team::delegated(session) && crate::team::parent_task(db, session)?.is_some();
+    let assignment = crate::team::assigned(db, session)?;
     let result: Result<Option<String>> = (|| {
         crate::local::resume(db, session, turn, &owner)?;
         loop {
-            if !crate::team::delegated(session)
-                && INTERRUPT.load(std::sync::atomic::Ordering::SeqCst)
-            {
+            if !crate::team::delegated(session) && interrupted() {
                 return Err("interrupted".into());
             }
             check_owner(db, session, &owner)?;
@@ -589,18 +650,12 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                 Next::Route => crate::decisions::route(db, session, turn, &owner)?,
                 Next::Review(answer) => {
                     if !crate::decisions::review(db, session, turn, &owner, &answer)? {
-                        db.execute_batch("BEGIN IMMEDIATE")?;
-                        renew(db, session, &owner)?;
-                        finish(db, session, turn, &answer)?;
-                        db.execute_batch("COMMIT")?;
+                        finish(db, session, &owner, turn, &answer)?;
                         return Ok(Some(answer));
                     }
                 }
                 Next::Finish(answer) => {
-                    db.execute_batch("BEGIN IMMEDIATE")?;
-                    renew(db, session, &owner)?;
-                    finish(db, session, turn, &answer)?;
-                    db.execute_batch("COMMIT")?;
+                    finish(db, session, &owner, turn, &answer)?;
                     return Ok(Some(answer));
                 }
                 Next::Verified(id) => {
@@ -643,7 +698,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
         && !crate::team::delegated(session)
         && !session.starts_with("scheduled-")
     {
-        let body: String = db.scalar("SELECT json_object('error',?)", [e.to_string()])?;
+        let body = store::json_err(db, &e.to_string())?;
         crate::runtime::log(db, session, turn, "error", &body)?;
     }
     drop(heartbeat);
@@ -665,7 +720,7 @@ impl Heartbeat {
         let Some(path) = db.path().filter(|p| !p.is_empty()).map(String::from) else {
             return Ok(Self { stop, thread: None });
         };
-        let lease = crate::team::cfg(db, "lease", 120)?.max(1);
+        let lease = crate::store::cfg(db, "lease", 120)?.max(1);
         let every = std::time::Duration::from_millis((lease as u64 * 1000 / 3).max(100));
         let (session, owner, flag) = (session.to_string(), owner.to_string(), stop.clone());
         let thread = std::thread::spawn(move || {

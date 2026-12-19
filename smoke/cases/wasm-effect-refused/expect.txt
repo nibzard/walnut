@@ -1,0 +1,11 @@
+clock	1	clock_now	1	0		<clock>
+del	1	sql_exec	0	0	fatal	{"error":"SQL write denied by capability policy. Start a new turn with --allow-destructive","fatal":true}
+cli-N	1	clock_now	0	0	fatal	{"error":"effect request has arguments and top-level fields. Send one form","fatal":true}
+agent-s	result	error: error while executing at wasm backtrace:
+agent-s	result	25
+agent-s	end	NULL
+wasm-cli	result	error: WASM trap: error while executing at wasm
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+1	one

@@ -30,6 +30,30 @@ pub fn clear(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+pub const FS: [&str; 2] = ["fs_blobs", "fs_entries"];
+
+pub fn record(tx: &Connection, turn: i64, sql: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO _undo(turn,sql) VALUES(?,?)",
+        rusqlite::params![turn, sql],
+    )?;
+    Ok(())
+}
+
+pub fn track<T>(
+    db: &Connection,
+    turn: i64,
+    destructive: bool,
+    tables: &[&str],
+    run: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    let mut u = Undo::new(db, turn, destructive)?;
+    u.cover(db, tables)?;
+    let out = run(db);
+    u.reset(db)?;
+    out
+}
+
 pub struct Undo {
     turn: i64,
     destructive: bool,
@@ -60,16 +84,16 @@ impl Undo {
         Ok(())
     }
 
-    pub fn cover(&mut self, db: &Connection, tables: &[String]) -> Result<()> {
+    pub fn cover(&mut self, db: &Connection, tables: &[impl AsRef<str>]) -> Result<()> {
         for name in tables {
+            let name = name.as_ref();
             if !self.covered.insert(name.to_lowercase()) {
                 continue;
             }
-            let found: Option<(String, bool)> = db
-                .query_row(
+            let found = db
+                .tuple::<(String, bool)>(
                     "SELECT name,wr FROM pragma_table_list WHERE schema='main' AND type='table' AND name=? COLLATE NOCASE AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*'",
                     [name],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
             if let Some((table, without)) = found {
@@ -83,12 +107,13 @@ impl Undo {
     fn table(&self, db: &Connection, i: usize, table: &str, without: bool) -> Result<()> {
         let (prefix, turn) = (&self.prefix, self.turn);
         let t = ident(table);
+        let outbox = table.eq_ignore_ascii_case("outbox");
         if (!self.destructive
             && !table.eq_ignore_ascii_case("fs_entries")
             && !table.eq_ignore_ascii_case("fs_blobs"))
-            || table.eq_ignore_ascii_case("outbox")
+            || outbox
         {
-            let denied = if table.eq_ignore_ascii_case("outbox") {
+            let denied = if outbox {
                 "cannot delete from outbox. A turn can only add a pending delivery with --allow-delivery".to_string()
             } else {
                 format!(

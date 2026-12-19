@@ -1,0 +1,11 @@
+v
+drop	committed	sql:1 fs:0
+ftsdrop	committed	sql:1 fs:0
+1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "ALTER TABLE u RENAME TO v; INSERT INTO v VALUES('x')"}}	"ok, 1 rows changed\n(not undoable: u)"
+2	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT a FROM v"}}	"[1] a\nx"
+1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "BEGIN"}}	{"error":"cannot open or change a transaction in workspace SQL. Walnut commits each effect as one transaction"}
+1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "CREATE TRIGGER tg AFTER INSERT ON v BEGIN SELECT 1; END"}}	{"error":"cannot create trigger tg. A trigger is not available in workspace SQL"}
+1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "ANALYZE"}}	{"error":"cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql"}
+2	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "REINDEX"}}	{"error":"cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql"}
+3	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT 1"}}	"[1] 1\n1"
+1

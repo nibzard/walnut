@@ -1,0 +1,10 @@
+agent-u0	error: use a public HTTP or HTTPS URL
+agent-u1	error: use a public HTTP or HTTPS URL
+agent-u2	error: use a public HTTP or HTTPS URL
+agent-u3	error: use a public HTTP or HTTPS URL
+agent-u4	error: use the default HTTP or HTTPS port
+agent-u5	error: source host has no public address
+agent-u6	error: source host has no public address
+agent-u7	error: relative URL without a base
+agent-u8	error: source host has no public address
+agent-u9	error: source host has no public address

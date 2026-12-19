@@ -1,0 +1,59 @@
+{
+ "prompt": "Fork a branch, show its diff and commit it.",
+ "replies": [
+  {
+   "id": "fx",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"branch_fork\\\", \\\"arguments\\\": {\\\"label\\\": \\\"guest\\\"}}\")\n  (data (i32.const 1536) \"{\\\"kind\\\": \\\"branch_diff\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (data (i32.const 2048) \"{\\\"kind\\\": \\\"branch_commit\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (data (i32.const 2560) \"{\\\"kind\\\": \\\"branch_fork\\\", \\\"arguments\\\": {\\\"label\\\": \\\"spare\\\"}}\")\n  (data (i32.const 3072) \"{\\\"kind\\\": \\\"branch_discard\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 56) (i32.const 8192) (i32.const 4096))))\n    (memory.copy (i32.const 5120) (i32.const 8203) (i32.const 16))\n    (memory.copy (i32.const 1585) (i32.const 5120) (i32.const 16))\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1536) (i32.const 68) (i32.const 8192) (i32.const 4096))))\n    (memory.copy (i32.const 2099) (i32.const 5120) (i32.const 16))\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 2048) (i32.const 70) (i32.const 8192) (i32.const 4096))))\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 2560) (i32.const 56) (i32.const 8192) (i32.const 4096))))\n    (memory.copy (i32.const 5120) (i32.const 8203) (i32.const 16))\n    (memory.copy (i32.const 3124) (i32.const 5120) (i32.const 16))\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 3072) (i32.const 71) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n))\n  ))\n"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE kind='result'"
+   ],
+   "save": "turn"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$turn",
+    "fx"
+   ],
+   "contains": [
+    "replayed: 267",
+    "recorded: 267"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$turn",
+    "fx"
+   ],
+   "contains": [
+    "replayed: 267",
+    "recorded: 267"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "list"
+   ],
+   "contains": [
+    "guest\tcommitted\t2\tsql:0 fs:0",
+    "spare\tdiscarded\t2\t"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+4 ['data', 'id', 'name', 'note', 'price']
+1 float 1.5 'it\'s "quoted" \\ back' None 00FF10
+2 float 0.0 '\nünïcødé 𝄞\x00x' 'line 1\n\tline 2' 
+3 float 9.223372036854776e+18 'plain' '' DEADBEEF
+4 float 0.1 None 'tab\tend' None
+75 1 75 int
+1 22504
+[{'n': 2}] [{'n': 2}] [{'n': 1}]
+1	sql_query	1	247	108
+2	sql_query	1	392	69
+3	sql_query	1	22535	69
+4	sql_query	1	30	109
+5	sql_query	1	30	163
+6	sql_query	1	30	155

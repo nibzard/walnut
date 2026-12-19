@@ -1,0 +1,102 @@
+{
+ "setup": "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\n",
+ "replies": [
+  {
+   "id": "del",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"DELETE FROM t\\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 60) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+   }
+  },
+  {
+   "id": "clock",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"clock_now\\\"}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 25) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+   }
+  },
+  {
+   "text": "The turn has no grant for a destructive change."
+  }
+ ],
+ "turns": [
+  {
+   "session": "s",
+   "prompt": "Delete row 1 with a guest, then read the clock."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE session='agent-s'"
+   ],
+   "save": "turn"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$turn",
+    "del"
+   ],
+   "contains": [
+    "replayed: error: error while executing at wasm backtrace:",
+    "SQL write denied by capability policy",
+    "recorded: error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "mixed.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "effect request has arguments and top-level fields. Send one form"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "trap.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:",
+    "wasm `unreachable` instruction executed"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE session='wasm-cli'"
+   ],
+   "save": "cli"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$cli",
+    "cli-$cli"
+   ],
+   "contains": [
+    "replayed: error: error while executing at wasm backtrace:",
+    "recorded: error: error while executing at wasm backtrace:",
+    "unreachable"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id, v FROM t"
+   ],
+   "reply": "1\tone"
+  }
+ ]
+}

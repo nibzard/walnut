@@ -602,3 +602,59 @@ and [the record of `4a54e41`](../notes/guide-checks.md#release-checks-on-4a54e41
 | Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | Pass: eight TLC models and four Lean models. The two expected counterexamples reproduce. The four Anneal receipts of 2026-12-13 hold the digests of the unchanged modules. |
 | Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | Pass: 33 trials on `7e0528ab…`, all `ok`, all facts correct on both arms. The candidate cost less: 0.21 dollars against 0.45 for 15 trials with one agent. |
 | Review | Verify each finding against the candidate. Record remaining limitations. | Done. Commit `fd730fa` repairs ten defects from the review of `4a54e41`. Each repair has a check. The first check with a real provider found one defect, the sign-in from another computer. Commit `a7effa8` repairs it. The other checks on `7e0528ab…` found no defect. |
+
+## Context and recovery
+
+Run `python3 benchmark/prefix.py target/ci/walnut` from the repository
+root with the Python runtime installed. This uses a scripted provider.
+The checks cover long results, team mail, permission changes between
+turns, workspace snapshots and both kinds of automatic compaction.
+
+Run `python3 benchmark/context.py target/ci/walnut` for nine paid model
+runs in temporary workspaces. Add `--routed` to enable Luna routing and
+draft review. Use `--rounds 1` for one run per mode. The script rotates
+mode order and uses the same ledger size in each group of three runs.
+It checks the receipt count and final answer against the database.
+Repeated reads count exact repeated read commands after normalization.
+The recovery flag detects references to the journal or recovery skill.
+It does not prove which evidence the model used. The cost estimate uses
+the rates in [agents.py](agents.py) for all calls, including summaries.
+See the [results and limits](../notes/advent-of-harnesses.md).
+
+## Measure complete inputs
+
+Run the [complete-inputs benchmark](complete_inputs.py) from the
+repository root with the Python runtime installed. It uses temporary
+workspaces and a local model stub. It makes no provider calls.
+
+```sh
+cargo build --profile ci --locked
+python3 benchmark/complete_inputs.py --repeat 5 --turns \
+  --json benchmark/.runs/complete-inputs.json \
+  --bin base=target/walnut-before \
+  --bin candidate=target/ci/walnut:query,paste
+```
+
+Each `--bin NAME=PATH[:FEATURES]` adds one executable. The features tell
+the script which interfaces the scripted replies can use: `query` for
+`walnut.query` and `paste` for a file block. The script runs each task on
+each executable in a new workspace. It exits with code 1 when one run is
+not correct.
+
+| Task | Turns | The script checks |
+| --- | --- | --- |
+| `recover` | Two programs fail in turn 1. Turn 2 recovers both from the journal. | The SHA-256 of each recovered file equals the digest of the original. |
+| `meals` | Read a CSV with 207 rows and 55 days. Compare it with a copy in which one amount is 250 higher. Read the file again in a new session. | The 55 daily totals equal the totals of the generator. Only `2026-10-11` changes, by 250. |
+
+For each turn the script records the model requests, the read statements,
+the request bytes, the new bytes after the longest common prefix with the
+previous request, the bytes of the model rows, the journal bytes, and the
+effects by kind. `--turns` prints one line for each turn. `--json` keeps
+all runs.
+
+The stub reports a fixed token usage. Request bytes, new bytes, and model
+bytes are the proxies for input tokens, uncached input tokens, and output
+tokens. The script does not measure tokens, model latency, or the method
+that a live model selects. The scripts for the old interfaces use the
+fewest calls that these interfaces need, so the old cost is a lower bound.
+The [results](../notes/2026-12-19-complete-inputs.md) compare three builds.

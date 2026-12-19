@@ -1,0 +1,10 @@
+1	a fresh table
+2	from main
+1	one
+2	two
+0
+rows	committed	sql:23 fs:0
+drop	committed	sql:1 fs:0
+fresh	committed	sql:11 fs:0
+race	active	NULL
+2

@@ -1,0 +1,58 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL);\nINSERT INTO fs_blobs(sha256,size,data) VALUES('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',3,X'616263');\nINSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/a.txt','file','ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',420,3,1700000000,NULL);\n",
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "mode"
+   ],
+   "save": "branch"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "sql",
+    "UPDATE fs_entries SET mode=600 WHERE path='/a.txt'"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$branch"
+   ],
+   "contains": [
+    ",\"fs_changed\":[\"/a.txt\"],\"sql_tables\":[],\"dropped_tables\":[],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$branch"
+   ],
+   "contains": [
+    "\"committed\":true,\"sql_ops\":0,\"fs_ops\":1"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT path, mode, size FROM fs_entries ORDER BY path"
+   ],
+   "contains": [
+    "/a.txt\t600\t3"
+   ]
+  }
+ ]
+}

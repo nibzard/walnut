@@ -1,0 +1,69 @@
+{
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "create.wat"
+   ],
+   "contains": [
+    "\n15\n"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE session='wasm-cli'"
+   ],
+   "save": "create"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$create",
+    "cli-$create"
+   ],
+   "status": 1,
+   "excludes": [
+    "replayed:"
+   ],
+   "error_contains": [
+    "Walnut \u00b7 error while executing at wasm backtrace:",
+    "wasm `unreachable` instruction executed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "mkdir.wat"
+   ],
+   "contains": [
+    "\n0\n"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE session='wasm-cli'"
+   ],
+   "save": "make"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$make",
+    "cli-$make"
+   ],
+   "status": 1,
+   "contains": [
+    "replayed: 63\nrecorded: 0\n"
+   ],
+   "error": "Walnut \u00b7 replay output differed from recorded journal output"
+  }
+ ]
+}

@@ -11,9 +11,13 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [MCP client](../notes/mcp-client.md): optional servers, attached for each chat
 - [Code Mode for agents](../notes/code-mode.md) and how to measure it
 - [Runtime decisions](topics/sqlite-runtime.md)
+- [Walnut Cloud on one node](../notes/walnut-cloud-v1.md) and the [long-term vision](../notes/walnut-cloud-spec.md)
 - [Project intent](projects/walnut/intent.md)
 - [Research notes](../notes/sqlite-runtime.md) and [implementation learnings](../learnings.md)
 - [Improvement plan](../notes/improvement-plan.md): the order of work from the lessons of 2026-12-15
+- [Audit fixes and code reduction](../notes/2026-12-18-audit-fixes.md): the shared helpers of the audit of 2026-12-17, the defects that it showed, and the proofs of each change
+- [Bug fixes from a workspace review](../notes/2026-12-19-review-bug-fixes.md): the authorizer for Python SQL writes, and local reads for a spawned helper
+- [Complete inputs for Python programs](../notes/2026-12-19-complete-inputs.md): typed rows from `walnut.query`, a pasted file as a file block, and the measurements of each change
 
 Start here to find context. Read records as history, references as current
 understanding, and specs as intended behavior. Verify current state in its

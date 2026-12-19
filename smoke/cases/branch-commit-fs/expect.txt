@@ -1,0 +1,8 @@
+/	dir	493	0	NULL
+/b.txt	file	420	4	f44e64
+/docs	dir	493	0	NULL
+/docs/a.txt	file	420	5	8ed3f6
+8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8	5	b'alpha'
+f44e64e75f3948e9f73f8dfa94721c4ce8cbb4f265c4790c702b2d41cfbf2753	4	b'beta'
+0
+fs	committed	0	sql:0 fs:5

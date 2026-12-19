@@ -1,0 +1,284 @@
+{
+ "setup": "CREATE TABLE fx(x); INSERT INTO fx VALUES (1);",
+ "replies": [
+  {
+   "id": "read",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_read\\\", \\\"arguments\\\": {\\\"code\\\": \\\"SELECT count(*) AS c FROM fx\\\"}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 75) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "id": "mail",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"outbox_emit\\\", \\\"arguments\\\": {\\\"outbox_kind\\\": \\\"webhook\\\", \\\"payload\\\": {\\\"url\\\": \\\"https://example.com/hook\\\", \\\"note\\\": \\\"turn\\\"}}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 128) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "id": "wipe",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"DELETE FROM fx\\\"}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 61) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "id": "peek",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"host_call\\\", \\\"arguments\\\": {\\\"operation\\\": \\\"read_local\\\", \\\"arguments\\\": {\\\"path\\\": \\\"notes.txt\\\"}}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 99) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "text": "Done."
+  },
+  {
+   "id": "mail2",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"outbox_emit\\\", \\\"arguments\\\": {\\\"outbox_kind\\\": \\\"webhook\\\", \\\"payload\\\": {\\\"url\\\": \\\"https://example.com/hook\\\", \\\"note\\\": \\\"turn\\\"}}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 128) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "id": "wipe2",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"DELETE FROM fx\\\"}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 61) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "id": "peek2",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"host_call\\\", \\\"arguments\\\": {\\\"operation\\\": \\\"read_local\\\", \\\"arguments\\\": {\\\"path\\\": \\\"notes.txt\\\"}}}\")\n  (func (export \"run\") (result i64) (local $n i32)\n    (local.set $n (i32.add (local.get $n) (call $effect (i32.const 1024) (i32.const 99) (i32.const 8192) (i32.const 4096))))\n    (i64.extend_i32_u (local.get $n)))\n)\n"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-clock.wat"
+   ],
+   "reply": "25"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-read.wat"
+   ],
+   "reply": "12"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-insert.wat"
+   ],
+   "reply": "20"
+  },
+  {
+   "args": [
+    "sql",
+    "select x from fx order by x"
+   ],
+   "reply": "2"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-exec.wat"
+   ],
+   "reply": "70"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-fswrite.wat"
+   ],
+   "reply": "12"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-fsread.wat"
+   ],
+   "reply": "18"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-fsdel.wat"
+   ],
+   "reply": "13"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-outbox.wat"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-host.wat"
+   ],
+   "reply": "15"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-unknown.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-badjson.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-smallbuf.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-many.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-negptr.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-oob.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-biglen.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-utf8.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-outoob.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "fx-nomem.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "session": "plain",
+   "prompt": "Read, queue, delete and read a local file through effects."
+  },
+  {
+   "session": "granted",
+   "flags": [
+    "--allow-destructive",
+    "--allow-delivery",
+    "--allow-local"
+   ],
+   "prompt": "Queue, delete and read a local file through effects."
+  }
+ ]
+}

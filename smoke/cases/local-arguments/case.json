@@ -1,0 +1,17 @@
+{
+  "python": true,
+  "flags": ["--allow-local"],
+  "prompt": "Read and search sample.txt.",
+  "replies": [
+    {"id":"step0","exec":{"language":"python","code":"host('read_local', {'path':'sample.txt','offset':4,'limit':18000})"}},
+    {"id":"step1","exec":{"language":"python","code":"request('read_local', {'path':'sample.txt','limit':2})"}},
+    {"id":"step2","exec":{"language":"python","code":"request('read_local', {'path':'sample.txt','offset':1,'limit':2})"}},
+    {"id":"step3","exec":{"language":"python","code":"request('read_local', {'path':'sample.txt','limit':0})"}},
+    {"id":"step4","exec":{"language":"python","code":"host('search_local', {'path':'sample.txt','pattern':'join_code|JoinCode|provisioning_failed|Region','context':2})"}},
+    {"id":"step5","exec":{"language":"python","code":"request('search_local', {'path':'.','pattern':'^join_code$|^Region$'})"}},
+    {"id":"step6","exec":{"language":"python","code":"request('search_local', {'path':'sample.txt','query':'a|b'})"}},
+    {"id":"step7","exec":{"language":"python","code":"request('search_local', {'path':'sample.txt','query':'a','pattern':'b'})"}},
+    {"id":"dir","exec":{"language":"python","code":"request('read_local', {'path':'.','limit':1})"}},
+    {"id":"step8","exec":{"language":"python","code":"request('read_local', {'path':'sample.txt','offset':1,'limit':1})"}}
+  ]
+}

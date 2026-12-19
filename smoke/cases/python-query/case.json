@@ -1,0 +1,16 @@
+{
+ "python": true,
+ "prompt": "Read the rows with types.",
+ "setup": "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL, note TEXT, data BLOB);\nINSERT INTO items VALUES (1,'it''s \"quoted\" \\ back',1.5,NULL,x'00ff10'),\n (2,char(10)||'ünïcødé 𝄞'||char(0)||'x',-0.0,'line 1'||char(10)||char(9)||'line 2',x''),\n (3,'plain',9223372036854775807.0,'',x'deadbeef');\nINSERT INTO items VALUES (4,NULL,0.1,'tab'||char(9)||'end',NULL);\nCREATE TABLE nums(n INTEGER);\nINSERT INTO nums WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<75) SELECT n FROM c;\nCREATE TABLE long(id INTEGER PRIMARY KEY, t TEXT);\nINSERT INTO long VALUES (1, replace(hex(zeroblob(4500)),'00','ab ç ') || ' end');\n",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "rows = walnut.query(\"SELECT id, name, price, note, data FROM items ORDER BY id\")\nprint(len(rows), sorted(rows[0].keys()))\nfor row in rows:\n    print(row[\"id\"], type(row[\"price\"]).__name__, row[\"price\"], repr(row[\"name\"]), repr(row[\"note\"]), None if row[\"data\"] is None else row[\"data\"].hex().upper())\nmany = walnut.query(\"SELECT n FROM nums\")\nprint(len(many), many[0][\"n\"], many[-1][\"n\"], type(many[3][\"n\"]).__name__)\nlong = walnut.query(\"SELECT t FROM long\")\nprint(len(long), len(long[0][\"t\"]))\npositional = walnut.query(\"SELECT count(*) AS n FROM items WHERE id > ? AND id < ?\", [1, 4])\nnamed = walnut.query(\"SELECT count(*) AS n FROM items WHERE name = :name OR price = @price\", {\"name\": \"it's \\\"quoted\\\" \\\\ back\", \"price\": 0.1})\nflag = walnut.query(\"SELECT count(*) AS n FROM items WHERE data = :data OR note IS :missing\", {\"data\": bytes.fromhex(\"00ff10\"), \"missing\": None})\nprint(positional, named, flag)\n"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ]
+}

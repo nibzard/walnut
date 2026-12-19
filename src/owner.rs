@@ -1,27 +1,30 @@
-use crate::store::Query;
+use crate::store::{CHAT_USER, Query};
 use crate::terminal::Output;
-use crate::{Result, store};
+use crate::{Result, local, store};
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex};
 
-pub const SESSIONS: &str = "SELECT session AS Session,count(*) AS Turns,substr(replace(json_extract(body,'$'),char(10),' '),1,64) AS [Last message]
-        FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'
-        GROUP BY session ORDER BY max(id) DESC LIMIT 12";
+pub static SESSIONS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!("SELECT session AS Session,count(*) AS Turns,substr(replace(json_extract(body,'$'),char(10),' '),1,64) AS [Last message]
+        FROM _log WHERE {CHAT_USER}
+        GROUP BY session ORDER BY max(id) DESC LIMIT 12")
+});
 
 fn config(db: &Connection, args: &[String]) -> Result<()> {
     let defaults = store::defaults()?;
     let key = args.first();
+    let unknown = |k: &str| {
+        let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
+        format!("unknown setting {k}; use one of {}", known.join(", "))
+    };
     if let [k, v] = args {
-        if !defaults.iter().any(|(name, _, _)| name == k) {
-            let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
-            return Err(format!("unknown setting {k}; use one of {}", known.join(", ")).into());
-        }
-        let value = if defaults
+        let (_, _, numeric) = defaults
             .iter()
-            .any(|(name, _, numeric)| name == k && *numeric)
-        {
+            .find(|(name, _, _)| name == k)
+            .ok_or_else(|| unknown(k))?;
+        let value = if *numeric {
             let number = if k == "sql_timeout" {
                 v.parse::<f64>().ok().filter(|n| {
                     std::time::Duration::try_from_secs_f64(*n)
@@ -35,6 +38,9 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
                 v.parse::<i64>().ok().map(|n| n as f64)
             };
             match number {
+                Some(n) if k == "context_mode" && n > 2.0 => {
+                    return Err("context_mode must be 0, 1 or 2".into());
+                }
                 Some(n) if k == "lease" && n < 10.0 => {
                     return Err("lease must be at least 10 seconds".into());
                 }
@@ -52,8 +58,7 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
         !defaults.iter().any(|(name, _, _)| name == *k)
             && !settings.iter().any(|(name, _)| name == *k)
     }) {
-        let known: Vec<&str> = defaults.iter().map(|(n, _, _)| n.as_str()).collect();
-        return Err(format!("unknown setting {k}; use one of {}", known.join(", ")).into());
+        return Err(unknown(k).into());
     }
     for (name, default, _) in defaults {
         let value = settings
@@ -106,7 +111,7 @@ fn target(sql: &str) -> Option<(String, i64)> {
     Some((table.to_lowercase(), row))
 }
 
-fn written(path: &str, statements: &[String]) -> Result<Vec<Vec<(String, Option<i64>)>>> {
+fn conflict(path: &str, mine: &[String], later: &[(i64, String)]) -> Result<Option<(i64, String)>> {
     use rusqlite::hooks::{AuthAction::*, AuthContext, Authorization};
     let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let seen = Arc::new(Mutex::new(HashSet::new()));
@@ -126,23 +131,28 @@ fn written(path: &str, statements: &[String]) -> Result<Vec<Vec<(String, Option<
         }
         Authorization::Allow
     }))?;
-    let mut tables = Vec::with_capacity(statements.len());
-    for sql in statements {
+    let touched = |sql: &str| {
         seen.lock().unwrap().clear();
         let _ = db.prepare(sql);
         let row = target(sql);
-        tables.push(
-            std::mem::take(&mut *seen.lock().unwrap())
-                .into_iter()
-                .map(|t| {
-                    let id = row.as_ref().filter(|(r, _)| *r == t).map(|(_, id)| *id);
-                    (t, id)
-                })
-                .collect(),
-        );
+        std::mem::take(&mut *seen.lock().unwrap())
+            .into_iter()
+            .map(|t| {
+                let id = row.as_ref().filter(|(r, _)| *r == t).map(|(_, id)| *id);
+                (t, id)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mine: Vec<_> = mine.iter().flat_map(|sql| touched(sql)).collect();
+    for (other, sql) in later {
+        if let Some((table, _)) = touched(sql).iter().find(|(t, r)| {
+            mine.iter()
+                .any(|(m, mr)| m == t && (r.is_none() || mr.is_none() || r == mr))
+        }) {
+            return Ok(Some((*other, table.clone())));
+        }
     }
-    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    Ok(tables)
+    Ok(None)
 }
 
 pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>, usize)> {
@@ -158,21 +168,13 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
     )?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
     if !later.is_empty() {
-        let path = tx.path().unwrap_or_default().to_string();
-        let mine: Vec<(String, Option<i64>)> =
-            written(&path, &statements)?.into_iter().flatten().collect();
-        let sqls: Vec<String> = later.iter().map(|(_, sql)| sql.clone()).collect();
-        for ((other, _), tables) in later.iter().zip(written(&path, &sqls)?) {
-            if let Some((table, _)) = tables.iter().find(|(t, r)| {
-                mine.iter()
-                    .any(|(m, mr)| m == t && (r.is_none() || mr.is_none() || r == mr))
-            }) {
-                return Err(format!(
-                    "turn {other} changed {table} after turn {}. Undo turn {other} first.",
-                    turn.unwrap_or_default()
-                )
-                .into());
-            }
+        let path = tx.path().unwrap_or_default();
+        if let Some((other, table)) = conflict(path, &statements, &later)? {
+            return Err(format!(
+                "turn {other} changed {table} after turn {}. Undo turn {other} first.",
+                turn.unwrap_or_default()
+            )
+            .into());
         }
     }
     let mut blobs = Vec::new();
@@ -208,9 +210,21 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
     Ok((turn, statements.len()))
 }
 
+pub fn show_turn(db: &Connection, value: &str, session: Option<&str>) -> Result<()> {
+    let turn = value
+        .parse::<i64>()
+        .map_err(|_| "use show TURN with a numeric turn ID")?;
+    Output::Report.show(
+        db,
+        include_str!("../sql/show.sql"),
+        rusqlite::params![turn, session],
+    )
+}
+
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     let mut db = store::open()?;
     match cmd {
+        "show" if args.len()==1 => show_turn(&db,&args[0],None)?,
         "log" if args.len() <= 1 => transcript(&db, args.first())?,
         "sql" if !args.is_empty() => {
             db.set_db_config(
@@ -219,7 +233,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
             )?;
             Output::Raw.show(&db, &args.join(" "), [])?
         }
-        "sessions" if args.is_empty() => Output::Table.show(&db, SESSIONS, [])?,
+        "sessions" if args.is_empty() => Output::Table.show(&db, &SESSIONS, [])?,
         "usage" if args.len() <= 1 => Output::Table.show(
             &db,
             "SELECT kind AS kind,model AS model,count(*) AS calls,sum(tok_in) AS input,sum(cached) AS cached,sum(tok_in-cached) AS uncached,
@@ -249,44 +263,37 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
 }
 
 fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
-    let mut stmt = db.prepare(
-        "SELECT turn,kind,body FROM _log
-        WHERE session=coalesce(?,(SELECT session FROM _log WHERE kind='user'
-        AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*' ORDER BY id DESC LIMIT 1))
-        AND kind IN ('user','model','result','route','summary') ORDER BY id",
-    )?;
-    let mut rows = stmt.query([session])?;
-    while let Some(row) = rows.next()? {
-        let turn: i64 = row.get(0)?;
-        let kind: String = row.get(1)?;
-        let body: String = row.get(2)?;
+    for (turn, kind, body) in db.tuples::<(i64, String, String)>(
+        &format!("SELECT turn,kind,body FROM _log
+        WHERE session=coalesce(?,(SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1))
+        AND kind IN ('user','model','result','route','summary') ORDER BY id"),
+        [session],
+    )? {
         match kind.as_str() {
-            "user" => {
-                println!("\n[{turn}] › {}", deser_json::from_str::<String>(&body)?)
-            }
+            "user" => println!("\n[{turn}] › {}", deser_json::from_str::<String>(&body)?),
             "model" => {
-                let mut messages=db.prepare("SELECT CASE item.value->>'type'
-                WHEN 'message' THEN coalesce((SELECT group_concat(value->>'text','') FROM json_each(item.value,'$.content')),'')
-                WHEN 'function_call' THEN '  ' || coalesce(item.value->>'name','exec') ||
-                  coalesce(': ' || json_extract(item.value->>'arguments','$.code'),'')
-                END FROM json_each(?) item ORDER BY item.key")?;
-                for msg in messages.query_map([body], |r| r.get::<_, Option<String>>(0))? {
-                    if let Some(line) = msg? {
-                        println!("{line}")
-                    }
+                for line in db
+                    .column::<Option<String>>(
+                        "SELECT CASE item.value->>'type'
+                        WHEN 'message' THEN coalesce((SELECT group_concat(value->>'text','') FROM json_each(item.value,'$.content')),'')
+                        WHEN 'function_call' THEN '  ' || coalesce(item.value->>'name','exec') ||
+                          coalesce(': ' || json_extract(item.value->>'arguments','$.code'),'')
+                        END FROM json_each(?) item ORDER BY item.key",
+                        [body],
+                    )?
+                    .into_iter()
+                    .flatten()
+                {
+                    println!("{line}")
                 }
             }
             "result" => {
                 let output: String = db.scalar("SELECT json_extract(?,'$.output')", [body])?;
-                let mut chars = output.chars();
-                let excerpt = chars
-                    .by_ref()
-                    .take(300)
-                    .collect::<String>()
-                    .replace('\n', "\n    ");
+                let clipped = local::clip(&output, 300);
                 println!(
-                    "    {excerpt}{}",
-                    if chars.next().is_some() { "…" } else { "" }
+                    "    {}{}",
+                    clipped.replace('\n', "\n    "),
+                    if clipped.len() < output.len() { "…" } else { "" }
                 );
             }
             _ => {

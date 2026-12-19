@@ -1,0 +1,38 @@
+0	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+1	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+2	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"a":1}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+3	DELETE	/mcp		accept=*/* accept-encoding=gzip mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+4	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+5	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+6	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+7	DELETE	/mcp		accept=*/* accept-encoding=gzip mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+8	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+9	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+10	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+11	DELETE	/mcp		accept=*/* accept-encoding=gzip mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+12	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+13	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+14	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+15	DELETE	/mcp		accept=*/* accept-encoding=gzip mcp-protocol-version=2025-06-18 mcp-session-id=sess-1 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+16	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.4.0"}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+17	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+18	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+19	POST	/mcp	{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+20	POST	/mcp	{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+21	POST	/mcp	{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	accept=application/json, text/event-stream accept-encoding=gzip content-type=application/json mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+22	DELETE	/mcp		accept=*/* accept-encoding=gzip mcp-protocol-version=2025-06-18 mcp-session-id=sess-2 user-agent=ureq/3.6.0 x-api-key=h1 x-plain=abc
+http	NULL	/mcp	{}	{"X-Api-Key":"{{secret:htok}}","X-Plain":"abc"}	allow	0	remote	9	2025-06-18	Be brief.	NULL
+s1	NULL	/mcp	{}	{"X-Api-Key":"{{secret:wrong}}"}	ask	0	NULL	NULL	NULL	NULL	secret wrong is not allowed for mcp:s1
+s2	NULL	/mcp	{}	{"X-Api-Key":"{{secret:gone}}"}	ask	0	NULL	NULL	NULL	NULL	missing secret gone. Run walnut secret gone mcp:s2
+s3	NULL	/mcp	{}	{"X-Api-Key":"{{secret:htok}}"}	ask	0	NULL	NULL	NULL	NULL	MCP credentials require HTTPS
+http	add	NULL	Add numbers.	{"type":"object"}	1	1	0
+http	echo	Echo	Echo text.	{"type":"object"}	0	1	0
+http	https://example.com/a	a	Page a	text/html
+http	review	mcp-http-review	Review a change.	1	Imported from the MCP prompt review on server http. Attach http with /mcp before you use its tools. Walnut keeps your edits when the server refreshes.
+Optional arguments: path (The path).
+
+Review {path}
+mcp-http-review	Review a change.	Imported from the MCP prompt review on server http. Attach http with /mcp before you use its tools. Walnut keeps your edits when the server refreshes.
+Optional arguments: path (The path).
+
+Review {path}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walnut Cloud — A durable computer for every AI agent</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf8f0;color:#24241f;font:21px/1.49 Georgia,'Times New Roman',serif;--red:#993823;--line:#c8c3b6}main{width:min(88%,1060px);margin:0 auto;padding:42px 0 70px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header,footer{border-block:1px solid #47443d;padding:12px 0}header{border-top:3px double}header b{font-size:23px;letter-spacing:-.7px}small,figcaption,label,footer,th{font:600 11px/1.45 Arial,sans-serif;letter-spacing:1.55px;text-transform:uppercase}
+section,figure{display:grid;grid-template-columns: minmax(0,2.42fr) minmax(0,1fr);column-gap:8%;align-items:start;margin:0;padding:40px 0;border-bottom:1px solid var(--line)}
+h1,h2,p{margin:0}h1{font-size:clamp(50px,5.75vw,81px);line-height:1.01;font-weight:400;letter-spacing:-.052em;margin:12px 0 25px}h1 i,em,figcaption,aside b,output{color:var(--red)}h2{font-size:36px;font-weight:normal;line-height:1.09;letter-spacing:-1.3px;margin-bottom:16px}p+p{margin-top:14px}
+.hero{padding:53px 0 39px;border:0;align-items:end}.hero p{font-size:24px;line-height:1.39}aside{font:16px/1.45 Georgia,serif;color:#4e4c44;border-top:1px solid #777269;padding-top:10px}aside small{display:block;color:var(--red);margin-bottom:9px}figure{padding:24px 0 36px;border-top:1px solid var(--line);align-items:end}figure aside{border:none}
+.track{display:grid;grid-template-columns:2fr 15fr 1fr;align-items:center;margin:15px 0 5px;height:16px}.track span{background:var(--red);height:100%}.track i{border-top:1px dashed #898374}.times{font:14px Arial,sans-serif;display:flex;justify-content:space-between}.times strong{font-weight:400;color:var(--red)}.axis{display:flex;justify-content:space-between;font:italic 16px Georgia;margin-top:22px}
+code{display:block;font:14px/1.6 monospace;overflow-wrap:anywhere;margin:9px 0 16px}table{border-collapse:collapse;width:100%;margin-top:18px;font-size:18px}td,th{text-align:left;padding:7px 0;border-bottom:1px solid var(--line)}td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}th{color:#696459}input{width:100%;accent-color:var(--red);margin:10px 0 16px;cursor:pointer}output{font-variant-numeric:tabular-nums}.num{display:block;font-size:58px;line-height:1.05;letter-spacing:-2px;margin:6px 0}blockquote{margin:20px 0;padding-left:18px;border-left:2px solid var(--red);font-style:italic}footer{margin-top:38px;border-bottom:0}section:last-of-type{border:0;padding-bottom:0}
+@media(max-width:760px){main{padding-top:22px;width:89%}body{font-size:19px}section,figure{display:block;padding:27px 0}aside{margin-top:24px}.hero{padding:28px 0}.hero p{font-size:21px}header b{font-size:20px}header small{max-width:145px;text-align:right}h1{font-size:clamp(42px,10.7vw,65px)}h2{font-size:31px}.times{font-size:12px}figure aside{padding:0;margin-top:16px}td{font-size:16px}.num{font-size:45px}}
+@media print{body{background:white;font-size:13pt}main{width:100%;padding:0}section,figure{break-inside:avoid;padding:16px 0}input{display:none}aside{font-size:11pt}h1{font-size:44pt}.hero p{font-size:16pt}}
+</style></head>
+<body><main>
+<header><b>Walnut Cloud</b><small>Investor brief &nbsp; / &nbsp; Single-node v1</small></header>
+<section class="hero"><div><h1>A durable computer<br>for <i>every AI agent.</i></h1>
+<p>Give each customer an agent that remembers its work. When the agent waits for a model, release the worker. When the answer arrives, pick up where it left off.</p></div>
+<aside><small>The investment thesis</small>One machine can serve many more agents if each one needs a worker only while it computes. Walnut already runs locally. The first cloud release will test that thesis on a single host.</aside></section>
+<figure><div><figcaption>Fig. 1 &nbsp; / &nbsp; One illustrative turn</figcaption><div class="axis"><span>Prepare</span><span>Wait for the model</span><span>Save</span></div>
+<div class="track" aria-hidden="true"><span></span><i></i><span></span></div><div class="times"><strong>2 s active</strong><span>15 s worker free</span><strong>1 s active</strong></div></div>
+<aside><b>3 seconds of worker time</b> in an 18-second turn. The gateway still uses memory and holds the connection during the wait.</aside></figure>
+<section><div><h2>The workspace survives the worker.</h2>
+<p>Imagine an accounting platform giving every business a financial assistant. Each assistant needs its own files, history and procedures. The platform team also has to recover unfinished work after a crash.</p>
+<p>Walnut puts that work in one SQLite database per agent. Before calling a model, it saves the request and the next step. A separate gateway records the reply so a replacement worker can finish the job.</p>
+<p>Developers can bring a workspace back to a laptop, inspect its records and keep working locally.</p></div>
+<aside><small>Proposed workflow</small>Deploy a local workspace<code>walnut push agent.db acme/demo</code>Take a snapshot home<code>walnut pull acme/demo -o debug.db</code>Live credentials stay behind. If the gateway cannot confirm a request’s outcome, Walnut flags it for review before a retry.</aside></section>
+<section><div><h2>How much compute does that take?</h2>
+<p>Suppose each agent needs ten seconds of local processor time a day. Adjust the agent count to see what the average load would be.</p>
+<div class="row" style="margin-top:24px"><label for="agents">Persistent agents</label><output id="count" for="agents">100,000</output></div>
+<input id="agents" type="range" min="10000" max="1000000" step="10000" value="100000">
+<table><thead><tr><th>Illustrative workload</th><th>Demand</th></tr></thead><tbody>
+<tr><td>Local compute per day</td><td id="hours">278 core-hours</td></tr>
+<tr><td>Average processor demand</td><td id="cores">11.6 cores</td></tr>
+<tr><td>Memory if each reserved 256 MB</td><td id="memory">25.6 TB</td></tr>
+</tbody></table></div>
+<aside><small>Average share of a 64-core host</small><output class="num" for="agents" id="share">18.1%</output>
+<p>Agents × 10 seconds ÷ 86,400 seconds per day ÷ 64 cores.</p>
+<p>These estimates use the assumptions shown. Peaks, disk access, gateway traffic and recovery need separate tests.</p></aside></section>
+<section><div><h2>A second way to lower cost</h2>
+<blockquote>Which customers have invoices more than 30 days overdue?</blockquote>
+<p>The first time, a model can translate the question into a query. After repeated requests, Walnut could test a reusable version on unseen examples and run it against current invoices.</p>
+<p>Routine cases could use no model tokens. Disputed invoices would still go to a reviewer. We would measure the savings across all requests, including exceptions and verification.</p></div>
+<aside><small>What compounds</small>The procedure stays in the workspace. Its owner can inspect it, change the rule or disable it. The local runtime already supports reusable procedures. Broader automation remains a research goal.</aside></section>
+<section><div><h2>Who pays, and why?</h2>
+<p>Our first customers are software teams embedding persistent agents in accounting, support and developer tools. They can build their product while Walnut handles storage, execution and recovery.</p>
+<p>We plan to charge for active computation, storage and external operations. Customers could bring their own model credentials or pay for model use at cost.</p></div>
+<aside><small>Unit economics</small>Track total service cost per accepted task. Include idle capacity, storage, retries, model calls and verification. Count each successful outcome once.</aside></section>
+<section><div><h2>The first proof fits on one machine.</h2>
+<p>Stop a worker mid-turn. Restart it after the model replies. Verify that the database changes once. Pull the file and inspect the result locally.</p>
+<p>Then repeat under load. Measure memory during waits, recovery time and cost per completed task. <em>That’s how we’ll find out how many customers one machine can serve.</em></p></div>
+<aside><small>What exists today</small>Walnut’s local runtime supports SQLite workspaces, sandboxed Python, recorded tool effects and branches. The cloud service and its economics remain to be demonstrated.</aside></section>
+<footer><span>Walnut Cloud</span><span>Investor brief &nbsp; / &nbsp; 01</span></footer>
+</main><script>
+const el=id=>document.getElementById(id);
+el('agents').oninput=function(){
+const n=Number(this.value), cores=n/8640;
+el('count').textContent=n.toLocaleString('en-US');
+el('hours').textContent=Math.round(n/360).toLocaleString('en-US')+' core-hours';
+el('cores').textContent=cores.toFixed(1)+' cores';
+el('memory').textContent=(n*256/1e6).toFixed(1)+' TB';
+el('share').textContent=(cores/64*100).toFixed(1)+'%';
+};
+</script></body></html>

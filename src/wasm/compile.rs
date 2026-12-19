@@ -1,19 +1,14 @@
 use crate::Result;
 use crate::wasm::{
-    DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm, run_pure_json_cached,
-    sync_registry,
+    Cursor, DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm,
+    run_pure_json_cached, sync_registry,
 };
 use regex::Regex;
 use rusqlite::{Connection, params};
 use std::{fs, process::Command, sync::LazyLock};
-use wasm_encoder::{
-    BlockType, CodeSection, ExportKind, ExportSection, Function, FunctionSection, GlobalSection,
-    GlobalType, Instruction as Ins, MemArg, MemArgTarget, MemorySection, MemoryType, Module,
-    TypeSection, ValType,
-};
 
 #[derive(Clone, Copy)]
-pub enum AggKind {
+enum AggKind {
     Sum,
     Count,
     Min,
@@ -21,7 +16,7 @@ pub enum AggKind {
 }
 
 #[derive(Clone, Copy)]
-pub enum MapKind {
+enum MapKind {
     One,
     Identity,
     Square,
@@ -32,21 +27,17 @@ pub enum MapKind {
     Mod(i64),
 }
 
-#[derive(Clone, Copy)]
-pub enum CmpOp {
-    Gt,
-    Ge,
-    Lt,
-    Le,
-    Eq,
-    Ne,
+pub struct Tier2Plan {
+    agg: AggKind,
+    map: MapKind,
+    op: Option<&'static str>,
+    pub sql: String,
 }
 
-pub struct Tier2Plan {
-    pub agg: AggKind,
-    pub map: MapKind,
-    pub op: Option<CmpOp>,
-    pub sql: String,
+impl Tier2Plan {
+    pub fn has_filter(&self) -> bool {
+        self.op.is_some()
+    }
 }
 
 pub struct CompiledArtifact {
@@ -57,1027 +48,402 @@ pub struct CompiledArtifact {
     pub has_filter: bool,
 }
 
-fn mem0() -> MemArg {
-    MemArg {
-        offset: 0,
-        align: 0,
-        target: MemArgTarget::Memory(0),
-        ordering: None,
-    }
-}
+const HEAP: &str = r#"(memory (export "memory") 16 256)
+  (global $heap (mut i32) (i32.const 65536))
+  (func (export "alloc") (param i32) (result i32) (local i32)
+    (local.set 1 (global.get $heap))
+    (global.set $heap (i32.add (global.get $heap) (local.get 0)))
+    (local.get 1))"#;
 
-fn parse_cmp_op(op: &str) -> Option<CmpOp> {
+const MATH: &str = r#"
+  (func $py_div (param i64 i64) (result i64) (local i64 i64)
+    (local.set 2 (i64.div_s (local.get 0) (local.get 1)))
+    (local.set 3 (i64.rem_s (local.get 0) (local.get 1)))
+    (if (i32.and (i64.ne (local.get 3) (i64.const 0)) (i32.ne (i64.lt_s (local.get 3) (i64.const 0)) (i64.lt_s (local.get 1) (i64.const 0))))
+      (then (local.set 2 (i64.sub (local.get 2) (i64.const 1)))))
+    (local.get 2))
+  (func $py_mod (param i64 i64) (result i64) (local i64)
+    (local.set 2 (i64.rem_s (local.get 0) (local.get 1)))
+    (if (i32.and (i64.ne (local.get 2) (i64.const 0)) (i32.ne (i64.lt_s (local.get 2) (i64.const 0)) (i64.lt_s (local.get 1) (i64.const 0))))
+      (then (local.set 2 (i64.add (local.get 2) (local.get 1)))))
+    (local.get 2))
+  (func $add (param i64 i64) (result i64) (local i64)
+    (local.set 2 (i64.add (local.get 0) (local.get 1)))
+    (if (i64.lt_s (i64.and (i64.xor (local.get 0) (local.get 2)) (i64.xor (local.get 1) (local.get 2))) (i64.const 0))
+      (then unreachable))
+    (local.get 2))
+  (func $sub (param i64 i64) (result i64) (local i64)
+    (local.set 2 (i64.sub (local.get 0) (local.get 1)))
+    (if (i64.lt_s (i64.and (i64.xor (local.get 0) (local.get 1)) (i64.xor (local.get 0) (local.get 2))) (i64.const 0))
+      (then unreachable))
+    (local.get 2))
+  (func $mul (param i64 i64) (result i64) (local i64 i32)
+    (local.set 2 (i64.mul (local.get 0) (local.get 1)))
+    (local.set 3 (if (result i32) (i64.ne (local.get 0) (i64.const 0))
+      (then (i64.ne (i64.div_s (local.get 2) (local.get 0)) (local.get 1)))
+      (else (i32.const 0))))
+    (if (local.get 3) (then unreachable))
+    (local.get 2))
+  (func $min (param i64 i64) (result i64)
+    (select (local.get 0) (local.get 1) (i64.lt_s (local.get 0) (local.get 1))))
+  (func $max (param i64 i64) (result i64)
+    (select (local.get 0) (local.get 1) (i64.gt_s (local.get 0) (local.get 1))))"#;
+
+const FILTER_AGG: &str = r#"
+  (func (export "run") (param i32 i32) (result i64)
+    (local $end i32) (local $pos i32) (local $neg i32) (local $first i32) (local $ch i32)
+    (local $out_start i32) (local $out_end i32) (local $digit i32) (local $has i32)
+    (local $val i64) (local $limit i64) (local $acc i64) (local $magnitude i64) (local $mapped i64)
+    (local.set $end (i32.add (local.get 0) (local.get 1)))
+    (local.set $pos (local.get 0))
+    (local.set $first (i32.const {first}))
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $pos) (local.get $end)))
+        (local.set $ch (i32.load8_u (local.get $pos)))
+        (if (i32.or (i32.eq (local.get $ch) (i32.const 45))
+                    (i32.and (i32.ge_u (local.get $ch) (i32.const 48)) (i32.le_u (local.get $ch) (i32.const 57))))
+          (then
+            (local.set $neg (i32.const 0))
+            (local.set $val (i64.const 0))
+            (if (i32.eq (local.get $ch) (i32.const 45))
+              (then (local.set $neg (i32.const 1)) (local.set $pos (i32.add (local.get $pos) (i32.const 1)))))
+            (block $digits
+              (loop $more
+                (br_if $digits (i32.ge_u (local.get $pos) (local.get $end)))
+                (local.set $ch (i32.load8_u (local.get $pos)))
+                (br_if $digits (i32.or (i32.lt_u (local.get $ch) (i32.const 48)) (i32.gt_u (local.get $ch) (i32.const 57))))
+                (local.set $val (call $mul (local.get $val) (i64.const 10)))
+                (local.set $val (call $add (local.get $val) (i64.extend_i32_u (i32.sub (local.get $ch) (i32.const 48)))))
+                (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+                (br $more)))
+            (if (local.get $neg) (then (local.set $val (call $sub (i64.const 0) (local.get $val)))))
+            (if (i32.eqz (local.get $first))
+              (then (local.set $limit (local.get $val)) (local.set $first (i32.const 1)))
+              (else {keep} (if (then (local.set $mapped {map}) {acc} (local.set $has (i32.const 1))))))
+            (br $next)))
+        (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+        (br $next)))
+    {empty}
+    (local.set $out_end (i32.const 32800))
+    (local.set $out_start (i32.const 32800))
+    (if (i64.eqz (local.get $acc))
+      (then
+        (local.set $out_start (i32.sub (local.get $out_start) (i32.const 1)))
+        (i32.store8 (local.get $out_start) (i32.const 48)))
+      (else
+        (local.set $neg (i64.lt_s (local.get $acc) (i64.const 0)))
+        (local.set $magnitude (if (result i64) (local.get $neg)
+          (then (call $sub (i64.const 0) (local.get $acc)))
+          (else (local.get $acc))))
+        (block $digits_left
+          (loop $next_digit
+            (br_if $digits_left (i64.eqz (local.get $magnitude)))
+            (local.set $digit (i32.add (i32.wrap_i64 (i64.rem_u (local.get $magnitude) (i64.const 10))) (i32.const 48)))
+            (local.set $out_start (i32.sub (local.get $out_start) (i32.const 1)))
+            (i32.store8 (local.get $out_start) (local.get $digit))
+            (local.set $magnitude (i64.div_u (local.get $magnitude) (i64.const 10)))
+            (br $next_digit)))
+        (if (local.get $neg)
+          (then
+            (local.set $out_start (i32.sub (local.get $out_start) (i32.const 1)))
+            (i32.store8 (local.get $out_start) (i32.const 45))))))
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $out_start)) (i64.const 32))
+            (i64.extend_i32_u (i32.sub (local.get $out_end) (local.get $out_start)))))"#;
+
+const PICK: &str = "(if (i32.eqz (local.get $has)) (then (local.set $acc (local.get $mapped))) (else (local.set $acc (call ${pick} (local.get $mapped) (local.get $acc)))))";
+
+const EMPTY: &str = "(if (i32.eqz (local.get $has)) (then unreachable))";
+
+fn cmp_op(op: &str) -> Option<&'static str> {
     match op {
-        ">" => Some(CmpOp::Gt),
-        ">=" => Some(CmpOp::Ge),
-        "<" => Some(CmpOp::Lt),
-        "<=" => Some(CmpOp::Le),
-        "==" => Some(CmpOp::Eq),
-        "!=" => Some(CmpOp::Ne),
+        ">" => Some("gt_s"),
+        ">=" => Some("ge_s"),
+        "<" => Some("lt_s"),
+        "<=" => Some("le_s"),
+        "==" => Some("eq"),
+        "!=" => Some("ne"),
         _ => None,
     }
 }
 
 fn parse_map_expr(raw: &str, var: &str) -> Option<MapKind> {
     let expr = raw.replace(' ', "");
+    let v = format!("int({var})");
     if expr == "1" {
         return Some(MapKind::One);
     }
-    let v = format!("int({var})");
     if expr == v {
         return Some(MapKind::Identity);
     }
-    if expr == format!("{v}**2") || expr == format!("{v}*{v}") {
+    if [format!("{v}**2"), format!("{v}*{v}")].contains(&expr) {
         return Some(MapKind::Square);
     }
     if expr == format!("abs({v})") {
         return Some(MapKind::Abs);
     }
-    if let Some(rest) = expr.strip_prefix(&format!("{v}*"))
-        && let Ok(k) = rest.parse::<i64>()
-    {
-        return Some(MapKind::Mul(k));
-    }
-    if let Some(rest) = expr.strip_suffix(&format!("*{v}"))
-        && let Ok(k) = rest.parse::<i64>()
-    {
-        return Some(MapKind::Mul(k));
-    }
-    if let Some(rest) = expr.strip_prefix(&format!("{v}+"))
-        && let Ok(k) = rest.parse::<i64>()
-    {
-        return Some(MapKind::Add(k));
-    }
-    if let Some(rest) = expr.strip_suffix(&format!("+{v}"))
-        && let Ok(k) = rest.parse::<i64>()
-    {
-        return Some(MapKind::Add(k));
-    }
-    if let Some(rest) = expr.strip_prefix(&format!("{v}-"))
-        && let Ok(k) = rest.parse::<i64>()
-    {
-        return Some(MapKind::Add(-k));
-    }
-    if let Some(rest) = expr.strip_prefix(&format!("{v}//"))
-        && let Ok(k) = rest.parse::<i64>()
-        && k != 0
-    {
-        return Some(MapKind::FloorDiv(k));
-    }
-    if let Some(rest) = expr.strip_prefix(&format!("{v}%"))
-        && let Ok(k) = rest.parse::<i64>()
-        && k != 0
-    {
-        return Some(MapKind::Mod(k));
-    }
-    None
+    let lead = |op: &str| {
+        expr.strip_prefix(&format!("{v}{op}"))
+            .and_then(|k| k.parse().ok())
+    };
+    let trail = |op: &str| {
+        expr.strip_suffix(&format!("{op}{v}"))
+            .and_then(|k| k.parse().ok())
+    };
+    lead("*")
+        .map(MapKind::Mul)
+        .or_else(|| trail("*").map(MapKind::Mul))
+        .or_else(|| lead("+").map(MapKind::Add))
+        .or_else(|| trail("+").map(MapKind::Add))
+        .or_else(|| lead("-").map(|k| MapKind::Add(-k)))
+        .or_else(|| lead("//").filter(|k| *k != 0).map(MapKind::FloorDiv))
+        .or_else(|| lead("%").filter(|k| *k != 0).map(MapKind::Mod))
 }
 
 fn parse_src_sql(src: &str) -> Option<String> {
-    static RE_HOST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+    static SOURCES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [
             r#"(?s)^host\(\s*['"]reads['"]\s*,\s*\{\s*['"]code['"]\s*:\s*(['"])(.*?)(['"])\s*\}\s*\)\.splitlines\(\)\s*\[\s*1\s*:\s*\]$"#,
-        )
-        .unwrap()
-    });
-    static RE_WALNUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
             r#"(?s)^walnut\.reads\(\s*(['"])(.*?)(['"])\s*\)\.splitlines\(\)\s*\[\s*1\s*:\s*\]$"#,
-        )
-        .unwrap()
+        ]
+        .map(|pattern| Regex::new(pattern).unwrap())
     });
-    if let Some(c) = RE_HOST.captures(src.trim())
-        && c[1] == c[3]
-    {
-        return Some(c[2].to_string());
-    }
-    if let Some(c) = RE_WALNUT.captures(src.trim())
-        && c[1] == c[3]
-    {
-        return Some(c[2].to_string());
-    }
-    None
+    let src = src.trim();
+    SOURCES.iter().find_map(|re| {
+        let c = re.captures(src)?;
+        (c[1] == c[3]).then(|| c[2].to_string())
+    })
 }
 
 pub fn parse_python_sql_tier2(code: &str) -> Option<Tier2Plan> {
-    static RE_FILTER: LazyLock<Regex> = LazyLock::new(|| {
+    static AGGREGATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?s)^(.+?)\s+for\s+([a-zA-Z_]\w*)\s+in\s+(.+)\s+if\s+int\(\s*([a-zA-Z_]\w*)\s*\)\s*(>=|<=|==|!=|>|<)\s*value$"#,
+            r"(?s)^(.+?)\s+for\s+([a-zA-Z_]\w*)\s+in\s+(.+?)(?:\s+if\s+int\(\s*([a-zA-Z_]\w*)\s*\)\s*(>=|<=|==|!=|>|<)\s*value)?$",
         )
         .unwrap()
     });
-    static RE_NOFILTER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?s)^(.+?)\s+for\s+([a-zA-Z_]\w*)\s+in\s+(.+)$"#).unwrap());
-    let trimmed = code.trim();
-    let (agg, body) = if let Some(b) = trimmed
-        .strip_prefix("sum(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let inner = b.trim();
-        let inner = inner
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or(inner)
-            .trim();
-        (AggKind::Sum, inner)
-    } else if let Some(b) = trimmed
-        .strip_prefix("min(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let inner = b.trim();
-        let inner = inner
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or(inner)
-            .trim();
-        (AggKind::Min, inner)
-    } else if let Some(b) = trimmed
-        .strip_prefix("max(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let inner = b.trim();
-        let inner = inner
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .unwrap_or(inner)
-            .trim();
-        (AggKind::Max, inner)
-    } else {
-        let b = trimmed
-            .strip_prefix("len(")
-            .and_then(|s| s.strip_suffix(')'))
-            .map(str::trim)
-            .and_then(|s| s.strip_prefix('['))
-            .and_then(|s| s.strip_suffix(']'))
-            .map(str::trim)?;
-        (AggKind::Count, b)
-    };
-    let (elem, var, src_raw, op) = if let Some(c) = RE_FILTER.captures(body) {
-        let var = c[2].to_string();
-        if c[4] != var {
-            return None;
-        }
-        (
-            c[1].to_string(),
-            var,
-            c[3].to_string(),
-            Some(parse_cmp_op(&c[5])?),
-        )
-    } else {
-        let c = RE_NOFILTER.captures(body)?;
-        (c[1].to_string(), c[2].to_string(), c[3].to_string(), None)
-    };
-    let sql = parse_src_sql(&src_raw)?;
-    let map = if matches!(agg, AggKind::Count) {
-        MapKind::One
-    } else {
-        parse_map_expr(&elem, &var)?
-    };
-    Some(Tier2Plan { agg, map, op, sql })
-}
-
-fn emit_py_div_fn() -> Function {
-    let mut f = Function::new([(2, ValType::I64)]);
-    let (a, b, q, r) = (0, 1, 2, 3);
-    f.instruction(&Ins::LocalGet(a))
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64DivS)
-        .instruction(&Ins::LocalSet(q))
-        .instruction(&Ins::LocalGet(a))
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64RemS)
-        .instruction(&Ins::LocalSet(r))
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64Ne)
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64LtS)
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64LtS)
-        .instruction(&Ins::I32Ne)
-        .instruction(&Ins::I32And)
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::LocalGet(q))
-        .instruction(&Ins::I64Const(1))
-        .instruction(&Ins::I64Sub)
-        .instruction(&Ins::LocalSet(q))
-        .instruction(&Ins::End)
-        .instruction(&Ins::LocalGet(q))
-        .instruction(&Ins::End);
-    f
-}
-
-fn emit_py_mod_fn() -> Function {
-    let mut f = Function::new([(1, ValType::I64)]);
-    let (a, b, r) = (0, 1, 2);
-    f.instruction(&Ins::LocalGet(a))
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64RemS)
-        .instruction(&Ins::LocalSet(r))
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64Ne)
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64LtS)
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64LtS)
-        .instruction(&Ins::I32Ne)
-        .instruction(&Ins::I32And)
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&Ins::I64Add)
-        .instruction(&Ins::LocalSet(r))
-        .instruction(&Ins::End)
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::End);
-    f
-}
-
-fn emit_checked_fn(op: Ins<'static>) -> Function {
-    let mut f = Function::new([(1, ValType::I64)]);
-    let (a, b, r) = (0, 1, 2);
-    f.instruction(&Ins::LocalGet(a))
-        .instruction(&Ins::LocalGet(b))
-        .instruction(&op)
-        .instruction(&Ins::LocalSet(r));
-    match op {
-        Ins::I64Add => {
-            f.instruction(&Ins::LocalGet(a))
-                .instruction(&Ins::LocalGet(r))
-                .instruction(&Ins::I64Xor)
-                .instruction(&Ins::LocalGet(b))
-                .instruction(&Ins::LocalGet(r))
-                .instruction(&Ins::I64Xor)
-                .instruction(&Ins::I64And)
-                .instruction(&Ins::I64Const(0))
-                .instruction(&Ins::I64LtS);
-        }
-        Ins::I64Sub => {
-            f.instruction(&Ins::LocalGet(a))
-                .instruction(&Ins::LocalGet(b))
-                .instruction(&Ins::I64Xor)
-                .instruction(&Ins::LocalGet(a))
-                .instruction(&Ins::LocalGet(r))
-                .instruction(&Ins::I64Xor)
-                .instruction(&Ins::I64And)
-                .instruction(&Ins::I64Const(0))
-                .instruction(&Ins::I64LtS);
-        }
-        _ => {
-            f.instruction(&Ins::LocalGet(a))
-                .instruction(&Ins::I64Const(0))
-                .instruction(&Ins::I64Ne)
-                .instruction(&Ins::If(BlockType::Result(ValType::I32)))
-                .instruction(&Ins::LocalGet(r))
-                .instruction(&Ins::LocalGet(a))
-                .instruction(&Ins::I64DivS)
-                .instruction(&Ins::LocalGet(b))
-                .instruction(&Ins::I64Ne)
-                .instruction(&Ins::Else)
-                .instruction(&Ins::I32Const(0))
-                .instruction(&Ins::End);
-        }
-    }
-    f.instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::Unreachable)
-        .instruction(&Ins::End)
-        .instruction(&Ins::LocalGet(r))
-        .instruction(&Ins::End);
-    f
-}
-
-pub fn encode_filter_agg(plan: &Tier2Plan) -> Vec<u8> {
-    let mut types = TypeSection::new();
-    types.ty().function([ValType::I32], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32], [ValType::I64]);
-
-    let mut funcs = FunctionSection::new();
-    funcs.function(0);
-    funcs.function(1);
-    funcs.function(1);
-    funcs.function(2);
-    funcs.function(1);
-    funcs.function(1);
-    funcs.function(1);
-
-    let mut mems = MemorySection::new();
-    mems.memory(MemoryType {
-        minimum: 16,
-        maximum: Some(256),
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    });
-
-    let mut globals = GlobalSection::new();
-    globals.global(
-        GlobalType {
-            val_type: ValType::I32,
-            mutable: true,
-            shared: false,
-        },
-        &wasm_encoder::ConstExpr::i32_const(65536),
-    );
-
-    let mut exports = ExportSection::new();
-    exports.export("memory", ExportKind::Memory, 0);
-    exports.export("alloc", ExportKind::Func, 0);
-    exports.export("run", ExportKind::Func, 3);
-
-    let mut alloc_fn = Function::new([(1, ValType::I32)]);
-    alloc_fn
-        .instruction(&Ins::GlobalGet(0))
-        .instruction(&Ins::LocalSet(1))
-        .instruction(&Ins::GlobalGet(0))
-        .instruction(&Ins::LocalGet(0))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::GlobalSet(0))
-        .instruction(&Ins::LocalGet(1))
-        .instruction(&Ins::End);
-
-    let mut run_fn = Function::new([(9, ValType::I32), (5, ValType::I64)]);
-    let (ptr, len) = (0, 1);
-    let (end, pos, neg, has_thresh, ch, out_start, out_end, digit, has_any) =
-        (2, 3, 4, 5, 6, 7, 8, 9, 10);
-    let (val, thresh, acc, abs_acc, mapped) = (11, 12, 13, 14, 15);
-
-    run_fn
-        .instruction(&Ins::LocalGet(ptr))
-        .instruction(&Ins::LocalGet(len))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::LocalSet(end))
-        .instruction(&Ins::LocalGet(ptr))
-        .instruction(&Ins::LocalSet(pos))
-        .instruction(&Ins::I32Const(if plan.op.is_some() { 0 } else { 1 }))
-        .instruction(&Ins::LocalSet(has_thresh))
-        .instruction(&Ins::I32Const(0))
-        .instruction(&Ins::LocalSet(has_any))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::LocalSet(acc));
-
-    run_fn.instruction(&Ins::Block(BlockType::Empty));
-    run_fn.instruction(&Ins::Loop(BlockType::Empty));
-    run_fn
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::LocalGet(end))
-        .instruction(&Ins::I32GeU)
-        .instruction(&Ins::BrIf(1));
-
-    run_fn
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::I32Load8U(mem0()))
-        .instruction(&Ins::LocalSet(ch));
-
-    run_fn
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(45))
-        .instruction(&Ins::I32Eq)
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(48))
-        .instruction(&Ins::I32GeU)
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(57))
-        .instruction(&Ins::I32LeU)
-        .instruction(&Ins::I32And)
-        .instruction(&Ins::I32Or)
-        .instruction(&Ins::If(BlockType::Empty));
-
-    run_fn
-        .instruction(&Ins::I32Const(0))
-        .instruction(&Ins::LocalSet(neg))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::LocalSet(val));
-
-    run_fn
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(45))
-        .instruction(&Ins::I32Eq)
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::LocalSet(neg))
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::LocalSet(pos))
-        .instruction(&Ins::End);
-
-    run_fn.instruction(&Ins::Block(BlockType::Empty));
-    run_fn.instruction(&Ins::Loop(BlockType::Empty));
-    run_fn
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::LocalGet(end))
-        .instruction(&Ins::I32GeU)
-        .instruction(&Ins::BrIf(1))
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::I32Load8U(mem0()))
-        .instruction(&Ins::LocalSet(ch))
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(48))
-        .instruction(&Ins::I32LtU)
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(57))
-        .instruction(&Ins::I32GtU)
-        .instruction(&Ins::I32Or)
-        .instruction(&Ins::BrIf(1))
-        .instruction(&Ins::LocalGet(val))
-        .instruction(&Ins::I64Const(10))
-        .instruction(&Ins::Call(6))
-        .instruction(&Ins::LocalGet(ch))
-        .instruction(&Ins::I32Const(48))
-        .instruction(&Ins::I32Sub)
-        .instruction(&Ins::I64ExtendI32U)
-        .instruction(&Ins::Call(4))
-        .instruction(&Ins::LocalSet(val))
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::LocalSet(pos))
-        .instruction(&Ins::Br(0))
-        .instruction(&Ins::End)
-        .instruction(&Ins::End);
-
-    run_fn
-        .instruction(&Ins::LocalGet(neg))
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::LocalGet(val))
-        .instruction(&Ins::Call(5))
-        .instruction(&Ins::LocalSet(val))
-        .instruction(&Ins::End);
-
-    run_fn
-        .instruction(&Ins::LocalGet(has_thresh))
-        .instruction(&Ins::I32Eqz)
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::LocalGet(val))
-        .instruction(&Ins::LocalSet(thresh))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::LocalSet(has_thresh))
-        .instruction(&Ins::Else);
-
-    if let Some(cmp) = plan.op {
-        run_fn
-            .instruction(&Ins::LocalGet(val))
-            .instruction(&Ins::LocalGet(thresh));
-        match cmp {
-            CmpOp::Gt => run_fn.instruction(&Ins::I64GtS),
-            CmpOp::Ge => run_fn.instruction(&Ins::I64GeS),
-            CmpOp::Lt => run_fn.instruction(&Ins::I64LtS),
-            CmpOp::Le => run_fn.instruction(&Ins::I64LeS),
-            CmpOp::Eq => run_fn.instruction(&Ins::I64Eq),
-            CmpOp::Ne => run_fn.instruction(&Ins::I64Ne),
+    let body = |head: &str, brackets: bool| {
+        let text = code.trim().strip_prefix(head)?.strip_suffix(')')?.trim();
+        let inner = if brackets {
+            text.strip_prefix('[')?.strip_suffix(']')?
+        } else {
+            text.strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(text)
         };
-    } else {
-        run_fn.instruction(&Ins::I32Const(1));
+        Some(inner.trim())
+    };
+    let (agg, body) = [
+        ("sum(", AggKind::Sum),
+        ("min(", AggKind::Min),
+        ("max(", AggKind::Max),
+    ]
+    .into_iter()
+    .find_map(|(head, agg)| Some((agg, body(head, false)?)))
+    .or_else(|| Some((AggKind::Count, body("len(", true)?)))?;
+    let c = AGGREGATE.captures(body)?;
+    let var = c[2].to_string();
+    if c.get(4).is_some_and(|m| m.as_str() != var) {
+        return None;
     }
-
-    run_fn.instruction(&Ins::If(BlockType::Empty));
-    match (plan.agg, plan.map) {
-        (AggKind::Count, _) | (_, MapKind::One) => {
-            run_fn.instruction(&Ins::I64Const(1));
-        }
-        (_, MapKind::Identity) => {
-            run_fn.instruction(&Ins::LocalGet(val));
-        }
-        (_, MapKind::Square) => {
-            run_fn
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::Call(6));
-        }
-        (_, MapKind::Abs) => {
-            run_fn
-                .instruction(&Ins::I64Const(0))
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::Call(5))
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Const(0))
-                .instruction(&Ins::I64LtS)
-                .instruction(&Ins::Select);
-        }
-        (_, MapKind::Mul(k)) => {
-            run_fn
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::Call(6));
-        }
-        (_, MapKind::Add(k)) => {
-            run_fn
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::Call(4));
-        }
-        (_, MapKind::FloorDiv(k)) => {
-            run_fn
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::Call(1));
-        }
-        (_, MapKind::Mod(k)) => {
-            run_fn
-                .instruction(&Ins::LocalGet(val))
-                .instruction(&Ins::I64Const(k))
-                .instruction(&Ins::Call(2));
-        }
-    }
-    run_fn.instruction(&Ins::LocalSet(mapped));
-    match plan.agg {
-        AggKind::Sum | AggKind::Count => {
-            run_fn
-                .instruction(&Ins::LocalGet(acc))
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::Call(4))
-                .instruction(&Ins::LocalSet(acc));
-        }
-        AggKind::Min => {
-            run_fn
-                .instruction(&Ins::LocalGet(has_any))
-                .instruction(&Ins::I32Eqz)
-                .instruction(&Ins::If(BlockType::Empty))
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalSet(acc))
-                .instruction(&Ins::Else)
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalGet(acc))
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalGet(acc))
-                .instruction(&Ins::I64LtS)
-                .instruction(&Ins::Select)
-                .instruction(&Ins::LocalSet(acc))
-                .instruction(&Ins::End);
-        }
-        AggKind::Max => {
-            run_fn
-                .instruction(&Ins::LocalGet(has_any))
-                .instruction(&Ins::I32Eqz)
-                .instruction(&Ins::If(BlockType::Empty))
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalSet(acc))
-                .instruction(&Ins::Else)
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalGet(acc))
-                .instruction(&Ins::LocalGet(mapped))
-                .instruction(&Ins::LocalGet(acc))
-                .instruction(&Ins::I64GtS)
-                .instruction(&Ins::Select)
-                .instruction(&Ins::LocalSet(acc))
-                .instruction(&Ins::End);
-        }
-    }
-    run_fn
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::LocalSet(has_any))
-        .instruction(&Ins::End)
-        .instruction(&Ins::End)
-        .instruction(&Ins::Br(1))
-        .instruction(&Ins::End);
-
-    run_fn
-        .instruction(&Ins::LocalGet(pos))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::LocalSet(pos))
-        .instruction(&Ins::Br(0))
-        .instruction(&Ins::End)
-        .instruction(&Ins::End);
-
-    if matches!(plan.agg, AggKind::Min | AggKind::Max) {
-        run_fn
-            .instruction(&Ins::LocalGet(has_any))
-            .instruction(&Ins::I32Eqz)
-            .instruction(&Ins::If(BlockType::Empty))
-            .instruction(&Ins::Unreachable)
-            .instruction(&Ins::End);
-    }
-
-    run_fn
-        .instruction(&Ins::I32Const(32800))
-        .instruction(&Ins::LocalSet(out_end))
-        .instruction(&Ins::I32Const(32800))
-        .instruction(&Ins::LocalSet(out_start));
-
-    run_fn
-        .instruction(&Ins::LocalGet(acc))
-        .instruction(&Ins::I64Eqz)
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Sub)
-        .instruction(&Ins::LocalSet(out_start))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Const(48))
-        .instruction(&Ins::I32Store8(mem0()))
-        .instruction(&Ins::Else)
-        .instruction(&Ins::LocalGet(acc))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::I64LtS)
-        .instruction(&Ins::LocalSet(neg))
-        .instruction(&Ins::LocalGet(neg))
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::I64Const(0))
-        .instruction(&Ins::LocalGet(acc))
-        .instruction(&Ins::Call(5))
-        .instruction(&Ins::LocalSet(abs_acc))
-        .instruction(&Ins::Else)
-        .instruction(&Ins::LocalGet(acc))
-        .instruction(&Ins::LocalSet(abs_acc))
-        .instruction(&Ins::End);
-
-    run_fn.instruction(&Ins::Block(BlockType::Empty));
-    run_fn.instruction(&Ins::Loop(BlockType::Empty));
-    run_fn
-        .instruction(&Ins::LocalGet(abs_acc))
-        .instruction(&Ins::I64Eqz)
-        .instruction(&Ins::BrIf(1))
-        .instruction(&Ins::LocalGet(abs_acc))
-        .instruction(&Ins::I64Const(10))
-        .instruction(&Ins::I64RemU)
-        .instruction(&Ins::I32WrapI64)
-        .instruction(&Ins::I32Const(48))
-        .instruction(&Ins::I32Add)
-        .instruction(&Ins::LocalSet(digit))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Sub)
-        .instruction(&Ins::LocalSet(out_start))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::LocalGet(digit))
-        .instruction(&Ins::I32Store8(mem0()))
-        .instruction(&Ins::LocalGet(abs_acc))
-        .instruction(&Ins::I64Const(10))
-        .instruction(&Ins::I64DivU)
-        .instruction(&Ins::LocalSet(abs_acc))
-        .instruction(&Ins::Br(0))
-        .instruction(&Ins::End)
-        .instruction(&Ins::End);
-
-    run_fn
-        .instruction(&Ins::LocalGet(neg))
-        .instruction(&Ins::If(BlockType::Empty))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Const(1))
-        .instruction(&Ins::I32Sub)
-        .instruction(&Ins::LocalSet(out_start))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Const(45))
-        .instruction(&Ins::I32Store8(mem0()))
-        .instruction(&Ins::End)
-        .instruction(&Ins::End);
-
-    run_fn
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I64ExtendI32U)
-        .instruction(&Ins::I64Const(32))
-        .instruction(&Ins::I64Shl)
-        .instruction(&Ins::LocalGet(out_end))
-        .instruction(&Ins::LocalGet(out_start))
-        .instruction(&Ins::I32Sub)
-        .instruction(&Ins::I64ExtendI32U)
-        .instruction(&Ins::I64Or)
-        .instruction(&Ins::End);
-
-    let mut codes = CodeSection::new();
-    codes.function(&alloc_fn);
-    codes.function(&emit_py_div_fn());
-    codes.function(&emit_py_mod_fn());
-    codes.function(&run_fn);
-    codes.function(&emit_checked_fn(Ins::I64Add));
-    codes.function(&emit_checked_fn(Ins::I64Sub));
-    codes.function(&emit_checked_fn(Ins::I64Mul));
-
-    let mut module = Module::new();
-    module
-        .section(&types)
-        .section(&funcs)
-        .section(&mems)
-        .section(&globals)
-        .section(&exports)
-        .section(&codes);
-    module.finish()
+    Some(Tier2Plan {
+        agg,
+        map: if matches!(agg, AggKind::Count) {
+            MapKind::One
+        } else {
+            parse_map_expr(&c[1], &var)?
+        },
+        op: c.get(5).and_then(|m| cmp_op(m.as_str())),
+        sql: parse_src_sql(&c[3])?,
+    })
 }
 
-enum ScalarExpr {
-    Value,
-    Lit(i64),
-    Neg(Box<ScalarExpr>),
-    Abs(Box<ScalarExpr>),
-    Square(Box<ScalarExpr>),
-    Add(Box<ScalarExpr>, Box<ScalarExpr>),
-    Sub(Box<ScalarExpr>, Box<ScalarExpr>),
-    Mul(Box<ScalarExpr>, Box<ScalarExpr>),
-    FloorDiv(Box<ScalarExpr>, Box<ScalarExpr>),
-    Mod(Box<ScalarExpr>, Box<ScalarExpr>),
-    Min(Box<ScalarExpr>, Box<ScalarExpr>),
-    Max(Box<ScalarExpr>, Box<ScalarExpr>),
+fn filter_agg_kernel(plan: &Tier2Plan) -> Result<Vec<u8>> {
+    let scaled =
+        |op: &'static str, k: i64| format!("(call ${op} (local.get $val) (i64.const {k}))");
+    let map = match plan.map {
+        MapKind::One => "(i64.const 1)".to_owned(),
+        MapKind::Identity => "(local.get $val)".to_owned(),
+        MapKind::Square => "(call $mul (local.get $val) (local.get $val))".to_owned(),
+        MapKind::Abs => "(select (call $sub (i64.const 0) (local.get $val)) (local.get $val) (i64.lt_s (local.get $val) (i64.const 0)))".to_owned(),
+        MapKind::Mul(k) => scaled("mul", k),
+        MapKind::Add(k) => scaled("add", k),
+        MapKind::FloorDiv(k) => scaled("py_div", k),
+        MapKind::Mod(k) => scaled("py_mod", k),
+    };
+    let (acc, empty) = if let Some(pick) = match plan.agg {
+        AggKind::Min => Some("min"),
+        AggKind::Max => Some("max"),
+        _ => None,
+    } {
+        (PICK.replace("{pick}", pick), EMPTY)
+    } else {
+        (
+            "(local.set $acc (call $add (local.get $acc) (local.get $mapped)))".to_owned(),
+            "",
+        )
+    };
+    let keep = match plan.op {
+        Some(op) => format!("(i64.{op} (local.get $val) (local.get $limit))"),
+        None => "(i32.const 1)".to_owned(),
+    };
+    let run = FILTER_AGG
+        .replace("{first}", &u8::from(plan.op.is_none()).to_string())
+        .replace("{keep}", &keep)
+        .replace("{map}", &map)
+        .replace("{acc}", &acc)
+        .replace("{empty}", empty);
+    compile_wat_or_wasm(format!("(module {HEAP}{MATH}{run})").as_bytes())
 }
 
 struct ScalarParser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+    c: Cursor<'a>,
+    temporaries: u32,
 }
 
 impl<'a> ScalarParser<'a> {
-    fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
-            self.pos += 1;
+    fn operator(&mut self, tokens: &[(&str, &'static str)]) -> Option<&'static str> {
+        self.c.skip_ws();
+        let (token, op) = tokens
+            .iter()
+            .find(|(token, _)| self.c.bytes[self.c.pos..].starts_with(token.as_bytes()))?;
+        self.c.pos += token.len();
+        Some(op)
+    }
+
+    fn temporary(&mut self) -> u32 {
+        self.temporaries += 1;
+        self.temporaries
+    }
+
+    fn add(&mut self, out: &mut String) -> Option<()> {
+        self.mul(out)?;
+        while let Some(op) = self.operator(&[("+", "add"), ("-", "sub")]) {
+            self.mul(out)?;
+            out.push_str(&format!("call ${op} "));
+        }
+        Some(())
+    }
+
+    fn mul(&mut self, out: &mut String) -> Option<()> {
+        self.unary(out)?;
+        loop {
+            self.c.skip_ws();
+            if self.c.bytes[self.c.pos..].starts_with(b"**") {
+                return Some(());
+            }
+            let Some(op) = self.operator(&[("//", "py_div"), ("*", "mul"), ("%", "py_mod")]) else {
+                return Some(());
+            };
+            self.unary(out)?;
+            out.push_str(&format!("call ${op} "));
         }
     }
 
-    fn eat(&mut self, lit: &[u8]) -> bool {
-        self.skip_ws();
-        if self.bytes[self.pos..].starts_with(lit) {
-            self.pos += lit.len();
-            true
-        } else {
-            false
+    fn unary(&mut self, out: &mut String) -> Option<()> {
+        if self.c.eat(b"-") {
+            out.push_str("i64.const 0 ");
+            self.unary(out)?;
+            out.push_str("call $sub ");
+            return Some(());
         }
+        if self.c.eat(b"+") {
+            return self.unary(out);
+        }
+        self.power(out)
     }
 
-    fn ident(&mut self) -> Option<&'a str> {
-        self.skip_ws();
-        let start = self.pos;
-        if self.pos < self.bytes.len()
-            && (self.bytes[self.pos].is_ascii_alphabetic() || self.bytes[self.pos] == b'_')
-        {
-            self.pos += 1;
-            while self.pos < self.bytes.len()
-                && (self.bytes[self.pos].is_ascii_alphanumeric() || self.bytes[self.pos] == b'_')
+    fn power(&mut self, out: &mut String) -> Option<()> {
+        self.atom(out)?;
+        if !self.c.eat(b"**") {
+            return Some(());
+        }
+        self.c.skip_ws();
+        if !self.c.eat(b"2") {
+            return None;
+        }
+        self.c.skip_ws();
+        if self.c.pos < self.c.bytes.len() && self.c.bytes[self.c.pos].is_ascii_digit() {
+            return None;
+        }
+        let t = self.temporary();
+        out.push_str(&format!("local.tee {t} local.get {t} call $mul "));
+        Some(())
+    }
+
+    fn atom(&mut self, out: &mut String) -> Option<()> {
+        if self.c.eat(b"(") {
+            self.add(out)?;
+            return self.c.eat(b")").then_some(());
+        }
+        let start = self.c.pos;
+        while self.c.bytes.get(self.c.pos).is_some_and(u8::is_ascii_digit) {
+            self.c.pos += 1;
+        }
+        if self.c.pos > start {
+            if self.c.pos < self.c.bytes.len()
+                && matches!(self.c.bytes[self.c.pos], b'.' | b'e' | b'E')
             {
-                self.pos += 1;
-            }
-            return std::str::from_utf8(&self.bytes[start..self.pos]).ok();
-        }
-        None
-    }
-
-    fn parse_add(&mut self) -> Option<ScalarExpr> {
-        let mut lhs = self.parse_mul()?;
-        loop {
-            if self.eat(b"+") {
-                lhs = ScalarExpr::Add(Box::new(lhs), Box::new(self.parse_mul()?));
-            } else if self.eat(b"-") {
-                lhs = ScalarExpr::Sub(Box::new(lhs), Box::new(self.parse_mul()?));
-            } else {
-                return Some(lhs);
-            }
-        }
-    }
-
-    fn parse_mul(&mut self) -> Option<ScalarExpr> {
-        let mut lhs = self.parse_unary()?;
-        loop {
-            self.skip_ws();
-            if self.bytes[self.pos..].starts_with(b"**") {
-                return Some(lhs);
-            }
-            if self.eat(b"//") {
-                lhs = ScalarExpr::FloorDiv(Box::new(lhs), Box::new(self.parse_unary()?));
-            } else if self.eat(b"*") {
-                lhs = ScalarExpr::Mul(Box::new(lhs), Box::new(self.parse_unary()?));
-            } else if self.eat(b"%") {
-                lhs = ScalarExpr::Mod(Box::new(lhs), Box::new(self.parse_unary()?));
-            } else {
-                return Some(lhs);
-            }
-        }
-    }
-
-    fn parse_unary(&mut self) -> Option<ScalarExpr> {
-        if self.eat(b"-") {
-            return Some(ScalarExpr::Neg(Box::new(self.parse_unary()?)));
-        }
-        if self.eat(b"+") {
-            return self.parse_unary();
-        }
-        self.parse_power()
-    }
-
-    fn parse_power(&mut self) -> Option<ScalarExpr> {
-        let base = self.parse_atom()?;
-        if self.eat(b"**") {
-            self.skip_ws();
-            if !self.eat(b"2") {
                 return None;
             }
-            self.skip_ws();
-            if self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
-                return None;
-            }
-            return Some(ScalarExpr::Square(Box::new(base)));
-        }
-        Some(base)
-    }
-
-    fn parse_atom(&mut self) -> Option<ScalarExpr> {
-        self.skip_ws();
-        if self.eat(b"(") {
-            let e = self.parse_add()?;
-            if !self.eat(b")") {
-                return None;
-            }
-            return Some(e);
-        }
-        let start = self.pos;
-        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
-            self.pos += 1;
-        }
-        if self.pos > start {
-            if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'.' | b'e' | b'E') {
-                return None;
-            }
-            let num: i64 = std::str::from_utf8(&self.bytes[start..self.pos])
+            let number: i64 = std::str::from_utf8(&self.c.bytes[start..self.c.pos])
                 .ok()?
                 .parse()
                 .ok()?;
-            return Some(ScalarExpr::Lit(num));
+            out.push_str(&format!("i64.const {number} "));
+            return Some(());
         }
-        let name = self.ident()?;
-        if name == "value" {
-            return Some(ScalarExpr::Value);
-        }
-        if !self.eat(b"(") {
+        let (op, arity) = match self.c.ident()? {
+            "value" => {
+                out.push_str("local.get 0 ");
+                return Some(());
+            }
+            "abs" => ("sub", 1),
+            "min" => ("min", 2),
+            "max" => ("max", 2),
+            _ => return None,
+        };
+        if !self.c.eat(b"(") {
             return None;
         }
-        let first = self.parse_add()?;
-        match name {
-            "abs" => {
-                if !self.eat(b")") {
-                    return None;
-                }
-                Some(ScalarExpr::Abs(Box::new(first)))
+        self.add(out)?;
+        if arity == 2 {
+            if !self.c.eat(b",") {
+                return None;
             }
-            "min" => {
-                if !self.eat(b",") {
-                    return None;
-                }
-                let second = self.parse_add()?;
-                if !self.eat(b")") {
-                    return None;
-                }
-                Some(ScalarExpr::Min(Box::new(first), Box::new(second)))
-            }
-            "max" => {
-                if !self.eat(b",") {
-                    return None;
-                }
-                let second = self.parse_add()?;
-                if !self.eat(b")") {
-                    return None;
-                }
-                Some(ScalarExpr::Max(Box::new(first), Box::new(second)))
-            }
-            _ => None,
+            self.add(out)?;
         }
+        if !self.c.eat(b")") {
+            return None;
+        }
+        if arity == 1 {
+            let t = self.temporary();
+            out.push_str(&format!(
+                "local.set {t} i64.const 0 local.get {t} call ${op} local.get {t} local.get {t} i64.const 0 i64.lt_s select "
+            ));
+        } else {
+            out.push_str(&format!("call ${op} "));
+        }
+        Some(())
     }
 }
 
-fn emit_scalar(expr: &ScalarExpr, ins: &mut Vec<Ins<'static>>, next_local: &mut u32) {
-    let mut alloc = || {
-        let id = *next_local;
-        *next_local += 1;
-        id
+fn scalar_kernel(code: &str) -> Result<Option<Vec<u8>>> {
+    let mut parser = ScalarParser {
+        c: Cursor::new(code.trim().as_bytes()),
+        temporaries: 0,
     };
-    match expr {
-        ScalarExpr::Value => ins.push(Ins::LocalGet(0)),
-        ScalarExpr::Lit(n) => ins.push(Ins::I64Const(*n)),
-        ScalarExpr::Neg(a) => {
-            ins.push(Ins::I64Const(0));
-            emit_scalar(a, ins, next_local);
-            ins.push(Ins::Call(4));
-        }
-        ScalarExpr::Abs(a) => {
-            let tmp = alloc();
-            emit_scalar(a, ins, next_local);
-            ins.push(Ins::LocalSet(tmp));
-            ins.push(Ins::I64Const(0));
-            ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::Call(4));
-            ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::I64Const(0));
-            ins.push(Ins::I64LtS);
-            ins.push(Ins::Select);
-        }
-        ScalarExpr::Square(a) => {
-            let tmp = alloc();
-            emit_scalar(a, ins, next_local);
-            ins.push(Ins::LocalTee(tmp));
-            ins.push(Ins::LocalGet(tmp));
-            ins.push(Ins::Call(5));
-        }
-        ScalarExpr::Add(a, b) => {
-            emit_scalar(a, ins, next_local);
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::Call(3));
-        }
-        ScalarExpr::Sub(a, b) => {
-            emit_scalar(a, ins, next_local);
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::Call(4));
-        }
-        ScalarExpr::Mul(a, b) => {
-            emit_scalar(a, ins, next_local);
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::Call(5));
-        }
-        ScalarExpr::FloorDiv(a, b) => {
-            emit_scalar(a, ins, next_local);
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::Call(0));
-        }
-        ScalarExpr::Mod(a, b) => {
-            emit_scalar(a, ins, next_local);
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::Call(1));
-        }
-        ScalarExpr::Min(a, b) => {
-            let la = alloc();
-            let lb = alloc();
-            emit_scalar(a, ins, next_local);
-            ins.push(Ins::LocalSet(la));
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::LocalSet(lb));
-            ins.push(Ins::LocalGet(la));
-            ins.push(Ins::LocalGet(lb));
-            ins.push(Ins::LocalGet(la));
-            ins.push(Ins::LocalGet(lb));
-            ins.push(Ins::I64LtS);
-            ins.push(Ins::Select);
-        }
-        ScalarExpr::Max(a, b) => {
-            let la = alloc();
-            let lb = alloc();
-            emit_scalar(a, ins, next_local);
-            ins.push(Ins::LocalSet(la));
-            emit_scalar(b, ins, next_local);
-            ins.push(Ins::LocalSet(lb));
-            ins.push(Ins::LocalGet(la));
-            ins.push(Ins::LocalGet(lb));
-            ins.push(Ins::LocalGet(la));
-            ins.push(Ins::LocalGet(lb));
-            ins.push(Ins::I64GtS);
-            ins.push(Ins::Select);
-        }
+    let mut body = String::new();
+    let parsed = parser.add(&mut body);
+    parser.c.skip_ws();
+    if parsed.is_none() || parser.c.pos != parser.c.bytes.len() {
+        return Ok(None);
     }
-}
-
-pub fn compile_scalar_python(code: &str) -> Option<Vec<u8>> {
-    let mut p = ScalarParser {
-        bytes: code.trim().as_bytes(),
-        pos: 0,
-    };
-    let expr = p.parse_add()?;
-    p.skip_ws();
-    if p.pos != p.bytes.len() {
-        return None;
-    }
-    let mut types = TypeSection::new();
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I64]);
-    types.ty().function([ValType::I64], [ValType::I64]);
-    let mut funcs = FunctionSection::new();
-    funcs.function(0);
-    funcs.function(0);
-    funcs.function(1);
-    funcs.function(0);
-    funcs.function(0);
-    funcs.function(0);
-    let mut exports = ExportSection::new();
-    exports.export("run", ExportKind::Func, 2);
-    let mut ins = Vec::new();
-    let mut next_local = 1u32;
-    emit_scalar(&expr, &mut ins, &mut next_local);
-    let mut f = Function::new([(next_local - 1, ValType::I64)]);
-    for i in &ins {
-        f.instruction(i);
-    }
-    f.instruction(&Ins::End);
-    let mut codes = CodeSection::new();
-    codes.function(&emit_py_div_fn());
-    codes.function(&emit_py_mod_fn());
-    codes.function(&f);
-    codes.function(&emit_checked_fn(Ins::I64Add));
-    codes.function(&emit_checked_fn(Ins::I64Sub));
-    codes.function(&emit_checked_fn(Ins::I64Mul));
-    let mut module = Module::new();
-    module
-        .section(&types)
-        .section(&funcs)
-        .section(&exports)
-        .section(&codes);
-    Some(module.finish())
+    let locals = " (local i64)".repeat(parser.temporaries as usize);
+    Ok(Some(compile_wat_or_wasm(
+        format!("(module {MATH} (func (export \"run\") (param i64) (result i64){locals} {body}))")
+            .as_bytes(),
+    )?))
 }
 
 pub fn compile_rustc(code: &str) -> Result<CompiledArtifact> {
@@ -1159,30 +525,31 @@ pub fn compile_candidate(language: &str, code: &str) -> Result<Option<CompiledAr
         })),
         "python" => {
             if let Some(plan) = parse_python_sql_tier2(code) {
+                let has_filter = plan.has_filter();
                 return Ok(Some(CompiledArtifact {
                     abi: "udf-json-v1",
                     source_lang: "python-tier2",
-                    wasm: encode_filter_agg(&plan),
+                    wasm: filter_agg_kernel(&plan)?,
                     sql: Some(plan.sql),
-                    has_filter: plan.op.is_some(),
+                    has_filter,
                 }));
             }
-            if let Some(wasm) = compile_scalar_python(code) {
-                return Ok(Some(CompiledArtifact {
-                    abi: "udf-json-v1",
-                    source_lang: "python-tier2",
-                    wasm,
-                    sql: None,
-                    has_filter: false,
-                }));
-            }
-            Ok(None)
+            let Some(wasm) = scalar_kernel(code)? else {
+                return Ok(None);
+            };
+            Ok(Some(CompiledArtifact {
+                abi: "udf-json-v1",
+                source_lang: "python-tier2",
+                wasm,
+                sql: None,
+                has_filter: false,
+            }))
         }
         _ => Ok(None),
     }
 }
 
-pub fn build_rows_array_input(
+fn build_rows_array_input(
     threshold_json: &str,
     rows_output: &str,
     has_filter: bool,
@@ -1214,12 +581,12 @@ pub fn save_entry(
     abi: &str,
     source_lang: &str,
     source_sha256: &str,
-    source: &str,
+    source: Option<&str>,
     schema_hash: &str,
     wasm: &[u8],
 ) -> Result<String> {
     let digest = crate::sha256(wasm);
-    let (pre_key, pre_bytes) = precompile_wasm(wasm);
+    let pre = precompile_wasm(wasm);
     db.execute(
         "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,precompiled,precompiled_key,fuel_limit,memory_bytes,schema_hash)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1231,8 +598,8 @@ pub fn save_entry(
             source_sha256,
             source,
             wasm,
-            pre_bytes,
-            pre_key,
+            pre.as_ref().map(|p| p.1.as_slice()),
+            pre.as_ref().map(|p| p.0.as_str()),
             DEFAULT_FUEL as i64,
             DEFAULT_MEMORY as i64,
             schema_hash
@@ -1256,7 +623,7 @@ pub fn save_artifact(
         compiled.abi,
         compiled.source_lang,
         &source_sha,
-        code,
+        Some(code),
         schema_hash,
         &compiled.wasm,
     )
@@ -1276,19 +643,9 @@ pub fn try_promote(
     Ok(Some(digest))
 }
 
-pub fn execute_artifact(
-    wasm: &[u8],
-    sql: Option<&str>,
-    has_filter: bool,
-    rows_output: Option<&str>,
-    input_json: &str,
-) -> Result<String> {
-    execute_artifact_cached(wasm, None, sql, has_filter, rows_output, input_json)
-}
-
 pub fn execute_artifact_cached(
     wasm: &[u8],
-    precompiled: Option<(&str, &[u8])>,
+    precompiled: Option<&(String, Vec<u8>)>,
     sql: Option<&str>,
     has_filter: bool,
     rows_output: Option<&str>,
@@ -1298,12 +655,5 @@ pub fn execute_artifact_cached(
         (Some(_), Some(rows)) => build_rows_array_input(input_json, rows, has_filter)?,
         _ => input_json.to_string(),
     };
-    run_pure_json_cached(
-        wasm,
-        precompiled,
-        "run",
-        &payload,
-        DEFAULT_FUEL,
-        DEFAULT_MEMORY,
-    )
+    run_pure_json_cached(wasm, precompiled, "run", &payload)
 }

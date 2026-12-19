@@ -1,0 +1,13 @@
+(module
+  (import "walnut" "effect" (func $effect (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 2)
+  (global $heap (mut i32) (i32.const 4096))
+  (func $alloc (export "alloc") (param $n i32) (result i32)
+    (global.get $heap)
+    (global.set $heap (i32.add (global.get $heap) (local.get $n))))
+  (func (export "dealloc") (param i32 i32) nop)
+  (data (i32.const 1024) "{\"kind\": \"nosuch\"}")
+  (func (export "run") (param $ptr i32) (param $len i32) (result i64)
+    (local $n i32)
+    (local.set $n (call $effect (i32.const 1024) (i32.const 18) (i32.const 65536) (i32.const 60000)))
+    (i64.or (i64.shl (i64.extend_i32_u (i32.const 65536)) (i64.const 32)) (i64.extend_i32_u (local.get $n)))))

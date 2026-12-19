@@ -1,0 +1,77 @@
+{
+ "replies": [
+  {
+   "text": "Done."
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "team",
+    "add",
+    "ghost",
+    "reads the mail"
+   ],
+   "reply": "ok"
+  },
+  {
+   "args": [
+    "schedule",
+    "2001-01-01T00:00:00Z",
+    "plain scheduled job",
+    "--every",
+    "3600"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "team",
+    "schedule",
+    "ghost",
+    "3600",
+    "team scheduled job"
+   ],
+   "reply": "2"
+  },
+  {
+   "args": [
+    "sql",
+    "UPDATE _team_schedules SET agent=NULL"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT schedule, agent FROM _team_schedules"
+   ],
+   "reply": "2\tNULL"
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "reply": "Done."
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM _team_tasks"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "schedule",
+    "list"
+   ],
+   "contains": [
+    "\t3600\tNULL\tNULL\tteam scheduled job\tNULL\tNULL"
+   ]
+  }
+ ]
+}

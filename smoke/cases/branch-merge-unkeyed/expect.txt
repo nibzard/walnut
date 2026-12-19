@@ -1,0 +1,8 @@
+1	one
+2	two
+a	1
+1	renamed
+2	two
+keep	committed	sql:3 fs:0
+edit	active	NULL
+3

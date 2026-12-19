@@ -1,0 +1,6 @@
+agent-r	result	{"operation": 123}
+agent-r	end	NULL
+agent-r2	result	{"operation": 123}
+agent-r2	end	NULL
+6	2	python	{'operation': 123}
+14	10	python	request('replay', {'result': 6})

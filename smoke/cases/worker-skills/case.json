@@ -1,0 +1,7 @@
+{
+  "python": true,
+  "prompt": "Delegate a backup review.",
+  "replies": [
+    {"exec":{"language":"python","code":"request('delegate', {'tasks':['Luna: review internal/backup retention and restore correctness for concrete bugs. Read only. Return concise line evidence.']})"}}
+  ]
+}

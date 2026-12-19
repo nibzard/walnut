@@ -1,0 +1,7 @@
+2	15
+8	0
+2	cli-2	1	wasi_fs_commit	1
+8	cli-8	1	wasi_fs_commit	1
+/	dir	0
+/made	dir	0
+/new.txt	file	15

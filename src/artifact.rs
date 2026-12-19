@@ -1,7 +1,8 @@
 use crate::store::Query;
+use crate::undo::ident;
 use crate::{Result, store, terminal::Output};
 use calamine::{DataRef, Reader, Xlsx};
-use chrono::Datelike;
+use deser::Serialize;
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use std::{
     fs::File,
@@ -10,6 +11,12 @@ use std::{
 };
 
 const LIMIT: usize = 8_000_000;
+const FORMATS: &[&str] = &[
+    "csv", "xlsx", "txt", "md", "json", "xml", "html", "svg", "yaml", "yml", "toml", "log", "py",
+    "sql",
+];
+const MAX_BLOCKS: usize = 8;
+const RECENT: usize = 10;
 pub const LIST: &str = "SELECT id AS ID,name AS Name,format AS Format,source_url AS Source FROM _artifacts ORDER BY id DESC LIMIT 50";
 
 pub struct Artifact<'a> {
@@ -142,6 +149,7 @@ fn timestamp(value: &str) -> String {
 }
 
 fn elapsed(days: f64) -> String {
+    use std::fmt::Write as _;
     if !(-999_999_999.0..1_000_000_000.0).contains(&days) {
         return "#VALUE!".into();
     }
@@ -153,19 +161,15 @@ fn elapsed(days: f64) -> String {
         1 | -1 => format!("{days} day, "),
         _ => format!("{days} days, "),
     };
-    text.push_str(&format!(
-        "{}:{:02}:{:02}",
-        time / 3_600_000,
-        time / 60_000 % 60,
-        time / 1000 % 60
-    ));
+    let (hour, minute, second) = (time / 3_600_000, time / 60_000 % 60, time / 1000 % 60);
+    write!(text, "{hour}:{minute:02}:{second:02}").unwrap();
     if time % 1000 != 0 {
-        text.push_str(&format!(".{:03}000", time % 1000));
+        write!(text, ".{:03}000", time % 1000).unwrap();
     }
     text
 }
 
-fn cell(value: &DataRef<'_>, heading: bool) -> Value {
+fn cell(value: &DataRef<'_>, heading: bool, is_1904: bool) -> Value {
     match value {
         DataRef::Empty => Value::Null,
         DataRef::Int(n) => Value::Integer(*n),
@@ -181,18 +185,25 @@ fn cell(value: &DataRef<'_>, heading: bool) -> Value {
         DataRef::Error(e) => Value::Text(e.to_string()),
         DataRef::DateTime(d) if d.is_duration() => Value::Text(elapsed(d.as_f64())),
         DataRef::DateTime(d) => {
+            let serial = d.as_f64();
+            let days = serial + if is_1904 { 1462.0 } else { 0.0 };
             let Some(date) = (-700_000.0..3_000_000.0)
-                .contains(&d.as_f64())
-                .then(|| d.as_datetime())
+                .contains(&serial)
+                .then(|| {
+                    let shifted = if days >= 60.0 { days } else { days + 1.0 };
+                    jiff::civil::datetime(1899, 12, 30, 0, 0, 0, 0)
+                        .checked_add(
+                            jiff::Span::new().milliseconds((shifted * 86_400_000.0).round() as i64),
+                        )
+                        .ok()
+                })
                 .flatten()
                 .filter(|date| (1..=9999).contains(&date.year()))
             else {
                 return Value::Text("#VALUE!".into());
             };
             Value::Text(
-                if (0.0..1.0).contains(&d.as_f64())
-                    && (d.as_f64() * 86_400_000.0).round() < 86_400_000.0
-                {
+                if (0.0..1.0).contains(&serial) && (serial * 86_400_000.0).round() < 86_400_000.0 {
                     timestamp(&date.time().to_string())
                 } else {
                     timestamp(&date.to_string())
@@ -217,6 +228,7 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
     if sheets.len() > 20 {
         return Err("workbook exceeds 20 sheets".into());
     }
+    let is_1904 = book.has_1904_epoch();
     let mut tables = Vec::new();
     for (i, sheet) in sheets.iter().enumerate() {
         let mut reader = book.worksheet_cells_reader(sheet)?;
@@ -226,14 +238,15 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
             if r > 20000 || col >= 100 {
                 return Err("sheet exceeds 20000 rows or 100 columns".into());
             }
-            if rows.len() <= r as usize {
-                rows.resize_with(r as usize + 1, Vec::new)
+            let (r, col) = (r as usize, col as usize);
+            if rows.len() <= r {
+                rows.resize_with(r + 1, Vec::new)
             }
-            let row = &mut rows[r as usize];
-            if row.len() <= col as usize {
-                row.resize(col as usize + 1, Value::Null)
+            let row = &mut rows[r];
+            if row.len() <= col {
+                row.resize(col + 1, Value::Null)
             }
-            row[col as usize] = cell(c.get_value(), r == 0);
+            row[col] = cell(c.get_value(), r == 0, is_1904);
         }
         tables.push(table(db, id, i + 1, rows.into_iter().map(Ok))?);
     }
@@ -257,23 +270,7 @@ impl Attachment {
     pub fn load(path: &str) -> Result<Self> {
         let path = Path::new(path);
         let format = extension(path);
-        if !matches!(
-            format.as_str(),
-            "csv"
-                | "xlsx"
-                | "txt"
-                | "md"
-                | "json"
-                | "xml"
-                | "html"
-                | "svg"
-                | "yaml"
-                | "yml"
-                | "toml"
-                | "log"
-                | "py"
-                | "sql"
-        ) {
+        if !FORMATS.contains(&format.as_str()) {
             return Err("use CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, or SQL".into());
         }
         let name = path
@@ -296,8 +293,19 @@ impl Attachment {
     }
 
     pub fn save(self, tx: &Connection) -> Result<String> {
+        let saved = self.keep(tx, None)?;
+        let mut result = vec![saved.id.to_string()];
+        result.extend(saved.tables);
+        Ok(result.join("\t"))
+    }
+
+    fn keep(self, tx: &Connection, pasted: Option<(&str, i64)>) -> Result<Saved> {
+        use crate::undo::{FS, literal, record, track};
         let Self { name, format, data } = self;
-        let turn = crate::undo::owner_turn(tx, &format!("import {name}"))?;
+        let turn = match pasted {
+            None => crate::undo::owner_turn(tx, &format!("import {name}"))?,
+            Some((_, turn)) => turn,
+        };
         let id = Artifact {
             name: &name,
             format: &format,
@@ -305,43 +313,302 @@ impl Attachment {
             source: None,
             inputs: &[],
         }
-        .save(tx, None, None)?;
-        tx.execute(
-            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-            params![turn, format!("DELETE FROM _artifacts WHERE id={id}")],
+        .save(
+            tx,
+            pasted.map(|(session, _)| session),
+            pasted.map(|(_, turn)| turn),
         )?;
-        let mut u = crate::undo::Undo::new(tx, turn, true)?;
-        u.cover(tx, &["fs_blobs".into(), "fs_entries".into()])?;
-        crate::wasm::vfs::write_bytes(tx, &format!("/{name}"), &data)?;
-        u.reset(tx)?;
-        let mut result = vec![id.to_string()];
+        record(tx, turn, &format!("DELETE FROM _artifacts WHERE id={id}"))?;
+        let path = match pasted {
+            None => format!("/{name}"),
+            Some(_) => free_path(tx, &name, id)?,
+        };
+        track(tx, turn, true, &FS, |tx| {
+            crate::wasm::vfs::write_bytes(tx, &path, &data)
+        })?;
         let tables = match format.as_str() {
             "csv" => vec![table(tx, id, 1, csv(&data))?],
             "xlsx" => workbook(tx, id, &data)?,
             _ => Vec::new(),
         };
-        for tbl in tables {
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![
-                    turn,
-                    format!(
-                        "DELETE FROM _inputs WHERE table_name={}",
-                        crate::undo::literal(&tbl)
-                    )
-                ],
+        for tbl in &tables {
+            record(
+                tx,
+                turn,
+                &format!("DELETE FROM _inputs WHERE table_name={}", literal(tbl)),
             )?;
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![
-                    turn,
-                    format!("DROP TABLE IF EXISTS {}", crate::undo::ident(&tbl))
-                ],
-            )?;
-            result.push(tbl);
+            record(tx, turn, &format!("DROP TABLE IF EXISTS {}", ident(tbl)))?;
         }
-        Ok(result.join("\t"))
+        Ok(Saved { id, path, tables })
     }
+}
+
+pub struct Saved {
+    pub id: i64,
+    pub path: String,
+    pub tables: Vec<String>,
+}
+
+fn free_path(tx: &Connection, name: &str, id: i64) -> Result<String> {
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let mut n = 0;
+    loop {
+        let suffix = match n {
+            0 => String::new(),
+            1 => format!("-{id}"),
+            n => format!("-{id}-{n}"),
+        };
+        let candidate = format!("/{stem}{suffix}.{ext}");
+        if !tx.scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path=?1)",
+            [&candidate],
+        )? {
+            return Ok(candidate);
+        }
+        n += 1;
+    }
+}
+
+fn row_label(count: i64) -> String {
+    format!("{count} {}", if count == 1 { "row" } else { "rows" })
+}
+
+fn pasted_name(label: &str) -> Option<&'static str> {
+    let extension = label.rsplit_once('.')?.1.to_ascii_lowercase();
+    let format = FORMATS.iter().copied().find(|known| *known == extension)?;
+    (label.len() <= 200
+        && !label.starts_with('.')
+        && label.chars().all(|c| {
+            c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '(' | ')' | '#' | '@')
+        }))
+    .then_some(format)
+}
+
+fn fence(line: &str) -> Option<(usize, &str)> {
+    let indent =
+        usize::from(line.starts_with('\t')) * 4 + line.chars().take_while(|c| *c == ' ').count();
+    let line = line.trim();
+    let count = line.chars().take_while(|c| *c == '`').count();
+    (indent < 4 && count >= 3).then(|| (count, &line[count..]))
+}
+
+struct Open {
+    name: String,
+    format: &'static str,
+    count: usize,
+    line: usize,
+    content: usize,
+}
+
+pub struct Paste<'a> {
+    parts: Vec<(&'a str, Option<usize>)>,
+    blocks: Vec<(String, &'static str, &'a str)>,
+    pub open: Option<(String, usize)>,
+}
+
+pub fn split(text: &str) -> Paste<'_> {
+    let mut paste = Paste {
+        parts: Vec::new(),
+        blocks: Vec::new(),
+        open: None,
+    };
+    let mut code = 0;
+    let mut open: Option<Open> = None;
+    let (mut plain, mut at) = (0, 0);
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let Some((count, rest)) = fence(line) else {
+            continue;
+        };
+        if let Some(block) = &open
+            && rest.is_empty()
+            && count >= block.count
+        {
+            let (format, line, content) = (block.format, block.line, block.content);
+            paste.parts.push((&text[plain..line], None));
+            paste.parts.push(("", Some(paste.blocks.len())));
+            paste.blocks.push((
+                std::mem::take(&mut open.as_mut().unwrap().name),
+                format,
+                &text[content..start],
+            ));
+            open = None;
+            plain = at;
+        } else if open.is_none() {
+            if code > 0 {
+                if rest.is_empty() && count >= code {
+                    code = 0;
+                }
+            } else if let Some(format) = pasted_name(rest) {
+                open = Some(Open {
+                    name: rest.to_owned(),
+                    format,
+                    count,
+                    line: start,
+                    content: at,
+                });
+            } else {
+                code = count;
+            }
+        }
+    }
+    paste.open = open.map(|block| (block.name, block.count));
+    if !paste.blocks.is_empty() || paste.open.is_some() {
+        paste.parts.push((&text[plain..], None));
+    }
+    paste
+}
+
+impl Paste<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.parts.is_empty()
+    }
+
+    fn with(&self, notes: &[String]) -> String {
+        let mut text = String::new();
+        for (position, (part, index)) in self.parts.iter().enumerate() {
+            text.push_str(part);
+            if let Some(index) = index {
+                text.push_str(&notes[*index]);
+                if self.parts[position + 1..]
+                    .iter()
+                    .any(|(tail, next)| !tail.is_empty() || next.is_some())
+                {
+                    text.push('\n');
+                }
+            }
+        }
+        text
+    }
+}
+
+#[derive(Serialize)]
+struct PastedFile<'a> {
+    name: &'a str,
+    path: String,
+    artifact: i64,
+    format: &'static str,
+    tables: Vec<String>,
+    bytes: usize,
+}
+
+pub fn paste(tx: &Connection, session: &str, turn: i64, text: &str) -> Result<Option<String>> {
+    let parsed = split(text);
+    if parsed.is_empty() {
+        return Ok(None);
+    }
+    if let Some((name, count)) = &parsed.open {
+        return Err(
+            format!("the file block {name} has no closing line with {count} backticks").into(),
+        );
+    }
+    let size: usize = parsed
+        .blocks
+        .iter()
+        .map(|(_, _, content)| content.len())
+        .sum();
+    if parsed.blocks.len() > MAX_BLOCKS {
+        return Err(format!("one message can hold at most {MAX_BLOCKS} file blocks").into());
+    }
+    if size > LIMIT {
+        return Err("the file blocks of one message need at most 8 MB in total".into());
+    }
+    crate::runtime::log(tx, session, turn, "paste", &deser_json::to_string(text)?)?;
+    let mut notes = Vec::new();
+    let mut files = Vec::new();
+    for (name, format, content) in &parsed.blocks {
+        if *format == "xlsx" {
+            return Err(format!(
+                "file block {name}: a pasted block holds text only; attach the workbook as a file"
+            )
+            .into());
+        }
+        let data = content.replace("\r\n", "\n");
+        let bytes = data.len();
+        let saved = Attachment {
+            name: name.clone(),
+            format: format.to_string(),
+            data: data.into_bytes(),
+        }
+        .keep(tx, Some((session, turn)))
+        .map_err(|e| format!("file block {name}: {e}"))?;
+        let mut detail = format!("{bytes} bytes");
+        if let [table] = saved.tables.as_slice() {
+            let rows: i64 = tx.scalar(&format!("SELECT count(*) FROM {}", ident(table)), [])?;
+            let headings: String =
+                tx.scalar("SELECT headings FROM _inputs WHERE table_name=?", [table])?;
+            let names: Vec<String> = deser_json::from_str(&headings)?;
+            let columns = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| format!("c{} {name}", i + 1))
+                .collect::<Vec<_>>()
+                .join(", ");
+            detail = format!(
+                "CSV table {table} with {}; columns {}",
+                row_label(rows),
+                crate::local::clip(&columns, 200)
+            );
+        }
+        notes.push(format!(
+            "Pasted file: /workspace{} (artifact {}; {detail})",
+            saved.path, saved.id
+        ));
+        files.push(PastedFile {
+            name,
+            path: saved.path,
+            artifact: saved.id,
+            format,
+            tables: saved.tables,
+            bytes,
+        });
+    }
+    crate::runtime::log(
+        tx,
+        session,
+        turn,
+        "paste_files",
+        &deser_json::to_string(&files)?,
+    )?;
+    let shown = parsed.with(&notes);
+    tx.execute(
+        "UPDATE _log SET body=? WHERE id=?",
+        params![deser_json::to_string(&shown)?, turn],
+    )?;
+    Ok(Some(shown))
+}
+
+pub fn pasted(db: &Connection) -> Result<Option<String>> {
+    let mut items = Vec::new();
+    for (path, tables) in db.tuples::<(String, String)>(
+        &format!(
+            "SELECT f.value->>'path',f.value->>'tables' FROM
+               (SELECT id,body FROM _log WHERE kind='paste_files' ORDER BY id DESC LIMIT {RECENT}) p,
+               json_each(p.body) f
+             WHERE EXISTS(SELECT 1 FROM fs_entries e WHERE e.path=f.value->>'path' AND e.kind='file')
+             ORDER BY p.id DESC,f.key LIMIT {RECENT}",
+        ),
+        [],
+    )? {
+        let tables: Vec<String> = deser_json::from_str(&tables)?;
+        let mut counts = Vec::new();
+        for table in &tables {
+            if db.scalar::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                [table],
+            )? {
+                let rows: i64 = db.scalar(&format!("SELECT count(*) FROM {}", ident(table)), [])?;
+                counts.push(format!("{table}, {}", row_label(rows)));
+            }
+        }
+        items.push(if counts.is_empty() {
+            path
+        } else {
+            format!("{path} ({})", counts.join("; "))
+        });
+    }
+    Ok((!items.is_empty()).then(|| items.join(", ")))
 }
 
 pub fn ingest(db: &mut Connection, path: &str) -> Result<String> {
@@ -377,11 +644,10 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
                     "This file can contain active content. Inspect it as text before opening it in a browser."
                 )
             }
-            let parent = Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            file.write_all(&data)?;
-            file.as_file().sync_all()?;
-            file.persist_noclobber(path).map_err(|e| std::io::Error::other(e.to_string()))?;
+            crate::workspace::staged(Path::new(path), |file| Ok(file.write_all(&data)?))?
+                .0
+                .persist_noclobber(path)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }

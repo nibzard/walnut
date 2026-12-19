@@ -71,8 +71,6 @@ pub fn run(mode: &str, prompt: &str) -> Result<()> {
                 b"(module (func (export \"f\") (result i64) i64.const 7))",
                 "f",
                 "null",
-                crate::wasm::DEFAULT_FUEL,
-                crate::wasm::DEFAULT_MEMORY
             )
             .as_deref(),
             Ok("7")
@@ -85,10 +83,7 @@ pub fn run(mode: &str, prompt: &str) -> Result<()> {
     db.execute(
         "INSERT INTO _config VALUES ('recall',0),('team_max_agents',?)",
         [
-            if mode == "solo"
-                || matches!(mode, "learning" | "discovery")
-                || mode.starts_with("local-")
-            {
+            if matches!(mode, "solo" | "learning" | "discovery") || mode.starts_with("local-") {
                 0
             } else {
                 5
@@ -118,31 +113,30 @@ pub fn run(mode: &str, prompt: &str) -> Result<()> {
         );
         return Ok(());
     }
-    let question;
-    let prompt = if mode == "discovery" {
-        let (text, skills, enabled): (String, Vec<(String, String, String)>, bool) =
-            deser_json::from_str(prompt)?;
-        db.execute(
-            "INSERT INTO _config VALUES ('skill_discovery',?)",
-            [enabled],
-        )?;
-        for (name, section, body) in skills {
-            db.execute("INSERT INTO skills VALUES (?,?,?)", [name, section, body])?;
+    let prompt = match mode {
+        "discovery" => {
+            let (text, skills, enabled): (String, Vec<(String, String, String)>, bool) =
+                deser_json::from_str(prompt)?;
+            db.execute(
+                "INSERT INTO _config VALUES ('skill_discovery',?)",
+                [enabled],
+            )?;
+            for (name, section, body) in skills {
+                db.execute("INSERT INTO skills VALUES (?,?,?)", [name, section, body])?;
+            }
+            text
         }
-        question = text;
-        &question
-    } else if mode == "learning" {
-        db.execute("INSERT INTO _config VALUES ('skill_discovery',0)", [])?;
-        let (text, skills): (String, Vec<(String, String)>) = deser_json::from_str(prompt)?;
-        for (name, body) in skills {
-            db.execute("INSERT INTO skills VALUES (?,'python',?)", [name, body])?;
+        "learning" => {
+            db.execute("INSERT INTO _config VALUES ('skill_discovery',0)", [])?;
+            let (text, skills): (String, Vec<(String, String)>) = deser_json::from_str(prompt)?;
+            for (name, body) in skills {
+                db.execute("INSERT INTO skills VALUES (?,'python',?)", [name, body])?;
+            }
+            text
         }
-        question = text;
-        &question
-    } else {
-        prompt
+        _ => prompt.to_string(),
     };
-    let turn = runtime::start(&mut db, "trial", prompt, &permissions)?;
+    let turn = runtime::start(&mut db, "trial", &prompt, &permissions)?;
     let answer = runtime::run(&mut db, "trial", turn)?;
     println!(
         "{}",

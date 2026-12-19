@@ -220,7 +220,6 @@ dependencies = [
  "atoi_simd",
  "byteorder",
  "cfb",
- "chrono",
  "codepage",
  "encoding_rs",
  "fast-float2",
@@ -274,16 +273,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "num-traits",
- "serde",
 ]
 
 [[package]]
@@ -2365,7 +2354,6 @@ version = "0.4.0"
 dependencies = [
  "base64",
  "calamine",
- "chrono",
  "csv-core",
  "deser",
  "deser-json",
@@ -2386,7 +2374,6 @@ dependencies = [
  "url",
  "uuid",
  "wait-timeout",
- "wasm-encoder 0.264.0",
  "wasmtime",
  "wasmtime-wasi",
  "wat",

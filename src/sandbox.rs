@@ -1,8 +1,9 @@
 use crate::store::Query;
 use crate::{Result, undo};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{
     Connection,
-    hooks::{AuthAction::*, AuthContext, Authorization},
+    hooks::{AuthAction, AuthAction::*, AuthContext, Authorization},
     types::ValueRef,
 };
 use std::{
@@ -22,6 +23,20 @@ pub struct Policy {
     pub timeout: Duration,
 }
 
+impl Policy {
+    fn read_only(max_rows: usize, max_chars: usize, timeout: Duration) -> Self {
+        Self {
+            replay: false,
+            destructive: false,
+            delivery: false,
+            reads: true,
+            max_rows,
+            max_chars,
+            timeout,
+        }
+    }
+}
+
 fn stopped(error: Box<dyn std::error::Error>, deadline: Instant) -> Box<dyn std::error::Error> {
     if Instant::now() >= deadline && !crate::runtime::interrupted() {
         "SQL timeout".into()
@@ -39,7 +54,11 @@ pub fn sql_timeout(db: &Connection) -> Result<Duration> {
         .map_err(|_| "sql_timeout must be a nonnegative number of seconds".into())
 }
 
-#[derive(Default)]
+fn public(name: &str) -> bool {
+    !name.starts_with('_') && !name.eq_ignore_ascii_case("outbox")
+}
+
+#[derive(Clone, Default)]
 struct Actions {
     created: Vec<String>,
     virtual_ddl: bool,
@@ -47,6 +66,7 @@ struct Actions {
     destructive: bool,
     write: bool,
     outbox: bool,
+    ddl: Vec<String>,
     denied: Option<String>,
 }
 
@@ -77,6 +97,12 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
             format!("cannot drop table {table_name}. Start a new turn with --allow-destructive"),
         AlterTable {table_name,..} if !p.destructive && !table_name.starts_with('_') && !table_name.eq_ignore_ascii_case("outbox") =>
             format!("cannot alter table {table_name}. Start a new turn with --allow-destructive"),
+        Transaction {..} | Savepoint {..} =>
+            "cannot open or change a transaction in workspace SQL. Walnut commits each effect as one transaction".into(),
+        CreateTrigger {trigger_name,..} =>
+            format!("cannot create trigger {trigger_name}. A trigger is not available in workspace SQL"),
+        Analyze {..} | Reindex {..} =>
+            "cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql".into(),
         _ => "operation unavailable in workspace SQL. Use a supported workspace command".into(),
     };
     a.denied.get_or_insert(message);
@@ -88,9 +114,21 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         return true;
     }
     if ctx.database_name == Some("temp") {
-        return false;
+        let changing = !a.ddl.is_empty();
+        return match ctx.action {
+            DropTempTrigger {
+                trigger_name,
+                table_name,
+            } => {
+                trigger_name.starts_with(prefix)
+                    && a.ddl.iter().any(|t| t.eq_ignore_ascii_case(table_name))
+            }
+            Read { table_name, .. } | Update { table_name, .. } | Delete { table_name } => {
+                changing && table_name.eq_ignore_ascii_case("sqlite_temp_master")
+            }
+            _ => false,
+        };
     }
-    let public = |s: &str| !s.starts_with('_') && !s.eq_ignore_ascii_case("outbox");
     let mut create = |kind: &str, name: &str| {
         if !a.virtual_ddl {
             a.created
@@ -103,7 +141,8 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
         Read { table_name, .. } if p.replay => {
             public(table_name)
                 && !table_name.eq_ignore_ascii_case("skills")
-                && !table_name.to_ascii_lowercase().starts_with("sqlite_")
+                && !(table_name.len() >= 7
+                    && table_name.as_bytes()[..7].eq_ignore_ascii_case(b"sqlite_"))
         }
         Read { table_name, .. } => {
             !table_name.starts_with('_')
@@ -203,7 +242,11 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
             if !a.virtual_ddl {
                 a.lost.push(table_name.into());
             }
-            p.destructive && public(table_name)
+            let allowed = p.destructive && public(table_name);
+            if allowed {
+                a.ddl.push(table_name.to_ascii_lowercase());
+            }
+            allowed
         }
         DropView { view_name } => p.destructive && public(view_name),
         DropIndex {
@@ -245,6 +288,7 @@ pub enum Binding<'a> {
 }
 
 fn query(
+    turn: i64,
     db: &Connection,
     sql: &str,
     p: Policy,
@@ -258,25 +302,32 @@ fn query(
     };
     let n = stmt.column_count();
     let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
+    let count = stmt.parameter_count();
+    let first = stmt.parameter_name(1);
     let mut rows = match input {
-        Some(Binding::Json(json))
-            if p.reads
-                && stmt.parameter_count() == 1
-                && stmt.parameter_name(1) == Some(":input") =>
-        {
-            *bound = true;
-            stmt.query([json])?
+        None if p.reads && !p.replay && count == 1 && first == Some(":turn") => {
+            stmt.query([turn])?
         }
         Some(Binding::Integer(value))
             if p.reads
-                && stmt.parameter_count() == 1
-                && stmt.parameter_name(1) == Some(":value") =>
+                && !p.replay
+                && count == 2
+                && stmt.parameter_index(":turn")?.is_some()
+                && stmt.parameter_index(":value")?.is_some() =>
         {
+            *bound = true;
+            stmt.query(rusqlite::named_params! {":turn":turn,":value":value})?
+        }
+        Some(Binding::Json(json)) if p.reads && count == 1 && first == Some(":input") => {
+            *bound = true;
+            stmt.query([json])?
+        }
+        Some(Binding::Integer(value)) if p.reads && count == 1 && first == Some(":value") => {
             *bound = true;
             stmt.query([value])?
         }
-        Some(_) if p.reads && stmt.parameter_count() == 0 => stmt.query([])?,
-        None if p.reads && stmt.parameter_name(1) == Some(":value") => {
+        Some(_) if p.reads && count == 0 => stmt.query([])?,
+        None if p.reads && first == Some(":value") => {
             return Err("append one integer to the skill name".into());
         }
         Some(Binding::Json(_)) => return Err("bind JSON with :input".into()),
@@ -331,10 +382,9 @@ fn query(
                 "\n… cut at {} characters: fewer columns, or substr()",
                 p.max_chars
             );
-            out = out
-                .chars()
-                .take(p.max_chars.saturating_sub(note.chars().count()))
-                .collect();
+            let len =
+                crate::local::clip(&out, p.max_chars.saturating_sub(note.chars().count())).len();
+            out.truncate(len);
             out.push_str(&note);
             break;
         }
@@ -347,6 +397,9 @@ fn query(
         StatementOutput::Rows(out)
     })
 }
+
+const TRIGGERS: rusqlite::config::DbConfig =
+    rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
 
 fn written(db: &mut Connection, sql: &str) -> Result<Vec<String>> {
     use rusqlite::fallible_iterator::FallibleIterator;
@@ -363,16 +416,56 @@ fn written(db: &mut Connection, sql: &str) -> Result<Vec<String>> {
         }
         Authorization::Allow
     }))?;
-    let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
-    db.set_db_config(triggers, true)?;
+    db.set_db_config(TRIGGERS, true)?;
     let prepared = rusqlite::Batch::new(db, sql).next().map(|_| ());
-    db.set_db_config(triggers, false)?;
+    db.set_db_config(TRIGGERS, false)?;
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
     drop(prepared);
     let mut names = std::mem::take(&mut *tables.lock().unwrap());
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+fn data(name: &str) -> bool {
+    public(name) && !name.starts_with("sqlite_")
+}
+
+fn removes(action: AuthAction<'_>) -> bool {
+    match action {
+        Delete { table_name } => data(table_name),
+        DropTable { table_name }
+        | DropVtable { table_name, .. }
+        | AlterTable { table_name, .. } => public(table_name),
+        DropView { view_name } => public(view_name),
+        DropIndex {
+            index_name,
+            table_name,
+        } => public(index_name) && public(table_name),
+        DropTrigger {
+            trigger_name,
+            table_name,
+        } => public(trigger_name) && public(table_name),
+        _ => false,
+    }
+}
+
+pub fn destructive(db: &mut Connection, sql: &str) -> Result<bool> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let hit = Arc::new(Mutex::new(false));
+    let seen = hit.clone();
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if removes(ctx.action) {
+            *seen.lock().unwrap() = true;
+        }
+        Authorization::Allow
+    }))?;
+    let mut batch = rusqlite::Batch::new(db, sql);
+    while let Ok(Some(statement)) = batch.next() {
+        drop(statement);
+    }
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    Ok(*hit.lock().unwrap())
 }
 
 pub fn run(
@@ -386,15 +479,7 @@ pub fn run(
 }
 
 pub fn verify(db: &mut Connection, turn: i64, sql: &str) -> Result<()> {
-    let policy = Policy {
-        replay: false,
-        destructive: false,
-        delivery: false,
-        reads: true,
-        max_rows: 1,
-        max_chars: 1000,
-        timeout: Duration::from_secs(2),
-    };
+    let policy = Policy::read_only(1, 1000, Duration::from_secs(2));
     run_sql(db, turn, sql, policy, None, true).map(|_| ())
 }
 
@@ -458,25 +543,15 @@ fn run_sql(
         } else {
             0
         };
-        let actions = Arc::new(Mutex::new(Actions::default()));
-        let seen = actions.clone();
         let trusted = undo
             .as_ref()
             .map_or_else(|| "\0".to_string(), |u| u.prefix().to_string());
-        db.authorizer(Some(move |ctx: AuthContext<'_>| {
-            authorize(ctx, p, &trusted, &mut seen.lock().unwrap())
-        }))?;
-        db.progress_handler(
-            10000,
-            Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
-        )?;
-        let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
-        db.set_db_config(triggers, true)?;
-        let result = query(db, part, p, input, &mut bound, verify);
-        db.set_db_config(triggers, false)?;
-        db.progress_handler(0, None::<fn() -> bool>)?;
-        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-        let a = actions.lock().unwrap();
+        let (result, a) = guarded(db, p, &trusted, deadline, |db| {
+            db.set_db_config(TRIGGERS, true)?;
+            let result = query(turn, db, part, p, input, &mut bound, verify);
+            db.set_db_config(TRIGGERS, false)?;
+            result
+        })?;
         if branch && a.outbox && result.is_err() {
             return Err("a branch cannot queue deliveries; queue them in the main workspace after the merge".into());
         }
@@ -492,10 +567,7 @@ fn run_sql(
         }
         if !p.reads && before != version(db)? {
             for inverse in &a.created {
-                db.execute(
-                    "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                    rusqlite::params![turn, inverse],
-                )?;
+                undo::record(db, turn, inverse)?;
             }
             warnings.extend(a.lost.iter().cloned());
             if let Some(undo) = undo.as_mut() {
@@ -542,6 +614,30 @@ fn run_sql(
     Ok(outputs.join("\n"))
 }
 
+fn guarded<T>(
+    db: &mut Connection,
+    p: Policy,
+    trusted: &str,
+    deadline: Instant,
+    run: impl FnOnce(&mut Connection) -> Result<T>,
+) -> Result<(Result<T>, Actions)> {
+    let actions = Arc::new(Mutex::new(Actions::default()));
+    let seen = actions.clone();
+    let trusted = trusted.to_string();
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        authorize(ctx, p, &trusted, &mut seen.lock().unwrap())
+    }))?;
+    db.progress_handler(
+        10000,
+        Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
+    )?;
+    let result = run(db);
+    db.progress_handler(0, None::<fn() -> bool>)?;
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    let actions = actions.lock().unwrap();
+    Ok((result, actions.clone()))
+}
+
 pub fn decision_inputs(
     db: &mut Connection,
     sql: &str,
@@ -551,25 +647,8 @@ pub fn decision_inputs(
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or("invalid timeout")?;
-    let policy = Policy {
-        replay: false,
-        reads: true,
-        destructive: false,
-        delivery: false,
-        max_rows: 100,
-        max_chars: 50000,
-        timeout,
-    };
-    let actions = Arc::new(Mutex::new(Actions::default()));
-    let seen = actions.clone();
-    db.authorizer(Some(move |ctx: AuthContext<'_>| {
-        authorize(ctx, policy, "\0", &mut seen.lock().unwrap())
-    }))?;
-    db.progress_handler(
-        10000,
-        Some(move || crate::runtime::interrupted() || Instant::now() >= deadline),
-    )?;
-    let result = (|| {
+    let policy = Policy::read_only(100, 50000, timeout);
+    let (result, a) = guarded(db, policy, "\0", deadline, |db| {
         let mut batch = rusqlite::Batch::new(db, sql);
         let mut stmt = batch.next()?.ok_or("select an ID and text")?;
         if batch.next()?.is_some() || stmt.column_count() != 2 || !stmt.readonly() {
@@ -589,10 +668,241 @@ pub fn decision_inputs(
             inputs.push((item, text))
         }
         Ok(inputs)
-    })();
-    db.progress_handler(0, None::<fn() -> bool>)?;
-    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    if let Some(message) = actions.lock().unwrap().denied.take() {
+    })?;
+    if let Some(message) = a.denied {
+        return Err(message.into());
+    }
+    result.map_err(|e| stopped(e, deadline))
+}
+
+struct Parameter {
+    name: Option<String>,
+    value: rusqlite::types::Value,
+}
+
+fn parameters(db: &Connection, params: &str) -> Result<Vec<Parameter>> {
+    use rusqlite::types::Value;
+    let style: String = db.scalar("SELECT coalesce(json_type(?1),'array')", [params])?;
+    if style != "array" && style != "object" {
+        return Err("params must be a list, a tuple, or a dictionary".into());
+    }
+    let items: Vec<(Option<String>, String, Value, i64)> = db.tuples(
+        "SELECT CASE json_type(?1) WHEN 'object' THEN je.key END, je.type, je.value, CASE WHEN je.type='object' THEN (SELECT count(*) FROM json_each(je.value)) ELSE 0 END
+         FROM json_each(?1) je ORDER BY je.key",
+        [params],
+    )?;
+    let mut out = Vec::with_capacity(items.len());
+    for (name, kind, value, keys) in items {
+        let label = name.clone().unwrap_or_else(|| out.len().to_string());
+        let value = match kind.as_str() {
+            "null" => Value::Null,
+            "true" => Value::Integer(1),
+            "false" => Value::Integer(0),
+            "integer" if matches!(value, Value::Integer(_)) => value,
+            "real" if matches!(value, Value::Real(n) if n.is_finite()) => value,
+            "text" if matches!(value, Value::Text(_)) => value,
+            "object" if keys == 1 => {
+                let Value::Text(json) = &value else {
+                    return Err(format!(
+                        "parameter {label}: use an integer, a number, text, bytes, or null"
+                    )
+                    .into());
+                };
+                let text: Option<String> = db.scalar(
+                    "SELECT CASE json_type(?1,'$.b') WHEN 'text' THEN json_extract(?1,'$.b') END",
+                    [json],
+                )?;
+                Value::Blob(
+                    STANDARD
+                        .decode(text.ok_or_else(|| {
+                            format!("parameter {label}: send bytes as {{\"b\": base64}}")
+                        })?)
+                        .map_err(|_| format!("parameter {label}: bytes must be base64 text"))?,
+                )
+            }
+            "integer" | "real" => {
+                return Err(
+                    format!("parameter {label} is too large for SQLite. Pass it as text").into(),
+                );
+            }
+            _ => {
+                return Err(format!(
+                    "parameter {label}: use an integer, a number, text, bytes, or null"
+                )
+                .into());
+            }
+        };
+        out.push(Parameter { name, value });
+    }
+    Ok(out)
+}
+
+fn bind(stmt: &mut rusqlite::Statement<'_>, params: &[Parameter]) -> Result<()> {
+    let count = stmt.parameter_count();
+    let named = params.first().is_some_and(|p| p.name.is_some());
+    if !named && params.len() != count {
+        return Err(format!(
+            "the statement has {count} parameters and params has {}",
+            params.len()
+        )
+        .into());
+    }
+    let mut bound = vec![false; count + 1];
+    for (position, p) in params.iter().enumerate() {
+        let index = match &p.name {
+            None => position + 1,
+            Some(name) => {
+                let mut found = None;
+                for prefix in [":", "@", "$"] {
+                    if let Some(index) = stmt.parameter_index(&format!("{prefix}{name}"))? {
+                        found = Some(index);
+                        break;
+                    }
+                }
+                found.ok_or_else(|| format!("the statement has no parameter {name}"))?
+            }
+        };
+        stmt.raw_bind_parameter(index, p.value.clone())?;
+        bound[index] = true;
+    }
+    if named {
+        for (index, is_bound) in bound.iter().enumerate().skip(1) {
+            if !is_bound {
+                return Err(match stmt.parameter_name(index) {
+                    Some(name) => format!("params has no value for {name}").into(),
+                    None => "the statement mixes ? and named parameters. Use one style".into(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn over_budget(budget: usize) -> Box<dyn std::error::Error> {
+    format!("the result needs more than {budget} bytes in Python memory, the limit of query_max_bytes. Use LIMIT with OFFSET, a narrower WHERE, or shorter columns. The owner can change the limit with walnut config query_max_bytes").into()
+}
+
+pub fn typed_query(db: &mut Connection, sql: &str, params: &str, budget: usize) -> Result<String> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let params = parameters(db, params)?;
+    let timeout = sql_timeout(db)?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or("invalid timeout")?;
+    let (result, a) = guarded(
+        db,
+        Policy::read_only(1, 1, timeout),
+        "\0",
+        deadline,
+        |db| -> Result<String> {
+            let mut batch = rusqlite::Batch::new(db, sql);
+            let Some(first) = batch.next()? else {
+                return Err("walnut.query needs one SELECT statement".into());
+            };
+            if !first.readonly() {
+                return Err(
+                    "walnut.query reads only. Change the workspace with host('sql', {'code': SQL})"
+                        .into(),
+                );
+            }
+            drop(first);
+            if batch.next()?.is_some() {
+                return Err("use one statement in each walnut.query call".into());
+            }
+            let mut stmt = rusqlite::Batch::new(db, sql)
+                .next()?
+                .ok_or("walnut.query needs one SELECT statement")?;
+            bind(&mut stmt, &params)?;
+            let names: Vec<String> = stmt
+                .column_names()
+                .enumerate()
+                .map(|(i, name)| match name.strip_prefix(&[':', '@', '$'][..]) {
+                    Some(name) => name.to_string(),
+                    None if name.starts_with('?') => format!("column{}", i + 1),
+                    None => name.to_string(),
+                })
+                .collect();
+            for (i, name) in names.iter().enumerate() {
+                if names[..i].contains(name) {
+                    return Err(format!(
+                        "two columns are named {name}. Use AS to give each column a distinct name"
+                    )
+                    .into());
+                }
+            }
+            let width = names.len();
+            let mut out = String::from("{\"columns\":[");
+            for (i, name) in names.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&deser_json::to_string(name)?);
+            }
+            out.push_str("],\"rows\":[");
+            let mut used = 400 + 32 * width + names.iter().map(|n| n.len()).sum::<usize>();
+            let mut rows = stmt.raw_query();
+            let mut first = true;
+            while let Some(row) = rows.next()? {
+                out.push_str(if first { "[" } else { ",[" });
+                first = false;
+                used += 280 + 24 * width;
+                for (i, name) in names.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let start = out.len();
+                    let cell = row.get_ref(i)?;
+                    let heap = match cell {
+                        ValueRef::Null => {
+                            out.push_str("null");
+                            8
+                        }
+                        ValueRef::Integer(value) => {
+                            out.push_str(&value.to_string());
+                            32
+                        }
+                        ValueRef::Real(value) => {
+                            if !value.is_finite() {
+                                return Err(format!("column {} holds an infinite or undefined number, and JSON cannot carry it. Use CAST({} AS TEXT) or filter the row", name, name).into());
+                            }
+                            out.push_str(&format!("{value:?}"));
+                            24
+                        }
+                        ValueRef::Text(bytes) => {
+                            if used + 4 * bytes.len() > budget {
+                                return Err(over_budget(budget));
+                            }
+                            let text = std::str::from_utf8(bytes).map_err(|_| format!("column {} holds text that is not UTF-8. Select hex({}) or CAST({} AS BLOB)", name, name, name))?;
+                            out.push_str(&deser_json::to_string(text)?);
+                            72 + if bytes.is_ascii() {
+                                bytes.len()
+                            } else {
+                                4 * text.chars().count()
+                            }
+                        }
+                        ValueRef::Blob(bytes) => {
+                            let size = bytes.len();
+                            if used + 5 * size > budget {
+                                return Err(over_budget(budget));
+                            }
+                            out.push_str("{\"b\":\"");
+                            out.push_str(&STANDARD.encode(bytes));
+                            out.push_str("\"}");
+                            48 + size
+                        }
+                    };
+                    used += 3 * (out.len() - start) + heap;
+                    if used > budget {
+                        return Err(over_budget(budget));
+                    }
+                }
+                out.push(']');
+            }
+            out.push_str("]}");
+            Ok(out)
+        },
+    )?;
+    if let Some(message) = a.denied {
         return Err(message.into());
     }
     result.map_err(|e| stopped(e, deadline))

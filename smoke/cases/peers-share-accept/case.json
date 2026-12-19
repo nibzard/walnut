@@ -1,0 +1,475 @@
+{
+  "setup": "INSERT INTO skills VALUES ('greet','reads','SELECT ''café \"quoted\"'' || char(10) || ''a\\back\\slash'''),('greet','extra','more' || char(9) || 'text with tab, ümlaut and emoji 😀'); INSERT INTO _team_facts(id,author,topic,fact,source,confidence,expires) VALUES (1,'ann','topic one','A fact with a \"quote\", a comma, ümlaut','src',0.75,1900000000),(2,NULL,NULL,'x',NULL,NULL,NULL),(3,'b','t2','f2','s2',5e-05,-5),(4,'c','t3','f3','s3',-0.0,1e16); INSERT INTO _artifacts(id,session,turn_id,name,format,content,digest,source_url) VALUES (1,NULL,NULL,'note \"one\"','text/plain',x'68656C6C6F','2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',NULL),(2,NULL,NULL,'ünï 😀','application/octet-stream',x'00FF107F','076b715548ed0747e1302cfb4ea97c7cdee2feb12a9110d5657bc3f422e04982',NULL);",
+  "commands": [
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "select 1"
+      ],
+      "reply": "1"
+    },
+    {
+      "args": [
+        "team",
+        "link",
+        "peer",
+        "peer.db",
+        "skill,fact,artifact,message"
+      ],
+      "reply": "linked"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "link",
+        "main",
+        "../workspace.db",
+        "skill,fact,artifact"
+      ],
+      "reply": "linked"
+    },
+    {
+      "args": [
+        "team",
+        "link",
+        "self",
+        "../workspace.db"
+      ],
+      "status": 1,
+      "error": "Walnut · link a distinct workspace, not a copy of this database"
+    },
+    {
+      "args": [
+        "team",
+        "link",
+        "bad name",
+        "peer.db"
+      ],
+      "status": 1,
+      "error": "Walnut · use an alias and a comma-separated subset of message,task,skill,fact,artifact"
+    },
+    {
+      "args": [
+        "team",
+        "link",
+        "ok2",
+        "peer.db",
+        "message",
+        "bad recipient!"
+      ],
+      "status": 1,
+      "error": "Walnut · use a comma-separated recipient list"
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "skill",
+        "greet"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "fact",
+        "1"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "fact",
+        "2"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "fact",
+        "3"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "fact",
+        "4"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "artifact",
+        "1"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "artifact",
+        "2"
+      ]
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "skill",
+        "missing"
+      ],
+      "status": 1,
+      "error": "Walnut · unknown item"
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "artifact",
+        "9"
+      ],
+      "status": 1,
+      "error": "Walnut · unknown item"
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "fact",
+        "abc"
+      ],
+      "status": 1,
+      "error": "Walnut · use a numeric ID"
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "peer:owner",
+        "task",
+        "1"
+      ],
+      "status": 1,
+      "error": "Walnut · share a skill, fact or artifact"
+    },
+    {
+      "args": [
+        "team",
+        "share",
+        "nobody:owner",
+        "skill",
+        "greet"
+      ],
+      "status": 1,
+      "error": "Walnut · use a linked alias:recipient and a supported message type"
+    },
+    {
+      "args": [
+        "team",
+        "send",
+        "peer:owner",
+        "hello there"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "sync"
+      ],
+      "contains": [
+        "\"received\": 7",
+        "\"errors\": []"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT sender,recipient,kind,body,accepted FROM _team_inbox ORDER BY rowid"
+      ],
+      "contains": [
+        "main:owner\towner\tskill\t[[\"greet\", \"extra\", \"more\\ttext with tab, \\u00fcmlaut and emoji \\ud83d\\ude00\"], [\"greet\", \"reads\", \"SELECT 'caf\\u00e9 \\\"quoted\\\"' || char(10) || 'a\\\\back\\\\slash'\"]]\tNULL",
+        "main:owner\towner\tfact\t[\"topic one\", \"A fact with a \\\"quote\\\", a comma, \\u00fcmlaut\", \"src\", 0.75, 1900000000, \"ann\"]\tNULL",
+        "main:owner\towner\tfact\t[null, \"x\", null, null, null, null]\tNULL",
+        "main:owner\towner\tfact\t[\"t2\", \"f2\", \"s2\", 5.0e-05, -5, \"b\"]\tNULL",
+        "main:owner\towner\tfact\t[\"t3\", \"f3\", \"s3\", 0.0, 10000000000000000, \"c\"]\tNULL",
+        "main:owner\towner\tartifact\t[\"note \\\"one\\\"\", \"text/plain\", \"aGVsbG8=\"]\tNULL",
+        "main:owner\towner\tartifact\t[\"\\u00fcn\\u00ef \\ud83d\\ude00\", \"application/octet-stream\", \"AP8Qfw==\"]\tNULL"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='skill'"
+      ],
+      "save": "SKILL"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$SKILL"
+      ],
+      "reply": "greet"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$SKILL"
+      ],
+      "status": 1,
+      "error": "Walnut · unknown or already accepted item"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='fact' ORDER BY rowid LIMIT 1"
+      ],
+      "save": "FACT1"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$FACT1"
+      ],
+      "reply": "1"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='fact' ORDER BY rowid LIMIT 1 OFFSET 1"
+      ],
+      "save": "FACT2"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$FACT2"
+      ],
+      "reply": "2"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='fact' ORDER BY rowid LIMIT 1 OFFSET 2"
+      ],
+      "save": "FACT3"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$FACT3"
+      ],
+      "reply": "3"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='fact' ORDER BY rowid LIMIT 1 OFFSET 3"
+      ],
+      "save": "FACT4"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$FACT4"
+      ],
+      "reply": "4"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='artifact' ORDER BY rowid LIMIT 1"
+      ],
+      "save": "ART1"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$ART1"
+      ],
+      "reply": "1"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT origin FROM _team_inbox WHERE kind='artifact' ORDER BY rowid LIMIT 1 OFFSET 1"
+      ],
+      "save": "ART2"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "$ART2"
+      ],
+      "reply": "2"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "accept",
+        "nowhere"
+      ],
+      "status": 1,
+      "error": "Walnut · unknown or already accepted item"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT skill,section,body FROM skills WHERE skill='greet' ORDER BY section"
+      ],
+      "contains": [
+        "greet\treads\tSELECT 'café \"quoted\"' || char(10) || 'a\\back\\slash'",
+        "greet\textra\tmore\ttext with tab, ümlaut and emoji 😀"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT id,author,topic,fact,source,confidence,expires FROM _team_facts ORDER BY id"
+      ],
+      "contains": [
+        "1\tmain:owner/ann\ttopic one\tA fact with a \"quote\", a comma, ümlaut\tsrc\t0.75\t1900000000",
+        "2\tNULL\tNULL\tx\tNULL\tNULL\tNULL",
+        "3\tmain:owner/b\tt2\tf2\ts2\t5e-5\t-5",
+        "4\tmain:owner/c\tt3\tf3\ts3\t0.0\t10000000000000000"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT id,name,format,hex(content),digest,substr(source_url,1,12) FROM _artifacts ORDER BY id"
+      ],
+      "contains": [
+        "1\tnote \"one\"\ttext/plain\t68656C6C6F\t2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\twalnut:main:",
+        "2\tünï 😀\tapplication/octet-stream\t00FF107F\t076b715548ed0747e1302cfb4ea97c7cdee2feb12a9110d5657bc3f422e04982\twalnut:main:"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT kind,accepted IS NOT NULL FROM _team_inbox ORDER BY rowid"
+      ],
+      "reply": "artifact\t1"
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "sql",
+        "SELECT reason FROM _team_refusals"
+      ],
+      "reply": "kind"
+    },
+    {
+      "args": [
+        "team",
+        "sync"
+      ],
+      "contains": [
+        "\"received\": 0",
+        "\"errors\": []"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "sync"
+      ],
+      "contains": [
+        "\"received\": 0",
+        "\"errors\": []"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "peer.db",
+        "team",
+        "unlink",
+        "main"
+      ],
+      "reply": "ok"
+    },
+    {
+      "args": [
+        "team",
+        "sync"
+      ],
+      "contains": [
+        "peer: peer identity or reciprocal link missing"
+      ]
+    }
+  ]
+}

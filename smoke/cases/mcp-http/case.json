@@ -1,0 +1,468 @@
+{
+  "setup": "INSERT INTO _secrets(name,value,hosts) VALUES('htok','h1','127.0.0.1'),('wrong','w1','example.com');\nINSERT INTO _mcp_servers(name,url,headers,policy) VALUES('http','$URL/mcp','{\"X-Api-Key\":\"{{secret:htok}}\",\"X-Plain\":\"abc\"}','allow');\n",
+  "routes": {
+    "/mcp": [
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "http",
+            "version": "1"
+          }
+        },
+        "headers": {
+          "Mcp-Session-Id": "sess-1"
+        }
+      },
+      {
+        "status": 202
+      },
+      {
+        "sse": [
+          {
+            "method": "notifications/progress",
+            "params": {
+              "progress": 1
+            }
+          },
+          {
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "one"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "status": 200
+      },
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "http",
+            "version": "1"
+          }
+        },
+        "headers": {
+          "Mcp-Session-Id": "sess-1"
+        }
+      },
+      {
+        "status": 202
+      },
+      {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "two"
+            }
+          ],
+          "structuredContent": {
+            "result": 2
+          }
+        }
+      },
+      {
+        "status": 200
+      },
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "http",
+            "version": "1"
+          }
+        },
+        "headers": {
+          "Mcp-Session-Id": "sess-1"
+        }
+      },
+      {
+        "status": 202
+      },
+      {
+        "sse": [
+          {
+            "error": {
+              "code": 1,
+              "message": "tool failed"
+            }
+          }
+        ]
+      },
+      {
+        "status": 200
+      },
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {}
+          },
+          "serverInfo": {
+            "name": "http",
+            "version": "1"
+          }
+        },
+        "headers": {
+          "Mcp-Session-Id": "sess-1"
+        }
+      },
+      {
+        "status": 202
+      },
+      {
+        "status": 404,
+        "text": "gone"
+      },
+      {
+        "status": 200
+      },
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {},
+            "resources": {},
+            "prompts": {}
+          },
+          "serverInfo": {
+            "name": "remote",
+            "version": "9"
+          },
+          "instructions": "Be brief."
+        },
+        "headers": {
+          "Mcp-Session-Id": "sess-2"
+        }
+      },
+      {
+        "status": 202
+      },
+      {
+        "result": {
+          "tools": [
+            {
+              "name": "add",
+              "description": "Add numbers.",
+              "inputSchema": {
+                "type": "object"
+              },
+              "annotations": {
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "echo",
+              "title": "Echo",
+              "description": "Echo text.",
+              "inputSchema": {
+                "type": "object"
+              },
+              "annotations": {
+                "destructiveHint": true
+              }
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "resources": [
+            {
+              "uri": "https://example.com/a",
+              "name": "a",
+              "description": "Page a",
+              "mimeType": "text/html"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "prompts": [
+            {
+              "name": "review",
+              "description": "Review a change.",
+              "arguments": [
+                {
+                  "name": "path",
+                  "description": "The path"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "description": "Review it",
+          "messages": [
+            {
+              "role": "user",
+              "content": {
+                "type": "text",
+                "text": "Review {path}"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "status": 200
+      }
+    ]
+  },
+  "commands": [
+    {
+      "args": [
+        "mcp",
+        "call",
+        "http",
+        "echo",
+        "{\"a\":1}"
+      ],
+      "reply": "one"
+    },
+    {
+      "args": [
+        "mcp",
+        "call",
+        "http",
+        "echo"
+      ],
+      "reply": "{\"result\":2}"
+    },
+    {
+      "args": [
+        "mcp",
+        "call",
+        "http",
+        "echo"
+      ],
+      "status": 1,
+      "error": "Walnut · MCP http: tool failed"
+    },
+    {
+      "args": [
+        "mcp",
+        "call",
+        "http",
+        "echo"
+      ],
+      "status": 1,
+      "error": "Walnut · MCP http: HTTP 404. The server ended the session: gone"
+    },
+    {
+      "args": [
+        "mcp",
+        "refresh",
+        "http"
+      ],
+      "reply": "http: 2 tools, 1 resources, 1 prompts as skills"
+    },
+    {
+      "args": [
+        "mcp",
+        "tools",
+        "http"
+      ]
+    },
+    {
+      "args": [
+        "mcp",
+        "prompts",
+        "http"
+      ],
+      "reply": "http\treview\tmcp-http-review\timported"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--bogus"
+      ],
+      "status": 1,
+      "error": "Use a secret in a header value as {{secret:SECRET}}"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--policy"
+      ],
+      "status": 1,
+      "error": "Use a secret in a header value as {{secret:SECRET}}"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header"
+      ],
+      "status": 1,
+      "error": "Use a secret in a header value as {{secret:SECRET}}"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "'Bad Name'",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · use a lowercase name with letters, digits, - or _, an http or https URL, and policy ask, reads or allow"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--policy",
+        "nope",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · use a lowercase name with letters, digits, - or _, an http or https URL, and policy ask, reads or allow"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header",
+        "=v",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · invalid header name"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header",
+        "x y=v",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · invalid header name x y"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header",
+        "X-Api-Key=abc",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · store the credential with walnut secret SECRET mcp:s1 and use --header 'X-Api-Key=Bearer {{secret:SECRET}}'"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--env",
+        "A=b",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · --env applies only to stdio commands"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--url",
+        "$URL/mcp",
+        "--",
+        "python3",
+        "stub.py"
+      ],
+      "status": 1,
+      "error": "Use a secret in a header value as {{secret:SECRET}}"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header",
+        "X=a=b",
+        "--",
+        "python3",
+        "stub.py"
+      ],
+      "status": 1,
+      "error": "Walnut · --header and --oauth apply only to --url servers"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s1",
+        "--header",
+        "X-Api-Key={{secret:wrong}}",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · refresh failed. Check the command or URL, then run walnut mcp refresh"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s2",
+        "--header",
+        "X-Api-Key={{secret:gone}}",
+        "--url",
+        "$URL/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · refresh failed. Check the command or URL, then run walnut mcp refresh"
+    },
+    {
+      "args": [
+        "mcp",
+        "add",
+        "s3",
+        "--header",
+        "X-Api-Key={{secret:htok}}",
+        "--url",
+        "http://example.invalid/mcp"
+      ],
+      "status": 1,
+      "error": "Walnut · refresh failed. Check the command or URL, then run walnut mcp refresh"
+    }
+  ]
+}

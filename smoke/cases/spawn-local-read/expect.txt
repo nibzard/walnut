@@ -1,0 +1,15 @@
+1	1
+1	agent-parent	walnut-1	done	quoted
+2	agent-third	walnut-2	done	cannot read
+agent-parent	permissions	["local"]
+agent-team-1	permissions	["local"]
+agent-third	permissions	["local"]
+agent-parent	result	{"task": 1, "agent": "walnut-1", "budget": 1}
+agent-team-1	result	error: local reads cannot be delegated beyond direct researchers
+agent-team-1	result	"alpha\nbeta\n"
+agent-parent	result	[[1, "done", "quoted"]]
+agent-second	result	error: directory reads unavailable or declined; no researchers started
+agent-third	result	{"task": 2, "agent": "walnut-2", "budget": 2}
+agent-team-2	result	error: line 1: host('read_local', {'path': 'notes.txt'})
+RuntimeError: host_call denied by capability policy. Start a chat with walnut --allow-local
+agent-third	result	[[2, "done", "cannot read"]]

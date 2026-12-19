@@ -1,0 +1,68 @@
+5	is subclass True
+7	protected artifacts QueryError cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {})
+9	protected effects QueryError cannot read _wasm_effects. in this SQL scope. Use a permitted table
+11	protected undo QueryError cannot read _undo.id in this SQL scope. Use a permitted table
+13	update QueryError cannot write items in read mode. Use sql for permitted changes
+15	insert QueryError cannot write items in read mode. Use sql for permitted changes
+17	delete QueryError cannot write items in read mode. Use sql for permitted changes
+19	drop QueryError cannot write sqlite_master in read mode. Use sql for permitted changes
+21	create QueryError cannot write sqlite_master in read mode. Use sql for permitted changes
+23	pragma QueryError operation unavailable in read mode. Use a permitted SELECT query
+25	attach QueryError operation unavailable in read mode. Use a permitted SELECT query
+27	two statements QueryError use one statement in each walnut.query call
+29	empty QueryError walnut.query needs one SELECT statement
+31	comment only QueryError walnut.query needs one SELECT statement
+33	missing params QueryError the statement has 1 parameters and params has 0
+35	extra params QueryError the statement has 1 parameters and params has 2
+37	unknown name QueryError the statement has no parameter a
+39	name on positional QueryError the statement has no parameter a
+41	missing name QueryError params has no value for :b
+43	mixed styles QueryError the statement mixes ? and named parameters. Use one style
+45	nested TypeError parameter 0: use int, float, str, bytes, or None
+47	big int OverflowError parameter 0 is too large for SQLite
+49	inf float ValueError parameter 0 is not a finite number
+51	nan float ValueError parameter 0 is not a finite number
+53	bad type TypeError parameter 0: use int, float, str, bytes, or None
+55	string params TypeError params must be a list, a tuple, or a dictionary
+57	not sql string TypeError query needs one SQL string
+59	dup column QueryError two columns are named a. Use AS to give each column a distinct name
+61	dup expression QueryError two columns are named n. Use AS to give each column a distinct name
+63	bad utf8 QueryError column t holds text that is not UTF-8. Select hex(t) or CAST(t AS BLOB)
+65	inf real QueryError column r holds an infinite or undefined number, and JSON cannot carry it. Use CAST(r AS TEXT) or filter the row
+67	syntax QueryError near "SELEC": syntax error in SELEC 1 at offset 0
+69	no table QueryError no such table: nosuch
+71	no column QueryError no such column: nosuch in SELECT nosuch FROM items at offset 7
+73	named [{'a': 1, 'b': 'two', 'c': None}]
+75	positional [{'column1': 1, 'column2': 'two', 'column3': None}]
+77	after errors [{'n': 3, 'total': 4.0}]
+c1	1	sql_query	0	107
+c10	1	sql_query	0	76
+c11	1	sql_query	0	55
+c12	1	sql_query	0	51
+c13	1	sql_query	0	51
+c14	1	sql_query	0	59
+c15	1	sql_query	0	59
+c16	1	sql_query	0	44
+c17	1	sql_query	0	44
+c18	1	sql_query	0	38
+c19	1	sql_query	0	69
+c2	1	sql_query	0	79
+c27	1	sql_query	0	79
+c28	1	sql_query	0	79
+c29	1	sql_query	0	83
+c3	1	sql_query	0	73
+c30	1	sql_query	0	123
+c31	1	sql_query	0	63
+c32	1	sql_query	0	33
+c33	1	sql_query	0	74
+c34	1	sql_query	1	49
+c35	1	sql_query	1	67
+c36	1	sql_query	1	42
+c4	1	sql_query	0	74
+c5	1	sql_query	0	74
+c6	1	sql_query	0	74
+c7	1	sql_query	0	82
+c8	1	sql_query	0	82
+c9	1	sql_query	0	76
+0
+3	4.0

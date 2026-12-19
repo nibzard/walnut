@@ -19,7 +19,6 @@ from fake_provider import Handler, item
 LONG = ("WITH RECURSIVE a(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM a WHERE x < 250) "
         "SELECT count(*) FROM a, a b, a c, a d")
 BIG = "select replace(hex(zeroblob(1200)),'0','x') as text"
-EXCERPT = "[Older tool excerpt. Retrieve the recorded output from _log id {} before relying on it.]"
 RESUME = "interrupted · use walnut run --session main --resume"
 NEXT = ["error", "model", "end"]
 SESSION = "agent-main"
@@ -473,10 +472,6 @@ def mail_inside_compaction():
               f"summary {summary!r}, mail row {mail!r}")
 
 
-def cut(text, log_id):
-    return text[:450] + "\n" + EXCERPT.format(log_id) + "\n" + text[-150:]
-
-
 def history_limits():
     replies = [dict(sql(BIG, "b"), tokens=20), dict(text="first answer", tokens=110),
                dict(text="Summary: the first question was answered.", tokens=20)]
@@ -491,8 +486,7 @@ def history_limits():
         actual = {entry.get("call_id"): entry.get("output") for entry in last
                   if entry.get("type") == "function_call_output"}
         results = lab.results()
-        wanted = {call: cut(output, log_id) if call in ("c0", "c1") else output
-                  for log_id, output, call, _ in results if call != "b"}
+        wanted = {call: output for _, output, call, _ in results if call != "b"}
         check("history after a compaction keeps only the new turn",
               done.code == 0 and len(inputs) == 12 and "FIRSTQUESTION" in inputs[2]
               and all("FIRSTQUESTION" not in text for text in inputs[3:])
@@ -500,7 +494,7 @@ def history_limits():
               and inputs[-1].count("Summary: the first question was answered.") == 1
               and "b" not in actual and len(actual) == 8, f"{len(inputs)} requests, calls {sorted(actual)!r}")
         wrong = sorted(call for call, output in wanted.items() if actual.get(call) != output)
-        check("history after a compaction cuts old results", not wrong,
+        check("history after a compaction preserves active results", not wrong,
               f"wrong output for {wrong!r}: " + ", ".join(f"{call} {len(actual.get(call) or '')} against "
               f"{len(wanted[call])} characters" for call in wrong))
 

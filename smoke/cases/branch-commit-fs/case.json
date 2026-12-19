@@ -1,0 +1,92 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL),('/docs','dir',NULL,493,0,1700000000,NULL);\nINSERT INTO fs_blobs(sha256,size,data) VALUES('8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8',5,X'616c706861'),('f44e64e75f3948e9f73f8dfa94721c4ce8cbb4f265c4790c702b2d41cfbf2753',4,X'62657461');\nINSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/docs/a.txt','file','8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8',420,5,1700000000,NULL),('/b.txt','file','f44e64e75f3948e9f73f8dfa94721c4ce8cbb4f265c4790c702b2d41cfbf2753',420,4,1700000000,NULL);",
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "fs"
+   ],
+   "save": "branch"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "sql",
+    "UPDATE fs_entries SET size=4 WHERE path='/docs/a.txt'; INSERT INTO fs_blobs VALUES(walnut_sha256('gamma'),5,X'67616d6d61'); INSERT INTO fs_entries VALUES('/new.txt','file',walnut_sha256('gamma'),420,5,1700000001,NULL); DELETE FROM fs_entries WHERE path='/b.txt'; INSERT INTO fs_entries VALUES('/sub','dir',NULL,493,0,1700000002,NULL); UPDATE fs_entries SET mode=365 WHERE path='/docs'"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$branch"
+   ],
+   "contains": [
+    ",\"fs_changed\":[\"/docs\",\"/docs/a.txt\",\"/new.txt\",\"/sub\",\"-/b.txt\"],\"sql_tables\":[],\"dropped_tables\":[],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$branch"
+   ],
+   "contains": [
+    "\"committed\":true,\"sql_ops\":0,\"fs_ops\":5"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT path, kind, mode, size, coalesce(substr(blob_sha256,1,6),'NULL') FROM fs_entries ORDER BY path"
+   ],
+   "contains": [
+    "/docs\tdir\t365\t0\tNULL",
+    "/docs/a.txt\tfile\t420\t4\t8ed3f6",
+    "/new.txt\tfile\t420\t5\tbe9d58",
+    "/sub\tdir\t493\t0\tNULL"
+   ],
+   "excludes": [
+    "/b.txt"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT turn, sql FROM _undo WHERE sql LIKE 'UPDATE%' ORDER BY id"
+   ],
+   "contains": [
+    "UPDATE \"fs_entries\" SET \"path\" = '/docs', \"kind\" = 'dir', \"blob_sha256\" = NULL, \"mode\" = 493, \"size\" = 0, \"mtime\" = 1700000000, \"target\" = NULL, rowid = 2 WHERE rowid = 2",
+    "UPDATE \"fs_entries\" SET \"path\" = '/docs/a.txt', \"kind\" = 'file', \"blob_sha256\" = '8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8', \"mode\" = 420, \"size\" = 5, \"mtime\" = 1700000000, \"target\" = NULL, rowid = 3 WHERE rowid = 3"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM _undo"
+   ],
+   "contains": [
+    "6\n"
+   ]
+  },
+  {
+   "args": [
+    "undo",
+    "0"
+   ],
+   "contains": [
+    "undid turn 0: 6 changes"
+   ]
+  }
+ ]
+}

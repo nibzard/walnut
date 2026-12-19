@@ -1,0 +1,122 @@
+{
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "shapes"
+   ],
+   "save": "branch"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "sql",
+    "code.sql"
+   ],
+   "contains": [
+    "two\n2"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "sql",
+    "SELECT 2+2 AS four"
+   ],
+   "contains": [
+    "four\n4"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "wat",
+    "(module (func (export \"run\") (result i64) (i64.const 7)))"
+   ],
+   "contains": [
+    "7"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "nope",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "      | ^"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "unknown",
+    "sql",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 unknown branch unknown"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$branch",
+    "sql",
+    "missing.sql"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 near \"missing\": syntax error in missing.sql at offset 0"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "race",
+    "race.json"
+   ],
+   "contains": [
+    "{\"label\":\"odd\",\"ok\":false,\"detail\":\"unsupported race language nope\"}",
+    "{\"label\":\"bad\",\"ok\":false,\"detail\":\"no such table: nosuch\"}",
+    "\"committed\":true,\"sql_ops\":1,\"fs_ops\":0"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "race",
+    "race.json"
+   ],
+   "status": 1,
+   "excludes": [
+    "\"ok\":true"
+   ],
+   "error": "Walnut \u00b7 all 3 speculative branches failed verification: [{\"label\":\"odd\",\"ok\":false,\"detail\":\"unsupported race language nope\"},{\"label\":\"bad\",\"ok\":false,\"detail\":\"no such table: nosuch\"},{\"label\":\"good\",\"ok\":false,\"detail\":\"table picked already exists in CREATE TABLE picked AS SELECT 1 AS n at offset 13\"}]"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "discard",
+    "$branch"
+   ]
+  }
+ ]
+}

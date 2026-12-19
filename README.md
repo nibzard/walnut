@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 18 in one transaction.
+Walnut upgrades existing workspaces to schema version 23 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -157,6 +157,7 @@ Inside the chat, these commands are available:
 | `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
 | `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
+| `/show TURN` | Inspect calls, result IDs, errors and usage in this chat |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
 | `/model` | Choose a model from the two newest available versions of each GPT family and set reasoning effort |
 | `/exit` | Leave the chat |
@@ -170,6 +171,9 @@ Chat tips:
 - Type `/skill ` to complete a saved skill name. Walnut also suggests
   identifiers for `/switch`, `/forget`, `/cancel`, `/result`, and `/undo`.
 - End a line with a backslash (`\`) to continue on the next line.
+- Paste a file in a block with its name. See [Paste a file](#paste-a-file).
+  While the block is open, Enter starts a new line. A hint shows the line
+  that closes the block.
 - Press Ctrl+C to interrupt work. Press it again within two seconds to exit. Ctrl+D also exits.
 - Set `NO_COLOR=1` to disable color. Piped output stays plain.
 
@@ -299,6 +303,68 @@ Charts are self-contained SVG or HTML. Walnut stores and exports these
 bytes without rendering or sanitizing them. Inspect active formats as text
 before you open them.
 
+#### Paste a file
+
+Put a file in a block in your message. The first line of the block has
+three backticks and the name of the file. Walnut imports the block as a
+file in `/workspace`. The model gets one line about the file. It does not
+read the content as text.
+
+````text
+Compare these meals with my plan.
+
+```meals.csv
+date,meal,calories
+2026-10-01,breakfast,380
+2026-10-01,lunch,520
+```
+````
+
+- The model sees `Pasted file: /workspace/meals.csv (artifact 7;
+  CSV table input_7_1 with 2 rows; columns c1 date, c2 meal, c3 calories)`.
+  A Python script reads the file with `open('/workspace/meals.csv')`.
+- A file block uses the formats of `walnut import`, but not XLSX. Only a
+  CSV block makes a table.
+- Walnut does not replace a file of `/workspace`. If `/meals.csv` is
+  there, the new file is `/meals-8.csv`. The number is the ID of the new
+  artifact. If that path is also in use, the file is `/meals-8-2.csv`.
+- The file stays for the later turns of this conversation and of a new
+  conversation.
+- `walnut undo` of that turn removes the file, the table, and the
+  artifact.
+
+Rules of a file block:
+
+- The last line of the block has backticks only. Use at least as many
+  backticks as the first line. If the content has a line that starts with
+  backticks, use four backticks for the block.
+- The name has a known extension and at most 200 bytes. It can have
+  letters, digits, and `. - _ + ( ) # @`. A name with a space, a path, or
+  `?` stays text.
+- A block with another label stays a code block, for example ```` ```python ````
+  or ```` ```json ````.
+- A block in four spaces or in a tab stays text. A block in a code block
+  stays text.
+- One message holds at most 8 file blocks with 8 MB in total.
+- Walnut imports the blocks of a prompt that you type or pipe. It does not
+  import the blocks of a schedule prompt or of a worker assignment.
+- Text without a file block does not change.
+
+Walnut stops the message when a block has no closing line. It shows the
+name of the block and the number of backticks. It imports nothing. The
+closing line must be its own line. Press Enter after the last row of a
+paste that has no line break at the end.
+
+To paste a file from the shell, put the block in the input of the command:
+
+```sh
+{ printf '```meals.csv\n'; cat meals.csv; printf '```\n'; } | walnut "Give the daily totals."
+```
+
+The journal keeps your complete message in a `paste` row and the list of
+files in a `paste_files` row. The files count toward the limit of 64 MiB
+for `/workspace` when a script starts.
+
 ### Undo and back up
 
 ```sh
@@ -310,7 +376,9 @@ walnut backup snapshot.db
   turn that you give. This includes the changes of `/workspace` that the
   model made in that turn. It also reverses `walnut import`, `walnut fs
   write`, `walnut fs rm`, and `walnut fs import`. Each of these owner
-  commands gets its own turn number. Other shell commands are not tracked.
+  commands gets its own turn number. It also removes a
+  [pasted file](#paste-a-file) of that turn with its table and artifact.
+  Other shell commands are not tracked.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
 
 ### Start over or restore a workspace
@@ -472,6 +540,7 @@ Call the verified procedure with language `skill` and code
 `regional-total ["east", 25]`. SQL receives one JSON text parameter
 named `:input`. Python receives the decoded argument as `value`.
 Only `host("reads", {"code": sql})` is available inside replayed Python.
+`walnut.query` is not available inside replayed Python.
 To rerun one old computation without proposing a skill, use
 `request("replay", {"result": 35})`.
 
@@ -708,7 +777,8 @@ work, identify duplicate assignments, and flag conflicting results.
 Use `walnut team --help` for the shell commands. For background work,
 run `walnut worker` with the same database. Children share workspace
 data. Direct delegates and verifiers inherit approved local reads for the
-same directory. Background and nested assignments do not. Children receive
+same directory. A background assignment gets them only with `local: true`
+in the `spawn` call. Nested assignments do not. Children receive
 no command, edit, or delivery grant. A child can run destructive SQL only
 when the process that starts its turn has `--allow-destructive` or `--yolo`.
 A task from a model turn also needs that grant in the delegating turn.
@@ -803,8 +873,38 @@ later operations depend on earlier results. Return the facts and source
 identifiers that the model needs to check the answer.
 
 Completed turns send only the user request and final answer in subsequent
-model history, while active turns retain tool outputs. The full journal stays
-in `_log`. Output limits still apply when Walnut records a tool result.
+model history. Active turns keep recorded tool outputs until compaction.
+The full journal stays in `_log`. Output limits still apply when Walnut
+records a tool result.
+
+#### Inspect a turn and recover evidence
+
+Use `/history` to find the turn number. Run `/show 42` in the same chat.
+The workspace owner can run `walnut show 42` across sessions. Both commands
+work after an interruption. They show call types, result IDs, sizes and
+model usage. They omit prompts, arguments and output text. An error
+label means that the recorded output starts with `error:`.
+
+The model can run two editable skills with `language` set to `skill`.
+
+- `context_index` lists the 30 largest active results in this turn.
+  It estimates one token per four output characters. It excludes
+  instructions, summaries and other messages.
+- `recover_result 57` reads up to 2,000 stored characters from result 57
+  in this session. A result ID differs from a turn number. Use the
+  journal to read another range. Never repeat a write to recover output.
+
+In ordinary `reads` queries, Walnut binds `:turn` to the active turn ID.
+A read skill can also bind its integer argument to `:value`. These skills
+filter journal rows. Sessions still share a workspace and direct SQL
+access to `_log`.
+
+The default `walnut config context_mode 0` keeps automatic compaction.
+Mode `1` adds up to 12 recent result IDs to each new summary. Mode `2`
+also lets the model request compaction once per turn with the final
+Python expression `request("compact", {})`. Both modes retain the
+automatic limit. See the [experiment](notes/advent-of-harnesses.md)
+before enabling either mode.
 
 #### Python in the sandbox
 
@@ -830,6 +930,7 @@ the functions below. Each call uses the current permissions.
 | --- | --- |
 | `host("sql", {"code": query})` or `walnut.sql(query)` | Run SQL that can change data |
 | `host("reads", {"code": query})` or `walnut.reads(query)` | Run read-only SQL |
+| `walnut.query(sql, params)` | Run one read-only `SELECT` with parameters. It returns typed rows |
 | `walnut.luna(question, text)` | Ask Luna. See [Luna decisions](#luna-decisions) |
 | `walnut.outbox(payload)` | Queue a webhook. It needs `--allow-delivery` |
 | `walnut.clock_now()` | Read the clock |
@@ -844,11 +945,29 @@ rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
 rows if rows.startswith("error:") else int(rows.splitlines()[1])
 ```
 
+`walnut.query` returns complete rows. It does not cut a result at
+`max_rows` or `max_chars`. Each row is a dictionary. An integer stays an
+integer, text stays text, and a blob comes back as `bytes`. Pass the
+parameters as a list, a tuple, or a dictionary for `:name` parameters.
+
+```python
+walnut.query("SELECT name, price FROM items WHERE price > ?", [10])
+walnut.query("SELECT name FROM items WHERE name LIKE :pattern", {"pattern": "wal%"})
+```
+
+A failed query raises `walnut.QueryError`, a subclass of `RuntimeError`.
+The script can catch it and continue. A result larger than
+`query_max_bytes` fails as one unit. Walnut does not return a part of it,
+because a part can give a plausible but incorrect total.
+
 Facts about a script:
 
 - A script can have up to 32,000 characters and 30 seconds.
 - A script can make up to 64 calls to the runtime. Each call is an effect.
   Each SQL change commits at once. A later error does not undo it.
+- The results of all `walnut.query` calls in one script can add up to
+  `query_max_bytes` bytes in the journal. When the limit stops a script,
+  write the rows to `/workspace` and continue in a new script.
 - Files that the script writes in `/workspace` are saved when the script
   ends without an error. An error discards them.
 - The final expression must be JSON-compatible. If it is `None`, the result
@@ -882,6 +1001,7 @@ imports `effect` from the module `walnut` and passes a JSON request.
 | Request `kind` | Arguments | It does |
 | --- | --- | --- |
 | `sql_read`, `sql_exec` | `query` | Run SQL |
+| `sql_query` | `query`, `params` | Run one read-only `SELECT`. The response is JSON with typed rows |
 | `fs_read`, `fs_write`, `fs_list`, `fs_delete` | `path`, `content` | Read, write, list, and delete files of `/workspace` |
 | `outbox_emit` | `payload` | Queue a webhook. It needs `--allow-delivery` |
 | `clock_now`, `rand_u64` | none | Read the clock. Get a random number |
@@ -915,8 +1035,17 @@ output limit. See `/skill batch`. The list can also hold other values,
 such as a date that the script computes. Walnut keeps each value in its
 place.
 
-A folder search with `search_local` that finds no match lists up to
-eight of the files that it searched.
+For `read_local`, supply a relative `path`. The optional `offset` starts
+at zero. A positive `limit` sets the maximum page size. Files use bytes
+(up to 6,000) and folders use entries (up to 100). Follow the returned
+byte offset to continue a file without splitting a character.
+
+For `search_local`, supply either a literal `query` or a regular expression
+in `pattern`. Both ignore case by default. For example, `"plan|region"`
+matches either word as a substring with `pattern`. With `query`, it
+matches the literal text including the vertical bar. For a file, set
+`context` to 0 through 5 lines. Folder searches require zero context.
+A folder search with no match lists up to eight files that it searched.
 
 ```python
 [
@@ -951,6 +1080,8 @@ cannot open your local files.
 
 - `walnut import PATH` also saves a copy of each imported file as
   `/workspace/NAME`.
+- A [file block](#paste-a-file) in your message adds a file under a name
+  that is free.
 - Python scripts and WebAssembly modules read and write `/workspace`.
 - The model can use the operations `fs_list`, `fs_read`, `fs_write`, and
   `fs_delete`.
@@ -1148,6 +1279,8 @@ SELECT item, answer FROM _decisions WHERE turn = 2 AND call_id = 'example';
   [Decisions prompt caching](https://developers.openai.com/api/docs/guides/decisions#reuse-shared-input-with-prompt-caching)
   starts at 1,024 shared tokens. Check `_usage.cached` for reads and
   `cache_write_tokens` in the decision journal entry for writes.
+  For model calls, check `_usage.cache_write_tokens`. A null value means
+  that Walnut has no write count for that call.
 - Walnut saves the inputs before it calls Luna. It commits each answer with
   its journal entry. Recovery skips completed rows. An interrupted group
   can repeat requests that it did not commit.
@@ -1289,6 +1422,7 @@ with the list of settings.
 | `webhook_private` | `0` | Set to `1` to send webhooks to private addresses |
 | `cpython_fuel` | `5000000000` | Fuel units for each Python script. Minimum is 100000 |
 | `cpython_memory` | `134217728` | Memory for each Python script in bytes, from 16 MiB to 256 MiB |
+| `query_max_bytes` | `33554432` | Memory for the result of one `walnut.query` call in a Python script, from 64 KiB to 1 GiB. The same value is the limit for all such results of one script in the journal. Raise it together with `cpython_memory` |
 | `cpython_auto_install` | `1` | Download CPython when a script runs for the first time |
 | `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |

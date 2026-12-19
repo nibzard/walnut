@@ -83,12 +83,8 @@ SAMPLE = (
     "Computes the signed total of a field-log sample: input is the raw bytes of the file, output is one signed integer."
 )
 RANKINGS = {
-    "alphabetical": "lower(skill) IN (SELECT value FROM terms) DESC,skill,section LIMIT 5",
-    "matched": (
-        "lower(skill) IN (SELECT value FROM terms) DESC,(SELECT count(*) FROM terms "
-        "WHERE instr(' '||name,' '||value)>0 OR instr(' '||lower(coalesce(description,section)),' '||value)>0) "
-        "DESC,skill,section LIMIT 5"
-    ),
+    "alphabetical": "named DESC,skill,section LIMIT 5",
+    "matched": "named DESC,hits DESC,skill,section LIMIT 5",
 }
 RANKINGS["eight"] = RANKINGS["matched"].replace("LIMIT 5", "LIMIT 8")
 RANKED = """

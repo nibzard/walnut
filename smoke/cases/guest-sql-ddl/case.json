@@ -1,0 +1,181 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL);\nCREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\nCREATE TABLE u(a TEXT);\nCREATE VIRTUAL TABLE ft USING fts5(content);\nINSERT INTO ft(rowid, content) VALUES(1,'hello world');\n",
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "drop"
+   ],
+   "save": "drop"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$drop",
+    "sql",
+    "DROP TABLE t"
+   ],
+   "contains": [
+    "ok, 0 rows changed",
+    "(not undoable: t)"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$drop"
+   ],
+   "contains": [
+    "\"dropped_tables\":[\"t\"]"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$drop"
+   ],
+   "contains": [
+    "\"committed\":true",
+    "\"sql_ops\":1"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM t"
+   ],
+   "status": 1,
+   "error_contains": [
+    "no such table: t"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "ftsdrop"
+   ],
+   "save": "ftsdrop"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$ftsdrop",
+    "sql",
+    "DROP TABLE ft"
+   ],
+   "contains": [
+    "ok, 0 rows changed",
+    "(not undoable: ft"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$ftsdrop"
+   ],
+   "contains": [
+    "\"dropped_tables\":[\"ft\"]"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$ftsdrop"
+   ],
+   "contains": [
+    "\"committed\":true",
+    "\"sql_ops\":1"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'ft%'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'ft%'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "rename.wat"
+   ],
+   "contains": [
+    "ok, 1 rows changed",
+    "(not undoable: u)",
+    "\"[1] a\\nx\""
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('u','v')"
+   ],
+   "reply": "v"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "begin.wat"
+   ],
+   "contains": [
+    "cannot open or change a transaction in workspace SQL. Walnut commits each effect as one transaction"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "trigger.wat"
+   ],
+   "contains": [
+    "cannot create trigger tg. A trigger is not available in workspace SQL"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE type='trigger'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "analyze.wat"
+   ],
+   "contains": [
+    "{\"error\":\"cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql\"}{\"error\":\"cannot run ANALYZE or REINDEX in workspace SQL. The owner can run it with walnut sql\"}\"[1] 1\\n1\""
+   ]
+  }
+ ]
+}

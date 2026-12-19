@@ -1,0 +1,10 @@
+guest	committed	2	sql:0 fs:0
+spare	discarded	2	NULL
+1	branch_fork	1
+2	branch_diff	1
+3	branch_commit	1
+4	branch_fork	1
+5	branch_discard	1
+result	267
+end	NULL
+0

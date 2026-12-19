@@ -1,6 +1,6 @@
 use super::{Stop, address, notify, parent_task};
 use crate::store::Query;
-use crate::{Result, local, runtime};
+use crate::{Result, local, runtime, store};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result<()> {
@@ -24,7 +24,7 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
         db.execute("DELETE FROM _runs WHERE session=?", [&session])?;
         db.execute("DELETE FROM _wakeups WHERE turn_id=?", [turn])?;
         db.execute("DELETE FROM _team_waits WHERE turn=?", [turn])?;
-        let end: String = db.scalar("SELECT json_object('answer',?)", [result])?;
+        let end = store::json_answer(db, result)?;
         runtime::log(db, &session, turn, "end", &end)?;
     }
     db.execute(
@@ -50,8 +50,8 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
             .optional()?;
         if let Some(peer) = peer {
             db.execute(
-                "INSERT INTO _team_outbox(id,peer,sender,recipient,kind,body) VALUES (lower(hex(randomblob(16))),?,?,?,'message',?)",
-                params![peer, name, rest, format!("Task {task} {state}: {}", local::clip(result, 10000))],
+                "INSERT INTO _team_outbox(id,peer,sender,recipient,kind,body) VALUES (?,?,?,?,?,'message',?)",
+                params![store::token(db)?, peer, name, rest, format!("Task {task} {state}: {}", local::clip(result, 10000))],
             )?;
         }
     }
@@ -72,7 +72,7 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
     Ok(())
 }
 
-pub fn cancel(db: &Connection, task: i64, reason: &str) -> Result<()> {
+pub(super) fn cancel(db: &Connection, task: i64, reason: &str) -> Result<()> {
     if !db.scalar::<bool>(
         "SELECT EXISTS(SELECT 1 FROM _team_tasks WHERE id=?)",
         [task],
@@ -93,7 +93,7 @@ pub fn blocked(db: &Connection, turn: i64) -> Result<bool> {
         [turn])?)
 }
 
-pub fn ready(db: &mut Connection, budget: Option<i64>) -> Result<Vec<i64>> {
+pub(super) fn ready(db: &mut Connection, budget: Option<i64>) -> Result<Vec<i64>> {
     if !db.scalar::<bool>(
         "SELECT EXISTS(SELECT 1 FROM _team_tasks WHERE state IN ('queued','running'))",
         [],
@@ -106,7 +106,7 @@ pub fn ready(db: &mut Connection, budget: Option<i64>) -> Result<Vec<i64>> {
             (SELECT kind FROM _log WHERE turn=t.turn AND kind!='decision' ORDER BY id DESC LIMIT 1) IS NOT 'model'))
             OR b.deadline<=unixepoch() OR EXISTS (
             SELECT 1 FROM _team_dependencies d JOIN _team_tasks p ON p.id=d.needs WHERE d.task=t.id AND p.state IN ('cancelled','failed')))";
-    if !db.tuples::<(i64, String)>(FAILED, [])?.is_empty() {
+    if db.scalar::<bool>(&format!("SELECT EXISTS({FAILED})"), [])? {
         let tx = db.immediate()?;
         for (task, reason) in tx.tuples::<(i64, String)>(FAILED, [])? {
             cancel(&tx, task, &reason)?;

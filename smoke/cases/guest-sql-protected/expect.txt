@@ -1,0 +1,7 @@
+2	1	sql_exec	0	sql_exec	{"error":"cannot write protected table _log. Use the workspace command for this operation"}
+10	1	sql_exec	0	sql_exec	{"error":"cannot write protected table _log. Use the workspace command for this operation"}
+16	1	sql_exec	0	sql_exec	{"error":"cannot write protected table _undo. Use the workspace command for this operation"}
+result	{"error":"cannot write protected table _log. Use the workspace command for this operation"}	NULL	1
+end	NULL	The guest cannot write the journal.	NULL
+0
+0

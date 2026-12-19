@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS _wakeups (
     due_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _wakeups_due ON _wakeups(due_at,turn_id);
-CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL);
+CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TEXT, model TEXT, tok_in INT, cached INT, tok_out INT, secs REAL, at REAL, cache_write_tokens INT);
 CREATE INDEX IF NOT EXISTS _usage_session_kind ON _usage (session, kind, id);
 CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS _undo_turn ON _undo (turn, id);
@@ -107,7 +107,6 @@ CREATE TABLE IF NOT EXISTS _team_evidence (
  id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, source TEXT, sha256 TEXT, excerpt TEXT,
  UNIQUE(turn,source,sha256)
 ) STRICT;
-CREATE INDEX IF NOT EXISTS _team_sources ON _team_evidence(turn);
 CREATE TABLE IF NOT EXISTS _team_ratings (
  budget INTEGER PRIMARY KEY REFERENCES _team_budgets, rating INTEGER CHECK(rating IN (-1,1)), lesson TEXT
 ) STRICT;
@@ -152,6 +151,7 @@ CREATE VIEW IF NOT EXISTS _replay_schema AS
 SELECT walnut_sha256(json_group_array(json_array(name,sql) ORDER BY name)) digest
 FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*';
 CREATE INDEX IF NOT EXISTS _recent_requests ON _log(id) WHERE kind='user';
+CREATE INDEX IF NOT EXISTS _log_paste_files ON _log(id) WHERE kind='paste_files';
 CREATE VIEW IF NOT EXISTS _learning_policy AS
 WITH settings AS (
   SELECT CASE WHEN json_valid(body) THEN body END AS doc
@@ -315,4 +315,27 @@ CREATE TABLE IF NOT EXISTS _mcp_prompts (
 CREATE TABLE IF NOT EXISTS _tool_times (
     result INTEGER PRIMARY KEY REFERENCES _log(id) ON DELETE CASCADE,
     seconds REAL NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS _artifacts (
+    id INTEGER PRIMARY KEY,
+    session TEXT,
+    turn_id INTEGER REFERENCES _log(id),
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    content BLOB NOT NULL,
+    digest TEXT NOT NULL,
+    source_url TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+CREATE INDEX IF NOT EXISTS _artifacts_turn ON _artifacts (turn_id);
+CREATE TABLE IF NOT EXISTS _provenance (
+    artifact_id INTEGER REFERENCES _artifacts(id),
+    input_id INTEGER REFERENCES _artifacts(id),
+    PRIMARY KEY (artifact_id, input_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS _inputs (
+    table_name TEXT PRIMARY KEY,
+    artifact_id INTEGER REFERENCES _artifacts(id),
+    headings TEXT NOT NULL
 ) STRICT;

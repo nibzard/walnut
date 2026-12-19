@@ -1,0 +1,10 @@
+1	NULL	1	3600	NULL	plain scheduled job
+2	NULL	1	3600	NULL	team scheduled job
+1	1	1	1	0	NULL
+1	1	owner	walnut-1	team scheduled job	done	Done.
+ghost	reads the mail	persistent	1
+walnut-1	team scheduled job	temporary	0
+scheduled-1	end	Done.
+agent-team-1	end	Done.
+1	owner	schedule:2	5	2	NULL	1
+0

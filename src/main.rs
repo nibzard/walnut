@@ -109,8 +109,7 @@ fn dispatch() -> Result<()> {
     if has("review")
         && (!matches!(args, [] | [_])
             || !matches!(cmd, None | Some("--new" | "-c"))
-            || !std::io::IsTerminal::is_terminal(&std::io::stdin())
-            || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
+            || !crate::workspace::interactive())
     {
         return Err("--review requires interactive chat without a prompt".into());
     }
@@ -138,7 +137,7 @@ fn dispatch() -> Result<()> {
         return runtime::resume();
     }
     match args[0].as_str() {
-        "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
+        "show" | "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
             owner::run(&args[0], &args[1..])
         }
         "info" | "backup" | "backups" | "restore" | "--fresh" => {

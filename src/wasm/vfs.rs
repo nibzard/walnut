@@ -10,17 +10,6 @@ use std::{
 
 const MAX_WORKSPACE_BYTES: usize = 64 * 1024 * 1024;
 
-pub fn init_root(db: &Connection) -> Result<()> {
-    let exists: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path='/')", [])?;
-    if !exists {
-        db.execute(
-            "INSERT OR IGNORE INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,unixepoch(),NULL)",
-            [],
-        )?;
-    }
-    Ok(())
-}
-
 pub fn normalize_path(path: &str) -> Result<String> {
     if path.contains('\0') || path.len() > 512 {
         return Err("invalid virtual path".into());
@@ -42,27 +31,31 @@ pub fn normalize_path(path: &str) -> Result<String> {
     }
 }
 
-pub fn ensure_parents(db: &Connection, path: &str) -> Result<()> {
-    init_root(db)?;
+const DIR_ROW: &str = "INSERT OR IGNORE INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?1,'dir',NULL,493,0,unixepoch(),NULL)";
+
+fn ensure_parents(db: &Connection, path: &str) -> Result<()> {
+    db.execute(DIR_ROW, ["/"])?;
     let mut cur = String::new();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    if parts.len() <= 1 {
-        return Ok(());
-    }
-    for seg in &parts[..parts.len() - 1] {
+    for seg in &parts[..parts.len().saturating_sub(1)] {
         cur.push('/');
         cur.push_str(seg);
-        let exists: bool = db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path=?)",
-            [&cur],
-        )?;
-        if !exists {
-            db.execute(
-                "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?,'dir',NULL,493,0,unixepoch(),NULL)",
-                [&cur],
-            )?;
-        }
+        db.execute(DIR_ROW, [&cur])?;
     }
+    Ok(())
+}
+
+fn make_dir(db: &Connection, path: &str) -> Result<()> {
+    ensure_parents(db, path)?;
+    db.execute(DIR_ROW, [path])?;
+    Ok(())
+}
+
+fn write_under(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, data)?;
     Ok(())
 }
 
@@ -78,21 +71,11 @@ pub fn write_bytes(db: &Connection, raw_path: &str, data: &[u8]) -> Result<usize
         "INSERT OR IGNORE INTO fs_blobs(sha256,size,data) VALUES(?,?,?)",
         params![digest, size, data],
     )?;
-    let exists: bool = db.scalar(
-        "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path=?)",
-        [&path],
+    db.execute(
+        "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?,'file',?,420,?,unixepoch(),NULL)
+         ON CONFLICT(path) DO UPDATE SET kind='file',blob_sha256=excluded.blob_sha256,mode=420,size=excluded.size,mtime=unixepoch(),target=NULL",
+        params![path, digest, size],
     )?;
-    if exists {
-        db.execute(
-            "UPDATE fs_entries SET kind='file',blob_sha256=?,mode=420,size=?,mtime=unixepoch(),target=NULL WHERE path=?",
-            params![digest, size, path],
-        )?;
-    } else {
-        db.execute(
-            "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?,'file',?,420,?,unixepoch(),NULL)",
-            params![path, digest, size],
-        )?;
-    }
     Ok(data.len())
 }
 
@@ -106,7 +89,8 @@ pub fn read_bytes(db: &Connection, raw_path: &str) -> Result<Vec<u8>> {
         .optional()?;
     match row {
         Some((kind, Some(data))) if kind == "file" => Ok(data),
-        Some((kind, _)) if kind == "dir" => Err("path is a directory".into()),
+        Some((kind, _)) if kind == "dir" => Err(format!("path is a directory: {path}").into()),
+        None if path == "/" => Err("path is a directory: /".into()),
         _ => Err(format!("file not found: {path}").into()),
     }
 }
@@ -203,11 +187,7 @@ pub fn export_host(db: &Connection, vfs_path: &str, host_path: &Path) -> Result<
         return Err(format!("virtual path not found: {norm}").into());
     };
     if kind == "file" {
-        if let Some(parent) = host_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-        let data = read_bytes(db, &norm)?;
-        fs::write(host_path, data)?;
+        write_under(host_path, &read_bytes(db, &norm)?)?;
         return Ok(1);
     }
     fs::create_dir_all(host_path)?;
@@ -227,25 +207,26 @@ pub fn export_host(db: &Connection, vfs_path: &str, host_path: &Path) -> Result<
         if rel.is_empty() {
             continue;
         }
-        let out_path = host_path.join(rel);
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(out_path, data)?;
+        write_under(&host_path.join(rel), &data)?;
         count += 1;
     }
     Ok(count)
 }
 
 pub struct VfsDiff {
+    pub mkdirs: Vec<String>,
     pub writes: Vec<(String, Vec<u8>)>,
     pub deletes: Vec<String>,
 }
 
+pub struct VfsSnap {
+    files: BTreeMap<String, String>,
+    dirs: BTreeSet<String>,
+}
+
 pub struct WasiWorkspace {
     dir: tempfile::TempDir,
-    initial_files: BTreeMap<String, String>,
-    initial_dirs: BTreeSet<String>,
+    snap: VfsSnap,
 }
 
 pub fn clear_dir(root: &Path) -> Result<()> {
@@ -260,10 +241,7 @@ pub fn clear_dir(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn populate_dir(
-    db: &Connection,
-    root: &Path,
-) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
+pub fn populate_dir(db: &Connection, root: &Path) -> Result<VfsSnap> {
     clear_dir(root)?;
     let mut initial_files = BTreeMap::new();
     let mut initial_dirs = BTreeSet::new();
@@ -292,67 +270,70 @@ pub fn populate_dir(
         if rel.is_empty() {
             continue;
         }
-        let target = root.join(rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(target, &data)?;
+        write_under(&root.join(rel), &data)?;
         initial_files.insert(p, sha);
     }
-    Ok((initial_files, initial_dirs))
+    Ok(VfsSnap {
+        files: initial_files,
+        dirs: initial_dirs,
+    })
 }
 
-pub fn diff_dir(
-    root: &Path,
-    initial_files: &BTreeMap<String, String>,
-    initial_dirs: &BTreeSet<String>,
-) -> Result<VfsDiff> {
-    let mut seen_files = BTreeMap::new();
-    let mut total = 0usize;
-    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
-    while let Some((host_dir, vfs_prefix)) = stack.pop() {
-        for entry in fs::read_dir(&host_dir)? {
-            let entry = entry?;
-            let ftype = entry.file_type()?;
-            if ftype.is_symlink() {
-                return Err("symlinks are not permitted in WASI workspace".into());
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let vfs_path = format!("{vfs_prefix}/{name}");
-            if ftype.is_dir() {
-                stack.push((entry.path(), vfs_path));
-            } else if ftype.is_file() {
-                let data = fs::read(entry.path())?;
-                total += data.len();
-                if total > MAX_WORKSPACE_BYTES {
-                    return Err("WASI workspace output exceeds 64 MiB limit".into());
+impl VfsSnap {
+    pub fn diff(&self, root: &Path) -> Result<VfsDiff> {
+        let mut seen_files = BTreeMap::new();
+        let mut seen_dirs = BTreeSet::new();
+        let mut total = 0usize;
+        let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+        while let Some((host_dir, vfs_prefix)) = stack.pop() {
+            for entry in fs::read_dir(&host_dir)? {
+                let entry = entry?;
+                let ftype = entry.file_type()?;
+                if ftype.is_symlink() {
+                    return Err("symlinks are not permitted in WASI workspace".into());
                 }
-                let sha = crate::sha256(&data);
-                seen_files.insert(vfs_path, (sha, data));
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let vfs_path = format!("{vfs_prefix}/{name}");
+                if ftype.is_dir() {
+                    seen_dirs.insert(vfs_path.clone());
+                    stack.push((entry.path(), vfs_path));
+                } else if ftype.is_file() {
+                    let data = fs::read(entry.path())?;
+                    total += data.len();
+                    if total > MAX_WORKSPACE_BYTES {
+                        return Err("WASI workspace output exceeds 64 MiB limit".into());
+                    }
+                    let sha = crate::sha256(&data);
+                    seen_files.insert(vfs_path, (sha, data));
+                }
             }
         }
-    }
-    let mut writes = Vec::new();
-    for (path, (sha, data)) in &seen_files {
-        if initial_files.get(path) != Some(sha) {
-            writes.push((path.clone(), data.clone()));
+        let mut writes = Vec::new();
+        for (path, (sha, data)) in &seen_files {
+            if self.files.get(path) != Some(sha) {
+                writes.push((path.clone(), data.clone()));
+            }
         }
-    }
-    let mut deletes = Vec::new();
-    for path in initial_files.keys() {
-        if !seen_files.contains_key(path) {
-            deletes.push(path.clone());
+        let mut deletes = Vec::new();
+        for path in self.files.keys() {
+            if !seen_files.contains_key(path) {
+                deletes.push(path.clone());
+            }
         }
-    }
-    for dir_path in initial_dirs {
-        let rel = dir_path.trim_start_matches('/');
-        if !rel.is_empty() && !root.join(rel).exists() {
-            deletes.push(dir_path.clone());
+        for dir_path in &self.dirs {
+            let rel = dir_path.trim_start_matches('/');
+            if !rel.is_empty() && !root.join(rel).exists() {
+                deletes.push(dir_path.clone());
+            }
         }
+        deletes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        Ok(VfsDiff {
+            mkdirs: seen_dirs.difference(&self.dirs).cloned().collect(),
+            writes,
+            deletes,
+        })
     }
-    deletes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    Ok(VfsDiff { writes, deletes })
 }
 
 impl WasiWorkspace {
@@ -362,41 +343,50 @@ impl WasiWorkspace {
 
     pub fn materialize(db: &Connection) -> Result<Self> {
         let dir = tempfile::TempDir::new()?;
-        let (initial_files, initial_dirs) = populate_dir(db, dir.path())?;
         Ok(Self {
+            snap: populate_dir(db, dir.path())?,
             dir,
-            initial_files,
-            initial_dirs,
         })
     }
 
     pub fn diff(&self) -> Result<VfsDiff> {
-        diff_dir(self.dir.path(), &self.initial_files, &self.initial_dirs)
+        self.snap.diff(self.dir.path())
     }
 }
 
 pub fn commit_diff(
-    db: &rusqlite::Transaction<'_>,
+    db: &mut Connection,
+    session: &str,
+    owner: &str,
     turn: i64,
     call_id: &str,
     seq: i64,
     diff: &VfsDiff,
     fuel_used: i64,
 ) -> Result<()> {
+    if diff.mkdirs.is_empty() && diff.writes.is_empty() && diff.deletes.is_empty() {
+        return Ok(());
+    }
+    let tx = crate::runtime::owned(db, session, owner)?;
+    let mkdirs = if diff.mkdirs.is_empty() {
+        String::new()
+    } else {
+        format!(",\"mkdirs\":{}", diff.mkdirs.len())
+    };
     let summary = format!(
-        "{{\"writes\":{},\"deletes\":{}}}",
+        "{{\"writes\":{},\"deletes\":{}{mkdirs}}}",
         diff.writes.len(),
         diff.deletes.len()
     );
     let hash = crate::sha256(format!("wasi_fs_commit\0{summary}"));
-    let inserted = db.execute(
+    let inserted = tx.execute(
         "INSERT INTO _wasm_effects(turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used)
          VALUES(?1,?2,?3,'wasi_fs_commit',?4,?5,?5,1,?6)
          ON CONFLICT(turn,call_id,seq) DO NOTHING",
         params![turn, call_id, seq, hash, summary, fuel_used],
     )?;
     if inserted == 0 {
-        let committed: bool = db.scalar(
+        let committed: bool = tx.scalar(
             "SELECT kind='wasi_fs_commit' AND ok IS 1 AND response IS NOT NULL
              FROM _wasm_effects WHERE turn=? AND call_id=? AND seq=?",
             params![turn, call_id, seq],
@@ -404,22 +394,19 @@ pub fn commit_diff(
         if !committed {
             return Err(format!("filesystem journal mismatch at sequence {seq}").into());
         }
-        return Ok(());
+    } else {
+        undo::track(&tx, turn, true, &undo::FS, |db| {
+            for path in &diff.deletes {
+                delete_path(db, path, true)?;
+            }
+            for path in &diff.mkdirs {
+                make_dir(db, path)?;
+            }
+            for (path, data) in &diff.writes {
+                write_bytes(db, path, data)?;
+            }
+            Ok(())
+        })?;
     }
-    let mut u = undo::Undo::new(db, turn, true)?;
-    u.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
-    for path in &diff.deletes {
-        let exists: bool = db.scalar(
-            "SELECT EXISTS(SELECT 1 FROM fs_entries WHERE path=?)",
-            [path],
-        )?;
-        if exists {
-            delete_path(db, path, true)?;
-        }
-    }
-    for (path, data) in &diff.writes {
-        write_bytes(db, path, data)?;
-    }
-    u.reset(db)?;
-    Ok(())
+    Ok(tx.commit()?)
 }

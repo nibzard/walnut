@@ -1,0 +1,143 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL);\nCREATE VIRTUAL TABLE ft USING fts5(content);\nINSERT INTO ft(rowid, content) VALUES(1,'hello world'),(2,'goodbye');\n",
+ "replies": [
+  {
+   "id": "g",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"SELECT id FROM _wasm_branches WHERE label='grow'\\\"}}\")\n  (data (i32.const 2048) \"{\\\"kind\\\": \\\"branch_commit\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 95) (i32.const 8192) (i32.const 4096)))\n    (memory.copy (i32.const 5120) (i32.const 8197) (i32.const 16))\n    (memory.copy (i32.const 2099) (i32.const 5120) (i32.const 16))\n    (local.set $n (call $effect (i32.const 2048) (i32.const 70) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+   }
+  },
+  {
+   "text": "Committed."
+  },
+  {
+   "id": "d",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"SELECT id FROM _wasm_branches WHERE label='trim'\\\"}}\")\n  (data (i32.const 2048) \"{\\\"kind\\\": \\\"branch_commit\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 95) (i32.const 8192) (i32.const 4096)))\n    (memory.copy (i32.const 5120) (i32.const 8197) (i32.const 16))\n    (memory.copy (i32.const 2099) (i32.const 5120) (i32.const 16))\n    (local.set $n (call $effect (i32.const 2048) (i32.const 70) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+   }
+  },
+  {
+   "text": "The turn has no grant for a merge that removes data."
+  },
+  {
+   "id": "a",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"SELECT id FROM _wasm_branches WHERE label='trim'\\\"}}\")\n  (data (i32.const 2048) \"{\\\"kind\\\": \\\"branch_commit\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 95) (i32.const 8192) (i32.const 4096)))\n    (memory.copy (i32.const 5120) (i32.const 8197) (i32.const 16))\n    (memory.copy (i32.const 2099) (i32.const 5120) (i32.const 16))\n    (local.set $n (call $effect (i32.const 2048) (i32.const 70) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))\n"
+   }
+  },
+  {
+   "text": "Committed."
+  }
+ ],
+ "turns": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "grow"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id FROM _wasm_branches WHERE label='grow'"
+   ],
+   "save": "grow"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$grow",
+    "sql",
+    "INSERT INTO ft(rowid, content) VALUES(3,'third row')"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "session": "a",
+   "prompt": "Commit the branch grow."
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "trim"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id FROM _wasm_branches WHERE label='trim'"
+   ],
+   "save": "trim"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$trim",
+    "sql",
+    "DELETE FROM ft WHERE rowid=2"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "session": "b",
+   "prompt": "Commit the branch trim."
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT max(turn) FROM _log WHERE session='agent-b'"
+   ],
+   "save": "b"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$b",
+    "d"
+   ],
+   "contains": [
+    "needs --allow-destructive permission",
+    "recorded: error: "
+   ]
+  },
+  {
+   "session": "c",
+   "prompt": "Commit the branch trim.",
+   "flags": [
+    "--allow-destructive"
+   ]
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM ft WHERE ft MATCH 'third'"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM ft WHERE ft MATCH 'goodbye'"
+   ],
+   "reply": "0"
+  }
+ ]
+}

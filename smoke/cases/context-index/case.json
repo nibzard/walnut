@@ -1,0 +1,42 @@
+{
+  "setup": "CREATE TABLE receipt(code TEXT);",
+  "turns": [
+    {
+      "prompt": "Start",
+      "session": "here"
+    },
+    {
+      "prompt": "Read",
+      "session": "there"
+    }
+  ],
+  "replies": [
+    {
+      "id": "write",
+      "exec": {
+        "code": "INSERT INTO receipt VALUES('blue731') RETURNING code,printf('%03000d',1)",
+        "language": "sql"
+      }
+    },
+    {
+      "id": "index",
+      "exec": {
+        "code": "context_index",
+        "language": "skill"
+      }
+    },
+    {
+      "text": "ok"
+    },
+    {
+      "id": "read",
+      "exec": {
+        "code": "recover_result 5",
+        "language": "skill"
+      }
+    },
+    {
+      "text": "done"
+    }
+  ]
+}

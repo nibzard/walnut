@@ -67,10 +67,6 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-fn join(base: &str, location: &str) -> Result<String> {
-    Ok(url::Url::parse(base)?.join(location)?.into())
-}
-
 fn content_type(header: Option<&str>) -> (String, Option<String>) {
     let header = header.unwrap_or_default();
     let mut params = header.split(';');
@@ -106,10 +102,8 @@ fn entity(name: &str) -> Option<String> {
                 .to_string(),
         );
     }
-    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, String>> =
-        std::sync::OnceLock::new();
-    TABLE
-        .get_or_init(|| {
+    static TABLE: std::sync::LazyLock<std::collections::HashMap<&'static str, String>> =
+        std::sync::LazyLock::new(|| {
             include_str!("../data/entities.tsv")
                 .lines()
                 .filter_map(|line| {
@@ -121,9 +115,8 @@ fn entity(name: &str) -> Option<String> {
                     Some((name, text))
                 })
                 .collect()
-        })
-        .get(name)
-        .cloned()
+        });
+    TABLE.get(name).cloned()
 }
 
 fn unescape(text: &str) -> String {
@@ -197,8 +190,8 @@ fn block(name: &str) -> bool {
     )
 }
 
-pub fn page_text(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
+fn page_text(html: &str) -> String {
+    let lower = std::cell::LazyCell::new(|| html.to_ascii_lowercase());
     let mut parts = String::new();
     let mut hidden: Vec<String> = Vec::new();
     let mut pos = 0;
@@ -224,7 +217,7 @@ pub fn page_text(html: &str) -> String {
         text(&mut parts, &hidden, &html[pos..start]);
         let after = &html[start + 1..];
         if after.starts_with("!--") {
-            pos = lower[start + 4..]
+            pos = html[start + 4..]
                 .find("-->")
                 .map_or(html.len(), |e| start + 4 + e + 3);
         } else if after.starts_with(['!', '?']) {
@@ -254,7 +247,7 @@ pub fn page_text(html: &str) -> String {
             if matches!(name.as_str(), "script" | "style" | "noscript") {
                 hidden.push(name.clone());
             }
-            if hidden.is_empty() && (block(&name) || name == "br") {
+            if hidden.is_empty() && block(&name) {
                 parts.push('\n');
             }
             if html[..end].ends_with('/') {
@@ -267,18 +260,45 @@ pub fn page_text(html: &str) -> String {
     }
     local::lines(&parts)
         .iter()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|line| local::flat(line))
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+const PUBLIC: &str = "use a public HTTP or HTTPS URL";
+
+pub fn http_uri(url: &str, invalid: &str, rejected: &str) -> Result<Uri> {
+    let uri: Uri = url.parse().map_err(|_| invalid.to_string())?;
+    if !matches!(uri.scheme_str(), Some("https" | "http"))
+        || uri.host().is_none_or(str::is_empty)
+        || uri.authority().is_none_or(|a| a.as_str().contains('@'))
+    {
+        return Err(rejected.into());
+    }
+    Ok(uri)
+}
+
+fn resolved(host: &str, port: u16) -> Result<Option<SocketAddr>> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    Ok((host, port).to_socket_addrs()?.find(|a| public(a.ip())))
+}
+
+macro_rules! direct {
+    () => {
+        Config::builder()
+            .tls_config(crate::tls::config()?)
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+    };
+}
+
+fn agent(address: SocketAddr, config: Config) -> ureq::Agent {
+    ureq::Agent::with_parts(config, DefaultConnector::default(), Pinned(address))
+}
+
 pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
-    let host = uri
-        .host()
-        .unwrap_or_default()
-        .trim_start_matches('[')
-        .trim_end_matches(']');
     let port = uri
         .port_u16()
         .unwrap_or(if uri.scheme_str() == Some("https") {
@@ -286,23 +306,14 @@ pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
         } else {
             80
         });
-    let address = (host, port)
-        .to_socket_addrs()?
-        .find(|a| public(a.ip()))
-        .ok_or(
-            "webhook host has no public address; set webhook_private 1 to allow private hosts",
-        )?;
-    let config = Config::builder()
-        .tls_config(crate::tls::config()?)
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(seconds)))
-        .build();
-    Ok(ureq::Agent::with_parts(
-        config,
-        DefaultConnector::default(),
-        Pinned(address),
+    let address = resolved(uri.host().unwrap_or_default(), port)?.ok_or(
+        "webhook host has no public address; set webhook_private 1 to allow private hosts",
+    )?;
+    Ok(agent(
+        address,
+        direct!()
+            .timeout_global(Some(Duration::from_secs(seconds)))
+            .build(),
     ))
 }
 
@@ -310,38 +321,23 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
     let mut url = start.to_string();
     for _ in 0..5 {
         let parts = url::Url::parse(&url)?;
-        let uri: Uri = url.split('#').next().unwrap_or_default().parse()?;
-        let authority = uri.authority().ok_or("use a public HTTP or HTTPS URL")?;
-        let host = authority
-            .host()
-            .trim_start_matches('[')
-            .trim_end_matches(']');
-        if !matches!(parts.scheme(), "https" | "http")
-            || host.is_empty()
-            || authority.as_str().contains('@')
-        {
-            return Err("use a public HTTP or HTTPS URL".into());
-        }
+        let uri = http_uri(url.split('#').next().unwrap_or_default(), PUBLIC, PUBLIC)?;
         let tls = parts.scheme() == "https";
         let port = if tls { 443 } else { 80 };
-        if authority.port_u16().is_some_and(|p| p != port) {
+        if uri.port_u16().is_some_and(|p| p != port) {
             return Err("use the default HTTP or HTTPS port".into());
         }
-        let address = (host, port)
-            .to_socket_addrs()?
-            .find(|a| public(a.ip()))
+        let address = resolved(uri.host().unwrap_or_default(), port)?
             .ok_or("source host has no public address")?;
-        let config = Config::builder()
-            .tls_config(crate::tls::config()?)
-            .proxy(None)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_global(Some(Duration::from_secs(60)))
-            .user_agent(concat!("walnut/", env!("CARGO_PKG_VERSION")))
-            .build();
-        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Pinned(address));
+        let agent = agent(
+            address,
+            direct!()
+                .max_redirects_will_error(false)
+                .timeout_connect(Some(Duration::from_secs(15)))
+                .timeout_global(Some(Duration::from_secs(60)))
+                .user_agent(concat!("walnut/", env!("CARGO_PKG_VERSION")))
+                .build(),
+        );
         let mut response = agent.get(uri).call()?;
         let status = response.status().as_u16();
         let location = response
@@ -352,7 +348,7 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
         if matches!(status, 301 | 302 | 303 | 307 | 308)
             && let Some(location) = location
         {
-            url = join(&url, &location)?;
+            url = parts.join(&location)?.into();
             continue;
         }
         if status != 200 {
@@ -411,12 +407,8 @@ pub fn search(db: &Connection, query: &str) -> Result<(String, String, String, f
     let mut sources: Vec<(String, String)> = Vec::new();
     for (url, title, annotation) in rows {
         match sources.iter_mut().find(|(u, _)| *u == url) {
-            Some(found) if annotation => {
-                if !title.is_empty() {
-                    found.1 = title
-                }
-            }
-            Some(found) => found.1 = title,
+            Some(found) if !annotation || !title.is_empty() => found.1 = title,
+            Some(_) => (),
             None => sources.push((url, title)),
         }
     }

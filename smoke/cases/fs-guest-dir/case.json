@@ -1,0 +1,113 @@
+{
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "dirs.wat"
+   ],
+   "contains": [
+    "\n0\n"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "ls"
+   ],
+   "reply": "/out/deep\tdir\t0",
+   "contains": [
+    "path\tkind\tsize\tsha256",
+    "/\tdir\t0\t",
+    "/made\tdir\t0\t",
+    "/out\tdir\t0\t"
+   ],
+   "excludes": [
+    "/gone"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "writein.wat"
+   ],
+   "contains": [
+    "\n0\n"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/made/new.txt"
+   ],
+   "reply": "made by a guest"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "/made"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 directory not empty"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "rmdir.wat"
+   ],
+   "contains": [
+    "\n0\n"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "ls"
+   ],
+   "reply": "/out\tdir\t0",
+   "contains": [
+    "/\tdir\t0\t",
+    "/made\tdir\t0\t",
+    "/out\tdir\t0\t"
+   ],
+   "excludes": [
+    "/out/deep"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "/out"
+   ],
+   "reply": "removed 1 entries"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "-r",
+    "/made"
+   ],
+   "reply": "removed 2 entries"
+  },
+  {
+   "args": [
+    "fs",
+    "ls"
+   ],
+   "reply": "/\tdir\t0",
+   "excludes": [
+    "/made",
+    "/out"
+   ]
+  }
+ ]
+}

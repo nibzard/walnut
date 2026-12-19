@@ -21,11 +21,7 @@ WITH summary AS (
   UNION ALL
   SELECT r.id,i.key,i.value FROM records r,json_each(r.body) i WHERE r.kind='model'
   UNION ALL
-  SELECT id,0,CASE WHEN length(body->>'output')>2000 AND id<(
-    SELECT id FROM records WHERE kind='result' ORDER BY id DESC LIMIT 1 OFFSET 5)
-    THEN json_set(body,'$.output',substr(body->>'output',1,450)||char(10)||
-      '[Older tool excerpt. Retrieve the recorded output from _log id '||id||' before relying on it.]'||char(10)||substr(body->>'output',-150))
-    ELSE body END FROM records WHERE kind='result'
+  SELECT id,0,body FROM records WHERE kind='result'
   UNION ALL
   SELECT id,0,json_object('role','assistant','content',body->>'answer')
   FROM journal WHERE kind='end' AND turn IN (SELECT turn FROM completed)

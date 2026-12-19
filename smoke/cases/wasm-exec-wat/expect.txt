@@ -1,0 +1,34 @@
+2	result	42
+2	end	NULL
+8	result	7
+8	end	NULL
+14	result	hi
+
+14	end	NULL
+20	result	ok
+20	end	NULL
+26	result	3
+26	end	NULL
+32	result	42
+32	end	NULL
+38	result	}{
+38	end	NULL
+44	result	error: WASM module needs exported run or _start
+44	end	NULL
+50	result	error: WASM module missing alloc
+50	end	NULL
+56	result	error: WASM module missing exported memory
+56	end	NULL
+62	result	error: invalid WAT/WASM: expected `)`
+     --> 
+62	end	NULL
+68	result	error: invalid WAT/WASM: expected `(`
+     --> 
+68	end	NULL
+74	result	error: error while executing at wasm backtrace:
+74	end	NULL
+80	result	error: WASM output exceeds 256000 bytes
+80	end	NULL
+86	result	error: invalid WAT/WASM: expected `(`
+     --> 
+86	end	NULL

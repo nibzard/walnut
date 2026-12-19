@@ -1,0 +1,753 @@
+{
+ "setup": "INSERT INTO skills VALUES ('watskill','wat','(module\n  (memory (export \"memory\") 1)\n  (global $heap (mut i32) (i32.const 12288))\n  (func $alloc (export \"alloc\") (param $n i32) (result i32)\n    (global.get $heap)\n    (global.set $heap (i32.add (global.get $heap) (local.get $n))))\n  (func (export \"dealloc\") (param i32 i32) nop)\n  (func (export \"run\") (param $ptr i32) (param $len i32) (result i64)\n    (local $out i32) (local $i i32)\n    (local.set $out (call $alloc (local.get $len)))\n    (local.set $i (i32.const 0))\n    (block $done\n      (loop $loop\n        (br_if $done (i32.ge_s (local.get $i) (local.get $len)))\n        (i32.store8 (i32.add (local.get $out) (local.get $i))\n          (i32.load8_u (i32.add (local.get $ptr) (i32.sub (i32.sub (local.get $len) (local.get $i)) (i32.const 1)))))\n        (local.set $i (i32.add (local.get $i) (i32.const 1)))\n        (br $loop)))\n    (i64.or (i64.shl (i64.extend_i32_u (local.get $out)) (i64.const 32))\n            (i64.extend_i32_u (local.get $len)))))\n');\nINSERT INTO skills VALUES ('scalarpy','python','value * 2 + 1');\nINSERT INTO skills VALUES ('nopy','python','print(1)');\nINSERT INTO skills VALUES ('readskill','reads','SELECT 1 AS one');INSERT INTO skills SELECT 'bothskill','wat',replace(body,'12288','12289') FROM skills WHERE skill='watskill';\nINSERT INTO skills VALUES ('pyread','python','value * 3 + 1');\n",
+ "commands": [
+  {
+   "args": [
+    "wasm"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "bogus"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "list",
+    "extra"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "load"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "rev"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "compile"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "daemon",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm daemon <start|stop|status>"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-pkg",
+    "--help"
+   ],
+   "reply": "usage: walnut wasm install-pkg <wheel_or_zip> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "list"
+   ],
+   "reply": "name\tabi\tsource_lang\tbytes\tdigest\tschema"
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "rev",
+    "rev.wat"
+   ],
+   "contains": [
+    "loaded rev (",
+    "bytes, udf-json-v1)"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "typedbin",
+    "typed.wasm"
+   ],
+   "reply": "loaded typedbin (144 bytes, udf-json-v1)"
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "revv",
+    "rev2.wat",
+    "vtab-json-v1"
+   ],
+   "contains": [
+    "loaded revv (",
+    "bytes, vtab-json-v1)"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "rev",
+    "missing.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 No such file or directory (os error 2)"
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "rev",
+    "bad.wat"
+   ],
+   "status": 1,
+   "error": "      | ^",
+   "error_contains": [
+    "Walnut \u00b7 invalid WAT/WASM: expected `)`"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "rev",
+    "rev.wat",
+    "custom-abi"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 CHECK constraint failed: abi IN ('udf-json-v1', 'vtab-json-v1', 'walnut-component-v1', 'wasi-cli-v2', 'cpython-wasi-v1')"
+  },
+  {
+   "args": [
+    "wasm",
+    "load",
+    "rev",
+    "rev.wat",
+    "udf-json-v1",
+    "extra"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "list"
+   ],
+   "contains": [
+    "name\tabi\tsource_lang\tbytes\tdigest\tschema\n",
+    "rev\tudf-json-v1\twat\t",
+    "revv\tvtab-json-v1\twat\t",
+    "typedbin\tudf-json-v1\twasm\t144\t"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "rev.wat",
+    "run",
+    "{\"a\":1}"
+   ],
+   "reply": "}1:\"a\"{"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "rev",
+    "run",
+    "{\"a\":1}"
+   ],
+   "reply": "}1:\"a\"{"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "revv",
+    "run",
+    "{\"a\":1}"
+   ],
+   "reply": "}1:\"a\"{"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typedbin",
+    "dbl",
+    "21"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "dbl",
+    " 21 "
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "dbl"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected signed integer JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "dbl",
+    "x"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected signed integer JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "dbl",
+    "9223372036854775808"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected signed integer JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "add",
+    "[3,4]"
+   ],
+   "reply": "7"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "add",
+    "[3]"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected 2-element integer JSON array"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "add",
+    "x"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected 2-element integer JSON array"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "half",
+    "5"
+   ],
+   "reply": "2.5"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "half",
+    "x"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected numeric JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "half",
+    "inf"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM returned non-finite float"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "sq",
+    "7"
+   ],
+   "reply": "49"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "sq",
+    "4294967301"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected 32-bit integer JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "seven"
+   ],
+   "reply": "7"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "eight"
+   ],
+   "reply": "8"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "typed.wat",
+    "nope"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 unsupported or missing WASM export 'nope'"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "missing.wat",
+    "run"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 no saved module named missing.wat. Load it with walnut wasm load NAME FILE, or pass a module file"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "nope",
+    "run"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 no saved module named nope. Load it with walnut wasm load NAME FILE, or pass a module file"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "bad.wat",
+    "run"
+   ],
+   "status": 1,
+   "error": "      | ^",
+   "error_contains": [
+    "Walnut \u00b7 invalid WAT/WASM: expected `)`"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "noalloc.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM module missing exported alloc(i32) -> i32"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "nomem.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM module missing exported memory"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "negalloc.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 invalid alloc pointer"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "faralloc.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM memory write out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "farout.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM output slice out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "bigout.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM output exceeds 256000 bytes"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "jsontrap.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 WASM trap: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "trap.wat",
+    "run"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 WASM trap: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "r42.wasm",
+    "run"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "nope"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 unknown or ineligible skill nope (needs python, wat, or reads section)"
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "readskill"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 skill readskill is not eligible for Tier-2 WASM compilation"
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "nopy"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 skill nopy is not eligible for Tier-2 WASM compilation"
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "scalarpy"
+   ],
+   "contains": [
+    "compiled scalarpy -> "
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "watskill"
+   ],
+   "contains": [
+    "compiled watskill -> "
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "bothskill"
+   ],
+   "contains": [
+    "compiled bothskill -> "
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "compile",
+    "pyread"
+   ],
+   "contains": [
+    "compiled pyread -> "
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "scalarpy",
+    "run",
+    "20"
+   ],
+   "reply": "41"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "scalarpy",
+    "run",
+    "[1,2]"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 expected signed integer JSON input"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "watskill",
+    "run",
+    "{\"a\":1}"
+   ],
+   "reply": "}1:\"a\"{"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "r42.wat"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "sql",
+    "select max(turn) from _log where session = 'wasm-cli'"
+   ],
+   "save": "t"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$t",
+    "cli-$t"
+   ],
+   "reply": "recorded: 42",
+   "contains": [
+    "replayed: 42\n"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "UPDATE _log SET body=json_set(body,'$.output','x') WHERE session='wasm-cli' AND turn=$t AND kind='result'"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$t",
+    "cli-$t"
+   ],
+   "status": 1,
+   "reply": "recorded: x",
+   "contains": [
+    "replayed: 42\n"
+   ],
+   "error": "Walnut \u00b7 replay output differed from recorded journal output"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "trap.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "select max(turn) from _log where session = 'wasm-cli'"
+   ],
+   "save": "f"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "$f",
+    "cli-$f"
+   ],
+   "contains": [
+    "replayed: error: error while executing at wasm backtrace:",
+    "recorded: error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "999",
+    "cli-999"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM call not found in journal"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "x",
+    "cli-2"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 invalid digit found in string"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "2"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "2",
+    "cli-2",
+    "extra"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  }
+ ]
+}

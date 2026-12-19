@@ -1,0 +1,32 @@
+{
+  "setup": "INSERT INTO _secrets(name,value,hosts) VALUES('kv','v1','mcp:two');\n",
+  "commands": [
+    {"args": ["mcp", "add", "stub", "--", "python3", "stub.py"], "contains": ["stub: 2 tools, 1 resources, 1 prompts as skills"],
+     "reply": "Attach it in chat with /mcp stub. Attach it to new chats with walnut mcp auto stub on"},
+    {"args": ["mcp", "prompts", "stub"], "reply": "stub\treview\tmcp-stub-review\timported"},
+    {"args": ["sql", "UPDATE skills SET body=body||' [edited]' WHERE skill='mcp-stub-review'"]},
+    {"args": ["sql", "UPDATE _mcp_servers SET argv='[\"python3\",\"stub.py\",\"v2\"]' WHERE name='stub'"]},
+    {"args": ["mcp", "refresh", "stub"]},
+    {"args": ["mcp", "prompts", "stub"], "reply": "stub\treview\tmcp-stub-review\tedited, server changed"},
+    {"args": ["sql", "UPDATE skills SET body=replace(body,' [edited]','') WHERE skill='mcp-stub-review'"]},
+    {"args": ["mcp", "refresh", "stub"], "reply": "stub: 2 tools, 1 resources, 1 prompts as skills"},
+    {"args": ["mcp", "prompts", "stub"], "reply": "stub\treview\tmcp-stub-review\timported"},
+    {"args": ["mcp", "tools", "stub"], "contains": ["stub\tadd\tread\tAdd two numbers.", "stub\tfail\tdestructive\tFail to find a key."]},
+    {"args": ["mcp", "call", "stub", "add", "{\"a\":2,\"b\":3}"], "reply": "{\"result\":5}"},
+    {"args": ["mcp", "call", "stub", "fail", "{\"key\":\"k1\"}"], "reply": "error: no such record: k1"},
+    {"args": ["mcp", "call", "stub", "add", "[1]"], "status": 1, "error": "Walnut · give the tool arguments as a JSON object"},
+    {"args": ["mcp", "call", "stub", "add", "{bad"], "status": 1, "error": "Walnut · malformed JSON"},
+    {"args": ["mcp", "call", "nope", "add"], "status": 1, "error": "Walnut · unknown MCP server nope. Run walnut mcp list"},
+    {"args": ["mcp", "add", "x", "--url"], "status": 1, "error": "Use a secret in a header value as {{secret:SECRET}}"},
+    {"args": ["mcp", "add", "two", "--auto", "--policy", "reads", "--env", "K=kv", "--", "python3", "stub.py"], "reply": "New chats attach two. Existing chats attach it with /mcp two"},
+    {"args": ["mcp", "auto", "two", "off"]},
+    {"args": ["sql", "INSERT INTO _mcp_chats(session,server,attached) VALUES('s1','stub',1),('s1','two',1),('s2','two',0)"]},
+    {"args": ["sql", "INSERT INTO _mcp_delegates(session,server,agent,allowed) VALUES('s1','stub','*',1),('s1','two','x',0)"]},
+    {"args": ["sql", "INSERT INTO _mcp_oauth(server,issuer,auth_url,token_url,client_id,access_token) VALUES('two','https://idp.example','https://idp.example/authorize','https://idp.example/token','cid-1','at1')"]},
+    {"args": ["sql", "CREATE TABLE seen AS SELECT (SELECT count(*) FROM _mcp_servers) servers,(SELECT count(*) FROM _mcp_tools) tools,(SELECT count(*) FROM _mcp_resources) resources,(SELECT count(*) FROM _mcp_prompts) prompts,(SELECT count(*) FROM _mcp_chats) chats,(SELECT count(*) FROM _mcp_delegates) delegates,(SELECT count(*) FROM _mcp_oauth) oauth"]},
+    {"args": ["mcp", "remove", "two"], "reply": "removed two"},
+    {"args": ["sql", "UPDATE skills SET body=body||' [edited]' WHERE skill='mcp-stub-review'"]},
+    {"args": ["mcp", "remove", "stub"], "reply": "removed stub"},
+    {"args": ["mcp", "remove", "stub"], "status": 1, "error": "Walnut · unknown MCP server stub. Run walnut mcp list"}
+  ]
+}

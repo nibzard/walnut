@@ -1,0 +1,6 @@
+{
+  "commands": [
+    {"args": ["wasm", "branch", "fork", "demo"], "save": "branch"},
+    {"args": ["wasm", "branch", "exec", "$branch", "wat", "(module (nope))"], "status": 1}
+  ]
+}

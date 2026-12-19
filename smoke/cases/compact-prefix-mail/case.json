@@ -1,0 +1,27 @@
+{
+  "prompt": "Send yourself a note, then answer.",
+  "config": {
+    "compact_at": 100
+  },
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request(\"send\", {\"recipient\": \"agent-note\", \"body\": \"MAILBODY-INSIDE\"})"
+      }
+    },
+    {
+      "text": "Summary: the agent sent a note to itself."
+    },
+    {
+      "text": "The note says MAILBODY-INSIDE."
+    }
+  ],
+  "turns": [
+    {
+      "prompt": "Use context_index. Send yourself a note, then answer.",
+      "session": "note"
+    }
+  ],
+  "python": true
+}

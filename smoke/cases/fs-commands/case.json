@@ -1,0 +1,388 @@
+{
+ "commands": [
+  {
+   "args": [
+    "fs"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>"
+  },
+  {
+   "args": [
+    "fs",
+    "write",
+    "/docs/readme.md",
+    "hello",
+    "world"
+   ],
+   "reply": "wrote 11 bytes to /docs/readme.md"
+  },
+  {
+   "args": [
+    "fs",
+    "write",
+    "/",
+    "1"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 cannot overwrite root directory"
+  },
+  {
+   "args": [
+    "fs",
+    "write",
+    "../x",
+    "1"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 parent traversal '..' is not allowed"
+  },
+  {
+   "args": [
+    "fs",
+    "ls"
+   ],
+   "reply": "/docs/readme.md\tfile\t11\tb94d27b9934d",
+   "contains": [
+    "path\tkind\tsize\tsha256",
+    "/\tdir\t0\t",
+    "/docs\tdir\t0\t",
+    "/docs/readme.md\tfile\t11\tb94d27b9934d"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "ls",
+    "docs"
+   ],
+   "reply": "/docs/readme.md\tfile\t11\tb94d27b9934d",
+   "contains": [
+    "/docs\tdir\t0\t",
+    "/docs/readme.md\tfile\t11\tb94d27b9934d"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "ls",
+    "/"
+   ],
+   "reply": "/docs/readme.md\tfile\t11\tb94d27b9934d",
+   "contains": [
+    "path\tkind\tsize\tsha256",
+    "/\tdir\t0\t",
+    "/docs\tdir\t0\t",
+    "/docs/readme.md\tfile\t11\tb94d27b9934d"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/docs/readme.md"
+   ],
+   "reply": "hello world"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/docs"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 path is a directory: /docs"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/nope"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 file not found: /nope"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 path is a directory: /"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "note.txt"
+   ],
+   "reply": "imported 1 files to /note.txt"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "tree",
+    "/copied"
+   ],
+   "reply": "imported 2 files to /copied"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "missing.txt"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 No such file or directory (os error 2)"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "tree",
+    "/a",
+    "/b"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>"
+  },
+  {
+   "args": [
+    "fs",
+    "export",
+    "/docs/readme.md",
+    "out/readme.txt"
+   ],
+   "reply": "exported 1 files to out/readme.txt"
+  },
+  {
+   "args": [
+    "fs",
+    "export",
+    "/copied",
+    "out/tree"
+   ],
+   "reply": "exported 2 files to out/tree"
+  },
+  {
+   "args": [
+    "fs",
+    "export",
+    "/nope",
+    "out/nope"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 virtual path not found: /nope"
+  },
+  {
+   "args": [
+    "fs",
+    "export",
+    "/copied"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "/docs"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 directory not empty"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "/"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 cannot delete root directory"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "/nope"
+   ],
+   "reply": "removed 0 entries"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "-r"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "a",
+    "b"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>"
+  },
+  {
+   "args": [
+    "fs",
+    "rm",
+    "-r",
+    "/docs"
+   ],
+   "reply": "removed 2 entries"
+  },
+  {
+   "args": [
+    "sql",
+    "select max(turn) from _undo"
+   ],
+   "save": "rm_turn"
+  },
+  {
+   "args": [
+    "undo",
+    "$rm_turn"
+   ],
+   "reply": "undid turn $rm_turn: 2 changes"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/docs/readme.md"
+   ],
+   "reply": "hello world"
+  },
+  {
+   "args": [
+    "fs",
+    "write",
+    "/docs/readme.md",
+    "second",
+    "text"
+   ],
+   "reply": "wrote 11 bytes to /docs/readme.md"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/docs/readme.md"
+   ],
+   "reply": "second text"
+  },
+  {
+   "args": [
+    "fs",
+    "usage"
+   ],
+   "contains": [
+    "state\tblobs\tbytes",
+    "live\t4\t25",
+    "undo\t1\t11"
+   ]
+  },
+  {
+   "args": [
+    "fs",
+    "gc"
+   ],
+   "contains": [
+    "state\tblobs\tbytes",
+    "live\t4\t25",
+    "undo\t1\t11"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "select max(turn) from _undo"
+   ],
+   "save": "write_turn"
+  },
+  {
+   "args": [
+    "undo",
+    "$write_turn"
+   ],
+   "reply": "undid turn $write_turn: 2 changes"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/docs/readme.md"
+   ],
+   "reply": "hello world"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "out/readme.txt",
+    "/check"
+   ],
+   "reply": "imported 1 files to /check"
+  },
+  {
+   "args": [
+    "fs",
+    "cat",
+    "/check"
+   ],
+   "reply": "hello world"
+  },
+  {
+   "args": [
+    "fs",
+    "import",
+    "out/tree",
+    "/check2"
+   ],
+   "reply": "imported 2 files to /check2"
+  },
+  {
+   "args": [
+    "fs",
+    "ls",
+    "/check2"
+   ],
+   "reply": "/check2/sub/b.txt\tfile\t2\tc0cde77fa8fe"
+  },
+  {
+   "args": [
+    "sql",
+    "select count(*) from fs_blobs where sha256 = 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9'"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "root.wat"
+   ],
+   "contains": [
+    "{\"error\":\"path is a directory: /docs\"}[]"
+   ]
+  }
+ ],
+ "files": [
+  "work/note.txt",
+  "work/out/readme.txt",
+  "work/out/tree/a.txt",
+  "work/out/tree/sub/b.txt",
+  "work/root.wat",
+  "work/tree/a.txt",
+  "work/tree/sub/b.txt"
+ ]
+}

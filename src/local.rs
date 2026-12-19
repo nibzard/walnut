@@ -53,7 +53,7 @@ pub struct Access {
 static ACCESS: Mutex<Option<Access>> = Mutex::new(None);
 
 pub fn with<T>(f: impl FnOnce(&mut Access) -> T) -> T {
-    let mut guard = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = crate::store::lock(&ACCESS);
     f(guard.get_or_insert_with(Access::default))
 }
 
@@ -149,10 +149,13 @@ pub fn adopt(turn: i64) {
 }
 
 pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTreeSet<String>> {
-    let mut grants = db
-        .prepare("SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))")?
-        .query_map(rusqlite::params![session, turn], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    let mut grants: BTreeSet<String> = db
+        .column(
+            "SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))",
+            rusqlite::params![session, turn],
+        )?
+        .into_iter()
+        .collect();
     with(|a| {
         let owned = match a.chat {
             Some((t, ask)) if t == turn => Some(ask),
@@ -359,8 +362,11 @@ fn parts(path: &str) -> Result<Vec<&str>> {
     Ok(parts)
 }
 
-fn opened(path: &str) -> Result<OwnedFd> {
-    let parts = parts(path)?;
+fn safe_read() -> OFlags {
+    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC
+}
+
+fn open_parts(parts: &[&str]) -> Result<OwnedFd> {
     let mut fd = fs::openat(
         CWD,
         ".",
@@ -369,11 +375,11 @@ fn opened(path: &str) -> Result<OwnedFd> {
     )
     .map_err(std::io::Error::from)?;
     for (index, part) in parts.iter().enumerate() {
-        let mut flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-        if index + 1 < parts.len() {
-            flags |= OFlags::DIRECTORY;
-        }
+        let flags = if index + 1 < parts.len() {
+            safe_read() | OFlags::DIRECTORY
+        } else {
+            safe_read()
+        };
         fd = fs::openat(&fd, *part, flags, Mode::empty()).map_err(std::io::Error::from)?;
     }
     Ok(fd)
@@ -384,16 +390,8 @@ fn kind(mode: u32) -> FileType {
 }
 
 fn read_upto(file: &File, offset: u64, size: usize) -> Result<Vec<u8>> {
-    let mut data = vec![0; size];
-    let mut filled = 0;
-    while filled < size {
-        let n = file.read_at(&mut data[filled..], offset + filled as u64)?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    data.truncate(filled);
+    let mut data = Vec::new();
+    read_into(file, offset, size, &mut data)?;
     Ok(data)
 }
 
@@ -443,7 +441,7 @@ pub fn read_bytes(path: &str, offset: i64, size: Option<i64>, limit: usize) -> R
     if offset < 0 || cap == 0 || size.is_some_and(|n| n < 1 || n > cap as i64) {
         return Err(format!("use a nonnegative byte offset and a size from 1 to {cap}").into());
     }
-    let fd = opened(path)?;
+    let fd = open_parts(&parts(path)?)?;
     if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
         return Err("expected a regular file".into());
     }
@@ -460,11 +458,15 @@ pub fn read_bytes(path: &str, offset: i64, size: Option<i64>, limit: usize) -> R
     Ok(format!("bytes:{}", STANDARD.encode(data)))
 }
 
-pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
+pub fn read_local(path: &str, offset: i64, limit: usize, requested: Option<i64>) -> Result<String> {
     if offset < 0 {
         return Err("use a non-negative offset within the file".into());
     }
-    let fd = opened(path)?;
+    let requested = requested.unwrap_or(i64::MAX);
+    if requested <= 0 {
+        return Err("use a positive limit".into());
+    }
+    let fd = open_parts(&parts(path)?)?;
     let info = fs::fstat(&fd).map_err(std::io::Error::from)?;
     match kind(info.st_mode) {
         FileType::Directory => {
@@ -472,7 +474,7 @@ pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
             let page: Vec<_> = names
                 .iter()
                 .skip(offset as usize)
-                .take(100)
+                .take(requested.min(100) as usize)
                 .map(|(n, _)| py(n))
                 .collect();
             Ok(format!(
@@ -482,14 +484,21 @@ pub fn read_local(path: &str, offset: i64, limit: usize) -> Result<String> {
             ))
         }
         FileType::RegularFile => {
-            let data = read_upto(&File::from(fd), offset as u64, 6001)?;
+            let size = requested.min(6000) as usize;
+            let data = read_upto(&File::from(fd), offset as u64, size + 1)?;
             if data.contains(&0) {
                 return Err("use a UTF-8 text file".into());
             }
-            if data.len() > 6000 {
-                let mut end = 6000;
-                while end > 5996 && data[end] & 0xC0 == 0x80 {
+            if data.len() > size {
+                let mut end = size;
+                while end > size.saturating_sub(4) && data[end] & 0xC0 == 0x80 {
                     end -= 1;
+                }
+                if end == 0 {
+                    return Err(
+                        "increase limit to fit a complete UTF-8 character or check the byte offset"
+                            .into(),
+                    );
                 }
                 return fit_page(
                     std::str::from_utf8(&data[..end])?,
@@ -541,13 +550,15 @@ pub fn clip(text: &str, size: usize) -> &str {
         .map_or(text, |(i, _)| &text[..i])
 }
 
-fn joined(base: &[&str], rest: &[&str]) -> String {
-    let all: Vec<&str> = base.iter().chain(rest).copied().collect();
-    if all.is_empty() {
-        ".".into()
-    } else {
-        all.join("/")
+pub fn flat(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
     }
+    out
 }
 
 enum Hit {
@@ -566,27 +577,11 @@ impl Hit {
 
 fn contains_icase(line: &str, term: &str, ascii_term: bool) -> bool {
     if ascii_term && line.is_ascii() {
-        let hay = line.as_bytes();
-        let needle = term.as_bytes();
-        if needle.is_empty() {
-            return true;
-        }
-        if needle.len() > hay.len() {
-            return false;
-        }
-        let first = needle[0];
-        let limit = hay.len() - needle.len();
-        for i in 0..=limit {
-            if hay[i].to_ascii_lowercase() == first
-                && hay[i + 1..i + needle.len()]
-                    .iter()
-                    .zip(&needle[1..])
-                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
-            {
-                return true;
-            }
-        }
-        return false;
+        return term.is_empty()
+            || line
+                .as_bytes()
+                .windows(term.len())
+                .any(|w| w.eq_ignore_ascii_case(term.as_bytes()));
     }
     line.to_lowercase().contains(term)
 }
@@ -605,9 +600,22 @@ fn read_into(file: &File, offset: u64, size: usize, buf: &mut Vec<u8>) -> Result
     Ok(())
 }
 
+enum Matcher {
+    Literal { term: String, ascii: bool },
+    Pattern(regex::Regex),
+}
+
+impl Matcher {
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Literal { term, ascii } => contains_icase(text, term, *ascii),
+            Self::Pattern(pattern) => pattern.is_match(text),
+        }
+    }
+}
+
 struct Search<'a> {
-    term: String,
-    ascii: bool,
+    matcher: Matcher,
     base: Vec<&'a str>,
     hits: Vec<Hit>,
     buf: Vec<u8>,
@@ -623,9 +631,7 @@ impl Search<'_> {
     }
 
     fn scan_at(&mut self, dir: &OwnedFd, name: &str, relative: &str, size: usize) -> Result<()> {
-        let flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-        let fd = fs::openat(dir, name, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        let fd = fs::openat(dir, name, safe_read(), Mode::empty()).map_err(std::io::Error::from)?;
         if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
             return Err("not a regular file".into());
         }
@@ -637,7 +643,7 @@ impl Search<'_> {
         }
         let text = std::str::from_utf8(&self.buf)?;
         for (number, line) in lines(text).iter().enumerate() {
-            if contains_icase(line, &self.term, self.ascii) {
+            if self.matcher.matches(line) {
                 self.hits.push(Hit::Line(
                     relative.into(),
                     number + 1,
@@ -674,17 +680,17 @@ impl Search<'_> {
             }
         }
         let make_path = |base: &[&str], folder: &[String], name: &str| {
-            let rest: Vec<&str> = folder.iter().map(String::as_str).chain([name]).collect();
-            joined(base, &rest)
+            let names: Vec<&str> = folder.iter().map(String::as_str).collect();
+            [base, &names, &[name]].concat().join("/")
         };
         for name in &dirs {
-            if contains_icase(name, &self.term, self.ascii) && self.hits.len() < 30 {
+            if self.matcher.matches(name) && self.hits.len() < 30 {
                 self.hits
                     .push(Hit::Name(make_path(&self.base, folder, name) + "/"));
             }
         }
         for name in &files {
-            if self.hits.len() >= 30 || self.scanned >= 2000 || Instant::now() > self.deadline {
+            if self.over() || self.scanned >= 2000 {
                 return Ok(true);
             }
             self.scanned += 1;
@@ -695,7 +701,7 @@ impl Search<'_> {
             {
                 names.push(relative.clone());
             }
-            if contains_icase(name, &self.term, self.ascii) {
+            if self.matcher.matches(name) {
                 self.hits.push(Hit::Name(relative.clone()));
             }
             let regular = fs::statat(fd, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
@@ -714,11 +720,7 @@ impl Search<'_> {
             }
         }
         for name in dirs {
-            let flags = OFlags::RDONLY
-                | OFlags::DIRECTORY
-                | OFlags::NOFOLLOW
-                | OFlags::NONBLOCK
-                | OFlags::CLOEXEC;
+            let flags = safe_read() | OFlags::DIRECTORY;
             let Ok(child) = fs::openat(fd, name.as_str(), flags, Mode::empty()) else {
                 continue;
             };
@@ -753,18 +755,44 @@ fn report(search: &Search, limited: bool) -> String {
     )
 }
 
-pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Result<String> {
-    if query.trim().is_empty() {
-        return Err("give a literal search term".into());
-    }
+pub fn search_local(
+    query: Option<&str>,
+    pattern: Option<&str>,
+    path: &str,
+    context: i64,
+    limit: usize,
+) -> Result<String> {
+    let matcher = match (query, pattern) {
+        (Some(query), None) if query.trim().is_empty() => {
+            return Err("give a literal search term".into());
+        }
+        (Some(query), None) => {
+            let term = query.to_lowercase();
+            Matcher::Literal {
+                ascii: term.is_ascii(),
+                term,
+            }
+        }
+        (None, Some(pattern)) if pattern.trim().is_empty() => {
+            return Err("give a nonempty search pattern".into());
+        }
+        (None, Some(pattern)) => Matcher::Pattern(
+            regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .size_limit(1 << 20)
+                .build()?,
+        ),
+        _ => {
+            return Err(
+                "give either query for literal text or pattern for a regular expression".into(),
+            );
+        }
+    };
     if !(0..=5).contains(&context) {
         return Err("use zero to five lines of context".into());
     }
-    let term = query.to_lowercase();
-    let ascii = term.is_ascii();
     let mut search = Search {
-        term,
-        ascii,
+        matcher,
         base: parts(path)?,
         hits: Vec::new(),
         buf: Vec::new(),
@@ -773,7 +801,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
         skipped: 0,
         deadline: Instant::now() + Duration::from_secs(3),
     };
-    let root = opened(path)?;
+    let root = open_parts(&search.base)?;
     let info = fs::fstat(&root).map_err(std::io::Error::from)?;
     let limited = match kind(info.st_mode) {
         FileType::RegularFile => {
@@ -792,7 +820,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
             let context = context as usize;
             let mut limited = false;
             'outer: for (index, line) in lines.iter().enumerate() {
-                if contains_icase(line, &search.term, search.ascii) {
+                if search.matcher.matches(line) {
                     let last = match search.hits.last() {
                         Some(Hit::Line(_, n, _)) => *n,
                         _ => 0,
@@ -832,9 +860,7 @@ pub fn search_local(query: &str, path: &str, context: i64, limit: usize) -> Resu
 }
 
 fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
-    let flags =
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let fd = match fs::openat(parent, name, flags, Mode::empty()) {
+    let fd = match fs::openat(parent, name, safe_read(), Mode::empty()) {
         Err(Errno::NOENT) => return Ok((None, 0o600)),
         other => other.map_err(std::io::Error::from)?,
     };
@@ -869,7 +895,7 @@ pub fn edit_local(
         return Err("give a visible filename and text".into());
     }
     let all = parts(path)?;
-    let parent = opened(&all[..all.len() - 1].join("/"))?;
+    let parent = open_parts(&all[..all.len() - 1])?;
     let (before, mode) = current(&parent, name)?;
     if before.is_none() && !old.is_empty() {
         return Err("file missing".into());

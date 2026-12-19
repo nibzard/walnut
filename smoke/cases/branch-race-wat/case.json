@@ -1,0 +1,6 @@
+{
+  "commands": [
+    {"args": ["wasm", "branch", "race", "race.json"],
+     "contains": ["{\"label\":\"by-wat\",\"ok\":true,\"detail\":\"verified\"}"]}
+  ]
+}

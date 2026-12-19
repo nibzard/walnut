@@ -1,0 +1,32 @@
+{
+  "routes": {
+    "/mcp": [
+      {"status": 400}
+    ],
+    "/.well-known/oauth-protected-resource": [
+      {"status": 404}
+    ],
+    "/.well-known/oauth-authorization-server": [
+      {"body": {"issuer": "$URL", "token_endpoint": "$URL/token"}},
+      {"status": 404},
+      {"text": "{bad"},
+      {"status": 404},
+      {"text": "[1]"}
+    ],
+    "/.well-known/openid-configuration": [
+      {"body": {"issuer": "$URL", "authorization_endpoint": "$URL/authorize"}},
+      {"status": 404},
+      {"text": "{bad"},
+      {"status": 404}
+    ]
+  },
+  "setup": "INSERT INTO _mcp_servers(name,url) VALUES('demo','$URL/mcp');\n",
+  "commands": [
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · OAuth server metadata missing authorization_endpoint"},
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · OAuth server metadata missing token_endpoint"},
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · malformed JSON"},
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · could not discover OAuth metadata at $URL"},
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · malformed JSON"},
+    {"args": ["mcp", "auth", "demo", "--no-browser"], "status": 1, "error": "Walnut · could not discover OAuth metadata at $URL"}
+  ]
+}

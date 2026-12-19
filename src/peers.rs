@@ -1,4 +1,4 @@
-use crate::store::Query;
+use crate::store::{self, Query};
 use crate::{Result, artifact::Artifact, local, team};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -21,11 +21,7 @@ fn remote(path: &str) -> Result<Connection> {
 }
 
 fn resolve(path: &str) -> Result<PathBuf> {
-    let expanded = match path.strip_prefix("~/") {
-        Some(rest) => PathBuf::from(std::env::var("HOME")?).join(rest),
-        None => PathBuf::from(path),
-    };
-    Ok(std::fs::canonicalize(expanded)?)
+    Ok(std::fs::canonicalize(store::expand(path)?)?)
 }
 
 fn here(db: &Connection) -> Result<String> {
@@ -40,14 +36,18 @@ pub fn link(db: &mut Connection, fields: &[String], reply: bool) -> Result<()> {
     let name = &fields[0];
     let accepts = fields.get(2).map_or("message", String::as_str);
     let recipients = fields.get(3).map_or("owner", String::as_str);
-    let alias = regex::Regex::new(r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")?;
-    if !alias.is_match(name) || accepts.split(',').any(|k| !KINDS.contains(&k)) {
+    if !team::is_ident(name, 48) || accepts.split(',').any(|k| !KINDS.contains(&k)) {
         return Err(
             "use an alias and a comma-separated subset of message,task,skill,fact,artifact".into(),
         );
     }
-    let recipient = regex::Regex::new(r"^[a-zA-Z0-9._-]{1,80}$")?;
-    if !recipients.split(',').all(|r| recipient.is_match(r)) {
+    if recipients.split(',').any(|r| {
+        r.is_empty()
+            || r.len() > 80
+            || !r
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    }) {
         return Err("use a comma-separated recipient list".into());
     }
     if reply && !accepts.split(',').any(|k| k == "task") {
@@ -85,7 +85,7 @@ pub fn queue(
     let Some(peer) = peer.filter(|_| !recipient.is_empty() && KINDS.contains(&kind)) else {
         return Err("use a linked alias:recipient and a supported message type".into());
     };
-    let key: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+    let key = store::token(db)?;
     db.execute(
         "INSERT INTO _team_outbox(id,peer,sender,recipient,kind,body) VALUES (?,?,?,?,?,?)",
         params![key, peer, sender, recipient, kind, body],
@@ -93,55 +93,31 @@ pub fn queue(
     Ok(key)
 }
 
-fn value(v: rusqlite::types::ValueRef<'_>) -> String {
-    local::json_value(v, true)
-}
-
-fn array(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
-    let items = (0..row.as_ref().column_count())
-        .map(|i| row.get_ref(i).map(value))
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(format!("[{}]", items.join(", ")))
-}
-
 pub fn share(db: &Connection, target: &str, kind: &str, key: &str) -> Result<String> {
-    let id = || {
-        key.parse::<i64>()
-            .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })
-    };
-    let body = match kind {
-        "skill" => {
-            let rows = db
-                .prepare("SELECT skill,section,body FROM skills WHERE skill=?")?
-                .query_map([key], array)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            (!rows.is_empty()).then(|| format!("[{}]", rows.join(", ")))
-        }
+    let body: Option<String> = match kind {
+        "skill" => db.scalar(
+            "SELECT CASE WHEN count(*)>0 THEN py_json(json_group_array(json_array(skill,section,body)),1) END FROM skills WHERE skill=?",
+            [key],
+        )?,
         "fact" => db
-            .query_row(
-                "SELECT topic,fact,source,confidence,expires,author FROM _team_facts WHERE id=?",
-                [id()?],
-                array,
+            .scalar(
+                "SELECT py_json(json_array(topic,fact,source,confidence,expires,author),1) FROM _team_facts WHERE id=?",
+                [team::parse_id(key)?],
             )
             .optional()?,
-        "artifact" => db
-            .query_row(
+        "artifact" => match db
+            .tuple::<(String, String, Vec<u8>)>(
                 "SELECT name,format,content FROM _artifacts WHERE id=?",
-                [id()?],
-                |r| {
-                    let content: Option<Vec<u8>> = r.get(2)?;
-                    Ok(content.map(|data| {
-                        format!(
-                            "[{}, {}, {}]",
-                            value(r.get_ref(0).unwrap_or(rusqlite::types::ValueRef::Null)),
-                            value(r.get_ref(1).unwrap_or(rusqlite::types::ValueRef::Null)),
-                            local::py(&STANDARD.encode(data))
-                        )
-                    }))
-                },
+                [team::parse_id(key)?],
             )
             .optional()?
-            .flatten(),
+        {
+            Some((name, format, data)) => Some(db.scalar(
+                "SELECT py_json(json_array(?1,?2,?3),1)",
+                params![name, format, STANDARD.encode(data)],
+            )?),
+            None => None,
+        },
         _ => return Err("share a skill, fact or artifact".into()),
     };
     let body = body.ok_or("unknown item")?;
@@ -211,36 +187,28 @@ pub fn accept(db: &Connection, origin: &str) -> Result<String> {
     Ok(saved)
 }
 
-struct Link {
-    name: String,
-    peer: String,
-    path: String,
-    allowed: String,
-    recipients: String,
-}
-
 fn deliver(
     db: &mut Connection,
     here: &str,
-    link: &Link,
+    mine: &str,
+    link: &(String, String, String, String, String),
     errors: &mut Vec<String>,
 ) -> Result<usize> {
-    let Link {
-        name,
-        peer,
-        path,
-        allowed,
-        recipients,
-    } = link;
+    let (name, peer, path, allowed, recipients) = link;
     let other = remote(path)?;
+    let policy_current = |tx: &Connection| -> Result<bool> {
+        Ok(tx.scalar(
+            "SELECT EXISTS(SELECT 1 FROM _team_peers JOIN _team_policy USING(peer) WHERE peer=? AND accepts=? AND recipients=?)",
+            params![peer, allowed, recipients],
+        )?)
+    };
     let linked: bool = other.scalar(
         "SELECT EXISTS(SELECT 1 FROM _team_peers WHERE peer=? AND path=?)",
-        params![identity(db)?, here],
+        params![mine, here],
     )?;
     if identity(&other)? != *peer || !linked {
         return Err("peer identity or reciprocal link missing".into());
     }
-    let mine = identity(db)?;
     let items = other
         .tuples::<(String, String, String, String, String)>("SELECT id,sender,recipient,kind,body FROM _team_outbox WHERE peer=? AND delivered IS NULL ORDER BY rowid",[&mine])?;
     let mut received = 0;
@@ -255,10 +223,11 @@ fn deliver(
         };
         if let Some(reason) = refusal {
             let tx = db.immediate()?;
-            let current: bool = tx.scalar("SELECT EXISTS(SELECT 1 FROM _team_peers JOIN _team_policy USING(peer) WHERE peer=? AND accepts=? AND recipients=?)
-                AND NOT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)",
-                params![peer, allowed, recipients, origin])?;
-            if current {
+            let delivered: bool = tx.scalar(
+                "SELECT EXISTS(SELECT 1 FROM _team_inbox WHERE origin=?)",
+                [&origin],
+            )?;
+            if policy_current(&tx)? && !delivered {
                 tx.execute(
                     "INSERT INTO _team_refusals(origin,reason) VALUES(?,?) ON CONFLICT(origin) DO UPDATE SET reason=excluded.reason WHERE reason<>excluded.reason",
                     params![origin, reason],
@@ -270,9 +239,7 @@ fn deliver(
         let author = format!("{name}:{sender}");
         let tx = db.immediate()?;
         let outcome = (|| -> Result<Option<bool>> {
-            let current: bool = tx.scalar("SELECT EXISTS(SELECT 1 FROM _team_peers JOIN _team_policy USING(peer) WHERE peer=? AND accepts=? AND recipients=?)",
-                params![peer, allowed, recipients])?;
-            if !current {
+            if !policy_current(&tx)? {
                 return Ok(None);
             }
             tx.execute("DELETE FROM _team_refusals WHERE origin=?", [&origin])?;
@@ -320,10 +287,7 @@ fn deliver(
         "SELECT id FROM _team_outbox WHERE peer=? AND delivered IS NULL",
         [peer],
     )?;
-    let refusals = other.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_team_refusals')",
-        [],
-    )?;
+    let refusals = other.table_exists(None, "_team_refusals")?;
     let mut states = Vec::new();
     for key in pending {
         let origin = format!("{mine}/{key}");
@@ -375,19 +339,13 @@ pub fn sync(db: &mut Connection) -> Result<(usize, Vec<String>)> {
         return Ok((0, Vec::new()));
     }
     let here = here(db)?;
+    let mine = identity(db)?;
     let mut received = 0;
     let mut errors = Vec::new();
-    for (name, peer, path, allowed, recipients) in links {
-        let link = Link {
-            name,
-            peer,
-            path,
-            allowed,
-            recipients,
-        };
-        match deliver(db, &here, &link, &mut errors) {
+    for link in &links {
+        match deliver(db, &here, &mine, link, &mut errors) {
             Ok(n) => received += n,
-            Err(e) => errors.push(format!("{}: {e}", link.name)),
+            Err(e) => errors.push(format!("{}: {e}", link.0)),
         }
     }
     Ok((received, errors))
