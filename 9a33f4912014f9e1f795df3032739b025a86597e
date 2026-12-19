@@ -1,0 +1,16 @@
+# Todo after the workspace review
+
+- [ ] Install a build of schema 21. The installed binary is
+      0.3.0 and knows schema 18.
+- [ ] Gate on reversibility: allow an undoable workspace write
+      without --allow-destructive. Recommendation 1.
+- [ ] Merge spawn into delegate. A helper inherits the grants
+      of its parent or fewer. Recommendation 6.
+- [ ] Save a large paste as a file. Recommendation 2.
+- [ ] Find why a CREATE statement reports one changed row
+      through Python.
+- [ ] Add a soul instruction: name only the tools that the
+      model has. The model claimed that the user can send
+      photos.
+- [ ] Deliver a changed skill text without a new schema
+      version.
