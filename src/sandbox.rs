@@ -2,7 +2,7 @@ use crate::store::Query;
 use crate::{Result, undo};
 use rusqlite::{
     Connection,
-    hooks::{AuthAction::*, AuthContext, Authorization},
+    hooks::{AuthAction, AuthAction::*, AuthContext, Authorization},
     types::ValueRef,
 };
 use std::{
@@ -51,6 +51,10 @@ pub fn sql_timeout(db: &Connection) -> Result<Duration> {
     )?;
     Duration::try_from_secs_f64(seconds)
         .map_err(|_| "sql_timeout must be a nonnegative number of seconds".into())
+}
+
+fn public(name: &str) -> bool {
+    !name.starts_with('_') && !name.eq_ignore_ascii_case("outbox")
 }
 
 #[derive(Clone, Default)]
@@ -124,7 +128,6 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
             _ => false,
         };
     }
-    let public = |s: &str| !s.starts_with('_') && !s.eq_ignore_ascii_case("outbox");
     let mut create = |kind: &str, name: &str| {
         if !a.virtual_ddl {
             a.created
@@ -421,6 +424,47 @@ fn written(db: &mut Connection, sql: &str) -> Result<Vec<String>> {
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+fn data(name: &str) -> bool {
+    public(name) && !name.starts_with("sqlite_")
+}
+
+fn removes(action: AuthAction<'_>) -> bool {
+    match action {
+        Delete { table_name } => data(table_name),
+        DropTable { table_name }
+        | DropVtable { table_name, .. }
+        | AlterTable { table_name, .. } => public(table_name),
+        DropView { view_name } => public(view_name),
+        DropIndex {
+            index_name,
+            table_name,
+        } => public(index_name) && public(table_name),
+        DropTrigger {
+            trigger_name,
+            table_name,
+        } => public(trigger_name) && public(table_name),
+        _ => false,
+    }
+}
+
+pub fn destructive(db: &mut Connection, sql: &str) -> Result<bool> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let hit = Arc::new(Mutex::new(false));
+    let seen = hit.clone();
+    db.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if removes(ctx.action) {
+            *seen.lock().unwrap() = true;
+        }
+        Authorization::Allow
+    }))?;
+    let mut batch = rusqlite::Batch::new(db, sql);
+    while let Ok(Some(statement)) = batch.next() {
+        drop(statement);
+    }
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    Ok(*hit.lock().unwrap())
 }
 
 pub fn run(

@@ -1,0 +1,37 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE diary(id INTEGER PRIMARY KEY, note TEXT); INSERT INTO diary VALUES (1, 'old');",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in ['CREATE TABLE plan(day TEXT)', \"INSERT INTO diary VALUES (2, '2 drops agave'), (3, 'Walter deleted truncate')\", \"INSERT INTO diary VALUES (4, replace('alpha-beta', '-', ' '))\", 'DELETE FROM diary WHERE id = 2', 'DROP TABLE plan', 'ALTER TABLE diary ADD COLUMN grams INTEGER', \"REPLACE INTO diary VALUES (1, 'replaced')\"]:\n    try:\n        print(code, '=>', host('sql', {'code': code}))\n    except RuntimeError as error:\n        print(code, '=> denied:', error)\n"
+   }
+  },
+  {
+   "text": "The inserts passed. The turn has no grant for the other statements."
+  },
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in [\"REPLACE INTO diary VALUES (1, 'final')\", 'DELETE FROM diary WHERE id = 2', 'DROP TABLE plan', 'ALTER TABLE diary ADD COLUMN grams INTEGER']:\n    print(code, '=>', host('sql', {'code': code}))\n"
+   }
+  },
+  {
+   "text": "The grant permits each statement."
+  }
+ ],
+ "turns": [
+  {
+   "session": "plain",
+   "prompt": "Add two notes to the diary, then clean it."
+  },
+  {
+   "session": "owner",
+   "prompt": "Clean the diary.",
+   "flags": [
+    "--allow-destructive"
+   ]
+  }
+ ]
+}

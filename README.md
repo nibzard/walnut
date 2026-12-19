@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 20 in one transaction.
+Walnut upgrades existing workspaces to schema version 21 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -709,7 +709,8 @@ work, identify duplicate assignments, and flag conflicting results.
 Use `walnut team --help` for the shell commands. For background work,
 run `walnut worker` with the same database. Children share workspace
 data. Direct delegates and verifiers inherit approved local reads for the
-same directory. Background and nested assignments do not. Children receive
+same directory. A background assignment gets them only with `local: true`
+in the `spawn` call. Nested assignments do not. Children receive
 no command, edit, or delivery grant. A child can run destructive SQL only
 when the process that starts its turn has `--allow-destructive` or `--yolo`.
 A task from a model turn also needs that grant in the delegating turn.

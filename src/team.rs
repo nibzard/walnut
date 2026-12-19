@@ -466,6 +466,17 @@ fn results(db: &Connection, tasks: &[i64]) -> Result<Vec<(i64, String, String)>>
         .tuples("SELECT id,state,coalesce(result,error,'') FROM _team_tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",[deser_json::to_string(&tasks.to_vec())?])?)
 }
 
+fn root_grant(db: &Connection, tasks: &[i64]) -> Result<()> {
+    let (path, device, inode) = local::root()?;
+    for task in tasks {
+        db.execute(
+            "INSERT OR IGNORE INTO _team_roots VALUES (?,?,?,?)",
+            params![task, path, device, inode],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn operation(
     db: &Connection,
     session: &str,
@@ -483,9 +494,14 @@ pub fn operation(
     let scope = format!("turn:{turn}");
     match name {
         "spawn" => {
-            return Ok(Some(
-                spawn(db, session, &scope, args, parent.as_ref())?.to_string(),
-            ));
+            let assignment = spawn(db, session, &scope, args, parent.as_ref())?;
+            if grants.contains("local")
+                && parent.is_none()
+                && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
+            {
+                root_grant(db, &[assignment.task])?;
+            }
+            Ok(Some(assignment.to_string()))
         }
         "delegate" | "wait" => {
             let mut waiting = db.column::<i64>(
@@ -534,13 +550,7 @@ pub fn operation(
                     && parent.is_none()
                     && !db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'false'", [args])?
                 {
-                    let (path, device, inode) = local::root()?;
-                    for job in &waiting {
-                        db.execute(
-                            "INSERT OR IGNORE INTO _team_roots VALUES (?,?,?,?)",
-                            params![job, path, device, inode],
-                        )?;
-                    }
+                    root_grant(db, &waiting)?;
                 }
                 for job in &waiting {
                     if !db.scalar::<bool>(

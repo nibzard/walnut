@@ -1506,7 +1506,7 @@ walnut team budget</code></pre>
 <h4>What an agent inherits</h4>
 <ul>
 <li>Agents in one workspace share the tables, the skills, and the saved files. A name identifies a role. It does not isolate data.</li>
-<li>Children of a direct <code>delegate</code> call, and the verifier, can use the local reads that you approved for the same folder. Work in the background and nested delegation cannot use them.</li>
+<li>Children of a direct <code>delegate</code> call, and the verifier, can use the local reads that you approved for the same folder. Work in the background gets them only when the <code>spawn</code> call has <code>{"local": true}</code> in its arguments. Nested delegation cannot use them.</li>
 <li>Children never inherit your approval for commands, file edits, delivery, or <code>--yolo</code>. A child can run destructive SQL only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
 <li>A child gets no MCP server. Walnut asks you before a child first uses a server of your conversation. See <a href="#mcp-agents">Agents of a team</a> under MCP.</li>
 </ul>

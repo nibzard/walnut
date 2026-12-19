@@ -14,8 +14,10 @@ code. I read it through ohya from session
   showed: D1 to D13, new 2 and new 4. Its own proofs found two more
   defects, new 1 and new 3. They are fixed.
 
-The changes of this audit are committed on branch `context-recovery`
-together with this note.
+The changes are committed on branch `context-recovery` since 2026-12-19.
+Two defects of a later [workspace review](2026-12-19-review-bug-fixes.md)
+changed `src/sandbox.rs`, `src/wasm/runtime.rs`, `src/team.rs`,
+`src/tools.rs`, and `src/store.rs` after the proofs of this note.
 
 ## Results
 

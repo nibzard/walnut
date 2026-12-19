@@ -71,13 +71,6 @@ fn next_rand(seed: &str, counter: u64) -> u64 {
     u64::from_le_bytes(bytes[0..8].try_into().unwrap())
 }
 
-fn is_destructive_sql(sql: &str) -> bool {
-    let upper = sql.to_ascii_uppercase();
-    ["DELETE", "DROP", "ALTER", "TRUNCATE", "REPLACE"]
-        .iter()
-        .any(|kw| upper.contains(kw))
-}
-
 impl Kernel {
     pub(crate) fn new(
         db: &mut Connection,
@@ -216,7 +209,7 @@ impl Kernel {
                     && !wasm_policy::may_sql_write(
                         false,
                         false,
-                        is_destructive_sql(&sql),
+                        sandbox::destructive(db, &sql)?,
                         grants.contains("destructive"),
                     )
                 {

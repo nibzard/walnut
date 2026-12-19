@@ -1372,3 +1372,61 @@ cost lines. `src/` went from 22,288 to 21,445 lines. The dependencies
   that round 2 found four defects. The list of round 1 already had two
   of them. A smoke case that changed in a round is not a defect that the
   round found.
+
+- 2026-12-18. `is_destructive_sql` in `src/wasm/runtime.rs` matches
+  `DROP`, `DELETE`, `ALTER`, `TRUNCATE`, and `REPLACE` as substrings of
+  the whole SQL text. A food import with "2 drops agave" was denied as
+  destructive from Python. The direct `sql` path uses the SQLite
+  authorizer and does not have this false positive. See the
+  [workspace review](notes/2026-12-18-walnut-db-review.md).
+
+## 2026-12-19 — Bug fixes from the workspace review
+
+The [note](notes/2026-12-19-review-bug-fixes.md) lists each change and
+each proof. The two defects of the
+[workspace review](notes/2026-12-18-walnut-db-review.md) are fixed: the
+keyword check in Python SQL writes, and `spawn` without the local grant.
+
+- A keyword test on SQL text denies data that contains the keyword. Use
+  the SQLite authorizer. It sees the parsed statement, not the text.
+- `rusqlite::Batch::next()` only prepares a statement. It does not step
+  it. An authorizer on the connection sees each statement of a batch at
+  that point. Reset the authorizer before the batch runs for real.
+- The authorizer does not report the delete of a `REPLACE` conflict, and
+  it does not see the body of a trigger. The sandbox and the guard
+  trigger of `src/undo.rs` cover both. A classifier on the authorizer
+  needs no rule for them.
+- A policy denial in the Python kernel raises a `RuntimeError` in the
+  guest. The guest can catch it and continue. A sandbox error comes back
+  as the return value of `host('sql', …)`.
+- `seed()` in `src/store.rs` runs only when the workspace version differs
+  from `SCHEMA_VERSION`. A changed skill text reaches an existing
+  workspace only with a new version. Schema 21 ships the new `team` body.
+  Check a new workspace, an unchanged one, a customized one, and a
+  workspace that is already at the new version.
+- A binary holds the seeds and the prior hashes of its build. Build again
+  before you check a change of `sql/seeds.json`.
+- Run a new smoke case on the build before the fix and on the build after
+  it. Read the two outputs. The case must fail on the old build for the
+  reason of the defect.
+- Work of several days stayed uncommitted in one working tree. A split
+  into commits came after the fixes. Build each intermediate commit in
+  a `git worktree` and run the four commands of CI on it before the
+  branch moves. The binary of the audit commit had the sha256
+  `f8f614ae`. The audit note records the same sha256 for the last
+  complete build of that state. The compiled inputs were the same.
+  The line counts that the audit note recorded checked the other
+  files.
+- A build in a worktree with the same target directory replaces
+  `target/ci/walnut`. Cargo then sees the unit of the main tree as fresh
+  and keeps that binary. The suite then failed the 7 cases of the fixes
+  on the audit build. Compare the sha256 of the binary with the last
+  recorded one before the suite. `cargo clean -p walnut --profile ci`
+  builds it again.
+- The `ci` profile is incremental. A rebuild after a change of the source
+  gave a binary with a different sha256 than a build from scratch of the
+  same source: `2c022442` against `c2d09b3b`. Two builds from scratch
+  gave the same sha256. The build of the audit commit in a worktree gave
+  the sha256 of the last build before the fixes. Compare two builds from
+  scratch. Compare a build with a recorded sha256 only after
+  `cargo clean -p walnut --profile ci`.

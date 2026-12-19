@@ -701,7 +701,7 @@ fn dispatch(
             });
         }
         name if team::OPERATIONS.contains(&name) => {
-            if name == "delegate"
+            if matches!(name, "delegate" | "spawn")
                 && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
             {
                 let grants = local::grants(db, session, turn)?;

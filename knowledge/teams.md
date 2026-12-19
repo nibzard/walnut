@@ -77,8 +77,10 @@ An approved read grant extends to the parent's direct `delegate` assignments,
 including the verifier. Walnut records the path, device and inode for each
 assignment. A worker must run in that directory, including after a restart.
 A different root fails the assignment. File contents can change between
-reads. Background `spawn`, nested delegation and message subscriptions
-receive no such grant. Children never inherit command approval, local edits,
+reads. A background `spawn` receives the grant only when its arguments set
+`local` to `True`. The call then requests access in the same way. Without
+`local`, the helper gets no local reads. Nested delegation and message
+subscriptions receive no such grant. Children never inherit command approval, local edits,
 webhook delivery or `--yolo`. A child can run destructive SQL only when the
 process that starts its turn has `--allow-destructive` or `--yolo`. A task
 from a model turn also needs that grant in the delegating turn. The same
@@ -256,6 +258,8 @@ request("spawn",{"task": "Check the count","depends_on": [1]})
 request("wait",{"tasks": [1,2]})
 ```
 
+Pass `local: true` in a `spawn` call to give that helper the folder reads
+that you approve for it. A helper without it cannot read local files.
 A repeated spawn key in the same budget and owner scope reuses the task.
 Without a key, `spawn` uses the prompt. Dependencies can refer only to
 earlier siblings in that budget. Agents can only wait for or cancel their
