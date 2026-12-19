@@ -1,0 +1,50 @@
+# Context
+
+## Background
+A review of a real Walnut workspace found two defects in the
+runtime. The notes of the review are in this commit. The user
+said that the workspace is for tests and development only. The
+user asked to fix all bugs, then commit and push.
+
+## Why This Way
+- Python SQL writes use the SQLite authorizer through
+  sandbox::destructive. The old text search matched data such
+  as "2 drops agave". SQLite already has the parser for SQL, so
+  a second parser was not an option.
+- The authorizer does not report the delete of a REPLACE
+  conflict when it prepares the statement. The guard trigger of
+  src/undo.rs refuses that delete in a turn without the grant.
+  For this reason the classifier has no rule for REPLACE.
+- An undoable UPDATE still needs --allow-destructive. This is
+  the documented contract. A change is recommendation 1.
+- A spawn without local gives no grant, as before. Thus no
+  existing caller gets a grant that it did not have.
+- seed() runs only when the workspace version differs. Schema
+  21 delivers the changed body of the team skill.
+  sql/previous-defaults.json lists the old body, so that
+  seed() replaces that body and keeps a body that a user
+  changed.
+
+## Verification
+The four commands of CI pass on this commit at 10:47 UTC on
+2026-12-19, with 95 of 95 smoke cases. The binary of a build from
+scratch has the sha256 c2d09b3b. The ci profile is incremental,
+so a rebuild after a change of the source gave other bytes.
+
+## Gotchas
+- The skill text is embedded at compile time. A change of
+  sql/seeds.json needs a rebuild before a test shows it.
+- A chat cannot grant destructive SQL. The remedy is
+  walnut --allow-destructive. That command continues the chat
+  of the folder.
+- The installed binary at ~/.local/bin/walnut is 0.3.0 and
+  knows schema 18. It refuses a workspace at schema 21.
+- Through Python, a CREATE statement reports one changed row.
+  The cause in SQLite 3.55.0 is open.
+
+## Related
+- notes/2026-12-19-review-bug-fixes.md
+- notes/2026-12-18-walnut-db-review.md
+- notes/2026-12-18-walnut-recommendations.md
+- smoke/cases/sql-write-keyword-data
+- smoke/cases/spawn-local-read
