@@ -11,6 +11,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [MCP client](../notes/mcp-client.md): optional servers, attached for each chat
 - [Code Mode for agents](../notes/code-mode.md) and how to measure it
 - [Runtime decisions](topics/sqlite-runtime.md)
+- [Walnut Cloud on one node](../notes/walnut-cloud-v1.md) and the [long-term vision](../notes/walnut-cloud-spec.md)
 - [Project intent](projects/walnut/intent.md)
 - [Research notes](../notes/sqlite-runtime.md) and [implementation learnings](../learnings.md)
 - [Improvement plan](../notes/improvement-plan.md): the order of work from the lessons of 2026-12-15
