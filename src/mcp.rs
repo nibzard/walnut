@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::{HashMap, VecDeque},
     fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write},
     net::TcpListener,
     os::unix::process::CommandExt,
     process::{Child, ChildStdin, Command, Stdio},
@@ -1405,16 +1405,47 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
             .spawn();
     }
 
+    let at_terminal = std::io::stdin().is_terminal();
+    if at_terminal {
+        println!(
+            "  Is your browser on another computer? The last page of the sign-in does not open there. Copy the address of that page, paste it here, and press Enter. Ctrl-C stops the wait."
+        );
+    }
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
     listener.set_nonblocking(true)?;
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let mut stream = loop {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(180))
+        .filter(|_| !at_terminal);
+    let (mut stream, req_line) = loop {
         if crate::runtime::interrupted() {
             return Err("OAuth authorization interrupted".into());
         }
+        if let Ok(line) = rx.try_recv() {
+            match line.trim().strip_prefix(&format!("{redirect_uri}?")) {
+                Some(query) => break (None, format!("GET /callback?{query}")),
+                None => println!(
+                    "  That address is not the end of this sign-in. The address starts with {redirect_uri}? Copy it from the address bar of the browser, then paste it again."
+                ),
+            }
+        }
         match listener.accept() {
-            Ok((s, _)) => break s,
+            Ok((s, _)) => {
+                s.set_nonblocking(false)?;
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut line = String::new();
+                let _ = BufReader::new(&s).read_line(&mut line);
+                break (Some(s), line);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
                     return Err("timed out waiting for OAuth callback".into());
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -1422,10 +1453,6 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     };
-    stream.set_nonblocking(false)?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut req_line = String::new();
-    let _ = BufReader::new(&stream).read_line(&mut req_line);
     let target = req_line.split_whitespace().nth(1).unwrap_or("");
     let raw_qs = target.split_once('?').map_or("", |(_, q)| q);
     let mut code: Option<String> = None;
@@ -1447,12 +1474,14 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     } else {
         "<html><body><h3>Authorization failed</h3><p>Check the Walnut terminal for details.</p></body></html>"
     };
-    let _ = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-        html.len()
-    );
-    let _ = stream.flush();
+    if let Some(stream) = stream.as_mut() {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+            html.len()
+        );
+        let _ = stream.flush();
+    }
     if let Some(err) = cb_error {
         return Err(format!("OAuth authorization denied: {err}").into());
     }
@@ -1460,6 +1489,9 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
         return Err("OAuth state mismatch".into());
     }
     let code = code.ok_or("OAuth callback missing code")?;
+    if stream.is_none() {
+        println!("  Address received. You can close that tab.");
+    }
 
     let mut form = vec![
         ("grant_type", "authorization_code"),

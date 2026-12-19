@@ -583,10 +583,12 @@ Each publishes a registration endpoint and the method `none`. GitHub
 `https://api.githubcopilot.com/mcp/` publishes no registration
 endpoint, so it needs `--client-id`.
 
-A limit of the procedure: the callback uses a random port on the
-computer of Walnut. A browser on another computer needs a tunnel, and
-Walnut waits 180 seconds. The script prints the command of the tunnel
-when `SSH_CONNECTION` is set.
+A limit of the procedure on that day: the callback used a random port
+on the computer of Walnut, and Walnut waited 180 seconds. A browser on
+another computer could not reach that port. The first run with a real
+provider found this limit on 2026-12-19. Walnut reads the pasted
+address of the last page now. See [the check with a real
+provider](#the-check-with-a-real-provider).
 
 ### Remaining limitations
 
@@ -795,29 +797,59 @@ does not permit a tag with a missing required result. The tag `v0.4.0`
 and the release wait for that result. Only a person can do the check,
 because a person must sign in and must approve a call.
 
+**The attempt of 2026-12-19.** A person ran the kit on `c06bcaa8…` with
+`https://mcp.notion.com/mcp.`. Notion opened the page of the consent,
+and the person signed in and approved. The browser then opened the
+address of the callback, `http://127.0.0.1:PORT/callback?…`. It
+reported `ERR_CONNECTION_REFUSED`, because the browser was on another
+computer. That address names a port on the computer of Walnut. Walnut
+waited 180 seconds, and the person stopped the check with Ctrl-C. The
+record shows `0/1 checks passed`. The private workspace holds no token.
+The period at the end of the address made no difference. The mock
+provider could not find this defect, because the mock opened the link
+on the computer of Walnut.
+
+**The repair.** Walnut reads the address of the last page from the
+terminal now.
+
+- With a terminal on its standard input, Walnut prints the way for a
+  browser on another computer. Then it has no time limit. Ctrl-C stops
+  the wait.
+- Without a terminal, Walnut keeps the limit of 180 seconds.
+- The address must start with the address of the callback of that
+  sign-in. Walnut checks the state, the denial, and the code as before.
+  Another address gives a message, and the wait continues.
+- `benchmark/authorization.py` passes 25 of 25 checks with the mock
+  provider. Four new checks cover a pasted address: another address and
+  then the correct one, a denial, another state, and no token in the
+  output. One new check reads the hint at a terminal.
+- I ran the procedure in a pseudo-terminal, and no browser reached
+  Walnut. A typed address completed the sign-in after 5 seconds and
+  after 190 seconds. Each record shows `9/9 checks passed`. Ctrl-C in
+  the wait gave a record with `stopped with Ctrl-C`.
+
 The kit for the person is in `~/.cache/walnut/authorization-kit/`. It
-holds the candidate `c06bcaa8…`, the copies of
-`benchmark/authorization.py`, `benchmark/mcp.py`, and
-`smoke/fake_provider.py` of `be3c926`, and the script `check.sh`. The
-script runs `authorization.py` with `--url` and that executable. The kit
-passes 9 of 9 checks against the mock provider. The repair of
-`authorization.py` is in `be3c926`, after the release commit.
+holds the candidate and the copies of `benchmark/authorization.py`,
+`benchmark/mcp.py`, and `smoke/fake_provider.py`. The script `check.sh`
+runs `authorization.py` with `--url` and that executable.
 
 1. Create a dedicated account at Notion `https://mcp.notion.com/mcp`,
    Linear `https://mcp.linear.app/mcp`, or Sentry
    `https://mcp.sentry.dev/mcp`. The account must hold no data of value.
 2. Open a terminal on this computer. Run
-   `~/.cache/walnut/authorization-kit/check.sh URL`. The shell must hold
+   `~/.cache/walnut/authorization-kit/check.sh URL` with the address of
+   that provider. Put no period at the end. The shell must hold
    `OPENAI_API_KEY`, because step 2 of the script needs the model.
-3. The script prints a link and waits 180 seconds. Open the link in a
-   browser in that time. If the browser is on another computer, open the
-   tunnel that the script prints first. Sign in with the dedicated
-   account and approve the access.
-4. A chat opens. The script names the read-only tool that it calls. When
-   the chat asks about the agent, type `1` and press Enter. When the turn
-   ends, type `/exit` and press Enter.
-5. Read `~/.cache/walnut/authorization/result.txt`. Its last line must
-   be `9/9 checks passed`.
+3. Open the link in a browser on any computer. Sign in with the
+   dedicated account and approve the access. The last page of the
+   sign-in does not open in the browser. Copy its full address from the
+   address bar.
+4. Paste the address into the terminal and press Enter. A chat opens.
+   When the chat asks about the agent, type `1` and press Enter. When
+   the turn ends, type `/exit` and press Enter.
+5. Tell the agent when the script ends. The last line of the record
+   `~/.cache/walnut/authorization/result.txt` must be
+   `9/9 checks passed`.
 
 The result of the tool call goes to the model provider. That is the
 behavior that the check approves. The record holds the digest of the

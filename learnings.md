@@ -1110,3 +1110,23 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
   needs its own target folder, or the strings hold the shared path.
 - The digest still depends on the toolchain and on the folder of the
   Cargo home. Do not claim more than one machine.
+
+## 2026-12-19 — Sign-in from another computer
+
+- A mock cannot find each defect of a procedure for a person. The mock
+  opened the link on the computer of Walnut. A person with a browser on
+  another computer could not complete the sign-in. The first run with a
+  real provider found the defect.
+- The answer of a sign-in goes to a port on the computer of Walnut. A
+  browser on another computer cannot reach it. Walnut reads the pasted
+  address of that page from the terminal now, with the same check of the
+  state.
+- A time limit for a person must leave time for the person. Walnut has
+  no limit when its standard input is a terminal, and keeps 180 seconds
+  without one.
+- A procedure for a person must show each line that comes after the
+  link. `ask()` read the lines up to the link and discarded the rest.
+  The person then saw no hint.
+- `Popen.communicate()` flushes a pipe of input that is already closed,
+  and it fails with `ValueError`. Write, flush, and let `communicate`
+  close the pipe.

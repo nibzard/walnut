@@ -780,6 +780,7 @@ walnut mcp add NAME --header 'Authorization=Bearer {{secret:api_key}}' --url htt
 <ul>
 <li>A secret works only for the server that you name. Walnut sends it only over HTTPS, the secure form of HTTP. An address on your own computer, for example <code>127.0.0.1</code>, is also permitted.</li>
 <li><code>walnut mcp add NAME --oauth --url URL</code> registers a server with a sign-in. OAuth 2.1 is a standard for such a sign-in. Walnut opens a browser for the sign-in and saves a token. It gets a new token before the old one ends.</li>
+<li>If your browser is on another computer, the last page of the sign-in does not open. Copy the address of that page, paste it into the terminal of Walnut, and press Enter. Walnut waits until then. Ctrl-C stops the wait.</li>
 <li><code>walnut mcp logout NAME</code> removes the token.</li>
 </ul>
 </details>
@@ -2356,7 +2357,7 @@ rows if rows.startswith("error:") else int(rows.splitlines()[1])</code></pre>
 </section>
 
 <footer class="footer">
-<p>Checked against Walnut 0.4.0 on 2026-12-16. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
+<p>Checked against Walnut 0.4.0 on 2026-12-19. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
 </footer>
 
 </main>
