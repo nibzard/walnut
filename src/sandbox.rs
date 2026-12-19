@@ -68,6 +68,8 @@ struct Actions {
     outbox: bool,
     ddl: Vec<String>,
     denied: Option<String>,
+    stepping: bool,
+    pragma: bool,
 }
 
 #[derive(Clone, Default)]
@@ -209,6 +211,7 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
     };
     match ctx.action {
         Select | Recursive => true,
+        Read { .. } if a.stepping && a.pragma => true,
         Read { table_name, .. } if p.replay => {
             public(table_name)
                 && !table_name.eq_ignore_ascii_case("skills")
@@ -256,17 +259,21 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                 )
         }
         Function { function_name } => !function_name.eq_ignore_ascii_case("load_extension"),
-        Pragma { pragma_name, .. } if !p.replay => matches!(
-            pragma_name,
-            "table_info"
-                | "table_xinfo"
-                | "table_list"
-                | "index_list"
-                | "index_info"
-                | "index_xinfo"
-                | "foreign_key_list"
-                | "data_version"
-        ),
+        Pragma { pragma_name, .. } if !p.replay => {
+            let ok = matches!(
+                pragma_name,
+                "table_info"
+                    | "table_xinfo"
+                    | "table_list"
+                    | "index_list"
+                    | "index_info"
+                    | "index_xinfo"
+                    | "foreign_key_list"
+                    | "data_version"
+            );
+            a.pragma |= ok && pragma_name == "table_list";
+            ok
+        }
         _ if p.reads => false,
         Insert { table_name } => {
             a.plan.tables.push(table_name.to_string());
@@ -380,6 +387,7 @@ fn query(
     bound: &mut bool,
     verify: bool,
     between: &mut dyn FnMut(&mut Connection) -> Result<()>,
+    step: &dyn Fn(),
 ) -> Result<StatementOutput> {
     use rusqlite::fallible_iterator::FallibleIterator;
     let mut stmt = rusqlite::Batch::new(db, sql).next()?;
@@ -395,6 +403,7 @@ fn query(
     let mut out = stmt.column_names().collect::<Vec<_>>().join("\t");
     let count = stmt.parameter_count();
     let first = stmt.parameter_name(1);
+    step();
     let mut rows = match input {
         None if p.reads && !p.replay && count == 1 && first == Some(":turn") => {
             stmt.query([turn])?
@@ -772,6 +781,7 @@ fn run_sql(
                             out
                         })
                     },
+                    &|| seen.step(),
                 );
                 db.set_db_config(TRIGGERS, false)?;
                 result
@@ -936,6 +946,10 @@ struct Guard {
 impl Guard {
     fn snapshot(&self) -> Plan {
         self.actions.lock().unwrap().plan.clone()
+    }
+
+    fn step(&self) {
+        self.actions.lock().unwrap().stepping = true;
     }
 
     fn arm(&self, db: &mut Connection) -> rusqlite::Result<()> {

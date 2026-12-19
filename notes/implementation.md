@@ -2009,3 +2009,13 @@ from …` describe the build of their date. The
 [note](2026-12-19-reversibility-gate.md) holds the current rule and its
 cases. The case `delete-needs-grant` is now `row-writes-without-grant`.
 The case `sql-write-denied-next-step` is now `python-row-writes`.
+
+## Table-valued pragmas in a turn (2026-12-19)
+
+The first `pragma_table_list` in a process no longer fails in a turn
+with `cannot read _learning_policy.pattern in this SQL scope`. The
+authorizer permits a read while a statement with `pragma_table_list`
+steps. A direct read of a protected table beside the pragma still fails.
+The section [Table-valued pragmas in a
+turn](2026-12-19-reversibility-gate.md#table-valued-pragmas-in-a-turn)
+holds the cause and the results. The case is `pragma-table-list`.

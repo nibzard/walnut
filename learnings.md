@@ -1492,6 +1492,32 @@ without an inverse.
   now hold the new contract.
 - Open limits: a merge that makes a unit grow gets no inverse. The drop
   of a virtual table and a command of fts5 that changes its
-  configuration get no inverse. The model cannot use `pragma_table_list`
-  in a turn. The copy path costs time in proportion to the number of
-  rows.
+  configuration get no inverse. The copy path costs time in proportion
+  to the number of rows.
+
+## 2026-12-19 — Table-valued pragmas in a turn
+
+The first `pragma_table_list` in a process failed in a turn with "cannot
+read _learning_policy.pattern in this SQL scope". The
+[note](2026-12-19-reversibility-gate.md#table-valued-pragmas-in-a-turn)
+has the details. The case is `pragma-table-list`.
+
+- SQLite 3.55.0 reports the `Pragma` action and the column names of the
+  views at the first step of `pragma_table_list`, not at the prepare.
+  The authorizer then reads each view, also a view with a protected
+  name.
+- SQLite ignores a denial in that read. The statement ends without an
+  error. The sandbox reports the denial after the statement.
+- A connection keeps the column names of a view. The first
+  `pragma_table_list` in a process failed, and a later one passed. A
+  case needs a new process to show the defect.
+- The authorizer permits a read only while a statement with
+  `pragma_table_list` steps. The sandbox sets the flag for the step
+  after the last prepare. A direct read of a protected table beside the
+  pragma fails at the prepare, in each order.
+- The read returns column names only. The model can read the same
+  names in `sqlite_master`.
+- A C program that links `libsqlite3.a` of the build shows the
+  callbacks of the authorizer on the bundled SQLite. The SQLite of the
+  host (3.45.1) reports other reads at the prepare. Check on the
+  bundled version.

@@ -251,18 +251,61 @@ change.
   SQLite counts no rows for it. Its inverse is `DROP TABLE`.
 - `_undo` holds one row for each row of a dropped table, until the turn
   is undone.
-- The model cannot use `pragma_table_list` in a turn. The pragma reads
-  protected views, and the sandbox refuses it. This defect is older
-  than this change.
 - A journal statement of an earlier turn can target a table that a
   later turn dropped. The statement stays in the journal as a blocked
   inverse.
+
+## Table-valued pragmas in a turn
+
+**Defect.** The first `pragma_table_list` in a process failed in a turn
+with `cannot read _learning_policy.pattern in this SQL scope`. The same
+statement failed in a read skill in a new process. A later call in the
+same process passed. The plain form `PRAGMA table_list` passed. This
+defect is older than the gate.
+
+**Cause.** SQLite 3.55.0 reports the `Pragma` action of
+`pragma_table_list` and the column names of each view at the first step
+of the statement, not at the prepare. The reads of the views came under
+the policy authorizer. The authorizer refused a view with a protected
+name, or a protected table under a view. SQLite ignored the denial and
+ended the statement without an error. The sandbox reported the denial
+after the statement. A connection keeps the column names of a view, so
+only the first call in a process asked for them.
+
+**Fix.** The authorizer permits a read only while a statement with
+`pragma_table_list` steps. The sandbox sets the flag for the step after
+the last prepare of the statement. The read returns column names, and
+no row of a protected table. A direct read of a protected table beside
+the pragma fails at the prepare of the statement, in each order. A
+replay refuses each pragma, as before.
+
+The workspace has the table `p`, the view `pv`, the view `_secret` with
+a protected name, and the read skill `tl`. The first row abbreviates
+the `WHERE` clause of the case.
+
+| Statement | Build `9a33f49` | The fix |
+| --- | --- | --- |
+| `SELECT name, type FROM pragma_table_list …` in the `sql` tool | error `cannot read _learning_policy.pattern` | `_undo`, `p`, `pv` |
+| `SELECT name FROM pragma_table_info('_secret')` | `key_name` | `key_name` |
+| `SELECT count(*) FROM pragma_table_list, _undo` | refused | refused |
+| `SELECT count(*) FROM _undo, pragma_table_list` | refused | refused |
+| The read skill `tl` with `pragma_table_list`, in a new process | error | `_undo`, `p`, `pv` |
+| `host('reads', …)` and `host('sql', …)` in Python | not measured | the rows, and the join refused |
+
+I checked the callbacks of the authorizer with a C program that links
+`libsqlite3.a` of the build. The program is not in the repository. The
+SQLite of the host (3.45.1) reports the reads of the table-valued form
+at the prepare. Check a question about the authorizer on the bundled
+version.
+
+The case is `pragma-table-list`. The suite has 119 cases with the fix.
 
 ## Verification
 
 The four commands of CI passed on the final source at 15:30 UTC on
 2026-12-19, on the binary with sha256 `a6591809`. The `ci` profile is
-incremental, so a build from scratch can give different bytes.
+incremental, so a build from scratch can give different bytes. This
+record is for the gate before the fix of the pragmas.
 
 | Check | Result |
 | --- | --- |
@@ -278,6 +321,10 @@ incremental, so a build from scratch can give different bytes.
 The two benchmark scripts held the old messages. They now hold the new
 contract.
 
+The fix of the pragmas passed the same four commands at 15:56 UTC on
+2026-12-19, on the binary with sha256 `3145fe1b`. The suite passed 119
+of 119 cases, with the case `pragma-table-list`.
+
 ## Open work
 
 - An inverse for a merge that makes a unit grow, and for the drop of a
@@ -285,7 +332,5 @@ contract.
 - An inverse for a command of fts5 that changes its configuration, and
   for an external-content table.
 - An inverse for a dropped column, with a copy of its values.
-- The model cannot use `pragma_table_list` in a turn. A fix needs its
-  own case.
 - Does a real model use the new freedom without damage to the data?
   Measure it on tasks of the journal.
