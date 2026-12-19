@@ -1430,3 +1430,19 @@ keyword check in Python SQL writes, and `spawn` without the local grant.
   the sha256 of the last build before the fixes. Compare two builds from
   scratch. Compare a build with a recorded sha256 only after
   `cargo clean -p walnut --profile ci`.
+- Two Python calls of one turn with the same call ID are a replay. The
+  kernel compares the request hash and stops with `nondeterministic wasm
+  replay mismatch`. The scripted provider gives the ID `step` to a reply
+  without `id`. Give each reply of a turn its own `id`.
+- With the default limits, the fuel limit stops a typed result of
+  400,000 narrow rows or 150,000 wide rows before the memory limit does.
+  One text value of 36 MiB gives `MemoryError` at 128 MiB of Python
+  memory; 32 MiB passes. The next call runs without a restart. The
+  default `query_max_bytes` of 32 MiB keeps the three shapes under the
+  two limits and leaves memory for the work of the script.
+- `walnut config` accepts only the keys in `defaults` of
+  `sql/seeds.json`. `store::cfg` reads `_config` and then the default in
+  the code. A new setting needs both places.
+- The estimate of the memory of a result is close for long text and
+  conservative by 1.5 to 1.8 for rows of many cells. A budget on the
+  estimate stops a large result with a clear error, never a part.

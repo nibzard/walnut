@@ -473,6 +473,7 @@ Call the verified procedure with language `skill` and code
 `regional-total ["east", 25]`. SQL receives one JSON text parameter
 named `:input`. Python receives the decoded argument as `value`.
 Only `host("reads", {"code": sql})` is available inside replayed Python.
+`walnut.query` is not available inside replayed Python.
 To rerun one old computation without proposing a skill, use
 `request("replay", {"result": 35})`.
 
@@ -862,6 +863,7 @@ the functions below. Each call uses the current permissions.
 | --- | --- |
 | `host("sql", {"code": query})` or `walnut.sql(query)` | Run SQL that can change data |
 | `host("reads", {"code": query})` or `walnut.reads(query)` | Run read-only SQL |
+| `walnut.query(sql, params)` | Run one read-only `SELECT` with parameters. It returns typed rows |
 | `walnut.luna(question, text)` | Ask Luna. See [Luna decisions](#luna-decisions) |
 | `walnut.outbox(payload)` | Queue a webhook. It needs `--allow-delivery` |
 | `walnut.clock_now()` | Read the clock |
@@ -876,11 +878,29 @@ rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
 rows if rows.startswith("error:") else int(rows.splitlines()[1])
 ```
 
+`walnut.query` returns complete rows. It does not cut a result at
+`max_rows` or `max_chars`. Each row is a dictionary. An integer stays an
+integer, text stays text, and a blob comes back as `bytes`. Pass the
+parameters as a list, a tuple, or a dictionary for `:name` parameters.
+
+```python
+walnut.query("SELECT name, price FROM items WHERE price > ?", [10])
+walnut.query("SELECT name FROM items WHERE name LIKE :pattern", {"pattern": "wal%"})
+```
+
+A failed query raises `walnut.QueryError`, a subclass of `RuntimeError`.
+The script can catch it and continue. A result larger than
+`query_max_bytes` fails as one unit. Walnut does not return a part of it,
+because a part can give a plausible but incorrect total.
+
 Facts about a script:
 
 - A script can have up to 32,000 characters and 30 seconds.
 - A script can make up to 64 calls to the runtime. Each call is an effect.
   Each SQL change commits at once. A later error does not undo it.
+- The results of all `walnut.query` calls in one script can add up to
+  `query_max_bytes` bytes in the journal. When the limit stops a script,
+  write the rows to `/workspace` and continue in a new script.
 - Files that the script writes in `/workspace` are saved when the script
   ends without an error. An error discards them.
 - The final expression must be JSON-compatible. If it is `None`, the result
@@ -914,6 +934,7 @@ imports `effect` from the module `walnut` and passes a JSON request.
 | Request `kind` | Arguments | It does |
 | --- | --- | --- |
 | `sql_read`, `sql_exec` | `query` | Run SQL |
+| `sql_query` | `query`, `params` | Run one read-only `SELECT`. The response is JSON with typed rows |
 | `fs_read`, `fs_write`, `fs_list`, `fs_delete` | `path`, `content` | Read, write, list, and delete files of `/workspace` |
 | `outbox_emit` | `payload` | Queue a webhook. It needs `--allow-delivery` |
 | `clock_now`, `rand_u64` | none | Read the clock. Get a random number |
@@ -1332,6 +1353,7 @@ with the list of settings.
 | `webhook_private` | `0` | Set to `1` to send webhooks to private addresses |
 | `cpython_fuel` | `5000000000` | Fuel units for each Python script. Minimum is 100000 |
 | `cpython_memory` | `134217728` | Memory for each Python script in bytes, from 16 MiB to 256 MiB |
+| `query_max_bytes` | `33554432` | Memory for the result of one `walnut.query` call in a Python script, from 64 KiB to 1 GiB. The same value is the limit for all such results of one script in the journal. Raise it together with `cpython_memory` |
 | `cpython_auto_install` | `1` | Download CPython when a script runs for the first time |
 | `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |

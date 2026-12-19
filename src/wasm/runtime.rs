@@ -200,6 +200,46 @@ impl Kernel {
                 tx.commit()?;
                 Ok((true, resp))
             }
+            "sql_query" => {
+                let sql = store::json_text(db, &args, "$.query")?.ok_or("missing query")?;
+                let params: String = db.scalar("SELECT coalesce(?1->'params','[]')", [&args])?;
+                let budget = crate::store::cfg(db, "query_max_bytes", 33_554_432)?
+                    .clamp(65_536, 1_073_741_824) as usize;
+                db.execute_batch("BEGIN IMMEDIATE")?;
+                let out = (|| -> Result<(bool, String)> {
+                    runtime::renew(db, &session, &owner)?;
+                    let (ok, resp) = match sandbox::typed_query(db, &sql, &params, budget) {
+                        Ok(json) => {
+                            let fetched: i64 = db.scalar(
+                                "SELECT coalesce(sum(length(CAST(response AS BLOB))),0) FROM _wasm_effects WHERE turn=? AND call_id=? AND kind='sql_query'",
+                                params![turn, call_id],
+                            )?;
+                            let limit = budget;
+                            if fetched + json.len() as i64 > limit as i64 {
+                                (
+                                    false,
+                                    store::json_err(
+                                        db,
+                                        &format!(
+                                            "this Python call passed the limit of {limit} bytes from walnut.query. Write the rows to /workspace and continue in a new call"
+                                        ),
+                                    )?,
+                                )
+                            } else {
+                                (true, json)
+                            }
+                        }
+                        Err(e) => (false, store::json_err(db, &e.to_string())?),
+                    };
+                    log(db, LOG, Some(&resp), Some(ok as i64))?;
+                    Ok((ok, resp))
+                })();
+                let out = out.and_then(|out| Ok(db.execute_batch("COMMIT").map(|_| out)?));
+                if out.is_err() && !db.is_autocommit() {
+                    db.execute_batch("ROLLBACK")?;
+                }
+                out
+            }
             "sql_read" | "sql_exec" => {
                 let is_write = kind == "sql_exec";
                 let sql = store::json_text(db, &args, "$.query")?

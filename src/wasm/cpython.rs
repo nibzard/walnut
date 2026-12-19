@@ -38,7 +38,7 @@ const RPC_MARKER: &str = "\x1eWALNUT_RPC:";
 const READY_MARKER: &str = "\x1eWALNUT_READY";
 const DONE_MARKER: &str = "\x1eWALNUT_DONE:";
 
-const WALNUT_PY: &str = r#"import base64, json, sys
+const WALNUT_PY: &str = r#"import base64, json, math, sys
 _SEQ = 0
 _RAW_IN = None
 _RAW_OUT = None
@@ -64,6 +64,41 @@ def _as_text(resp):
     if isinstance(resp, str):
         return resp
     return json.dumps(resp)
+class QueryError(RuntimeError):
+    pass
+def query(sql, params=()):
+    if not isinstance(sql, str):
+        raise TypeError("query needs one SQL string")
+    if isinstance(params, dict):
+        items = list(params.items())
+    elif isinstance(params, (list, tuple)):
+        items = list(enumerate(params))
+    else:
+        raise TypeError("params must be a list, a tuple, or a dictionary")
+    for i, (key, value) in enumerate(items):
+        if isinstance(value, bool) or value is None or isinstance(value, str):
+            continue
+        if isinstance(value, int):
+            if not -9223372036854775808 <= value <= 9223372036854775807:
+                raise OverflowError("parameter " + repr(key) + " is too large for SQLite")
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError("parameter " + repr(key) + " is not a finite number")
+        elif isinstance(value, (bytes, bytearray)):
+            items[i] = (key, {"b": base64.b64encode(bytes(value)).decode("ascii")})
+        else:
+            raise TypeError("parameter " + repr(key) + ": use int, float, str, bytes, or None")
+    resp = _call("sql_query", query=sql, params=dict(items) if isinstance(params, dict) else [item[1] for item in items])
+    if isinstance(resp, dict) and set(resp) == {"error"}:
+        raise QueryError(resp["error"])
+    names = resp["columns"]
+    rows = resp["rows"]
+    for i, row in enumerate(rows):
+        for j, cell in enumerate(row):
+            if type(cell) is dict:
+                row[j] = base64.b64decode(cell["b"])
+        rows[i] = dict(zip(names, row))
+    return rows
 def sql(query):
     return _as_text(_call("sql_exec", query=query))
 def reads(query):
@@ -217,7 +252,7 @@ while True:
         if not isinstance(_fault, SyntaxError) and ("request(" in _bad or _num in _lazy_lines):
             _err_msg += "\nrequest() returns a descriptor. Make it the final expression, or use host()."
         if isinstance(_fault, ModuleNotFoundError) and _fault.name == "_sqlite3":
-            _err_msg += "\nThe Python runtime has no sqlite3 module. Read the workspace with host('reads', {'code': SQL}), or change it with host('sql', {'code': SQL})."
+            _err_msg += "\nThe Python runtime has no sqlite3 module. Read complete typed rows with walnut.query(SQL, params), or display text with host('reads', {'code': SQL}). Change the workspace with host('sql', {'code': SQL})."
     finally:
         sys.stdin = _RAW_IN
         sys.stdout = _RAW_OUT

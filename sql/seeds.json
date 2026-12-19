@@ -100,7 +100,7 @@
     [
       "python",
       "Run full CPython 3.15 in WASM over /workspace and SQLite",
-      "Python runs CPython 3.15 in a sandboxed WASM environment over transactional /workspace (fs_entries/fs_blobs) with standard library modules (csv, json, re, decimal, statistics, datetime, xml.etree, html, difflib) and zero host disk/network access. Walnut imports mirror into /workspace/<filename>. Use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}) (or walnut.sql/walnut.reads/walnut.luna/walnut.outbox/walnut.clock_now). Pure request(...) expressions dispatch natively without booting Python. For any verified skill that cannot auto-compile, request(\"wasm_compile\", {\"skill\": name, \"language\": \"wat\", \"code\": \"...\", \"sql\": \"...\"}) synthesizes and parity-checks a WASM accelerator across all cases. Files written under /workspace commit atomically on exit 0 (rolled back on error) and revert with /undo."
+      "Python runs CPython 3.15 in a sandboxed WASM environment over transactional /workspace (fs_entries/fs_blobs) with standard library modules (csv, json, re, decimal, statistics, datetime, xml.etree, html, difflib) and zero host disk/network access. Walnut imports mirror into /workspace/<filename>. Use host('reads', {'code':'SELECT 1'}) or host('sql', {'code':'SELECT 1'}) (or walnut.sql/walnut.reads/walnut.luna/walnut.outbox/walnut.clock_now). For complete typed rows in Python use rows = walnut.query('SELECT a, b FROM t WHERE id = ?', [7]): it returns dictionaries that keep int, float, str, bytes, and None, without display limits. Pure request(...) expressions dispatch natively without booting Python. For any verified skill that cannot auto-compile, request(\"wasm_compile\", {\"skill\": name, \"language\": \"wat\", \"code\": \"...\", \"sql\": \"...\"}) synthesizes and parity-checks a WASM accelerator across all cases. Files written under /workspace commit atomically on exit 0 (rolled back on error) and revert with /undo."
     ],
     [
       "speculate",
@@ -337,6 +337,11 @@
     [
       "mcp_pool",
       "0",
+      true
+    ],
+    [
+      "query_max_bytes",
+      "33554432",
       true
     ]
   ]

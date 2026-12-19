@@ -1,5 +1,6 @@
 use crate::store::Query;
 use crate::{Result, undo};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{
     Connection,
     hooks::{AuthAction, AuthAction::*, AuthContext, Authorization},
@@ -668,6 +669,239 @@ pub fn decision_inputs(
         }
         Ok(inputs)
     })?;
+    if let Some(message) = a.denied {
+        return Err(message.into());
+    }
+    result.map_err(|e| stopped(e, deadline))
+}
+
+struct Parameter {
+    name: Option<String>,
+    value: rusqlite::types::Value,
+}
+
+fn parameters(db: &Connection, params: &str) -> Result<Vec<Parameter>> {
+    use rusqlite::types::Value;
+    let style: String = db.scalar("SELECT coalesce(json_type(?1),'array')", [params])?;
+    if style != "array" && style != "object" {
+        return Err("params must be a list, a tuple, or a dictionary".into());
+    }
+    let items: Vec<(Option<String>, String, Value, i64)> = db.tuples(
+        "SELECT CASE json_type(?1) WHEN 'object' THEN je.key END, je.type, je.value, CASE WHEN je.type='object' THEN (SELECT count(*) FROM json_each(je.value)) ELSE 0 END
+         FROM json_each(?1) je ORDER BY je.key",
+        [params],
+    )?;
+    let mut out = Vec::with_capacity(items.len());
+    for (name, kind, value, keys) in items {
+        let label = name.clone().unwrap_or_else(|| out.len().to_string());
+        let value = match kind.as_str() {
+            "null" => Value::Null,
+            "true" => Value::Integer(1),
+            "false" => Value::Integer(0),
+            "integer" if matches!(value, Value::Integer(_)) => value,
+            "real" if matches!(value, Value::Real(n) if n.is_finite()) => value,
+            "text" if matches!(value, Value::Text(_)) => value,
+            "object" if keys == 1 => {
+                let Value::Text(json) = &value else {
+                    return Err(format!(
+                        "parameter {label}: use an integer, a number, text, bytes, or null"
+                    )
+                    .into());
+                };
+                let text: Option<String> = db.scalar(
+                    "SELECT CASE json_type(?1,'$.b') WHEN 'text' THEN json_extract(?1,'$.b') END",
+                    [json],
+                )?;
+                Value::Blob(
+                    STANDARD
+                        .decode(text.ok_or_else(|| {
+                            format!("parameter {label}: send bytes as {{\"b\": base64}}")
+                        })?)
+                        .map_err(|_| format!("parameter {label}: bytes must be base64 text"))?,
+                )
+            }
+            "integer" | "real" => {
+                return Err(
+                    format!("parameter {label} is too large for SQLite. Pass it as text").into(),
+                );
+            }
+            _ => {
+                return Err(format!(
+                    "parameter {label}: use an integer, a number, text, bytes, or null"
+                )
+                .into());
+            }
+        };
+        out.push(Parameter { name, value });
+    }
+    Ok(out)
+}
+
+fn bind(stmt: &mut rusqlite::Statement<'_>, params: &[Parameter]) -> Result<()> {
+    let count = stmt.parameter_count();
+    let named = params.first().is_some_and(|p| p.name.is_some());
+    if !named && params.len() != count {
+        return Err(format!(
+            "the statement has {count} parameters and params has {}",
+            params.len()
+        )
+        .into());
+    }
+    let mut bound = vec![false; count + 1];
+    for (position, p) in params.iter().enumerate() {
+        let index = match &p.name {
+            None => position + 1,
+            Some(name) => {
+                let mut found = None;
+                for prefix in [":", "@", "$"] {
+                    if let Some(index) = stmt.parameter_index(&format!("{prefix}{name}"))? {
+                        found = Some(index);
+                        break;
+                    }
+                }
+                found.ok_or_else(|| format!("the statement has no parameter {name}"))?
+            }
+        };
+        stmt.raw_bind_parameter(index, p.value.clone())?;
+        bound[index] = true;
+    }
+    if named {
+        for (index, is_bound) in bound.iter().enumerate().skip(1) {
+            if !is_bound {
+                return Err(match stmt.parameter_name(index) {
+                    Some(name) => format!("params has no value for {name}").into(),
+                    None => "the statement mixes ? and named parameters. Use one style".into(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn over_budget(budget: usize) -> Box<dyn std::error::Error> {
+    format!("the result needs more than {budget} bytes in Python memory, the limit of query_max_bytes. Use LIMIT with OFFSET, a narrower WHERE, or shorter columns. The owner can change the limit with walnut config query_max_bytes").into()
+}
+
+pub fn typed_query(db: &mut Connection, sql: &str, params: &str, budget: usize) -> Result<String> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let params = parameters(db, params)?;
+    let timeout = sql_timeout(db)?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or("invalid timeout")?;
+    let (result, a) = guarded(
+        db,
+        Policy::read_only(1, 1, timeout),
+        "\0",
+        deadline,
+        |db| -> Result<String> {
+            let mut batch = rusqlite::Batch::new(db, sql);
+            let Some(first) = batch.next()? else {
+                return Err("walnut.query needs one SELECT statement".into());
+            };
+            if !first.readonly() {
+                return Err(
+                    "walnut.query reads only. Change the workspace with host('sql', {'code': SQL})"
+                        .into(),
+                );
+            }
+            drop(first);
+            if batch.next()?.is_some() {
+                return Err("use one statement in each walnut.query call".into());
+            }
+            let mut stmt = rusqlite::Batch::new(db, sql)
+                .next()?
+                .ok_or("walnut.query needs one SELECT statement")?;
+            bind(&mut stmt, &params)?;
+            let names: Vec<String> = stmt
+                .column_names()
+                .enumerate()
+                .map(|(i, name)| match name.strip_prefix(&[':', '@', '$'][..]) {
+                    Some(name) => name.to_string(),
+                    None if name.starts_with('?') => format!("column{}", i + 1),
+                    None => name.to_string(),
+                })
+                .collect();
+            for (i, name) in names.iter().enumerate() {
+                if names[..i].contains(name) {
+                    return Err(format!(
+                        "two columns are named {name}. Use AS to give each column a distinct name"
+                    )
+                    .into());
+                }
+            }
+            let width = names.len();
+            let mut out = String::from("{\"columns\":[");
+            for (i, name) in names.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&deser_json::to_string(name)?);
+            }
+            out.push_str("],\"rows\":[");
+            let mut used = 400 + 32 * width + names.iter().map(|n| n.len()).sum::<usize>();
+            let mut rows = stmt.raw_query();
+            let mut first = true;
+            while let Some(row) = rows.next()? {
+                out.push_str(if first { "[" } else { ",[" });
+                first = false;
+                used += 280 + 24 * width;
+                for (i, name) in names.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let start = out.len();
+                    let cell = row.get_ref(i)?;
+                    let heap = match cell {
+                        ValueRef::Null => {
+                            out.push_str("null");
+                            8
+                        }
+                        ValueRef::Integer(value) => {
+                            out.push_str(&value.to_string());
+                            32
+                        }
+                        ValueRef::Real(value) => {
+                            if !value.is_finite() {
+                                return Err(format!("column {} holds an infinite or undefined number, and JSON cannot carry it. Use CAST({} AS TEXT) or filter the row", name, name).into());
+                            }
+                            out.push_str(&format!("{value:?}"));
+                            24
+                        }
+                        ValueRef::Text(bytes) => {
+                            if used + 4 * bytes.len() > budget {
+                                return Err(over_budget(budget));
+                            }
+                            let text = std::str::from_utf8(bytes).map_err(|_| format!("column {} holds text that is not UTF-8. Select hex({}) or CAST({} AS BLOB)", name, name, name))?;
+                            out.push_str(&deser_json::to_string(text)?);
+                            72 + if bytes.is_ascii() {
+                                bytes.len()
+                            } else {
+                                4 * text.chars().count()
+                            }
+                        }
+                        ValueRef::Blob(bytes) => {
+                            let size = bytes.len();
+                            if used + 5 * size > budget {
+                                return Err(over_budget(budget));
+                            }
+                            out.push_str("{\"b\":\"");
+                            out.push_str(&STANDARD.encode(bytes));
+                            out.push_str("\"}");
+                            48 + size
+                        }
+                    };
+                    used += 3 * (out.len() - start) + heap;
+                    if used > budget {
+                        return Err(over_budget(budget));
+                    }
+                }
+                out.push(']');
+            }
+            out.push_str("]}");
+            Ok(out)
+        },
+    )?;
     if let Some(message) = a.denied {
         return Err(message.into());
     }
