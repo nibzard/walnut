@@ -516,6 +516,11 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
         }
     }
     text.push_str(" List SQLite /workspace paths in fs_entries. Files of the local folder and imported artifacts are not there: use read_local, search_local or list_artifacts.");
+    if let Some(pasted) = crate::artifact::pasted(db)? {
+        text.push_str(&format!(
+            " Pasted files in /workspace (read them with open() in Python): {pasted}."
+        ));
+    }
     if let Some(mcp) = crate::mcp::context(db, session)? {
         text.push(' ');
         text.push_str(&mcp);

@@ -6,10 +6,11 @@ pub use recall::recall;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
     Cmd, ConditionalEventHandler, Context, Editor, Event, EventContext, EventHandler, Helper,
-    KeyCode, KeyEvent, Modifiers, Movement, RepeatCount, Validator,
+    KeyCode, KeyEvent, Modifiers, Movement, RepeatCount,
     completion::{Completer, Pair},
     error::ReadlineError,
     history::DefaultHistory,
+    validate::{ValidationContext, ValidationResult, Validator},
 };
 use std::{
     collections::BTreeMap,
@@ -95,9 +96,21 @@ static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     names
 });
 
-#[derive(Helper, Validator)]
+#[derive(Helper)]
 struct Slash {
     db: Option<Connection>,
+}
+
+impl Validator for Slash {
+    fn validate(&self, ctx: &mut ValidationContext<'_>) -> rustyline::Result<ValidationResult> {
+        let input = ctx.input();
+        let open = input.contains("```") && crate::artifact::split(input).open.is_some();
+        Ok(if open {
+            ValidationResult::Incomplete
+        } else {
+            ValidationResult::Valid(None)
+        })
+    }
 }
 
 struct SlashHint {
@@ -148,6 +161,16 @@ impl rustyline::hint::Hinter for Slash {
     type Hint = SlashHint;
 
     fn hint(&self, line: &str, pos: usize, ctx: &Context<'_>) -> Option<SlashHint> {
+        if line.contains("```")
+            && let Some((name, count)) = &crate::artifact::split(line).open
+        {
+            return Some(SlashHint {
+                text: format!(
+                    "  · file block {name} is open · close it with a line of {count} backticks"
+                ),
+                suffix: None,
+            });
+        }
         let (start, choices) = self.complete(line, pos, ctx).ok()?;
         SlashHint::from_choices(&line[start..], &choices)
     }
@@ -862,7 +885,10 @@ impl Chat<'_> {
                 if value == "all" {
                     terminal::listing(MORE);
                 }
-                say(MUTED, "  End a line with a backslash to keep writing.\n");
+                say(
+                    MUTED,
+                    "  End a line with a backslash to keep writing.\n  Paste a file in a block: a line with ```name.csv, the content, then a line with ```.\n",
+                );
             }
             ("/model", _) => self.model()?,
             ("/info", _) => crate::workspace::info(&self.path)?,

@@ -618,3 +618,41 @@ The recovery flag detects references to the journal or recovery skill.
 It does not prove which evidence the model used. The cost estimate uses
 the rates in [agents.py](agents.py) for all calls, including summaries.
 See the [results and limits](../notes/advent-of-harnesses.md).
+
+## Measure complete inputs
+
+Run the [complete-inputs benchmark](complete_inputs.py) from the
+repository root with the Python runtime installed. It uses temporary
+workspaces and a local model stub. It makes no provider calls.
+
+```sh
+cargo build --profile ci --locked
+python3 benchmark/complete_inputs.py --repeat 5 --turns \
+  --json benchmark/.runs/complete-inputs.json \
+  --bin base=target/walnut-before \
+  --bin candidate=target/ci/walnut:query,paste
+```
+
+Each `--bin NAME=PATH[:FEATURES]` adds one executable. The features tell
+the script which interfaces the scripted replies can use: `query` for
+`walnut.query` and `paste` for a file block. The script runs each task on
+each executable in a new workspace. It exits with code 1 when one run is
+not correct.
+
+| Task | Turns | The script checks |
+| --- | --- | --- |
+| `recover` | Two programs fail in turn 1. Turn 2 recovers both from the journal. | The SHA-256 of each recovered file equals the digest of the original. |
+| `meals` | Read a CSV with 207 rows and 55 days. Compare it with a copy in which one amount is 250 higher. Read the file again in a new session. | The 55 daily totals equal the totals of the generator. Only `2026-10-11` changes, by 250. |
+
+For each turn the script records the model requests, the read statements,
+the request bytes, the new bytes after the longest common prefix with the
+previous request, the bytes of the model rows, the journal bytes, and the
+effects by kind. `--turns` prints one line for each turn. `--json` keeps
+all runs.
+
+The stub reports a fixed token usage. Request bytes, new bytes, and model
+bytes are the proxies for input tokens, uncached input tokens, and output
+tokens. The script does not measure tokens, model latency, or the method
+that a live model selects. The scripts for the old interfaces use the
+fewest calls that these interfaces need, so the old cost is a lower bound.
+The [results](../notes/2026-12-19-complete-inputs.md) compare three builds.

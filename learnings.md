@@ -1446,3 +1446,67 @@ keyword check in Python SQL writes, and `spawn` without the local grant.
 - The estimate of the memory of a result is close for long text and
   conservative by 1.5 to 1.8 for rows of many cells. A budget on the
   estimate stops a large result with a clear error, never a part.
+- A file block in a message writes three journal rows of the turn. The
+  `user` row holds the message with a reference line for each block. The
+  `paste` row holds the complete message. The `paste_files` row lists
+  the files. The history, the skills, the recall, and `walnut log` read
+  the `user` row. The partial index `_log_paste_files` serves the query
+  for the 10 most recent pasted files, as `_recent_requests` does for
+  requests.
+- The paste parser runs in `start_in` for every caller: the interactive
+  chat, `walnut "prompt"`, `walnut run`, a team `execute`, a benchmark
+  trial, and `wasm exec`. Skip `scheduled-*` sessions and
+  `team::delegated` sessions. A worker assignment is text that the model
+  wrote, so a fenced block in it must stay text.
+- `walnut "prompt"` adds piped stdin to the prompt. A shell can send a
+  file block: `{ printf '```meals.csv\n'; cat meals.csv; printf
+  '```\n'; } | walnut "Give the daily totals."`
+- A `Validator` of `rustyline` keeps a message open. Return
+  `ValidationResult::Incomplete` while `artifact::split(input).open` is
+  `Some`. Enter then starts a new line, and a `Hinter` shows the closing
+  line.
+- A CSV block makes the table `input_ID_1` with the columns `c1` to
+  `cN`. `_inputs.headings` keeps the first row. The reference line names
+  the columns.
+- `fence` accepts three or more backticks after fewer than four spaces
+  of indent. A tab at the start of a line is an indent of four. The
+  closing line has backticks only and at least as many as the first
+  line. A line in an ordinary code block is never a file block. The
+  content of a block loses its CR characters: `\r\n` becomes `\n`.
+- A real paste has no line break after its last row. The closing line
+  shared that row, so Walnut rejected the complete message. Write the
+  closing line on its own line. The error names the block and the number
+  of backticks.
+- `sql/previous-defaults.json` holds the name, the section, and the hash
+  of the skill text of an earlier version. `seed()` sets the new text
+  only where the stored text has that hash. A skill that the user
+  changed keeps its text. Add an entry for each new version of a
+  shipped text, and keep the older entries. Schema 22 and schema 23
+  each changed the `python` skill.
+- The scripted provider gives the first reply of `/decisions` to each
+  model request. `server.hook` runs before it. The `for` of a reply must
+  be `None` or the `prompt_cache_key` of the request. The benchmark sets
+  `route` and `luna_review` to `0`, so no helper call is in its numbers.
+- A top-level `exec` call with the language `reads` writes no row in
+  `_wasm_effects`. Count the read statements in the scripted replies to
+  compare the old interface with `walnut.query`.
+- A message with an invalid file block stops before the model call. The
+  rollback of the turn covers the `paste` row and the files of the
+  blocks before the error. Prove this in a case, not only in the code.
+- The seconds of a turn with Python change with the load of the machine.
+  Other sessions were building at the same time. The byte counts were
+  equal in each run of one build. Compare bytes and effects first, and
+  give the range of the seconds.
+- Run a development binary only with an isolated workspace and without
+  the credentials of a provider. `walnut worker --help` is not a help
+  request: it opened `~/.walnut.db` and upgraded it. A shell with a
+  provider key sent a prompt to the live model.
+- The second developer message of a request starts with the time of the
+  request. The history comes after it. Thus the first difference between
+  the last request of a turn and the first request of the next turn is
+  that time.
+- A paste needs more space in the workspace: the artifact, the blob, the
+  file in `/workspace`, the `paste` row, and the table of a CSV. For the
+  same task, a paste sends 92% fewer request bytes and the workspace
+  grows 48% more. Pasted files count toward the limit of 64 MiB of
+  `/workspace`.

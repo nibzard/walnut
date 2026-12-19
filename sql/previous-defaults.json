@@ -29,5 +29,6 @@
   ["team", "Delegate parallel tasks, collaborate and verify", "1ffb3b2441a91620035623146acc48edf33417c7c89f96fdf668e43b8bcc313a"],
   ["workspace", "Remember preferences, reuse procedures and schedule work", "d623d98817a0f8a88eb0d501d31c478efdd26dcfb7e11746e93866d4377e6720"],
   ["workspace", "Remember preferences, reuse procedures and schedule work", "fe32e7e97fbc2d3b556c4b06e2394cbcee73a439bea4b69709ae2d4cd69200ea"],
-  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "8dfec89460387463753e4508684260c063ff9519a4b190a7a4aa87ad7246c4d0"]
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "8dfec89460387463753e4508684260c063ff9519a4b190a7a4aa87ad7246c4d0"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "393238e3550822dcda549ed380fbae10935851f1b5ed9bf9c92074c0cd951cce"]
 ]
