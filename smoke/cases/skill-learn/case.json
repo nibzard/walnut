@@ -1,0 +1,216 @@
+{
+  "setup": "CREATE TABLE t(id INTEGER, v TEXT); INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d');",
+  "replies": [
+    {
+      "id": "s1",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT id FROM t WHERE id >= 2"
+      }
+    },
+    {
+      "id": "s2",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT count(*) FROM t WHERE id >= 4"
+      }
+    },
+    {
+      "id": "s3",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT v FROM t WHERE id > 1"
+      }
+    },
+    {
+      "id": "t1",
+      "text": "First."
+    },
+    {
+      "id": "s4",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT id FROM t WHERE id >= 4"
+      }
+    },
+    {
+      "id": "s5",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT count(*) FROM t WHERE id >= 1"
+      }
+    },
+    {
+      "id": "s6",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT v FROM t WHERE id > 2"
+      }
+    },
+    {
+      "id": "t2",
+      "text": "Second."
+    },
+    {
+      "id": "s7",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT id FROM t WHERE id >= 3"
+      }
+    },
+    {
+      "id": "s8",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT count(*) FROM t WHERE id >= 2"
+      }
+    },
+    {
+      "id": "s9",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT v FROM t WHERE id > 3"
+      }
+    },
+    {
+      "id": "t3",
+      "text": "Third."
+    },
+    {
+      "id": "s10",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT id FROM t WHERE id >= 1"
+      }
+    },
+    {
+      "id": "s11",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT count(*) FROM t WHERE id >= 3"
+      }
+    },
+    {
+      "id": "s12",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT v FROM t WHERE id > 4"
+      }
+    },
+    {
+      "id": "t4",
+      "text": "Fourth."
+    },
+    {
+      "id": "s13",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-4c09b343fd97 3"
+      }
+    },
+    {
+      "id": "s14",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-c19aa9f2e86e 2"
+      }
+    },
+    {
+      "id": "s15",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-768abd604a32 3"
+      }
+    },
+    {
+      "id": "s16",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-4c09b343fd97"
+      }
+    },
+    {
+      "id": "s17",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-c19aa9f2e86e"
+      }
+    },
+    {
+      "id": "s18",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-768abd604a32"
+      }
+    },
+    {
+      "id": "s19",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-4c09b343fd97 -1"
+      }
+    },
+    {
+      "id": "s20",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-4c09b343fd97 text"
+      }
+    },
+    {
+      "id": "s21",
+      "exec": {
+        "language": "skill",
+        "code": "t-filter-4c09b343fd97"
+      }
+    },
+    {
+      "id": "t5",
+      "text": "Called."
+    },
+    {
+      "id": "s22",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT skill, section, body FROM skills WHERE skill LIKE 't-%' ORDER BY 1,2"
+      }
+    },
+    {
+      "id": "s23",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"result\": 6})"
+      }
+    },
+    {
+      "id": "t6",
+      "text": "Listed."
+    }
+  ],
+  "turns": [
+    {
+      "session": "a",
+      "prompt": "Read the table first."
+    },
+    {
+      "session": "b",
+      "prompt": "Read the table second."
+    },
+    {
+      "session": "c",
+      "prompt": "Read the table third."
+    },
+    {
+      "session": "d",
+      "prompt": "Read the table fourth."
+    },
+    {
+      "session": "e",
+      "prompt": "Call the learned skills."
+    },
+    {
+      "session": "f",
+      "prompt": "List the learned skills."
+    }
+  ]
+}

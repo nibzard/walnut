@@ -1,0 +1,412 @@
+{
+ "python": true,
+ "config": {
+  "cpython_auto_install": "0"
+ },
+ "turns": [
+  {
+   "session": "u0",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u1",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u2",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u3",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u4",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u5",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u6",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u7",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u8",
+   "prompt": "Fetch this URL."
+  },
+  {
+   "session": "u9",
+   "prompt": "Fetch this URL."
+  }
+ ],
+ "routes": {
+  "/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'http://127.0.0.1/a b'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'file:///etc/passwd'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'ftp://example.com/'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'https://user:pw@127.0.0.1/x'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'http://127.0.0.1:8080/a'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'http://127.0.0.1/'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'http://[::1]/'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'not a url'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'HTTP://127.0.0.1/'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "name": "exec",
+       "call_id": "c",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('fetch_source', {'url': 'http://10.0.0.1/'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Done."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 11,
+      "output_tokens": 3
+     }
+    }
+   }
+  ]
+ }
+}

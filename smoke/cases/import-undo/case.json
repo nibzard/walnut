@@ -1,0 +1,120 @@
+{
+  "commands": [
+    {
+      "args": [
+        "import",
+        "a.csv"
+      ],
+      "reply": "1\tinput_1_1"
+    },
+    {
+      "args": [
+        "import",
+        "b.txt"
+      ],
+      "reply": "2"
+    },
+    {
+      "args": [
+        "sql",
+        "select path, kind, size, blob_sha256 from fs_entries order by path"
+      ],
+      "contains": [
+        "/a.csv\tfile\t42\t7b2738d0dd16811e1cf6f04cdd9c67fe0dcba02163c85ce565186a7710e4828e",
+        "/b.txt\tfile\t12\t4a1e67f2fe1d1cc7b31d0ca2ec441da4778203a036a77da10344c85e24ff0f92"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "c.tsv"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 use CSV, XLSX, Markdown, plain text, JSON, XML, HTML, SVG, YAML, TOML, log, Python, or SQL"
+    },
+    {
+      "args": [
+        "undo",
+        "1"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 turn 2 changed _artifacts after turn 1. Undo turn 2 first."
+    },
+    {
+      "args": [
+        "undo",
+        "2"
+      ],
+      "reply": "undid turn 2: 3 changes"
+    },
+    {
+      "args": [
+        "undo",
+        "2"
+      ],
+      "reply": "nothing to undo"
+    },
+    {
+      "args": [
+        "import",
+        "a.csv"
+      ],
+      "reply": "2\tinput_2_1"
+    },
+    {
+      "args": [
+        "sql",
+        "select id, turn, case when sql like 'UPDATE%' then 'restore /a.csv' else sql end from _undo order by id"
+      ],
+      "contains": [
+        "1\t1\tDELETE FROM _artifacts WHERE id=1",
+        "6\t1\tDROP TABLE IF EXISTS \"input_1_1\"",
+        "7\t3\tDELETE FROM _artifacts WHERE id=2",
+        "8\t3\trestore /a.csv",
+        "10\t3\tDROP TABLE IF EXISTS \"input_2_1\""
+      ]
+    },
+    {
+      "args": [
+        "undo",
+        "x"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 invalid digit found in string"
+    },
+    {
+      "args": [
+        "undo",
+        "3"
+      ],
+      "reply": "undid turn 3: 4 changes"
+    },
+    {
+      "args": [
+        "undo",
+        "1"
+      ],
+      "reply": "undid turn 1: 6 changes"
+    },
+    {
+      "args": [
+        "undo",
+        "1"
+      ],
+      "reply": "nothing to undo"
+    },
+    {
+      "args": [
+        "import",
+        "missing.csv"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 cannot read missing.csv: No such file or directory (os error 2)"
+    }
+  ],
+  "files": [
+    "work/a.csv",
+    "work/b.txt",
+    "work/c.tsv"
+  ]
+}

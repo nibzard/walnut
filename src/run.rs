@@ -1,7 +1,7 @@
 use crate::store::Query;
 use crate::{Result, runtime, store};
 use deser::Serialize;
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, IsTerminal};
 
 #[derive(Serialize)]
 struct Artifact {
@@ -50,8 +50,8 @@ fn execute(
                     name = Some(value.clone())
                 }
             }
-            _ if arg.starts_with("--db=") => path = Some(&arg[5..]),
-            _ if arg.starts_with("--session=") => name = Some(arg[10..].to_owned()),
+            _ if let Some(v) = arg.strip_prefix("--db=") => path = Some(v),
+            _ if let Some(v) = arg.strip_prefix("--session=") => name = Some(v.to_owned()),
             "--resume" => resume = true,
             "--text" | "--json" => (),
             "--" => {
@@ -105,9 +105,7 @@ fn execute(
             if io::stdin().is_terminal() {
                 return Err("provide a quoted prompt or pipe text to walnut run".into());
             }
-            let mut input = String::new();
-            io::stdin().read_to_string(&mut input)?;
-            prompt = Some(input);
+            prompt = Some(io::read_to_string(io::stdin())?);
         }
         if prompt.as_ref().is_none_or(|s| s.trim().is_empty()) {
             return Err("the prompt is empty".into());
@@ -150,21 +148,17 @@ fn execute(
             }
         })?;
         reply.artifacts = db
-            .prepare(
+            .tuples::<(i64, String, String)>(
                 "SELECT id,name,format FROM _artifacts WHERE turn_id IN (
                 SELECT ?1 UNION SELECT t.turn FROM _team_tasks t
                 JOIN _team_budgets b ON b.id=t.budget
                 WHERE b.scope='turn:'||?1 AND t.state='done'
             ) ORDER BY id",
+                [turn],
             )?
-            .query_map([turn], |r| {
-                Ok(Artifact {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    format: r.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+            .into_iter()
+            .map(|(id, name, format)| Artifact { id, name, format })
+            .collect();
         let usage:String=db.scalar("WITH tasks AS (SELECT t.state,t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1),
         turns AS (SELECT ?1 AS turn UNION SELECT turn FROM tasks)
         SELECT json_object('calls',count(*),'tokens',coalesce(sum(tok_in+tok_out),0),'cached',coalesce(sum(cached),0),'output',coalesce(sum(tok_out),0),
@@ -221,13 +215,7 @@ pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
         status: "error",
         ..Default::default()
     };
-    let flag = runtime::INTERRUPT.clone();
-    signal_hook::flag::register_conditional_shutdown(
-        signal_hook::consts::SIGINT,
-        130,
-        flag.clone(),
-    )?;
-    signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
+    runtime::trap_interrupt()?;
     let result = if let (Some(t), Some(j)) = (text_pos, json_pos) {
         Err(format!(
             "argument {}: not allowed with argument {}",

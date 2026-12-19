@@ -1,7 +1,6 @@
 use crate::store::Query;
 use crate::{Result, store, terminal::Output};
 use calamine::{DataRef, Reader, Xlsx};
-use chrono::Datelike;
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use std::{
     fs::File,
@@ -142,6 +141,7 @@ fn timestamp(value: &str) -> String {
 }
 
 fn elapsed(days: f64) -> String {
+    use std::fmt::Write as _;
     if !(-999_999_999.0..1_000_000_000.0).contains(&days) {
         return "#VALUE!".into();
     }
@@ -153,19 +153,15 @@ fn elapsed(days: f64) -> String {
         1 | -1 => format!("{days} day, "),
         _ => format!("{days} days, "),
     };
-    text.push_str(&format!(
-        "{}:{:02}:{:02}",
-        time / 3_600_000,
-        time / 60_000 % 60,
-        time / 1000 % 60
-    ));
+    let (hour, minute, second) = (time / 3_600_000, time / 60_000 % 60, time / 1000 % 60);
+    write!(text, "{hour}:{minute:02}:{second:02}").unwrap();
     if time % 1000 != 0 {
-        text.push_str(&format!(".{:03}000", time % 1000));
+        write!(text, ".{:03}000", time % 1000).unwrap();
     }
     text
 }
 
-fn cell(value: &DataRef<'_>, heading: bool) -> Value {
+fn cell(value: &DataRef<'_>, heading: bool, is_1904: bool) -> Value {
     match value {
         DataRef::Empty => Value::Null,
         DataRef::Int(n) => Value::Integer(*n),
@@ -181,18 +177,25 @@ fn cell(value: &DataRef<'_>, heading: bool) -> Value {
         DataRef::Error(e) => Value::Text(e.to_string()),
         DataRef::DateTime(d) if d.is_duration() => Value::Text(elapsed(d.as_f64())),
         DataRef::DateTime(d) => {
+            let serial = d.as_f64();
+            let days = serial + if is_1904 { 1462.0 } else { 0.0 };
             let Some(date) = (-700_000.0..3_000_000.0)
-                .contains(&d.as_f64())
-                .then(|| d.as_datetime())
+                .contains(&serial)
+                .then(|| {
+                    let shifted = if days >= 60.0 { days } else { days + 1.0 };
+                    jiff::civil::datetime(1899, 12, 30, 0, 0, 0, 0)
+                        .checked_add(
+                            jiff::Span::new().milliseconds((shifted * 86_400_000.0).round() as i64),
+                        )
+                        .ok()
+                })
                 .flatten()
                 .filter(|date| (1..=9999).contains(&date.year()))
             else {
                 return Value::Text("#VALUE!".into());
             };
             Value::Text(
-                if (0.0..1.0).contains(&d.as_f64())
-                    && (d.as_f64() * 86_400_000.0).round() < 86_400_000.0
-                {
+                if (0.0..1.0).contains(&serial) && (serial * 86_400_000.0).round() < 86_400_000.0 {
                     timestamp(&date.time().to_string())
                 } else {
                     timestamp(&date.to_string())
@@ -217,6 +220,7 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
     if sheets.len() > 20 {
         return Err("workbook exceeds 20 sheets".into());
     }
+    let is_1904 = book.has_1904_epoch();
     let mut tables = Vec::new();
     for (i, sheet) in sheets.iter().enumerate() {
         let mut reader = book.worksheet_cells_reader(sheet)?;
@@ -226,14 +230,15 @@ fn workbook(db: &Connection, id: i64, data: &[u8]) -> Result<Vec<String>> {
             if r > 20000 || col >= 100 {
                 return Err("sheet exceeds 20000 rows or 100 columns".into());
             }
-            if rows.len() <= r as usize {
-                rows.resize_with(r as usize + 1, Vec::new)
+            let (r, col) = (r as usize, col as usize);
+            if rows.len() <= r {
+                rows.resize_with(r + 1, Vec::new)
             }
-            let row = &mut rows[r as usize];
-            if row.len() <= col as usize {
-                row.resize(col as usize + 1, Value::Null)
+            let row = &mut rows[r];
+            if row.len() <= col {
+                row.resize(col + 1, Value::Null)
             }
-            row[col as usize] = cell(c.get_value(), r == 0);
+            row[col] = cell(c.get_value(), r == 0, is_1904);
         }
         tables.push(table(db, id, i + 1, rows.into_iter().map(Ok))?);
     }
@@ -296,6 +301,7 @@ impl Attachment {
     }
 
     pub fn save(self, tx: &Connection) -> Result<String> {
+        use crate::undo::{FS, ident, literal, record, track};
         let Self { name, format, data } = self;
         let turn = crate::undo::owner_turn(tx, &format!("import {name}"))?;
         let id = Artifact {
@@ -306,14 +312,10 @@ impl Attachment {
             inputs: &[],
         }
         .save(tx, None, None)?;
-        tx.execute(
-            "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-            params![turn, format!("DELETE FROM _artifacts WHERE id={id}")],
-        )?;
-        let mut u = crate::undo::Undo::new(tx, turn, true)?;
-        u.cover(tx, &["fs_blobs".into(), "fs_entries".into()])?;
-        crate::wasm::vfs::write_bytes(tx, &format!("/{name}"), &data)?;
-        u.reset(tx)?;
+        record(tx, turn, &format!("DELETE FROM _artifacts WHERE id={id}"))?;
+        track(tx, turn, true, &FS, |tx| {
+            crate::wasm::vfs::write_bytes(tx, &format!("/{name}"), &data)
+        })?;
         let mut result = vec![id.to_string()];
         let tables = match format.as_str() {
             "csv" => vec![table(tx, id, 1, csv(&data))?],
@@ -321,23 +323,12 @@ impl Attachment {
             _ => Vec::new(),
         };
         for tbl in tables {
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![
-                    turn,
-                    format!(
-                        "DELETE FROM _inputs WHERE table_name={}",
-                        crate::undo::literal(&tbl)
-                    )
-                ],
+            record(
+                tx,
+                turn,
+                &format!("DELETE FROM _inputs WHERE table_name={}", literal(&tbl)),
             )?;
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![
-                    turn,
-                    format!("DROP TABLE IF EXISTS {}", crate::undo::ident(&tbl))
-                ],
-            )?;
+            record(tx, turn, &format!("DROP TABLE IF EXISTS {}", ident(&tbl)))?;
             result.push(tbl);
         }
         Ok(result.join("\t"))
@@ -377,11 +368,10 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
                     "This file can contain active content. Inspect it as text before opening it in a browser."
                 )
             }
-            let parent = Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            file.write_all(&data)?;
-            file.as_file().sync_all()?;
-            file.persist_noclobber(path).map_err(|e| std::io::Error::other(e.to_string()))?;
+            crate::workspace::staged(Path::new(path), |file| Ok(file.write_all(&data)?))?
+                .0
+                .persist_noclobber(path)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }

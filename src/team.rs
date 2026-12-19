@@ -4,9 +4,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{fmt, time::Duration};
 
 mod lifecycle;
-pub use lifecycle::{Phase, blocked, cancel, check, ready, terminal};
+pub use lifecycle::{Phase, blocked, check, terminal};
+use lifecycle::{cancel, ready};
 
-pub const PREFIX: &str = "agent-team-";
+const PREFIX: &str = "agent-team-";
 pub fn reserved(id: &str) -> bool {
     static TASK: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"^team-[0-9]+(?:-[a-f0-9]{32})?$").unwrap());
@@ -55,11 +56,19 @@ pub struct Parent {
     pub agent: String,
 }
 
-pub fn cfg(db: &Connection, key: &str, default: i64) -> Result<i64> {
-    Ok(db.scalar(
-        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k=?),?)",
-        params![key, default],
-    )?)
+pub(crate) fn is_ident(s: &str, max: usize) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= max
+        && b[0].is_ascii_alphabetic()
+        && b[1..]
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+}
+
+pub(crate) fn parse_id(s: &str) -> Result<i64> {
+    s.parse::<i64>()
+        .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })
 }
 
 fn kind(db: &Connection, args: &str, key: &str) -> Result<Option<String>> {
@@ -88,9 +97,13 @@ pub fn text(value: Option<String>, limit: usize) -> Result<String> {
 }
 
 fn arg_text(db: &Connection, args: &str, key: &str, limit: usize) -> Result<String> {
-    match kind(db, args, key)?.as_deref() {
+    let (found, extracted): (Option<String>, Option<String>) = db.tuple(
+        "SELECT json_type(?1,?2),CASE WHEN json_type(?1,?2)='text' THEN json_extract(?1,?2) END",
+        params![args, format!("$.\"{key}\"")],
+    )?;
+    match found.as_deref() {
         None => Err(format!("missing {key}").into()),
-        Some("text") => text(Some(value(db, args, key)?), limit),
+        Some("text") => text(extracted, limit),
         _ => text(None, limit),
     }
 }
@@ -112,7 +125,7 @@ pub fn ids(db: &Connection, list: Option<String>) -> Result<Vec<i64>> {
 }
 
 fn register(db: &Connection, name: &str, role: &str) -> Result<()> {
-    let valid = regex::Regex::new(r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")?.is_match(name)
+    let valid = is_ident(name, 48)
         && !["walnut-", "agent-", "scheduled-"]
             .iter()
             .any(|p| name.starts_with(p))
@@ -134,19 +147,21 @@ fn register(db: &Connection, name: &str, role: &str) -> Result<()> {
 
 pub fn parent_task(db: &Connection, session: &str) -> Result<Option<Parent>> {
     Ok(db
-        .query_row(
+        .tuple::<(i64, i64, i64, String)>(
             "SELECT id,budget,depth,agent FROM _team_tasks WHERE session=?",
             [session],
-            |r| {
-                Ok(Parent {
-                    id: r.get(0)?,
-                    budget: r.get(1)?,
-                    depth: r.get(2)?,
-                    agent: r.get(3)?,
-                })
-            },
         )
-        .optional()?)
+        .optional()?
+        .map(|(id, budget, depth, agent)| Parent {
+            id,
+            budget,
+            depth,
+            agent,
+        }))
+}
+
+pub fn assigned(db: &Connection, session: &str) -> Result<bool> {
+    Ok(delegated(session) && parent_task(db, session)?.is_some())
 }
 
 fn address(db: &Connection, session: &str) -> Result<String> {
@@ -193,7 +208,7 @@ pub fn spawn(
     args: &str,
     parent: Option<&Parent>,
 ) -> Result<Assignment> {
-    if !db.scalar::<bool>("SELECT json_valid(?1) AND json_type(?1)='object'", [args])? {
+    if !store::is_json_object(db, args)? {
         return Err("use an assignment table".into());
     }
     let prompt = arg_text(db, args, "task", 12000)?;
@@ -228,7 +243,7 @@ pub fn spawn(
             let defaults = [5, 2, 0, 0, 0];
             let mut values: Vec<Option<i64>> = Vec::new();
             for (key, default) in LIMITS.iter().zip(defaults) {
-                let cap = cfg(db, &format!("team_{key}"), default)?;
+                let cap = store::cfg(db, &format!("team_{key}"), default)?;
                 let optional = matches!(*key, "max_tokens" | "deadline_seconds" | "max_cents");
                 let given = kind(db, &limits, key)?;
                 if optional && cap == 0 && given.is_none() {
@@ -258,7 +273,7 @@ pub fn spawn(
                     .checked_add(seconds)
                     .ok_or("deadline exceeds the supported range")?;
             }
-            let rate = cfg(db, "team_cents_per_million", 0)?;
+            let rate = store::cfg(db, "team_cents_per_million", 0)?;
             let cents = values[4];
             if let Some(cents) = cents {
                 if rate <= 0 {
@@ -285,9 +300,8 @@ pub fn spawn(
         }
     };
     let key = match kind(db, args, "key")?.as_deref() {
-        None => text(Some(prompt.clone()), 12000)?,
-        Some("text") => text(Some(value(db, args, "key")?), 12000)?,
-        _ => text(None, 12000)?,
+        None => prompt.clone(),
+        _ => arg_text(db, args, "key", 12000)?,
     };
     let prior = db
         .tuple::<(i64, String, String)>(
@@ -333,7 +347,7 @@ pub fn spawn(
         [&session],
     )? {
         session += "-";
-        session += &db.scalar::<String>("SELECT lower(hex(randomblob(16)))", [])?;
+        session += &store::token(db)?;
     }
     db.execute(
         "UPDATE _team_tasks SET agent=?,session=? WHERE id=?",
@@ -363,7 +377,7 @@ pub fn spawn(
         Some("true") => true,
         Some("false") => false,
         Some("integer") => value::<i64>(db, args, "isolate")? != 0,
-        _ => cfg(db, "team_isolate", 0)? != 0,
+        _ => store::cfg(db, "team_isolate", 0)? != 0,
     };
     let verify_sql = crate::store::json_text(db, args, "$.verify_sql")?;
     if let Some(ref sql) = verify_sql
@@ -384,7 +398,7 @@ pub fn spawn(
     })
 }
 
-pub fn notify(
+fn notify(
     db: &Connection,
     sender: &str,
     topic: &str,
@@ -447,63 +461,6 @@ pub fn send(
     Ok(Some(id))
 }
 
-struct Lease {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    worker: Option<std::thread::JoinHandle<()>>,
-    path: String,
-    session: String,
-    owner: String,
-}
-
-impl Lease {
-    fn hold(path: &str, session: &str, owner: &str, lease: i64) -> Self {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (flag, db_path, s, o) = (
-            stop.clone(),
-            path.to_string(),
-            session.to_string(),
-            owner.to_string(),
-        );
-        let every = Duration::from_millis((lease.max(1) as u64 * 1000 / 3).max(100));
-        let worker = std::thread::spawn(move || {
-            let mut last = std::time::Instant::now();
-            while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(100).min(every));
-                if last.elapsed() >= every {
-                    last = std::time::Instant::now();
-                    if let Ok(db) = store::connect(&db_path)
-                        && runtime::renew(&db, &s, &o).is_err()
-                    {
-                        return;
-                    }
-                }
-            }
-        });
-        Self {
-            stop,
-            worker: Some(worker),
-            path: path.into(),
-            session: session.into(),
-            owner: owner.into(),
-        }
-    }
-}
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-        if let Ok(db) = store::connect(&self.path) {
-            let _ = db.execute(
-                "DELETE FROM _runs WHERE session=? AND owner=?",
-                params![self.session, self.owner],
-            );
-        }
-    }
-}
-
 fn results(db: &Connection, tasks: &[i64]) -> Result<Vec<(i64, String, String)>> {
     Ok(db
         .tuples("SELECT id,state,coalesce(result,error,'') FROM _team_tasks WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",[deser_json::to_string(&tasks.to_vec())?])?)
@@ -518,7 +475,7 @@ pub fn operation(
     args: &str,
     grants: &std::collections::BTreeSet<String>,
 ) -> Result<Option<String>> {
-    if !db.scalar::<bool>("SELECT json_valid(?1) AND json_type(?1)='object'", [args])? {
+    if !store::is_json_object(db, args)? {
         return Err("use an arguments table".into());
     }
     let parent = parent_task(db, session)?;
@@ -614,8 +571,8 @@ pub fn operation(
                 "DELETE FROM _team_waits WHERE turn=? AND call=?",
                 params![turn, call],
             )?;
-            let limit =
-                (cfg(db, "max_chars", 8000)? / rows.len().max(1) as i64 - 60).max(80) as usize;
+            let limit = (store::cfg(db, "max_chars", 8000)? / rows.len().max(1) as i64 - 60).max(80)
+                as usize;
             let items: Vec<String> = rows
                 .iter()
                 .map(|(task, state, answer)| {
@@ -634,18 +591,13 @@ pub fn operation(
             Ok(Some(format!("[{}]", items.join(", "))))
         }
         "cancel_task" => {
-            let task: Option<i64> = match kind(db, args, "task")?.as_deref() {
-                Some("integer") => Some(value(db, args, "task")?),
-                _ => None,
-            };
-            let own = match task {
-                Some(task) => db.scalar::<bool>(
-                    "SELECT EXISTS(SELECT 1 FROM _team_tasks WHERE id=? AND owner=?)",
-                    params![task, session],
-                )?,
-                None => false,
-            };
-            let Some(task) = task.filter(|_| own) else {
+            let task: Option<i64> = db
+                .scalar(
+                    "SELECT id FROM _team_tasks WHERE json_type(?1,'$.task')='integer' AND id=?1->>'task' AND owner=?2",
+                    params![args, session],
+                )
+                .optional()?;
+            let Some(task) = task else {
                 return Err("cancel only your own assignments".into());
             };
             cancel(db, task, "cancelled by owner")?;
@@ -760,7 +712,7 @@ pub fn progress(db: &mut Connection, session: &str, turn: i64, owner: &str) -> R
     if !repeated && n % 12 != 0 {
         return Ok(());
     }
-    if cfg(db, "luna_review", 1)? == 0 {
+    if store::cfg(db, "luna_review", 1)? == 0 {
         return Ok(());
     }
     steps.push(final_step);
@@ -768,7 +720,7 @@ pub fn progress(db: &mut Connection, session: &str, turn: i64, owner: &str) -> R
     for (step, _) in &steps {
         let text: String = db.scalar("SELECT '(['||coalesce((SELECT group_concat('('||py_repr(json_quote(value->>0))||', '||py_repr(json_quote(value->>1))||')',', ') FROM json_each(?1)),'')||'], ['||coalesce((SELECT group_concat(CASE WHEN value->>2 IS NULL THEN 'None' ELSE py_repr(json_quote(value->>2)) END,', ') FROM json_each(?1)),'')||'])'",
             [step])?;
-        evidence.push(text.chars().take(1500).collect::<String>());
+        evidence.push(local::clip(&text, 1500).to_string());
     }
     let text: String = db.scalar("SELECT py_json(json_array(substr(json_extract(body,'$'),1,2000),json(?2)),1) FROM _log WHERE id=?1",
         params![turn, deser_json::to_string(&evidence)?])?;
@@ -789,6 +741,234 @@ pub fn progress(db: &mut Connection, session: &str, turn: i64, owner: &str) -> R
         ))));
     }
     Ok(())
+}
+
+fn abandoned(
+    db: &mut Connection,
+    task: i64,
+    message: &str,
+    live: &impl Fn(&Connection) -> Result<bool>,
+) -> Result<bool> {
+    let tx = db.immediate()?;
+    if !live(&tx)? {
+        return Ok(false);
+    }
+    terminal(&tx, task, "failed", message)?;
+    tx.commit()?;
+    Ok(false)
+}
+
+fn fail(
+    db: &mut Connection,
+    task: i64,
+    session: Option<&str>,
+    turn: i64,
+    e: Box<dyn std::error::Error>,
+    draft: Option<String>,
+    live: &impl Fn(&Connection) -> Result<bool>,
+) -> Result<bool> {
+    if e.to_string() == "session busy" {
+        return Ok(false);
+    }
+    if e.to_string() == "interrupted" {
+        return Err(e);
+    }
+    let message = local::clip(&e.to_string(), 500).to_string();
+    let tx = db.immediate()?;
+    if !live(&tx)? {
+        return Ok(false);
+    }
+    let attempts: Option<i64> = tx
+        .scalar(
+            "UPDATE _team_tasks SET attempts=attempts+1,error=? WHERE id=? AND state='running' RETURNING attempts",
+            params![message, task],
+        )
+        .optional()?;
+    if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
+        if let Some((session, draft)) = session.zip(draft) {
+            runtime::log(&tx, session, turn, "model", &draft)?;
+        }
+        terminal(&tx, task, "failed", &message)?;
+    }
+    tx.commit()?;
+    Ok(false)
+}
+
+fn isolated(
+    db: &mut Connection,
+    task: i64,
+    session: &str,
+    turn: i64,
+    verify_sql: Option<&str>,
+    owner: &str,
+) -> Result<bool> {
+    let label = format!("task-{task}");
+    let prepared = crate::wasm::branch::prepare(db)?;
+    let branch_id = prepared.id.clone();
+    let linked = (|| -> Result<Option<String>> {
+        let tx = db.immediate()?;
+        let Some(prior) = tx
+            .scalar::<String>(
+                "SELECT b.branch FROM _team_branches b JOIN _team_tasks t ON t.id=b.task JOIN _runs r ON r.session=t.session
+                 WHERE b.task=? AND t.turn=? AND t.state='running' AND r.owner=? AND r.until>unixepoch('subsec')",
+                params![task, turn, owner],
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        tx.execute(
+            "UPDATE _wasm_branches SET state='discarded',finished=unixepoch(),diff_summary='replaced by a retry'
+             WHERE id=? AND state='active' AND session=? AND parent_turn=? AND label=?",
+            params![prior, session, turn, label],
+        )?;
+        crate::wasm::branch::register(&tx, &prepared, session, turn, &label)?;
+        tx.execute(
+            "UPDATE _team_branches SET branch=? WHERE task=?",
+            params![branch_id, task],
+        )?;
+        tx.commit()?;
+        Ok(Some(prior))
+    })();
+    match linked {
+        Ok(Some(prior)) if !prior.is_empty() => {
+            crate::wasm::branch::tidy(db, &prior)?;
+        }
+        Ok(Some(_)) => (),
+        Ok(None) => {
+            crate::wasm::branch::abandon(prepared);
+            return Ok(false);
+        }
+        Err(e) => {
+            crate::wasm::branch::abandon(prepared);
+            return Err(e);
+        }
+    }
+    let current = |tx: &Connection| -> Result<bool> {
+        Ok(tx.scalar("SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _runs r ON r.session=t.session
+            JOIN _team_branches b ON b.task=t.id WHERE t.id=? AND t.turn=? AND t.state='running' AND r.owner=? AND r.until>unixepoch('subsec') AND b.branch=?)",
+            params![task,turn,owner,branch_id])?)
+    };
+    let bpath = crate::wasm::branch::branch_path(db, &branch_id)?;
+    let mut branch_db = store::connect(&bpath.to_string_lossy())?;
+    let drive_res = runtime::drive(&mut branch_db, session, turn);
+    let usage_rows = branch_db
+        .tuples::<(String, String, i64, i64, i64, f64, f64, Option<i64>)>(
+            "SELECT kind, model, tok_in, cached, tok_out, secs, at, cache_write_tokens FROM _usage WHERE session=? ORDER BY id",
+            [session],
+        )
+        .unwrap_or_default();
+    {
+        let utx = db.immediate()?;
+        let mut added_tokens = 0i64;
+        for (kind, model, ti, c, to, secs, at, writes) in usage_rows {
+            let added = utx.execute(
+                "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at,cache_write_tokens)
+                 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS(SELECT 1 FROM _usage
+                 WHERE session=?1 AND kind=?2 AND model=?3 AND tok_in=?4 AND cached=?5 AND tok_out=?6 AND secs=?7 AND at=?8 AND cache_write_tokens IS ?9)",
+                params![session, kind, model, ti, c, to, secs, at, writes],
+            )?;
+            if added == 0 {
+                continue;
+            }
+            utx.execute(
+                "INSERT INTO _usage_turns VALUES(last_insert_rowid(),?)",
+                [turn],
+            )?;
+            added_tokens += ti + to;
+        }
+        if added_tokens > 0 {
+            utx.execute(
+                "UPDATE _team_budgets SET tokens=tokens+? WHERE id=(SELECT budget FROM _team_tasks WHERE id=?)",
+                params![added_tokens, task],
+            )?;
+        }
+        let live = current(&utx)?;
+        utx.commit()?;
+        if !live {
+            drop(branch_db);
+            let _ = crate::wasm::branch::tidy(db, &branch_id);
+            return Ok(false);
+        }
+    }
+    match drive_res {
+        Ok(None) => {
+            drop(branch_db);
+            let _ = crate::wasm::branch::discard(db, &branch_id);
+            abandoned(
+                db,
+                task,
+                "isolated task paused; isolated tasks must finish in one run",
+                &current,
+            )
+        }
+        Ok(Some(answer)) => {
+            if let Some(vsql) = verify_sql
+                && let Err(ve) = crate::sandbox::verify(&mut branch_db, turn, vsql)
+            {
+                drop(branch_db);
+                let _ = crate::wasm::branch::discard(db, &branch_id);
+                return abandoned(db, task, local::clip(&ve.to_string(), 500), &current);
+            }
+            drop(branch_db);
+            let merge_turn: i64 = db
+                .scalar::<Option<i64>>(
+                    "SELECT CAST(substr(b.scope,6) AS INTEGER) FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.id=? AND b.scope LIKE 'turn:%'",
+                    [task],
+                )
+                .optional()?
+                .flatten()
+                .unwrap_or(turn);
+            let destructive: bool = db.scalar(
+                "SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo'))",
+                params![session, turn],
+            )?;
+            let finish = |tx: &Connection| -> Result<()> {
+                if !current(tx)? {
+                    return Err("isolated task ownership changed".into());
+                }
+                check(tx, turn, Phase::Finish)?;
+                let end = store::json_answer(tx, &answer)?;
+                runtime::log(tx, session, turn, "end", &end)?;
+                terminal(tx, task, "done", &answer)
+            };
+            match crate::wasm::branch::merge_isolated(
+                &mut *db,
+                &branch_id,
+                merge_turn,
+                destructive,
+                &finish,
+            ) {
+                Ok(_) => Ok(true),
+                Err(me) => {
+                    let tx = db.immediate()?;
+                    if !current(&tx)? {
+                        drop(tx);
+                        let _ = crate::wasm::branch::discard(db, &branch_id);
+                        return Ok(false);
+                    }
+                    terminal(&tx, task, "failed", local::clip(&me.to_string(), 500))?;
+                    tx.commit()?;
+                    Ok(false)
+                }
+            }
+        }
+        Err(e) => {
+            let draft = if e.is::<Stop>() {
+                branch_db
+                    .scalar::<String>(
+                        "SELECT body FROM (SELECT body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1) WHERE NOT EXISTS(SELECT 1 FROM json_each(body) WHERE value->>'type'='function_call')",
+                        params![session, turn],
+                    )
+                    .optional()?
+            } else {
+                None
+            };
+            drop(branch_db);
+            let _ = crate::wasm::branch::discard(db, &branch_id);
+            fail(db, task, Some(session), turn, e, draft, &current)
+        }
+    }
 }
 
 fn execute(path: &str, task: i64) -> Result<bool> {
@@ -814,13 +994,13 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         tx.commit()?;
         return Ok(false);
     }
-    let busy = |db: &Connection| {
-        db.scalar::<bool>(
+    let free = |db: &Connection| -> Result<bool> {
+        Ok(!db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=? AND until>unixepoch('subsec'))",
             [&session],
-        )
+        )?)
     };
-    if busy(&tx)? {
+    if !free(&tx)? {
         return Ok(false);
     }
     let turn = match turn {
@@ -875,8 +1055,11 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         Some(_) => {
             let owner: String = tx.scalar("SELECT hex(randomblob(16))", [])?;
             tx.execute(
-                "INSERT INTO _runs(session,owner,until) VALUES(?,?,unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120))
-                 ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
+                &format!(
+                    "INSERT INTO _runs(session,owner,until) VALUES(?,?,{})
+                     ON CONFLICT(session) DO UPDATE SET owner=excluded.owner,until=excluded.until",
+                    store::LEASE_UNTIL
+                ),
                 params![&session, &owner],
             )?;
             Some(owner)
@@ -888,236 +1071,18 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         local::adopt(turn);
     }
     if let (Some((_, verify_sql)), Some(owner)) = (iso, lease) {
-        let _lease = Lease::hold(
-            db.path().unwrap_or_default(),
-            &session,
-            &owner,
-            cfg(&db, "lease", 120)?,
+        let heartbeat = runtime::Heartbeat::start(&db, &session, &owner)?;
+        let outcome = isolated(&mut db, task, &session, turn, verify_sql.as_deref(), &owner);
+        drop(heartbeat);
+        let _ = db.execute(
+            "DELETE FROM _runs WHERE session=? AND owner=?",
+            params![&session, &owner],
         );
-        let label = format!("task-{task}");
-        let prepared = crate::wasm::branch::prepare(&db)?;
-        let branch_id = prepared.id.clone();
-        let linked = (|| -> Result<Option<String>> {
-            let tx = db.immediate()?;
-            let Some(prior) = tx
-                .scalar::<String>(
-                    "SELECT b.branch FROM _team_branches b JOIN _team_tasks t ON t.id=b.task JOIN _runs r ON r.session=t.session
-                     WHERE b.task=? AND t.turn=? AND t.state='running' AND r.owner=? AND r.until>unixepoch('subsec')",
-                    params![task, turn, owner],
-                )
-                .optional()?
-            else {
-                return Ok(None);
-            };
-            tx.execute(
-                "UPDATE _wasm_branches SET state='discarded',finished=unixepoch(),diff_summary='replaced by a retry'
-                 WHERE id=? AND state='active' AND session=? AND parent_turn=? AND label=?",
-                params![prior, session, turn, label],
-            )?;
-            crate::wasm::branch::register(&tx, &prepared, &session, turn, &label)?;
-            tx.execute(
-                "UPDATE _team_branches SET branch=? WHERE task=?",
-                params![branch_id, task],
-            )?;
-            tx.commit()?;
-            Ok(Some(prior))
-        })();
-        match linked {
-            Ok(Some(prior)) if !prior.is_empty() => {
-                crate::wasm::branch::tidy(&db, &prior)?;
-            }
-            Ok(Some(_)) => (),
-            Ok(None) => {
-                crate::wasm::branch::abandon(prepared);
-                return Ok(false);
-            }
-            Err(e) => {
-                crate::wasm::branch::abandon(prepared);
-                return Err(e);
-            }
-        }
-        let current = |tx: &Connection| -> Result<bool> {
-            Ok(tx.scalar("SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _runs r ON r.session=t.session
-                JOIN _team_branches b ON b.task=t.id WHERE t.id=? AND t.turn=? AND t.state='running' AND r.owner=? AND r.until>unixepoch('subsec') AND b.branch=?)",
-                params![task,turn,owner,branch_id])?)
-        };
-        let bpath = crate::wasm::branch::branch_path(&db, &branch_id)?;
-        let mut branch_db = store::connect(&bpath.to_string_lossy())?;
-        branch_db.execute("DELETE FROM _runs WHERE session=?", [&session])?;
-        let drive_res = runtime::drive(&mut branch_db, &session, turn);
-        let usage_rows = branch_db
-            .tuples::<(String, String, i64, i64, i64, f64, f64, Option<i64>)>(
-                "SELECT kind, model, tok_in, cached, tok_out, secs, at, cache_write_tokens FROM _usage WHERE session=? ORDER BY id",
-                [&session],
-            )
-            .unwrap_or_default();
-        {
-            let utx = db.immediate()?;
-            let mut added_tokens = 0i64;
-            for (kind, model, ti, c, to, secs, at, writes) in usage_rows {
-                let added = utx.execute(
-                    "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at,cache_write_tokens)
-                     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS(SELECT 1 FROM _usage
-                     WHERE session=?1 AND kind=?2 AND model=?3 AND tok_in=?4 AND cached=?5 AND tok_out=?6 AND secs=?7 AND at=?8 AND cache_write_tokens IS ?9)",
-                    params![&session, kind, model, ti, c, to, secs, at, writes],
-                )?;
-                if added == 0 {
-                    continue;
-                }
-                utx.execute(
-                    "INSERT INTO _usage_turns VALUES(last_insert_rowid(),?)",
-                    [turn],
-                )?;
-                added_tokens += ti + to;
-            }
-            if added_tokens > 0 {
-                utx.execute(
-                    "UPDATE _team_budgets SET tokens=tokens+? WHERE id=(SELECT budget FROM _team_tasks WHERE id=?)",
-                    params![added_tokens, task],
-                )?;
-            }
-            let live = current(&utx)?;
-            utx.commit()?;
-            if !live {
-                drop(branch_db);
-                let _ = crate::wasm::branch::tidy(&db, &branch_id);
-                return Ok(false);
-            }
-        }
-        match drive_res {
-            Ok(None) => {
-                drop(branch_db);
-                let _ = crate::wasm::branch::discard(&db, &branch_id);
-                let tx = db.immediate()?;
-                if !current(&tx)? {
-                    return Ok(false);
-                }
-                terminal(
-                    &tx,
-                    task,
-                    "failed",
-                    "isolated task paused; isolated tasks must finish in one run",
-                )?;
-                tx.commit()?;
-                return Ok(false);
-            }
-            Ok(Some(answer)) => {
-                if let Some(ref vsql) = verify_sql
-                    && let Err(ve) =
-                        crate::wasm::branch::verify_branch_sql(&mut branch_db, turn, vsql)
-                {
-                    drop(branch_db);
-                    let _ = crate::wasm::branch::discard(&db, &branch_id);
-                    let tx = db.immediate()?;
-                    if !current(&tx)? {
-                        return Ok(false);
-                    }
-                    terminal(&tx, task, "failed", local::clip(&ve.to_string(), 500))?;
-                    tx.commit()?;
-                    return Ok(false);
-                }
-                drop(branch_db);
-                let merge_turn: i64 = db
-                    .scalar::<Option<i64>>(
-                        "SELECT CAST(substr(b.scope,6) AS INTEGER) FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.id=? AND b.scope LIKE 'turn:%'",
-                        [task],
-                    )
-                    .optional()?
-                    .flatten()
-                    .unwrap_or(turn);
-                let destructive: bool = db.scalar(
-                    "SELECT EXISTS(SELECT 1 FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1)) WHERE value IN ('destructive','yolo'))",
-                    params![&session, turn],
-                )?;
-                let finish = |tx: &Connection| -> Result<()> {
-                    if !current(tx)? {
-                        return Err("isolated task ownership changed".into());
-                    }
-                    check(tx, turn, Phase::Finish)?;
-                    let end: String = tx.scalar("SELECT json_object('answer',?)", [&answer])?;
-                    runtime::log(tx, &session, turn, "end", &end)?;
-                    terminal(tx, task, "done", &answer)
-                };
-                match crate::wasm::branch::merge_isolated(
-                    &mut db,
-                    &branch_id,
-                    merge_turn,
-                    destructive,
-                    &finish,
-                ) {
-                    Ok(_) => return Ok(true),
-                    Err(me) => {
-                        let tx = db.immediate()?;
-                        if !current(&tx)? {
-                            drop(tx);
-                            let _ = crate::wasm::branch::discard(&db, &branch_id);
-                            return Ok(false);
-                        }
-                        terminal(&tx, task, "failed", local::clip(&me.to_string(), 500))?;
-                        tx.commit()?;
-                        return Ok(false);
-                    }
-                }
-            }
-            Err(e) => {
-                let draft = if e.is::<Stop>() {
-                    branch_db
-                        .scalar::<String>(
-                            "SELECT body FROM (SELECT body FROM _log WHERE session=?1 AND turn=?2 AND kind='model' ORDER BY id DESC LIMIT 1) WHERE NOT EXISTS(SELECT 1 FROM json_each(body) WHERE value->>'type'='function_call')",
-                            params![&session, turn],
-                        )
-                        .optional()?
-                } else {
-                    None
-                };
-                drop(branch_db);
-                let _ = crate::wasm::branch::discard(&db, &branch_id);
-                if e.to_string() == "session busy" {
-                    return Ok(false);
-                }
-                if e.to_string() == "interrupted" {
-                    return Err(e);
-                }
-                let tx = db.immediate()?;
-                if !current(&tx)? {
-                    return Ok(false);
-                }
-                let message = local::clip(&e.to_string(), 500).to_string();
-                let attempts: Option<i64> = tx
-                    .scalar("UPDATE _team_tasks SET attempts=attempts+1,error=? WHERE id=? AND state='running' RETURNING attempts",
-                        params![message, task])
-                    .optional()?;
-                if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
-                    if let Some(draft) = draft {
-                        runtime::log(&tx, &session, turn, "model", &draft)?;
-                    }
-                    terminal(&tx, task, "failed", &message)?;
-                }
-                tx.commit()?;
-                return Ok(false);
-            }
-        }
+        return outcome;
     }
     match runtime::drive(&mut db, &session, turn) {
         Ok(_) => Ok(true),
-        Err(e) if e.to_string() == "session busy" => Ok(false),
-        Err(e) if e.to_string() == "interrupted" => Err(e),
-        Err(e) => {
-            let tx = db.immediate()?;
-            if busy(&tx)? {
-                return Ok(false);
-            }
-            let message = local::clip(&e.to_string(), 500).to_string();
-            let attempts: Option<i64> = tx
-                .scalar("UPDATE _team_tasks SET attempts=attempts+1,error=? WHERE id=? AND state='running' RETURNING attempts",
-                    params![message, task])
-                .optional()?;
-            if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
-                terminal(&tx, task, "failed", &message)?;
-            }
-            tx.commit()?;
-            Ok(false)
-        }
+        Err(e) => fail(&mut db, task, None, turn, e, None, &free),
     }
 }
 
@@ -1128,7 +1093,7 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
         .filter(|p| !p.is_empty())
         .ok_or("team work needs a file workspace")?
         .to_string();
-    let workers = cfg(db, "team_workers", 4)?.clamp(1, 16) as usize;
+    let workers = store::cfg(db, "team_workers", 4)?.clamp(1, 16) as usize;
     let mut count = 0;
     let mut launched = 0usize;
     let max_launches = 64 * workers;
@@ -1209,7 +1174,7 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
             while let Ok(more) = rx.try_recv() {
                 handle(more);
             }
-            if runtime::INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+            if runtime::interrupted() {
                 interrupted = true;
             }
         }
@@ -1308,15 +1273,18 @@ pub fn experience(db: &Connection, prompt: &str) -> Result<Option<String>> {
     Ok((rows != "[]").then_some(rows))
 }
 
-const REPORTS: [(&str, &str); 15] = [
+const DRAFTS: &str = concat!(
+    "SELECT e.id,e.turn,e.query,e.promoted FROM _team_drafts e ",
+    include_str!("../sql/finished.sql"),
+    " ORDER BY e.id DESC"
+);
+
+const REPORTS: [(&str, &str); 14] = [
     (
         "evidence",
         "SELECT id,turn,source,substr(excerpt,1,160) preview FROM _team_evidence ORDER BY id DESC",
     ),
-    (
-        "drafts",
-        "SELECT d.id,d.turn,d.query,d.promoted FROM _team_drafts d JOIN _log l ON l.turn=d.turn AND l.kind='end' LEFT JOIN _team_tasks t ON t.turn=d.turn WHERE t.id IS NULL OR t.state='done' ORDER BY d.id DESC",
-    ),
+    ("drafts", DRAFTS),
     (
         "lessons",
         "SELECT b.id,b.tokens,count(*) assignments,sum(t.state='done') completed,group_concat(t.agent) agents,r.rating,r.lesson FROM _team_budgets b JOIN _team_tasks t ON t.budget=b.id LEFT JOIN _team_ratings r ON r.budget=b.id GROUP BY b.id ORDER BY b.id DESC",
@@ -1362,7 +1330,6 @@ const REPORTS: [(&str, &str); 15] = [
         "SELECT id,sender,recipient,kind,CASE WHEN delivered IS NOT NULL THEN 'delivered' WHEN error IS NOT NULL THEN error ELSE 'pending' END status,delivered FROM _team_outbox",
     ),
     ("subscriptions", "SELECT * FROM _team_subscriptions"),
-    ("help", ""),
 ];
 
 const HELP: &str = "walnut team agents | tree | results [ID] | budget | messages | events | facts
@@ -1413,6 +1380,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
     let joined = |from: usize| rest[from..].join(" ");
     let out = match (op, rest.len()) {
         ("schedule", 3..) => {
+            crate::schedule::install_in(&tx)?;
             if !registered(&tx, &rest[0])? {
                 return Err("unknown agent".into());
             }
@@ -1438,7 +1406,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
                     params![rest[0], joined(1)],
                 )?
             };
-            let scope: String = tx.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+            let scope = store::token(&tx)?;
             format!("{:#}", spawn(&tx, owner, &scope, &args, None)?)
         }
         ("add", 2..) => {
@@ -1446,6 +1414,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             "ok".into()
         }
         ("retire", 1) => {
+            crate::schedule::install_in(&tx)?;
             tx.execute("UPDATE _schedules SET due_at=NULL WHERE id IN (SELECT schedule FROM _team_schedules WHERE agent=?)", [&rest[0]])?;
             tx.execute("UPDATE _jobs SET done=1 WHERE turn_id IS NULL AND schedule_id IN (SELECT schedule FROM _team_schedules WHERE agent=?)", [&rest[0]])?;
             if tx.execute(
@@ -1490,6 +1459,17 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             )?;
             "ok".into()
         }
+        ("rate", 3..) if matches!(rest[1].as_str(), "good" | "bad") => {
+            tx.execute(
+                "INSERT OR REPLACE INTO _team_ratings VALUES (?,?,?)",
+                params![
+                    parse_id(&rest[0])?,
+                    if rest[1] == "good" { 1 } else { -1 },
+                    text(Some(joined(2)), 1000)?
+                ],
+            )?;
+            "Saved team feedback".into()
+        }
         ("send", 2..) if !rest[0].contains(':') => {
             send(&tx, owner, &rest[0], &joined(1), None, None, None)?
                 .map_or_else(|| "null".into(), |id| id.to_string())
@@ -1509,16 +1489,13 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             tx.execute("DELETE FROM _team_peers WHERE name=?", [&rest[0]])?;
             "ok".into()
         }
-        ("send", 2..) => crate::peers::queue(
+        ("send" | "request", 2..) => crate::peers::queue(
             &tx,
             owner,
             &rest[0],
-            "message",
+            if op == "send" { "message" } else { "task" },
             &text(Some(joined(1)), 12000)?,
         )?,
-        ("request", 2..) => {
-            crate::peers::queue(&tx, owner, &rest[0], "task", &text(Some(joined(1)), 12000)?)?
-        }
         ("share", 3) => crate::peers::share(&tx, &rest[0], &rest[1], &rest[2])?,
         ("accept", 1) => crate::peers::accept(&tx, &rest[0])?,
         _ => return Err(HELP.into()),
@@ -1554,9 +1531,7 @@ pub fn query(name: &str, rest: &[String]) -> Result<(String, Option<i64>)> {
             "tree" | "results" | "budget" | "drafts" | "lessons" | "evidence"
         )
     {
-        let id = rest[0]
-            .parse::<i64>()
-            .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })?;
+        let id = parse_id(&rest[0])?;
         Ok((format!("SELECT * FROM ({sql}) WHERE id=?"), Some(id)))
     } else {
         Ok((format!("{sql} LIMIT 100"), None))
@@ -1564,16 +1539,11 @@ pub fn query(name: &str, rest: &[String]) -> Result<(String, Option<i64>)> {
 }
 
 pub fn is_report(name: &str) -> bool {
-    REPORTS.iter().any(|(n, q)| *n == name && !q.is_empty())
-}
-
-pub fn install(db: &mut Connection) -> Result<()> {
-    crate::schedule::install(db)?;
-    Ok(())
+    REPORTS.iter().any(|(n, _)| *n == name)
 }
 
 pub fn wait(db: &mut Connection, task: &str) -> Result<Option<(i64, String, String)>> {
-    let task = task.parse::<i64>().map_err(|_| "use a numeric ID")?;
+    let task = parse_id(task)?;
     let budget: i64 = db
         .scalar("SELECT budget FROM _team_tasks WHERE id=?", [task])
         .optional()?
@@ -1584,31 +1554,24 @@ pub fn wait(db: &mut Connection, task: &str) -> Result<Option<(i64, String, Stri
 
 pub const RESULT: &str = "SELECT id,state,coalesce(result,error,'') FROM _team_tasks WHERE id=?";
 pub fn invoke(db: &mut Connection, args: &[String], owner: &str) -> Result<String> {
-    install(db)?;
     let Some((op, rest)) = args
         .split_first()
         .filter(|(op, _)| !matches!(op.as_str(), "help" | "--help"))
     else {
         return Ok(HELP.into());
     };
-    let number = |s: &String| {
-        s.parse::<i64>()
-            .map_err(|_| -> Box<dyn std::error::Error> { "use a numeric ID".into() })
-    };
     let out = match op.as_str() {
         "learn" if rest.len() == 2 => {
             let name = &rest[1];
-            if !regex::Regex::new(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")?.is_match(name) {
+            if !is_ident(name, 64) {
                 return Err("use a short skill name".into());
             }
             let tx = db.immediate()?;
+            let id = parse_id(&rest[0])?;
             let query: Option<String> = tx
                 .scalar(
-                    &format!(
-                        "SELECT query FROM ({}) WHERE id=? AND promoted IS NULL",
-                        REPORTS[1].1
-                    ),
-                    [number(&rest[0])?],
+                    &format!("SELECT query FROM ({DRAFTS}) WHERE id=? AND promoted IS NULL"),
+                    [id],
                 )
                 .optional()?;
             let taken: bool =
@@ -1625,21 +1588,10 @@ pub fn invoke(db: &mut Connection, args: &[String], owner: &str) -> Result<Strin
             )?;
             tx.execute(
                 "UPDATE _team_drafts SET promoted=? WHERE id=?",
-                params![name, number(&rest[0])?],
+                params![name, id],
             )?;
             tx.commit()?;
             format!("Saved skill {name}")
-        }
-        "rate" if rest.len() >= 3 && matches!(rest[1].as_str(), "good" | "bad") => {
-            db.execute(
-                "INSERT OR REPLACE INTO _team_ratings VALUES (?,?,?)",
-                params![
-                    number(&rest[0])?,
-                    if rest[1] == "good" { 1 } else { -1 },
-                    text(Some(rest[2..].join(" ")), 1000)?
-                ],
-            )?;
-            "Saved team feedback".into()
         }
         "run" => format!("{{\n  \"processed\": {}\n}}", run_due(db)?),
         "sync" => {

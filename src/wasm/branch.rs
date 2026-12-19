@@ -38,6 +38,16 @@ impl std::fmt::Display for RowKey {
     }
 }
 
+fn idents(cols: &[String]) -> Vec<String> {
+    cols.iter().map(|c| undo::ident(c)).collect()
+}
+
+fn rowid_alias(cols: &[String]) -> Option<&'static str> {
+    ["rowid", "_rowid_", "oid"]
+        .into_iter()
+        .find(|alias| !cols.iter().any(|c| c.eq_ignore_ascii_case(alias)))
+}
+
 #[derive(Clone, PartialEq)]
 struct TableSnap {
     ddl: String,
@@ -45,6 +55,8 @@ struct TableSnap {
     explicit_pk: bool,
     primary: Vec<usize>,
     rows: BTreeMap<RowKey, Vec<Value>>,
+    unit: Option<String>,
+    unsupported: Option<(String, String)>,
 }
 
 impl TableSnap {
@@ -55,11 +67,11 @@ impl TableSnap {
         key: Option<&RowKey>,
         values: &[Value],
     ) -> Result<()> {
-        let mut cols = self.cols.iter().map(|c| undo::ident(c)).collect::<Vec<_>>();
+        let mut cols = idents(&self.cols);
         let mut params = Vec::with_capacity(cols.len() + 1);
         let id;
         if let Some(RowKey::Id(rowid)) = key {
-            cols.insert(0, "rowid".into());
+            cols.insert(0, self.rowid().into());
             id = Value::Integer(*rowid);
             params.push(&id);
         }
@@ -72,6 +84,21 @@ impl TableSnap {
         db.prepare_cached(&sql)?
             .execute(rusqlite::params_from_iter(params))?;
         Ok(())
+    }
+
+    fn rowid(&self) -> &'static str {
+        rowid_alias(&self.cols).unwrap_or("rowid")
+    }
+
+    fn populate(&self, db: &Connection, ident: &str) -> Result<usize> {
+        for (key, vals) in &self.rows {
+            self.insert(db, ident, Some(key), vals)?;
+        }
+        Ok(self.rows.len())
+    }
+
+    fn replace(&self, db: &Connection, ident: &str) -> Result<usize> {
+        Ok(db.execute(&format!("DELETE FROM {ident}"), [])? + self.populate(db, ident)?)
     }
 
     fn key_values<'a>(&'a self, key: &RowKey, id: &'a Value) -> Vec<&'a Value> {
@@ -112,10 +139,7 @@ fn base_path(path: &Path) -> PathBuf {
 }
 
 fn remove_files(path: &Path) {
-    ACTIVE_PATHS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(path);
+    crate::store::lock(&ACTIVE_PATHS).remove(path);
     let base = base_path(path);
     for p in [path, base.as_path()] {
         let s = p.to_string_lossy();
@@ -139,18 +163,14 @@ pub fn is_branch(db: &Connection) -> bool {
     {
         return true;
     }
-    ACTIVE_PATHS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(p)
+    crate::store::lock(&ACTIVE_PATHS).contains(p)
 }
 
 fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String)> {
-    let (path, base_schema, state): (Option<String>, String, String) = main_db
-        .query_row(
+    let (path, base_schema, state) = main_db
+        .tuple::<(Option<String>, String, String)>(
             "SELECT path, base_schema_hash, state FROM _wasm_branches WHERE id=?",
             [branch_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .ok_or_else(|| format!("unknown branch {branch_id}"))?;
@@ -165,9 +185,33 @@ fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String
 }
 
 fn snapshot_tables(db: &Connection) -> Result<BTreeMap<String, TableSnap>> {
+    let tables = public_tables(db)?;
+    let vtabs: Vec<&str> = tables
+        .iter()
+        .filter(|(_, ddl)| ddl.starts_with("CREATE VIRTUAL TABLE"))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let shadow = |name: &str, vtab: &str| {
+        !vtabs.contains(&name)
+            && name.starts_with(vtab)
+            && name.as_bytes().get(vtab.len()) == Some(&b'_')
+    };
     let mut map = BTreeMap::new();
-    for (name, ddl) in public_tables(db)? {
-        map.insert(name.clone(), table_rows(db, &name, ddl)?);
+    for (name, ddl) in &tables {
+        let unit = if vtabs.contains(&name.as_str()) {
+            tables
+                .iter()
+                .any(|(other, _)| shadow(other.as_str(), name))
+                .then(|| name.clone())
+        } else {
+            vtabs
+                .iter()
+                .rev()
+                .copied()
+                .find(|vtab| shadow(name, vtab))
+                .map(str::to_string)
+        };
+        map.insert(name.clone(), table_rows(db, name, ddl.clone(), unit)?);
     }
     Ok(map)
 }
@@ -199,6 +243,7 @@ fn clone_db_to_path(db: &Connection, dst_path: &Path) -> Result<()> {
     if !matches!(Backup::new(db, &mut dst)?.step(-1)?, StepResult::Done) {
         return Err("workspace busy during branch fork".into());
     }
+    dst.execute("DELETE FROM _runs", [])?;
     Ok(())
 }
 
@@ -276,10 +321,7 @@ pub fn register(
         "INSERT INTO _wasm_branches(id,parent_turn,session,label,state,base_schema_hash,path) VALUES(?,?,?,?,'active',?,?)",
         params![prepared.id, turn, session, label, prepared.base_schema, prepared.path.to_string_lossy().as_ref()],
     )?;
-    ACTIVE_PATHS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(prepared.path.clone());
+    crate::store::lock(&ACTIVE_PATHS).insert(prepared.path.clone());
     Ok(())
 }
 
@@ -287,27 +329,28 @@ pub fn abandon(prepared: Prepared) {
     remove_files(&prepared.path);
 }
 
-pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<String> {
+pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<Prepared> {
     let prepared = prepare(db)?;
     if let Err(e) = register(db, &prepared, session, turn, label) {
         abandon(prepared);
         return Err(e);
     }
-    Ok(prepared.id)
+    Ok(prepared)
 }
 
-pub fn tidy(db: &Connection, branch_id: &str) -> Result<()> {
-    if let Some((Some(path), state)) = db
+pub fn tidy(db: &Connection, branch_id: &str) -> Result<Option<(Option<String>, String)>> {
+    let row = db
         .tuple::<(Option<String>, String)>(
             "SELECT path,state FROM _wasm_branches WHERE id=?",
             [branch_id],
         )
-        .optional()?
+        .optional()?;
+    if let Some((Some(path), state)) = &row
         && state != "active"
     {
-        remove_files(Path::new(&path));
+        remove_files(Path::new(path));
     }
-    Ok(())
+    Ok(row)
 }
 
 fn close(
@@ -319,13 +362,7 @@ fn close(
         "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=coalesce(?2,diff_summary) WHERE id=?1 AND state='active'",
         params![branch_id, summary],
     )?;
-    tidy(db, branch_id)?;
-    let row = db
-        .tuple::<(Option<String>, String)>(
-            "SELECT path,state FROM _wasm_branches WHERE id=?",
-            [branch_id],
-        )
-        .optional()?;
+    let row = tidy(db, branch_id)?;
     Ok((changed, row))
 }
 
@@ -339,7 +376,39 @@ fn public_tables(db: &Connection) -> Result<Vec<(String, String)>> {
     )?)
 }
 
-fn table_rows(db: &Connection, table: &str, ddl: String) -> Result<TableSnap> {
+fn unkeyed(
+    db: &Connection,
+    table: &str,
+    cols: &[String],
+    ddl: String,
+    unit: Option<String>,
+    reason: &str,
+) -> Result<TableSnap> {
+    let text = idents(cols)
+        .iter()
+        .map(|c| format!("quote({c})"))
+        .collect::<Vec<_>>()
+        .join("||char(31)||");
+    let sql = format!("SELECT {text} FROM {}", undo::ident(table));
+    let mut lines = db.column::<String>(sql.as_str(), [])?;
+    lines.sort();
+    Ok(TableSnap {
+        ddl,
+        cols: cols.to_vec(),
+        explicit_pk: false,
+        primary: Vec::new(),
+        rows: BTreeMap::new(),
+        unit,
+        unsupported: Some((reason.to_string(), crate::sha256(lines.join("\n")))),
+    })
+}
+
+fn table_rows(
+    db: &Connection,
+    table: &str,
+    ddl: String,
+    unit: Option<String>,
+) -> Result<TableSnap> {
     let cols = db.column::<String>(
         "SELECT name FROM pragma_table_info(?) ORDER BY cid",
         [table],
@@ -360,20 +429,24 @@ fn table_rows(db: &Connection, table: &str, ddl: String) -> Result<TableSnap> {
     let explicit_pk = !primary.is_empty();
     if without {
         if !explicit_pk || db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM pragma_index_list(?1) i, pragma_index_xinfo(i.name) x WHERE i.origin='pk' AND x.key AND x.coll!='BINARY' COLLATE NOCASE)",[table])? {
-            return Err(format!("cannot merge table {table}: unsupported primary key collation").into());
+            return unkeyed(db, table, &cols, ddl, unit, "unsupported primary key collation");
         }
     } else {
         primary.clear();
-        if cols.iter().any(|c| c.eq_ignore_ascii_case("rowid")) {
-            return Err(format!("cannot merge table {table}: column shadows rowid").into());
+        if rowid_alias(&cols).is_none() {
+            return unkeyed(
+                db,
+                table,
+                &cols,
+                ddl,
+                unit,
+                "every rowid alias is a column name",
+            );
         }
     }
-    let col_list = cols
-        .iter()
-        .map(|c| undo::ident(c))
-        .collect::<Vec<_>>()
-        .join(",");
-    let prefix = if without { "" } else { "rowid," };
+    let alias = rowid_alias(&cols).filter(|_| !without);
+    let col_list = idents(&cols).join(",");
+    let prefix = alias.map_or(String::new(), |alias| format!("{alias},"));
     let mut stmt = db.prepare(&format!("SELECT {prefix}{col_list} FROM {ident}"))?;
     let mut rows = BTreeMap::new();
     let mut q = stmt.query([])?;
@@ -385,17 +458,21 @@ fn table_rows(db: &Connection, table: &str, ddl: String) -> Result<TableSnap> {
         let key = if without {
             let mut parts = Vec::with_capacity(primary.len());
             for i in &primary {
-                parts.push(match &vals[*i] {
-                    Value::Integer(v) => KeyPart::Integer(*v),
-                    Value::Text(v) => KeyPart::Text(v.clone()),
-                    Value::Blob(v) => KeyPart::Blob(v.clone()),
+                match &vals[*i] {
+                    Value::Integer(v) => parts.push(KeyPart::Integer(*v)),
+                    Value::Text(v) => parts.push(KeyPart::Text(v.clone())),
+                    Value::Blob(v) => parts.push(KeyPart::Blob(v.clone())),
                     _ => {
-                        return Err(format!(
-                            "cannot merge table {table}: unsupported primary key type"
-                        )
-                        .into());
+                        return unkeyed(
+                            db,
+                            table,
+                            &cols,
+                            ddl,
+                            unit,
+                            "unsupported primary key type",
+                        );
                     }
-                });
+                }
             }
             RowKey::Primary(parts)
         } else {
@@ -411,6 +488,8 @@ fn table_rows(db: &Connection, table: &str, ddl: String) -> Result<TableSnap> {
         explicit_pk,
         primary,
         rows,
+        unit,
+        unsupported: None,
     })
 }
 
@@ -418,17 +497,11 @@ fn diff_summary(
     main_db: &Connection,
     branch_db: &Connection,
 ) -> Result<(Vec<String>, Vec<String>, Vec<String>)> {
-    let main_files = main_db
-        .tuples::<(String, Option<String>)>("SELECT path, blob_sha256 FROM fs_entries", [])?
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
-    let branch_files = branch_db
-        .tuples::<(String, Option<String>)>("SELECT path, blob_sha256 FROM fs_entries", [])?
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
+    let main_files = snapshot_fs(main_db)?;
+    let branch_files = snapshot_fs(branch_db)?;
     let mut fs_changed = Vec::new();
-    for (p, sha) in &branch_files {
-        if main_files.get(p) != Some(sha) {
+    for (p, entry) in &branch_files {
+        if main_files.get(p) != Some(entry) {
             fs_changed.push(p.clone());
         }
     }
@@ -437,27 +510,45 @@ fn diff_summary(
             fs_changed.push(format!("-{p}"));
         }
     }
-    let main_tabs: BTreeMap<String, String> = public_tables(main_db)?.into_iter().collect();
-    let branch_tabs: BTreeMap<String, String> = public_tables(branch_db)?.into_iter().collect();
-    let mut sql_tables = Vec::new();
-    let mut dropped_tables = Vec::new();
-    for (name, ddl) in &branch_tabs {
-        if main_tabs.get(name) != Some(ddl) {
-            sql_tables.push(name.clone());
-            continue;
+    let main_tabs = snapshot_tables(main_db)?;
+    let branch_tabs = snapshot_tables(branch_db)?;
+    let changed = diff_keys(&main_tabs, &branch_tabs);
+    let same_ddl = |name: &str| match (main_tabs.get(name), branch_tabs.get(name)) {
+        (Some(main), Some(branch)) => main.ddl == branch.ddl,
+        _ => false,
+    };
+    let implied = |name: &str| match branch_tabs.get(name).and_then(|t| t.unit.clone()) {
+        Some(v) if v != name => {
+            same_ddl(name)
+                || branch_tabs
+                    .get(&v)
+                    .is_some_and(|head| main_tabs.get(&v).is_none_or(|main| main.ddl != head.ddl))
         }
-        let m_rows = table_rows(main_db, name, ddl.clone())?;
-        let b_rows = table_rows(branch_db, name, ddl.clone())?;
-        if m_rows != b_rows {
-            sql_tables.push(name.clone());
-        }
-    }
-    for name in main_tabs.keys() {
-        if !branch_tabs.contains_key(name) {
-            dropped_tables.push(name.clone());
-        }
-    }
+        _ => false,
+    };
+    let sql_tables = changed
+        .iter()
+        .filter(|name| branch_tabs.contains_key(*name) && !implied(name))
+        .cloned()
+        .collect();
+    let follows = |name: &str| match main_tabs.get(name).and_then(|t| t.unit.clone()) {
+        Some(v) if v != name => !branch_tabs.contains_key(&v),
+        _ => false,
+    };
+    let dropped_tables = changed
+        .iter()
+        .filter(|name| !branch_tabs.contains_key(*name) && !follows(name))
+        .cloned()
+        .collect();
     Ok((fs_changed, sql_tables, dropped_tables))
+}
+
+fn diff_keys<K: Ord + Clone, V: PartialEq>(a: &BTreeMap<K, V>, b: &BTreeMap<K, V>) -> BTreeSet<K> {
+    a.keys()
+        .chain(b.keys())
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect()
 }
 
 pub fn diff_json(main_db: &Connection, branch_id: &str) -> Result<String> {
@@ -467,11 +558,7 @@ pub fn diff_json(main_db: &Connection, branch_id: &str) -> Result<String> {
     let (fs_changed, sql_tables, dropped_tables) = diff_summary(&base_db, &branch_db)?;
     let before = indexes(&base_db)?;
     let after = indexes(&branch_db)?;
-    let changed_indexes: BTreeSet<_> = before
-        .keys()
-        .chain(after.keys())
-        .filter(|name| before.get(*name) != after.get(*name))
-        .collect();
+    let changed_indexes = diff_keys(&before, &after);
     Ok(main_db.scalar(
         "SELECT json_object('branch',?1,'fs_changed',json(?2),'sql_tables',json(?3),'dropped_tables',json(?4),'indexes',json(?5))",
         params![
@@ -488,6 +575,15 @@ fn may_destroy(db: &Connection, session: &str, turn: i64, owner: &str) -> Result
     Ok(owner == "cli" || crate::local::grants(db, session, turn)?.contains("destructive"))
 }
 
+pub type Journal<'a> = &'a dyn Fn(&Connection, &str) -> Result<()>;
+
+fn committed_json(branch_id: &str, sql_ops: usize, fs_ops: usize) -> Result<String> {
+    Ok(format!(
+        "{{\"branch\":{},\"committed\":true,\"sql_ops\":{sql_ops},\"fs_ops\":{fs_ops}}}",
+        deser_json::to_string(branch_id)?
+    ))
+}
+
 pub fn commit(
     main_db: &mut Connection,
     branch_id: &str,
@@ -495,19 +591,27 @@ pub fn commit(
     turn: i64,
     owner: &str,
 ) -> Result<String> {
+    commit_with(main_db, branch_id, session, turn, owner, None)
+}
+
+fn commit_with(
+    main_db: &mut Connection,
+    branch_id: &str,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    journal: Option<Journal<'_>>,
+) -> Result<String> {
     let (path, _) = load_active(main_db, branch_id)?;
     let (sql_ops, fs_ops) = merge_changes(
         main_db,
         branch_id,
         turn,
         &path,
-        MergeAccess::Caller(session, owner),
+        MergeAccess::Caller(session, owner, journal),
     )?;
     remove_files(&path);
-    Ok(format!(
-        "{{\"branch\":{},\"committed\":true,\"sql_ops\":{sql_ops},\"fs_ops\":{fs_ops}}}",
-        deser_json::to_string(branch_id)?
-    ))
+    committed_json(branch_id, sql_ops, fs_ops)
 }
 
 pub fn merge_isolated(
@@ -535,7 +639,7 @@ pub fn merge_isolated(
 }
 
 enum MergeAccess<'a> {
-    Caller(&'a str, &'a str),
+    Caller(&'a str, &'a str, Option<Journal<'a>>),
     Team(bool, &'a dyn Fn(&Connection) -> Result<()>),
 }
 
@@ -557,6 +661,33 @@ fn indexes(db: &Connection) -> Result<BTreeMap<String, (String, String)>> {
         .into_iter()
         .map(|(name, table, sql)| (name, (table, sql)))
         .collect())
+}
+
+fn unsupported<'a>(
+    tables: &'a BTreeMap<String, TableSnap>,
+    name: &str,
+) -> Option<&'a (String, String)> {
+    tables
+        .get(name)
+        .and_then(|table| table.unsupported.as_ref())
+}
+
+fn redefine(tx: &Connection, snapshot: &TableSnap, name: &str, turn: i64) -> Result<bool> {
+    let ident = undo::ident(name);
+    let current: Option<String> = tx.scalar(
+        "SELECT (SELECT sql FROM sqlite_schema WHERE type='table' AND name=?)",
+        [name],
+    )?;
+    if current.as_deref() == Some(snapshot.ddl.as_str()) {
+        return Ok(false);
+    }
+    if current.is_some() {
+        tx.execute_batch(&format!("DROP TABLE {ident}"))?;
+    } else {
+        undo::record(tx, turn, &format!("DROP TABLE IF EXISTS {ident}"))?;
+    }
+    tx.execute_batch(&snapshot.ddl)?;
+    Ok(true)
 }
 
 fn merge_changes(
@@ -585,27 +716,17 @@ fn merge_changes(
     let branch_tables = snapshot_tables(&branch_db)?;
     let branch_fs = snapshot_fs(&branch_db)?;
 
-    let mut changed_tables: BTreeSet<String> = BTreeSet::new();
-    for name in base_tables.keys().chain(branch_tables.keys()) {
-        if base_tables.get(name) != branch_tables.get(name) {
-            changed_tables.insert(name.clone());
-        }
-    }
-    let mut changed_paths: BTreeSet<String> = BTreeSet::new();
-    for p in base_fs.keys().chain(branch_fs.keys()) {
-        if base_fs.get(p) != branch_fs.get(p) {
-            changed_paths.insert(p.clone());
-        }
-    }
+    let changed = diff_keys(&base_tables, &branch_tables);
+    let changed_paths = diff_keys(&base_fs, &branch_fs);
     let tx = match access {
-        MergeAccess::Caller(session, owner) if owner != "cli" => {
+        MergeAccess::Caller(session, owner, _) if owner != "cli" => {
             runtime::owned(main_db, session, owner)?
         }
         _ => main_db.immediate()?,
     };
     tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
     let destructive = match access {
-        MergeAccess::Caller(session, owner) => may_destroy(&tx, session, turn, owner)?,
+        MergeAccess::Caller(session, owner, _) => may_destroy(&tx, session, turn, owner)?,
         MergeAccess::Team(allowed, _) => allowed,
     };
     let (_, base_schema) = load_active(&tx, branch_id)?;
@@ -618,10 +739,53 @@ fn merge_changes(
     let main_tables = snapshot_tables(&tx)?;
     let main_fs = snapshot_fs(&tx)?;
 
+    let unit_of = |name: &str| {
+        base_tables
+            .get(name)
+            .or_else(|| branch_tables.get(name))
+            .and_then(|table| table.unit.as_deref())
+    };
+    let members = |v: &str| {
+        [&base_tables, &branch_tables, &main_tables]
+            .into_iter()
+            .flat_map(|tables| tables.iter())
+            .filter(|(name, table)| name.as_str() != v && table.unit.as_deref() == Some(v))
+            .map(|(name, _)| name.as_str())
+            .collect::<BTreeSet<_>>()
+    };
+    let units: BTreeSet<&str> = changed.iter().filter_map(|n| unit_of(n)).collect();
     let mut table_row_plans: BTreeMap<String, Vec<RowAction>> = BTreeMap::new();
     let mut table_conflict: Option<String> = None;
     let mut file_conflict: Option<String> = None;
-    for name in &changed_tables {
+    let mut unit_denied: Vec<&str> = Vec::new();
+    for name in &changed {
+        if let Some((reason, _)) = unsupported(&branch_tables, name) {
+            return Err(format!("cannot merge table {name}: {reason}").into());
+        }
+        if let Some(v) = unit_of(name) {
+            if main_tables.get(name) != base_tables.get(name) {
+                table_conflict = Some(format!("table {v}"));
+                break;
+            }
+            let same = matches!(
+                (base_tables.get(v), main_tables.get(v), branch_tables.get(v)),
+                (Some(b), Some(m), Some(x)) if b.ddl == m.ddl && b.ddl == x.ddl
+            );
+            let grows = same
+                && changed.contains(v)
+                && base_tables[v].unsupported.is_none()
+                && base_tables[v]
+                    .rows
+                    .iter()
+                    .all(|(key, row)| branch_tables[v].rows.get(key) == Some(row));
+            if (name == v || !changed.contains(v))
+                && (same || base_tables.contains_key(v))
+                && !grows
+            {
+                unit_denied.push(v);
+            }
+            continue;
+        }
         match (
             base_tables.get(name),
             main_tables.get(name),
@@ -630,18 +794,11 @@ fn merge_changes(
             (Some(base_t), Some(main_t), Some(branch_t))
                 if base_t.ddl == main_t.ddl && base_t.ddl == branch_t.ddl =>
             {
-                let mut main_changed = BTreeSet::new();
-                for rowid in base_t.rows.keys().chain(main_t.rows.keys()) {
-                    if main_t.rows.get(rowid) != base_t.rows.get(rowid) {
-                        main_changed.insert(rowid.clone());
-                    }
+                if let Some((reason, _)) = &base_t.unsupported {
+                    return Err(format!("cannot merge table {name}: {reason}").into());
                 }
-                let mut branch_changed = BTreeSet::new();
-                for rowid in base_t.rows.keys().chain(branch_t.rows.keys()) {
-                    if branch_t.rows.get(rowid) != base_t.rows.get(rowid) {
-                        branch_changed.insert(rowid.clone());
-                    }
-                }
+                let main_changed = diff_keys(&base_t.rows, &main_t.rows);
+                let branch_changed = diff_keys(&base_t.rows, &branch_t.rows);
                 let mut actions = Vec::new();
                 let reassign = !base_t.explicit_pk
                     && branch_changed
@@ -715,7 +872,10 @@ fn merge_changes(
             denied(name)?;
         }
     }
-    for name in &changed_tables {
+    for v in &unit_denied {
+        denied(v)?;
+    }
+    for name in changed.iter().filter(|name| unit_of(name).is_none()) {
         if !table_row_plans.contains_key(name) {
             match (main_tables.get(name), branch_tables.get(name)) {
                 (Some(_), None) => denied(name)?,
@@ -735,7 +895,7 @@ fn merge_changes(
         let after = branch_indexes.get(name);
         let current = main_indexes.get(name);
         let rebuilt = current.is_some_and(|(table, _)| {
-            changed_tables.contains(table) && !table_row_plans.contains_key(table)
+            changed.contains(table) && !table_row_plans.contains_key(table)
         });
         if before == after && !rebuilt {
             continue;
@@ -750,9 +910,9 @@ fn merge_changes(
     }
 
     let mut u = undo::Undo::new(&tx, turn, destructive)?;
-    let mut cover_list: Vec<String> = changed_tables
+    let mut cover_list: Vec<String> = changed
         .iter()
-        .filter(|n| main_tables.contains_key(*n))
+        .filter(|name| main_tables.contains_key(*name) && unit_of(name).is_none())
         .cloned()
         .collect();
     if !changed_paths.is_empty() {
@@ -765,26 +925,18 @@ fn merge_changes(
     for name in &changed_indexes {
         if let Some((_, ddl)) = main_indexes.get(*name) {
             tx.execute(&format!("DROP INDEX {}", undo::ident(name)), [])?;
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![turn, ddl],
-            )?;
+            undo::record(&tx, turn, ddl)?;
             sql_ops += 1;
         }
     }
-    for name in &changed_tables {
+    for name in changed.iter().filter(|name| unit_of(name).is_none()) {
         let ident = undo::ident(name);
         if let Some(actions) = table_row_plans.get(name) {
             let bt = branch_tables.get(name).unwrap();
-            let col_sql = bt
-                .cols
-                .iter()
-                .map(|c| undo::ident(c))
-                .collect::<Vec<_>>()
-                .join(",");
+            let col_sql = idents(&bt.cols).join(",");
             let base = &base_tables[name];
             let predicate = if base.primary.is_empty() {
-                "rowid=?".into()
+                format!("{}=?", base.rowid())
             } else {
                 base.primary
                     .iter()
@@ -829,36 +981,35 @@ fn merge_changes(
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
                 sql_ops += 1;
             }
-            (None, Some(bt)) => {
-                tx.execute_batch(&bt.ddl)?;
-                tx.execute(
-                    "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                    params![turn, format!("DROP TABLE IF EXISTS {ident}")],
-                )?;
-                for (key, vals) in &bt.rows {
-                    bt.insert(&tx, &ident, Some(key), vals)?;
-                    sql_ops += 1;
-                }
-            }
-            (Some(mt), Some(bt)) if mt.ddl != bt.ddl => {
-                tx.execute_batch(&format!("DROP TABLE {ident}"))?;
-                tx.execute_batch(&bt.ddl)?;
-                for (key, vals) in &bt.rows {
-                    bt.insert(&tx, &ident, Some(key), vals)?;
-                    sql_ops += 1;
-                }
+            (main, Some(bt)) if main.is_none_or(|m| m.ddl != bt.ddl) => {
+                redefine(&tx, bt, name, turn)?;
+                sql_ops += bt.populate(&tx, &ident)?;
             }
             _ => {}
+        }
+    }
+    for v in &units {
+        if let Some(target) = branch_tables.get(*v) {
+            sql_ops += usize::from(redefine(&tx, target, v, turn)?);
+        } else {
+            tx.execute_batch(&format!("DROP TABLE {}", undo::ident(v)))?;
+            sql_ops += 1;
+        }
+        for name in members(v) {
+            if let Some(target) = branch_tables.get(name)
+                && changed.contains(name)
+            {
+                redefine(&tx, target, name, turn)?;
+                sql_ops += target.replace(&tx, &undo::ident(name))?;
+            }
         }
     }
 
     for name in changed_indexes {
         if let Some((_, ddl)) = branch_indexes.get(name) {
             tx.execute(ddl, [])?;
-            tx.execute(
-                "INSERT INTO _undo(turn,sql) VALUES(?,?)",
-                params![turn, format!("DROP INDEX IF EXISTS {}", undo::ident(name))],
-            )?;
+            let drop = format!("DROP INDEX IF EXISTS {}", undo::ident(name));
+            undo::record(&tx, turn, &drop)?;
             sql_ops += 1;
         }
     }
@@ -873,10 +1024,7 @@ fn merge_changes(
         }
         for sha in &needed_shas {
             if let Some((size, data)) = branch_db
-                .prepare("SELECT size, data FROM fs_blobs WHERE sha256=?")?
-                .query_row([sha], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
-                })
+                .tuple::<(i64, Vec<u8>)>("SELECT size, data FROM fs_blobs WHERE sha256=?", [sha])
                 .optional()?
             {
                 tx.execute(
@@ -889,17 +1037,10 @@ fn merge_changes(
         for p in &changed_paths {
             match branch_fs.get(p) {
                 Some((kind, sha, mode, size)) => {
-                    if main_fs.contains_key(p) {
-                        tx.execute(
-                            "UPDATE fs_entries SET kind=?,blob_sha256=?,mode=?,size=?,mtime=unixepoch() WHERE path=?",
-                            params![kind, sha, mode, size, p],
-                        )?;
-                    } else {
-                        tx.execute(
-                            "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?,?,?,?,?,unixepoch(),NULL)",
-                            params![p, kind, sha, mode, size],
-                        )?;
-                    }
+                    tx.execute(
+                        "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?1,?2,?3,?4,?5,unixepoch(),NULL) ON CONFLICT(path) DO UPDATE SET kind=excluded.kind,blob_sha256=excluded.blob_sha256,mode=excluded.mode,size=excluded.size,mtime=unixepoch()",
+                        params![p, kind, sha, mode, size],
+                    )?;
                     fs_ops += 1;
                 }
                 None => del_paths.push(p.clone()),
@@ -923,12 +1064,11 @@ fn merge_changes(
     if let MergeAccess::Team(_, finish) = access {
         finish(&tx)?;
     }
+    if let MergeAccess::Caller(_, _, Some(journal)) = &access {
+        journal(&tx, &committed_json(branch_id, sql_ops, fs_ops)?)?;
+    }
     tx.commit()?;
     Ok((sql_ops, fs_ops))
-}
-
-pub fn verify_branch_sql(branch_db: &mut Connection, turn: i64, verify_sql: &str) -> Result<()> {
-    sandbox::verify(branch_db, turn, verify_sql)
 }
 
 pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
@@ -942,32 +1082,66 @@ pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
     }
 }
 
-pub fn handle_effect(
+pub fn effect(
     db: &mut Connection,
     session: &str,
     turn: i64,
     owner: &str,
     kind: &str,
     args: &str,
+    journal: Journal,
 ) -> Result<String> {
+    let quoted = |id: &str| -> Result<String> { Ok(deser_json::to_string(id)?) };
     match kind {
         "branch_fork" => {
             let label = crate::store::json_text(db, args, "$.label")?
                 .unwrap_or_else(|| "speculative".into());
-            let id = fork(db, session, turn, &label)?;
-            Ok(format!("{{\"branch\":{}}}", deser_json::to_string(&id)?))
+            let prepared = prepare(db)?;
+            let response = format!("{{\"branch\":{}}}", quoted(&prepared.id)?);
+            let result = runtime::owned(db, session, owner).and_then(|tx| {
+                register(&tx, &prepared, session, turn, &label)?;
+                journal(&tx, &response)?;
+                tx.commit()?;
+                Ok(response)
+            });
+            if result.is_err() {
+                abandon(prepared);
+            }
+            result
         }
         "branch_diff" => {
             let id = crate::store::json_text(db, args, "$.branch")?.ok_or("missing branch")?;
-            diff_json(db, &id)
+            let response = diff_json(db, &id)?;
+            let tx = runtime::owned(db, session, owner)?;
+            journal(&tx, &response)?;
+            tx.commit()?;
+            Ok(response)
         }
         "branch_commit" => {
             let id = crate::store::json_text(db, args, "$.branch")?.ok_or("missing branch")?;
-            commit(db, &id, session, turn, owner)
+            commit_with(db, &id, session, turn, owner, Some(journal))
         }
         "branch_discard" => {
             let id = crate::store::json_text(db, args, "$.branch")?.ok_or("missing branch")?;
-            discard(db, &id)
+            let found: Option<(String, Option<String>)> = db
+                .tuple("SELECT state,path FROM _wasm_branches WHERE id=?", [&id])
+                .optional()?;
+            let (state, path) = found.ok_or_else(|| format!("unknown branch {id}"))?;
+            if state != "active" {
+                return Err(format!("branch {id} is already {state}").into());
+            }
+            let response = format!("{{\"branch\":{},\"discarded\":true}}", quoted(&id)?);
+            let tx = runtime::owned(db, session, owner)?;
+            tx.execute(
+                "UPDATE _wasm_branches SET state='discarded', finished=unixepoch() WHERE id=? AND state='active'",
+                [&id],
+            )?;
+            journal(&tx, &response)?;
+            tx.commit()?;
+            if let Some(path) = path {
+                remove_files(Path::new(&path));
+            }
+            Ok(response)
         }
         _ => Err(format!("unknown branch effect {kind}").into()),
     }
@@ -982,7 +1156,6 @@ pub struct Candidate {
 }
 
 struct CandidateOutcome {
-    index: usize,
     branch_id: String,
     label: String,
     ok: bool,
@@ -1002,9 +1175,8 @@ pub fn race_candidates(
     let destructive = may_destroy(main_db, session, turn, owner)?;
     let mut handles = Vec::with_capacity(candidates.len());
     for (idx, c) in candidates.iter().enumerate() {
-        let id = fork(main_db, session, turn, &c.label)?;
-        let path = branch_path(main_db, &id)?;
-        handles.push((idx, id, path, c));
+        let forked = fork(main_db, session, turn, &c.label)?;
+        handles.push((idx, forked.id, forked.path, c));
     }
     let outcomes: Vec<CandidateOutcome> = std::thread::scope(|scope| {
         let mut jobs = Vec::new();
@@ -1014,65 +1186,38 @@ pub fn race_candidates(
             jobs.push(scope.spawn(move || {
                 let run = (|| -> Result<()> {
                     let mut bdb = store::connect(&path.to_string_lossy())?;
-                    match cand.language.as_str() {
-                        "sql" | "reads" => {
-                            let policy = Policy {
-                                replay: false,
-                                destructive,
-                                delivery: false,
-                                reads: cand.language == "reads",
-                                max_rows: 100,
-                                max_chars: 16000,
-                                timeout: Duration::from_secs(5),
-                            };
-                            bdb.execute_batch("BEGIN IMMEDIATE")?;
-                            sandbox::run(&mut bdb, turn, &cand.code, policy, None)?;
-                            bdb.execute_batch("COMMIT")?;
-                        }
-                        "wat" | "wasm" | "wasi" | "python" => {
-                            crate::wasm::runtime::run_in_branch(
-                                &mut bdb,
-                                &session_s,
-                                turn,
-                                &call_id,
-                                &cand.language,
-                                &cand.code,
-                            )?;
-                        }
-                        other => return Err(format!("unsupported race language {other}").into()),
-                    }
-                    verify_branch_sql(&mut bdb, turn, &cand.verify_sql)?;
+                    exec_on_branch(
+                        &mut bdb,
+                        &session_s,
+                        turn,
+                        &call_id,
+                        &cand.language,
+                        &cand.code,
+                        destructive,
+                    )?
+                    .ok_or_else(|| format!("unsupported race language {}", cand.language))?;
+                    sandbox::verify(&mut bdb, turn, &cand.verify_sql)?;
                     Ok(())
                 })();
-                match run {
-                    Ok(()) => CandidateOutcome {
-                        index: *idx,
-                        branch_id: branch_id.clone(),
-                        label: cand.label.clone(),
-                        ok: true,
-                        detail: "verified".into(),
-                    },
-                    Err(e) => CandidateOutcome {
-                        index: *idx,
-                        branch_id: branch_id.clone(),
-                        label: cand.label.clone(),
-                        ok: false,
-                        detail: e.to_string(),
-                    },
+                let (ok, detail) = match run {
+                    Ok(()) => (true, "verified".to_owned()),
+                    Err(e) => (false, e.to_string()),
+                };
+                CandidateOutcome {
+                    branch_id: branch_id.clone(),
+                    label: cand.label.clone(),
+                    ok,
+                    detail,
                 }
             }));
         }
         jobs.into_iter().map(|j| j.join().unwrap()).collect()
     });
 
-    let winner_idx = outcomes
-        .iter()
-        .filter(|o| o.ok)
-        .min_by_key(|o| o.index)
-        .map(|o| o.index);
+    let winner = outcomes.iter().position(|o| o.ok);
     let mut commit_info = None;
-    for outcome in &outcomes {
-        if Some(outcome.index) == winner_idx {
+    for (i, outcome) in outcomes.iter().enumerate() {
+        if Some(i) == winner {
             commit_info = Some(commit(main_db, &outcome.branch_id, session, turn, owner));
             if matches!(commit_info, Some(Err(_))) {
                 let _ = discard(main_db, &outcome.branch_id);
@@ -1107,6 +1252,37 @@ pub fn race_candidates(
     }
 }
 
+fn exec_on_branch(
+    bdb: &mut Connection,
+    session: &str,
+    turn: i64,
+    call_id: &str,
+    lang: &str,
+    code: &str,
+    destructive: bool,
+) -> Result<Option<String>> {
+    if matches!(lang, "wat" | "wasm" | "wasi" | "python") {
+        return crate::wasm::runtime::run_in_branch(bdb, session, turn, call_id, lang, code)
+            .map(Some);
+    }
+    if lang != "sql" && lang != "reads" {
+        return Ok(None);
+    }
+    let policy = Policy {
+        replay: false,
+        destructive,
+        delivery: false,
+        reads: lang == "reads",
+        max_rows: 100,
+        max_chars: 16000,
+        timeout: Duration::from_secs(5),
+    };
+    bdb.execute_batch("BEGIN IMMEDIATE")?;
+    let out = sandbox::run(bdb, turn, code, policy, None)?;
+    bdb.execute_batch("COMMIT")?;
+    Ok(Some(out))
+}
+
 pub const USAGE: &str = "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...";
 
 pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
@@ -1122,36 +1298,17 @@ pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
             )?;
         }
         "fork" if rest.len() == 1 => {
-            println!("{}", fork(db, "cli", 0, &rest[0])?);
+            println!("{}", fork(db, "cli", 0, &rest[0])?.id);
         }
         "exec" if rest.len() == 3 => {
             let (path, _) = load_active(db, &rest[0])?;
             let lang = &rest[1];
-            let code = if Path::new(&rest[2]).exists() {
-                std::fs::read_to_string(&rest[2])?
-            } else {
-                rest[2].clone()
-            };
+            let code = crate::wasm::read_or_inline(&rest[2])?;
             let mut bdb = store::connect(&path.to_string_lossy())?;
-            let out = match lang.as_str() {
-                "sql" | "reads" => {
-                    let policy = Policy {
-                        replay: false,
-                        destructive: true,
-                        delivery: false,
-                        reads: lang == "reads",
-                        max_rows: 100,
-                        max_chars: 16000,
-                        timeout: Duration::from_secs(5),
-                    };
-                    bdb.execute_batch("BEGIN IMMEDIATE")?;
-                    let res = sandbox::run(&mut bdb, 0, &code, policy, None)?;
-                    bdb.execute_batch("COMMIT")?;
-                    res
-                }
-                _ => {
-                    let call_id: String =
-                        bdb.scalar("SELECT 'branch-cli-' || hex(randomblob(16))", [])?;
+            let call_id: String = bdb.scalar("SELECT 'branch-cli-' || hex(randomblob(16))", [])?;
+            let out = match exec_on_branch(&mut bdb, "cli", 0, &call_id, lang, &code, true)? {
+                Some(out) => out,
+                None => {
                     crate::wasm::runtime::run_in_branch(&mut bdb, "cli", 0, &call_id, lang, &code)?
                 }
             };
@@ -1167,11 +1324,7 @@ pub fn command(db: &mut Connection, args: &[String]) -> Result<()> {
             println!("{}", discard(db, &rest[0])?);
         }
         "race" if rest.len() == 1 => {
-            let raw = if Path::new(&rest[0]).exists() {
-                std::fs::read_to_string(&rest[0])?
-            } else {
-                rest[0].clone()
-            };
+            let raw = crate::wasm::read_or_inline(&rest[0])?;
             let candidates: Vec<Candidate> = deser_json::from_str(&raw)?;
             println!("{}", race_candidates(db, "cli", 0, "cli", &candidates)?);
         }

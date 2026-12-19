@@ -109,8 +109,7 @@ fn dispatch() -> Result<()> {
     if has("review")
         && (!matches!(args, [] | [_])
             || !matches!(cmd, None | Some("--new" | "-c"))
-            || !std::io::IsTerminal::is_terminal(&std::io::stdin())
-            || !std::io::IsTerminal::is_terminal(&std::io::stdout()))
+            || !crate::workspace::interactive())
     {
         return Err("--review requires interactive chat without a prompt".into());
     }

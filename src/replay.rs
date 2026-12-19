@@ -2,7 +2,8 @@ use crate::store::Query;
 use crate::{
     Result, local,
     sandbox::{self, Binding, Policy},
-    team,
+    store,
+    wasm::compile::{compile_candidate, execute_artifact_cached},
 };
 use rusqlite::{
     Connection, OptionalExtension,
@@ -47,10 +48,7 @@ fn live(db: &mut Connection, mcp: &Mcp, seq: i64, request: &str) -> Result<Strin
     let (ok, response) =
         match crate::tools::run_subcall(db, session, turn, owner, &token, &op, &args) {
             Ok(raw) => (true, raw),
-            Err(e) => (
-                false,
-                db.scalar::<String>("SELECT json_object('error',?)", [e.to_string()])?,
-            ),
+            Err(e) => (false, crate::store::json_err(db, &e.to_string())?),
         };
     let tx = crate::runtime::owned(db, session, owner)?;
     tx.execute(
@@ -93,7 +91,7 @@ fn snapshot(db: &Connection) -> Result<Connection> {
     Ok(copy)
 }
 
-fn schema(db: &Connection) -> Result<String> {
+pub(crate) fn schema(db: &Connection) -> Result<String> {
     Ok(db.scalar("SELECT digest FROM _replay_schema", [])?)
 }
 
@@ -103,8 +101,8 @@ fn policy(db: &Connection) -> Result<Policy> {
         reads: true,
         destructive: false,
         delivery: false,
-        max_rows: team::cfg(db, "max_rows", 50)?.clamp(0, 1000) as usize,
-        max_chars: team::cfg(db, "max_chars", 8000)?.clamp(0, 64000) as usize,
+        max_rows: store::cfg(db, "max_rows", 50)?.clamp(0, 1000) as usize,
+        max_chars: store::cfg(db, "max_chars", 8000)?.clamp(0, 64000) as usize,
         timeout: sandbox::sql_timeout(db)?.min(Duration::from_secs(2)),
     })
 }
@@ -122,6 +120,23 @@ fn read(
     sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)
 }
 
+fn accel_payload(
+    db: &mut Connection,
+    sql: Option<&str>,
+    input: &str,
+    p: Policy,
+    deadline: Instant,
+) -> Result<String> {
+    let Some(q) = sql else {
+        return Ok(input.to_owned());
+    };
+    let rows = read(db, q, None, p, deadline)?;
+    Ok(db.scalar(
+        "SELECT json_object('input', json(?1), 'rows', ?2)",
+        params![input, rows],
+    )?)
+}
+
 fn compute(
     db: &mut Connection,
     lang: &str,
@@ -137,13 +152,7 @@ fn compute(
     }
     if matches!(lang, "wat" | "wasm") {
         let compiled = crate::wasm::compile_wat_or_wasm(code.as_bytes())?;
-        let out = crate::wasm::run_pure_json(
-            &compiled,
-            "run",
-            input.unwrap_or("null"),
-            crate::wasm::DEFAULT_FUEL,
-            crate::wasm::DEFAULT_MEMORY,
-        )?;
+        let out = crate::wasm::run_pure_json(&compiled, "run", input.unwrap_or("null"))?;
         if out.chars().count() > p.max_chars {
             return Err("replay output too large".into());
         }
@@ -152,10 +161,10 @@ fn compute(
     if lang != "python" {
         return Err("replay accepts only reads, python, wat and wasm".into());
     }
-    if Instant::now() >= deadline.get() {
+    let remaining = deadline.get().saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
         return Err("replay timeout".into());
     }
-    let remaining = deadline.get().saturating_duration_since(Instant::now());
     let mut seq = 0;
     let mut consumed = Vec::new();
     crate::wasm::cpython::run_replay(db, code, input, p.max_chars, remaining, |conn, request| {
@@ -214,13 +223,14 @@ fn original(
 }
 
 #[derive(deser::Deserialize)]
-struct Candidate {
+pub(crate) struct Candidate {
     skill: String,
     language: String,
     code: String,
     description: String,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Evaluation {
     Output(String),
     Checked {
@@ -228,6 +238,7 @@ pub enum Evaluation {
         schema: String,
         verification: Option<(i64, String)>,
         wasm: Option<crate::wasm::compile::CompiledArtifact>,
+        candidate: Candidate,
     },
 }
 
@@ -244,7 +255,7 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
             original(&mut db, result, &deadline, &Cell::new(false))?.1,
         ));
     }
-    if team::cfg(&db, "auto_skills", 1)? == 0 {
+    if store::cfg(&db, "auto_skills", 1)? == 0 {
         return Err("automatic learning is disabled".into());
     }
     let hash = schema(&db)?;
@@ -322,31 +333,33 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
     let wasm = if proposal.is_some() && !used.get() && !crate::mcp::calls(&candidate.code) {
-        let maybe = crate::wasm::compile::compile_candidate(&candidate.language, &candidate.code)?;
-        if let Some(ref artifact) = maybe {
+        (|| -> Result<_> {
+            let Some(artifact) = compile_candidate(&candidate.language, &candidate.code)? else {
+                return Ok(None);
+            };
             let p = policy(&db)?;
-            let mut parity_ok = true;
             for ((_, input, _), expected) in cases.iter().zip(&cached_expected) {
-                let rows_out = match artifact.sql.as_deref() {
-                    Some(sql) => Some(read(&mut db, sql, None, p, deadline.get())?),
-                    None => None,
-                };
-                let actual = crate::wasm::compile::execute_artifact(
-                    &artifact.wasm,
-                    artifact.sql.as_deref(),
-                    artifact.has_filter,
-                    rows_out.as_deref(),
-                    input,
-                );
-                if !matches!(actual, Ok(ref out) if out == expected) {
-                    parity_ok = false;
-                    break;
+                let rows_out = artifact
+                    .sql
+                    .as_deref()
+                    .map(|sql| read(&mut db, sql, None, p, deadline.get()))
+                    .transpose()?;
+                if !matches!(
+                    execute_artifact_cached(
+                        &artifact.wasm,
+                        None,
+                        artifact.sql.as_deref(),
+                        artifact.has_filter,
+                        rows_out.as_deref(),
+                        input
+                    ),
+                    Ok(ref out) if out == expected
+                ) {
+                    return Ok(None);
                 }
             }
-            if parity_ok { maybe } else { None }
-        } else {
-            None
-        }
+            Ok(Some(artifact))
+        })()?
     } else {
         None
     };
@@ -355,24 +368,25 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
         schema: hash,
         verification: proposal.map(|id| (id, args.to_owned())),
         wasm,
+        candidate,
     })
 }
 
 impl Evaluation {
     pub fn save(self, db: &Connection, turn: i64, started: Instant) -> Result<String> {
-        let (spec, hash, verification, wasm) = match self {
+        let (spec, hash, verification, wasm, c) = match self {
             Self::Output(output) => return Ok(output),
             Self::Checked {
                 spec,
                 schema,
                 verification,
                 wasm,
-            } => (spec, schema, verification, wasm),
+                candidate,
+            } => (spec, schema, verification, wasm, candidate),
         };
-        if schema(db)? != hash || team::cfg(db, "auto_skills", 1)? == 0 {
+        if schema(db)? != hash || store::cfg(db, "auto_skills", 1)? == 0 {
             return Err("workspace changed, repeat evaluation".into());
         }
-        let c: Candidate = deser_json::from_str(&spec)?;
         if db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1
              UNION ALL SELECT 1 FROM _specializations WHERE skill=?1
@@ -443,8 +457,10 @@ pub fn accelerate_skill(
         )
         .optional()?
         .ok_or("skill must be verified on the current workspace schema before acceleration")?;
-    let Some(artifact) = compiled.or(crate::wasm::compile::compile_candidate(language, code)?)
-    else {
+    let Some(artifact) = (match compiled {
+        Some(artifact) => Some(artifact),
+        None => compile_candidate(language, code)?,
+    }) else {
         return Err(format!("could not compile {language} accelerator for {skill}").into());
     };
     let deadline = Cell::new(Instant::now() + Duration::from_secs(15));
@@ -467,24 +483,9 @@ pub fn accelerate_skill(
             &Mcp::Recorded(0, String::new()),
             &Cell::new(false),
         )?;
-        let payload = match sql {
-            Some(q) => {
-                let rows_text = read(&mut db, q, None, p, deadline.get())?;
-                db.scalar::<String>(
-                    "SELECT json_object('input', json(?1), 'rows', ?2)",
-                    params![input, rows_text],
-                )?
-            }
-            None => input.clone(),
-        };
-        let actual = crate::wasm::run_pure_json(
-            &artifact.wasm,
-            "run",
-            &payload,
-            crate::wasm::DEFAULT_FUEL,
-            crate::wasm::DEFAULT_MEMORY,
-        )
-        .map_err(|e| format!("WASM accelerator failed parity case {}: {e}", i + 1))?;
+        let payload = accel_payload(&mut db, sql, input, p, deadline.get())?;
+        let actual = crate::wasm::run_pure_json(&artifact.wasm, "run", &payload)
+            .map_err(|e| format!("WASM accelerator failed parity case {}: {e}", i + 1))?;
         if actual != expected {
             return Err(format!(
                 "WASM accelerator parity mismatch on case {}: got {actual}, expected {expected}",
@@ -508,7 +509,7 @@ pub fn accelerate_skill(
         "udf-json-v1",
         &accel_lang,
         &skill_sha,
-        &stored_source,
+        Some(&stored_source),
         &hash,
         &artifact.wasm,
     )?;
@@ -552,27 +553,14 @@ pub fn execute(
                     .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
                 let payload = match sql_opt.as_deref() {
                     Some(q) => {
-                        if let Ok(rows_text) = read(db, q, None, policy(db)?, deadline.get()) {
-                            db.scalar::<String>(
-                                "SELECT json_object('input', json(?1), 'rows', ?2)",
-                                params![&input, rows_text],
-                            )
-                            .ok()
-                        } else {
-                            None
-                        }
+                        let p = policy(db)?;
+                        accel_payload(db, Some(q), &input, p, deadline.get()).ok()
                     }
                     None => Some(input.clone()),
                 };
                 if let Some(p) = payload
-                    && let Ok(out) = crate::wasm::run_pure_json_cached(
-                        &wasm,
-                        pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
-                        "run",
-                        &p,
-                        crate::wasm::DEFAULT_FUEL,
-                        crate::wasm::DEFAULT_MEMORY,
-                    )
+                    && let Ok(out) =
+                        crate::wasm::run_pure_json_cached(&wasm, pre.as_ref(), "run", &p)
                 {
                     return Ok(out);
                 }
@@ -582,15 +570,17 @@ pub fn execute(
                 } else {
                     None
                 };
+                let has_filter = plan
+                    .as_ref()
+                    .is_some_and(crate::wasm::compile::Tier2Plan::has_filter);
                 let sql = plan.as_ref().map(|p| p.sql.as_str());
-                let has_filter = plan.as_ref().is_some_and(|p| p.op.is_some());
                 let rows_out = match sql {
                     Some(q) => Some(read(db, q, None, policy(db)?, deadline.get())?),
                     None => None,
                 };
                 if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
                     &wasm,
-                    pre.as_ref().map(|(k, b)| (k.as_str(), b.as_slice())),
+                    pre.as_ref(),
                     sql,
                     has_filter,
                     rows_out.as_deref(),
@@ -647,7 +637,7 @@ pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<(
         std::sync::Mutex::new(None);
     let pattern: Option<String> = db.scalar("SELECT pattern FROM _learning_policy", [])?;
     let rule = pattern.and_then(|pattern| {
-        let mut cache = POLICY_REGEX.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = crate::store::lock(&POLICY_REGEX);
         if let Some((cached, compiled)) = cache.as_ref()
             && *cached == pattern
         {
@@ -685,10 +675,14 @@ pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<(
     Ok(())
 }
 
+fn finished(text: &str) -> String {
+    text.replace("{finished}", include_str!("../sql/finished.sql"))
+}
+
 pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
     db.execute(include_str!("../sql/retire.sql"), [])?;
     let pair: Option<(String, String, String, i64, i64, String, i64, String, i64)> = db
-        .tuple(include_str!("../sql/examples.sql"), [turn])
+        .tuple(&finished(include_str!("../sql/examples.sql")), [turn])
         .optional()?;
     if let Some((template, source, ddl, first, second, original, a, other, b)) = pair {
         let digest = crate::sha256(format!("{template}\0{ddl}"));
@@ -741,7 +735,8 @@ pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
     }
     static FROM: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)").unwrap());
-    let drafts = db.tuples::<(i64, String)>(include_str!("../sql/repeated.sql"), [turn])?;
+    let drafts =
+        db.tuples::<(i64, String)>(&finished(include_str!("../sql/repeated.sql")), [turn])?;
     for (id, query) in drafts {
         let Some(table) = FROM.captures(&query).map(|c| c[1].to_lowercase()) else {
             continue;

@@ -1,0 +1,62 @@
+{
+ "replies": [
+  {
+   "id": "sp",
+   "exec": {
+    "language": "python",
+    "code": "request('spawn', {'task': 'Foreign task'})"
+   }
+  },
+  {
+   "text": "Done."
+  },
+  {
+   "id": "sp",
+   "exec": {
+    "language": "python",
+    "code": "request('spawn', {'task': 'Own task'})"
+   }
+  },
+  {
+   "id": "foreign",
+   "exec": {
+    "language": "python",
+    "code": "request('cancel_task', {'task': 1})"
+   }
+  },
+  {
+   "id": "text",
+   "exec": {
+    "language": "python",
+    "code": "request('cancel_task', {'task': 'two'})"
+   }
+  },
+  {
+   "id": "huge",
+   "exec": {
+    "language": "python",
+    "code": "request('cancel_task', {'task': 9223372036854775808})"
+   }
+  },
+  {
+   "id": "own",
+   "exec": {
+    "language": "python",
+    "code": "request('cancel_task', {'task': 2})"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "turns": [
+  {
+   "session": "other",
+   "prompt": "Spawn one task."
+  },
+  {
+   "session": "parent",
+   "prompt": "Spawn one task and cancel tasks."
+  }
+ ]
+}

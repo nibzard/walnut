@@ -1,0 +1,70 @@
+{
+  "python": true,
+  "config": {
+    "max_chars": "200"
+  },
+  "setup": "INSERT INTO _mcp_servers(name,argv,policy,auto) VALUES('stub','[\"python3\",\"stub.py\"]','allow',0);\nINSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('stub','add',1,0,1),('stub','fail',0,1,0);\nINSERT INTO _mcp_resources(server,uri,name) VALUES('stub','stub://readme','readme'),('stub','stub://big','big');\nINSERT INTO _mcp_chats(session,server,attached) VALUES('agent-mcp','stub',1);\n",
+  "turns": [
+    {
+      "prompt": "Use the tools.",
+      "session": "mcp"
+    },
+    {
+      "prompt": "Use the tools again.",
+      "session": "other"
+    }
+  ],
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('mcp_call', {'server': 'stub', 'tool': 'add', 'arguments': {'a': 2, 'b': 3}})"
+      },
+      "id": "c1"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('mcp_call', {'server': 'stub', 'tool': 'fail', 'arguments': {'key': 'k1'}})"
+      },
+      "id": "c2"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('mcp_read', {'server': 'stub', 'uri': 'stub://readme'})"
+      },
+      "id": "c3"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('mcp_read', {'server': 'stub', 'uri': 'stub://big'})"
+      },
+      "id": "c4"
+    },
+    {
+      "text": "done"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('mcp_call', {'server': 'stub', 'tool': 'add', 'arguments': {'a': 4}})"
+      },
+      "id": "d1"
+    },
+    {
+      "text": "done"
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "mcp",
+        "auto",
+        "stub",
+        "off"
+      ]
+    }
+  ]
+}

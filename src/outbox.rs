@@ -1,19 +1,15 @@
 use crate::Result;
-use crate::store::Query;
-use regex::Regex;
+use crate::store::{self, Query};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 use ureq::http::{Request, Uri};
 
 fn destination(url: &str) -> Result<Uri> {
-    let uri: Uri = url.parse().map_err(|_| "invalid webhook URL")?;
-    if !matches!(uri.scheme_str(), Some("https" | "http"))
-        || uri.host().is_none_or(str::is_empty)
-        || uri.authority().is_none_or(|a| a.as_str().contains('@'))
-    {
-        return Err("use an HTTP or HTTPS webhook URL without credentials".into());
-    }
-    Ok(uri)
+    crate::sources::http_uri(
+        url,
+        "invalid webhook URL",
+        "use an HTTP or HTTPS webhook URL without credentials",
+    )
 }
 
 fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
@@ -24,20 +20,12 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         )?
         .ok_or("webhook payload needs a nonempty url field")?;
     let uri = destination(&url)?;
-    static SECRET: std::sync::LazyLock<Regex> =
-        std::sync::LazyLock::new(|| Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
-    let mut filled = String::new();
-    let mut pos = 0;
-    for cap in SECRET.captures_iter(payload) {
+    let filled = store::secrets(payload, |name| {
         if uri.scheme_str() != Some("https") {
             return Err("webhook credentials require HTTPS".into());
         }
         let (secret, hosts): (String, String) = db
-            .query_row(
-                "SELECT value,hosts FROM _secrets WHERE name=?",
-                [&cap[1]],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .tuple("SELECT value,hosts FROM _secrets WHERE name=?", [name])
             .map_err(|_| "unknown webhook secret")?;
         if !hosts
             .split(',')
@@ -45,13 +33,9 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         {
             return Err("secret not allowed for this host".into());
         }
-        let span = cap.get(0).unwrap();
-        filled.push_str(&payload[pos..span.start()]);
         let escaped = deser_json::to_string(&secret)?;
-        filled.push_str(&escaped[1..escaped.len() - 1]);
-        pos = span.end();
-    }
-    filled.push_str(&payload[pos..]);
+        Ok(escaped[1..escaped.len() - 1].to_string())
+    })?;
     let (url, method, headers, body): (String, String, String, String) = db.tuple(
         "SELECT ?1->>'url',coalesce(?1->>'method','POST'),coalesce(?1->'headers','{}'),
     CASE WHEN json_type(?1,'$.body')='text' THEN ?1->>'body' ELSE coalesce(?1->'body','null') END",
@@ -82,7 +66,7 @@ fn webhook(db: &Connection, payload: &str, key: &str) -> Result<()> {
         }
     }
     let req = req.body(body).map_err(|_| "invalid webhook request")?;
-    let agent = if crate::team::cfg(db, "webhook_private", 0)? != 0 {
+    let agent = if crate::store::cfg(db, "webhook_private", 0)? != 0 {
         crate::tls::agent(30)?
     } else {
         crate::sources::pinned(&uri, 30)?
@@ -108,7 +92,7 @@ pub fn deliver(db: &Connection) -> Result<usize> {
     if !db.is_autocommit() {
         return Err("delivery requires a committed workspace".into());
     }
-    let claim: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+    let claim = store::token(db)?;
     let unknown = db.column::<i64>("UPDATE outbox SET status='unknown',claim=NULL,claimed_until=NULL,
         error='outcome unknown after '||attempts||' attempts; check the receiver, then set status to sent or failed'
         WHERE status='pending' AND attempts>=5 AND claimed_until<=unixepoch('subsec') RETURNING id", [])?;

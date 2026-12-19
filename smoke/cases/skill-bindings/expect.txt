@@ -1,0 +1,81 @@
+agent-first	2	[1] n
+42
+agent-first	2	[1] n
+5
+agent-second	11	[1] n
+10
+agent-propose	18	Proposal 1 saved. Verify on a later completed turn.
+agent-propose	18	error: replay mismatch for result 5
+agent-propose	18	error: bind JSON with :input
+agent-propose	18	error: use :input for the JSON argument
+agent-propose	18	error: use a short skill name and a description of up to 500 characters
+agent-later	34	[1] n
+6
+agent-use	42	[1] n
+6
+agent-use	42	Verified skill inc
+agent-use	42	[1] n
+101
+agent-use	42	[1] n
+-2
+agent-use	42	[1] n
+NULL
+agent-use	42	error: append one JSON input
+agent-use	42	[1] n
+NULL
+agent-use	42	error: append one JSON input
+agent-use	42	[1] n
+42
+agent-use	42	[1] n
+10
+agent-bind	68	[1] v	k
+7	integer
+agent-bind	68	[1] v	k
+-3	integer
+agent-bind	68	[1] t
+68
+agent-bind	68	[1] t	v
+68	5
+agent-bind	68	[1] v	t
+5	68
+agent-bind	68	[1] a
+1
+agent-bind	68	error: batch rolled back: only reads skills with :value accept an integer
+agent-bind	68	error: batch rolled back: expected one :value parameter in a read skill
+agent-bind	68	error: batch rolled back: expected one :value parameter in a read skill
+agent-bind	68	error: batch rolled back: expected one :value parameter in a read skill
+agent-bind	68	error: batch rolled back: append one integer to the skill name
+agent-bind	68	error: expected skill name and one integer
+agent-bind	68	error: expected skill name and one integer
+agent-bind	68	[1] t
+68
+agent-bind	68	error: batch rolled back: Wrong number of parameters passed to query. Got 0, needed 1
+agent-bind	68	error: batch rolled back: Wrong number of parameters passed to query. Got 0, needed 1
+42	s11	inc	reads	1	50
+42	s12	inc	reads	1	52
+42	s13	inc	reads	1	54
+42	s15	inc	reads	1	58
+68	s19	rv	reads	1	72
+68	s20	rv	reads	1	74
+68	s21	rt	reads	1	76
+68	s22	rtv	reads	1	78
+68	s23	vt	reads	1	80
+68	s24	r0	reads	1	82
+68	s25	r0	reads	0	84
+68	s26	rx	reads	0	86
+68	s27	rmix	reads	0	88
+68	s28	rvx	reads	0	90
+68	s29	rv	reads	0	92
+68	s19	7
+68	s20	-3
+68	s22	5
+68	s23	5
+68	s25	7
+68	s26	7
+68	s27	7
+68	s28	7
+42	s11	1	{"a":100}
+42	s12	1	{"a":-3}
+42	s13	1	{}
+42	s15	1	5
+1	inc	18	21	42	{"proposal":1,"cases":[[38,{"a":5}]]}	{"skill":"inc","language":"reads","code":"SELECT (:input->>'a') + 1 AS n","description":"add one","cases":[[5,{"a":41}],[14,{"a":9}]]}

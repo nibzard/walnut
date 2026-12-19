@@ -1,0 +1,189 @@
+{
+  "commands": [
+    {
+      "args": [
+        "wasm",
+        "install-pkg"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 usage: walnut wasm install-pkg <wheel_or_zip> ..."
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "good.zip"
+      ],
+      "reply": "installed 6 files (54 bytes) under /workspace/.pylib"
+    },
+    {
+      "args": [
+        "sql",
+        "select path, kind, mode, size from fs_entries where path != '/' order by path"
+      ],
+      "contains": [
+        "/.pylib\tdir\t493\t0\n/.pylib/back\tdir\t493\t0\n/.pylib/back/slash.py\tfile\t420\t9\n/.pylib/docs\tdir\t493\t0\n/.pylib/docs/readme.txt\tfile\t420\t6\n/.pylib/pkg\tdir\t493\t0\n/.pylib/pkg/__init__.py\tfile\t420\t0\n/.pylib/pkg/mod.py\tfile\t420\t22\n/.pylib/pkg/sub\tdir\t493\t0\n/.pylib/pkg/sub/deep.py\tfile\t420\t9\n/.pylib/top.py\tfile\t420\t8"
+      ]
+    },
+    {
+      "args": [
+        "sql",
+        "select count(*) from fs_entries"
+      ],
+      "reply": "12"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "more.zip",
+        "native.zip"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 native extension binary is not permitted in WASI sandbox: pkg/bad.so"
+    },
+    {
+      "args": [
+        "sql",
+        "select count(*) from fs_entries"
+      ],
+      "reply": "12"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "native.zip"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 native extension binary is not permitted in WASI sandbox: pkg/bad.so"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "escape.zip"
+      ],
+      "reply": "installed 1 files (7 bytes) under /workspace/.pylib"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "notzip.bin"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 invalid Zip archive: Could not find EOCD"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "missing.zip"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 No such file or directory (os error 2)"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "empty.zip"
+      ],
+      "reply": "installed 0 files (0 bytes) under /workspace/.pylib"
+    },
+    {
+      "args": [
+        "sql",
+        "select id, turn, sql from _undo order by id"
+      ],
+      "contains": [
+        "1\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 1\n2\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 2\n3\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 3\n4\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 1\n5\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 4\n6\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 2\n7\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 5\n8\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 6\n9\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 3\n10\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 7\n11\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 8\n12\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 4\n13\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 9\n14\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 10\n15\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 5\n16\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 11\n17\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 6\n18\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 12\n19\t0\tDELETE FROM \"fs_blobs\" WHERE rowid = 7\n20\t0\tDELETE FROM \"fs_entries\" WHERE rowid = 13"
+      ]
+    },
+    {
+      "args": [
+        "undo",
+        "0"
+      ],
+      "reply": "undid turn 0: 20 changes"
+    },
+    {
+      "args": [
+        "sql",
+        "select count(*) from fs_entries"
+      ],
+      "reply": "0"
+    },
+    {
+      "args": [
+        "sql",
+        "select count(*) from fs_blobs"
+      ],
+      "reply": "0"
+    },
+    {
+      "args": [
+        "undo",
+        "0"
+      ],
+      "reply": "nothing to undo"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "good.zip"
+      ],
+      "reply": "installed 6 files (54 bytes) under /workspace/.pylib"
+    },
+    {
+      "args": [
+        "wasm",
+        "install-pkg",
+        "escape.zip",
+        "missing.zip"
+      ],
+      "status": 1,
+      "error": "Walnut \u00b7 No such file or directory (os error 2)"
+    },
+    {
+      "args": [
+        "sql",
+        "select count(*) from fs_entries where path like '/.pylib%'"
+      ],
+      "reply": "11"
+    },
+    {
+      "args": [
+        "fs",
+        "ls",
+        "/.pylib/pkg"
+      ],
+      "reply": "/.pylib/pkg/sub/deep.py\tfile\t9\tef599627e153"
+    },
+    {
+      "args": [
+        "fs",
+        "usage"
+      ],
+      "reply": "live\t6\t54"
+    },
+    {
+      "args": [
+        "fs",
+        "cat",
+        "/.pylib/docs/readme.txt"
+      ],
+      "reply": "hello"
+    }
+  ],
+  "files": [
+    "work/empty.zip",
+    "work/escape.zip",
+    "work/good.zip",
+    "work/more.zip",
+    "work/native.zip",
+    "work/notzip.bin"
+  ]
+}

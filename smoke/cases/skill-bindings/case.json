@@ -1,0 +1,295 @@
+{
+  "setup": "INSERT INTO skills VALUES ('rv','reads','SELECT :value AS v, typeof(:value) AS k'),('rt','reads','SELECT :turn AS t'),('rtv','reads','SELECT :turn AS t, :value AS v'),('vt','reads','SELECT :value AS v, :turn AS t'),('r0','reads','SELECT 1 AS a'),('rx','reads','SELECT :other AS o'),('rmix','reads','SELECT ?1 AS q, :value AS v'),('rvx','reads','SELECT :value AS v, :other AS o');",
+  "replies": [
+    {
+      "id": "s1",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 41 + 1 AS n"
+      }
+    },
+    {
+      "id": "s2",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 5 AS n"
+      }
+    },
+    {
+      "text": "Two sums."
+    },
+    {
+      "id": "s3",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 9 + 1 AS n"
+      }
+    },
+    {
+      "text": "One sum."
+    },
+    {
+      "id": "s4",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"skill\": \"inc\", \"language\": \"reads\", \"code\": \"SELECT (:input->>'a') + 1 AS n\", \"description\": \"add one\", \"cases\": [[5, {\"a\": 41}], [14, {\"a\": 9}]]})"
+      }
+    },
+    {
+      "id": "s5",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"skill\": \"bad\", \"language\": \"reads\", \"code\": \"SELECT (:input->>'a') + 2 AS n\", \"description\": \"wrong\", \"cases\": [[5, {\"a\": 41}], [14, {\"a\": 9}]]})"
+      }
+    },
+    {
+      "id": "s6",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"skill\": \"two\", \"language\": \"reads\", \"code\": \"SELECT :input->>'a' AS a, :other AS o\", \"description\": \"two\", \"cases\": [[5, {\"a\": 41}], [14, {\"a\": 9}]]})"
+      }
+    },
+    {
+      "id": "s7",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"skill\": \"const\", \"language\": \"reads\", \"code\": \"SELECT 1 AS n\", \"description\": \"constant\", \"cases\": [[5, {\"a\": 41}], [14, {\"a\": 9}]]})"
+      }
+    },
+    {
+      "id": "s8",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"skill\": \"named\", \"language\": \"reads\", \"code\": \"SELECT (:input->>'a') + 1 AS n\", \"description\": \"\", \"cases\": [[5, {\"a\": 41}], [14, {\"a\": 9}]]})"
+      }
+    },
+    {
+      "text": "Proposed."
+    },
+    {
+      "id": "later1",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 5 + 1 AS n"
+      }
+    },
+    {
+      "id": "later2",
+      "text": "One more sum."
+    },
+    {
+      "id": "s9",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT 5 + 1 AS n"
+      }
+    },
+    {
+      "id": "s10",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"proposal\": 1, \"cases\": [[38, {\"a\": 5}]]})"
+      }
+    },
+    {
+      "id": "s11",
+      "exec": {
+        "language": "skill",
+        "code": "inc {\"a\": 100}"
+      }
+    },
+    {
+      "id": "s12",
+      "exec": {
+        "language": "skill",
+        "code": "inc {\"a\": -3}"
+      }
+    },
+    {
+      "id": "s13",
+      "exec": {
+        "language": "skill",
+        "code": "inc {}"
+      }
+    },
+    {
+      "id": "s14",
+      "exec": {
+        "language": "skill",
+        "code": "inc not json"
+      }
+    },
+    {
+      "id": "s15",
+      "exec": {
+        "language": "skill",
+        "code": "inc 5"
+      }
+    },
+    {
+      "id": "s16",
+      "exec": {
+        "language": "skill",
+        "code": "inc"
+      }
+    },
+    {
+      "id": "s17",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"result\": 5})"
+      }
+    },
+    {
+      "id": "s18",
+      "exec": {
+        "language": "python",
+        "code": "request('replay', {\"result\": 14})"
+      }
+    },
+    {
+      "text": "Used."
+    },
+    {
+      "id": "s19",
+      "exec": {
+        "language": "skill",
+        "code": "rv 7"
+      }
+    },
+    {
+      "id": "s20",
+      "exec": {
+        "language": "skill",
+        "code": "rv -3"
+      }
+    },
+    {
+      "id": "s21",
+      "exec": {
+        "language": "skill",
+        "code": "rt"
+      }
+    },
+    {
+      "id": "s22",
+      "exec": {
+        "language": "skill",
+        "code": "rtv 5"
+      }
+    },
+    {
+      "id": "s23",
+      "exec": {
+        "language": "skill",
+        "code": "vt 5"
+      }
+    },
+    {
+      "id": "s24",
+      "exec": {
+        "language": "skill",
+        "code": "r0"
+      }
+    },
+    {
+      "id": "s25",
+      "exec": {
+        "language": "skill",
+        "code": "r0 7"
+      }
+    },
+    {
+      "id": "s26",
+      "exec": {
+        "language": "skill",
+        "code": "rx 7"
+      }
+    },
+    {
+      "id": "s27",
+      "exec": {
+        "language": "skill",
+        "code": "rmix 7"
+      }
+    },
+    {
+      "id": "s28",
+      "exec": {
+        "language": "skill",
+        "code": "rvx 7"
+      }
+    },
+    {
+      "id": "s29",
+      "exec": {
+        "language": "skill",
+        "code": "rv"
+      }
+    },
+    {
+      "id": "s30",
+      "exec": {
+        "language": "skill",
+        "code": "rv abc"
+      }
+    },
+    {
+      "id": "s31",
+      "exec": {
+        "language": "skill",
+        "code": "rv 9223372036854775808"
+      }
+    },
+    {
+      "id": "s32",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT :turn AS t"
+      }
+    },
+    {
+      "id": "s33",
+      "exec": {
+        "language": "reads",
+        "code": "SELECT ?1 AS q"
+      }
+    },
+    {
+      "id": "s34",
+      "exec": {
+        "language": "sql",
+        "code": "SELECT :turn AS t"
+      }
+    },
+    {
+      "text": "Bound."
+    }
+  ],
+  "turns": [
+    {
+      "session": "first",
+      "prompt": "Compute two sums."
+    },
+    {
+      "session": "second",
+      "prompt": "Compute one sum."
+    },
+    {
+      "session": "propose",
+      "prompt": "Propose a skill."
+    },
+    {
+      "session": "later",
+      "prompt": "Compute one more sum."
+    },
+    {
+      "session": "use",
+      "prompt": "Verify and use the skill."
+    },
+    {
+      "session": "bind",
+      "prompt": "Call the read skills."
+    }
+  ]
+}

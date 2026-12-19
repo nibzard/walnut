@@ -48,15 +48,13 @@ fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
     if mode != "luna" {
         return question(db, "q", args, mode);
     }
-    let mut stmt=db.prepare("SELECT key,CASE type WHEN 'text' THEN json_object('question',value) WHEN 'object' THEN value END FROM json_each(?1,'$.questions') WHERE json_type(?1,'$.questions')='object' ORDER BY key LIMIT 401")?;
-    let mut rows = stmt.query([args])?;
+    let items = db.tuples::<(String, Option<String>)>("SELECT key,CASE type WHEN 'text' THEN json_object('question',value) WHEN 'object' THEN value END FROM json_each(?1,'$.questions') WHERE json_type(?1,'$.questions')='object' ORDER BY key LIMIT 401", [args])?;
     let mut specs = Vec::new();
-    while let Some(row) = rows.next()? {
+    for (key, spec) in items {
         specs.push(question(
             db,
-            &row.get::<_, String>(0)?,
-            &row.get::<_, Option<String>>(1)?
-                .ok_or("each question must be text or an object")?,
+            &key,
+            &spec.ok_or("each question must be text or an object")?,
             mode,
         )?);
     }
@@ -80,13 +78,10 @@ fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<St
     } else {
         format!("[{spec}]")
     };
-    let mut stmt=db.prepare("SELECT q.value->>'name',q.value->>'type',a.value FROM json_each(?1) q LEFT JOIN json_each(?2,'$.answers') a ON a.value->>'name'=q.value->>'name' ORDER BY q.key")?;
-    let mut rows = stmt.query([list.as_str(), response])?;
+    let rows = db.tuples::<(String, String, Option<String>)>("SELECT q.value->>'name',q.value->>'type',a.value FROM json_each(?1) q LEFT JOIN json_each(?2,'$.answers') a ON a.value->>'name'=q.value->>'name' ORDER BY q.key", [list.as_str(), response])?;
     let mut answers = Vec::new();
-    while let Some(r) = rows.next()? {
-        let name: String = r.get(0)?;
-        let kind: String = r.get(1)?;
-        let Some(answer) = r.get::<_, Option<String>>(2)? else {
+    for (name, kind, answer) in rows {
+        let Some(answer) = answer else {
             if mode == "route" {
                 continue;
             }
@@ -183,8 +178,20 @@ impl Call<'_> {
 
     pub fn run(&self, db: &mut Connection, args: &str) -> Result<String> {
         self.prepare(db, args)?;
-        let groups=db.prepare("SELECT model,question,input,json_object('model',model,'input',input,'questions',json(CASE WHEN json_type(question)='array' THEN question ELSE json_array(json(question)) END))
-        FROM _decisions WHERE turn=? AND call_id=? AND answer IS NULL GROUP BY model,question,input ORDER BY min(rowid)")?.query_map(params![self.turn,self.id],|r|Ok(Group{model:r.get(0)?,question:r.get(1)?,input:r.get(2)?,body:r.get(3)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let groups: Vec<Group> = db
+            .tuples::<(String, String, String, String)>(
+                "SELECT model,question,input,json_object('model',model,'input',input,'questions',json(CASE WHEN json_type(question)='array' THEN question ELSE json_array(json(question)) END))
+        FROM _decisions WHERE turn=? AND call_id=? AND answer IS NULL GROUP BY model,question,input ORDER BY min(rowid)",
+                params![self.turn, self.id],
+            )?
+            .into_iter()
+            .map(|(model, question, input, body)| Group {
+                model,
+                question,
+                input,
+                body,
+            })
+            .collect();
         let fresh: bool = db.scalar("SELECT coalesce(?->>'fresh',0)", [args])?;
         let mut misses = Vec::new();
         for group in groups {
@@ -199,7 +206,7 @@ impl Call<'_> {
                 misses.push(group)
             }
         }
-        let workers = crate::team::cfg(db, "luna_workers", 12)?.clamp(1, 32);
+        let workers = crate::store::cfg(db, "luna_workers", 12)?.clamp(1, 32);
         for chunk in misses.chunks(workers as usize) {
             std::thread::scope(|scope| -> Result<()> {
                 let (sender, receiver) = std::sync::mpsc::channel();
@@ -253,10 +260,10 @@ pub fn judge(
     text: &str,
     questions: &str,
 ) -> Result<String> {
-    let text = text.chars().take(50000).collect::<String>();
+    let text = crate::local::clip(text, 50000);
     let args: String = db.scalar(
         "SELECT json_object('text',?,'questions',json(?))",
-        [text.as_str(), questions],
+        [text, questions],
     )?;
     let id = if matches!(mode, "review" | "recheck") {
         let model: String = db.scalar(
@@ -289,11 +296,10 @@ pub fn judge(
 
 pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Result<()> {
     let mut context = "{}".to_string();
-    for row in db
-        .prepare("SELECT body FROM _log WHERE turn=? AND kind='context' ORDER BY id")?
-        .query_map([turn], |r| r.get::<_, String>(0))?
-    {
-        let row = row?;
+    for row in db.column::<String>(
+        "SELECT body FROM _log WHERE turn=? AND kind='context' ORDER BY id",
+        [turn],
+    )? {
         context = if context == "{}" {
             row
         } else {
@@ -301,10 +307,13 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
         };
     }
     let questions: String = db.scalar(
-        include_str!("../sql/routing.sql"),
-        params![include_str!("../sql/route.json"), context, session],
+        concat!(
+            include_str!("../sql/context-budget.sql"),
+            include_str!("../sql/routing.sql")
+        ),
+        params![session, include_str!("../sql/route.json"), context],
     )?;
-    let enabled = crate::team::cfg(db, "route", 1)? != 0;
+    let enabled = crate::store::cfg(db, "route", 1)? != 0;
     let choices = if enabled && questions != "[]" {
         let text:String=db.scalar("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context])?;
         judge(db, session, turn, owner, "route", &text, &questions)?
@@ -333,29 +342,28 @@ pub fn review(
     SELECT py_json(json_patch(json_object('request',substr(json_extract(body,'$'),1,2000),'evidence',json((SELECT json_group_array(text ORDER BY id) FROM kept)),
     'draft',CASE WHEN length(?2)<=6000 THEN ?2 ELSE substr(?2,1,3000)||' [excerpt omitted] '||substr(?2,-3000) END,
     'draft_sha256',?3),CASE WHEN EXISTS(SELECT 1 FROM joined) THEN json_object('team',json((SELECT json_group_array(o) FROM (SELECT * FROM (SELECT id,substr(body->>'output',1,3500) o FROM _log WHERE turn=?1 AND kind='result' AND body->>'call_id' IN (SELECT c FROM joined) ORDER BY id DESC LIMIT 2) ORDER BY id)))) ELSE '{}' END),0) FROM _log WHERE id=?1",params![turn,answer,crate::sha256(answer.as_bytes())])?;
-    let joined: bool = db.scalar(
-        "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
-        [turn],
-    )?;
-    let questions: String = if joined {
-        db.scalar("SELECT json_insert(?1,'$[#]',json_object('name','conflict','type','predicate','instructions','Do the workers disagree about a material fact that the draft leaves unresolved?'))",
-            [include_str!("../sql/review.json")])?
-    } else {
-        include_str!("../sql/review.json").into()
-    };
     let revised: bool = db.scalar(
         "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='revision')",
         [turn],
     )?;
-    let check = r#"[{"name":"incomplete","type":"predicate","instructions":"Does the replacement depend on an unseen draft or omit the main answer to the request? A clarification alone is insufficient. Allow justified refusals and partial answers when evidence is unavailable. Ignore excerpt truncation."}]"#;
-    let spec: &str = if revised { check } else { &questions };
-    let sent: String = if revised {
-        spec.to_string()
+    let (spec, sent) = if revised {
+        (CHECK.to_owned(), CHECK.to_owned())
     } else {
-        db.scalar(
-            "SELECT (SELECT json_group_array(json_remove(value,'$.flag_at','$.flag_value')) FROM json_each(?1))",
-            [spec],
-        )?
+        let joined: bool = db.scalar(
+            "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='waiting')",
+            [turn],
+        )?;
+        let spec: String = if joined {
+            db.scalar("SELECT json_insert(?1,'$[#]',json_object('name','conflict','type','predicate','instructions','Do the workers disagree about a material fact that the draft leaves unresolved?'))",
+            [include_str!("../sql/review.json")])?
+        } else {
+            include_str!("../sql/review.json").into()
+        };
+        let sent: String = db.scalar(
+            "SELECT json_group_array(json_remove(value,'$.flag_at','$.flag_value')) FROM json_each(?1)",
+            [&spec],
+        )?;
+        (spec, sent)
     };
     let choices = judge(
         db,
@@ -386,6 +394,8 @@ pub fn review(
     }
     Ok(true)
 }
+
+const CHECK: &str = r#"[{"name":"incomplete","type":"predicate","instructions":"Does the replacement depend on an unseen draft or omit the main answer to the request? A clarification alone is insufficient. Allow justified refusals and partial answers when evidence is unavailable. Ignore excerpt truncation."}]"#;
 
 const NOT_A_LIST: &str =
     "the reply is not a JSON array of items with the keys \"find\" and \"replace\"";

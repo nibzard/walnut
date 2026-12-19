@@ -1,0 +1,142 @@
+{
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "jsontrap.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: WASM trap: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "negalloc.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: invalid alloc pointer"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "faralloc.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM memory write out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "farout.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM output slice out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "jsontrap.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 WASM trap: error while executing at wasm backtrace:",
+    "wasm `unreachable` instruction executed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "negalloc.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 invalid alloc pointer"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "faralloc.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM memory write out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "run",
+    "farout.wat",
+    "run",
+    "{}"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 WASM output slice out of bounds"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "unknown.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "unknown WASM effect nosuch"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "smallbuf.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "effect output buffer too small"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "nohost.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "missing host_call operation"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "badtype.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "WASM compile failed: failed to compile: wasm[0]::function[0]: ",
+    "type mismatch: expected i64, found i32"
+   ]
+  }
+ ]
+}

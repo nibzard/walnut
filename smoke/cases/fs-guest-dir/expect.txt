@@ -1,0 +1,16 @@
+2	0
+8	0
+14	0
+2	1	{"writes":0,"deletes":0,"mkdirs":3}
+8	1	{"writes":1,"deletes":0}
+14	1	{"writes":0,"deletes":1}
+/	dir	493	0
+2	DELETE
+2	DELETE
+2	DELETE
+2	DELETE
+8	DELETE
+14	INSERT /out/deep
+20	INSERT /out
+21	INSERT /made
+21	INSERT /made/new.txt

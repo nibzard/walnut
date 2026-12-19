@@ -1,0 +1,46 @@
+system	NULL	NULL
+user	NULL	NULL
+route	NULL	NULL
+model	NULL	NULL
+approved	NULL	NULL
+result	c1	{"result":5}
+model	NULL	NULL
+approved	NULL	NULL
+result	c2	error: no such record: k1
+model	NULL	NULL
+approved	NULL	NULL
+result	c3	stub readme
+model	NULL	NULL
+approved	NULL	NULL
+result	c4	012
+[400 characters. Full JSON result in /workspace/mcp/stub/resource-stub---big-b96b3a883930.json. Load it in Python with json.load(open('/workspace/mcp/stub/resource-stub---big-b96b3a883930.json'))]
+model	NULL	NULL
+end	NULL	NULL
+system	NULL	NULL
+user	NULL	NULL
+route	NULL	NULL
+model	NULL	NULL
+result	d1	error: MCP server stub is not attached to this chat. Ask the user to run /mcp stub
+model	NULL	NULL
+end	NULL	NULL
+model	gpt-6.2-sol	100	10	1
+mcp	stub.add	0	0	1
+model	gpt-6.2-sol	100	10	1
+mcp	stub.fail	0	0	1
+model	gpt-6.2-sol	100	10	1
+mcp	stub.stub://readme	0	0	1
+model	gpt-6.2-sol	100	10	1
+mcp	stub.stub://big	0	0	1
+model	gpt-6.2-sol	100	10	1
+model	gpt-6.2-sol	100	10	1
+model	gpt-6.2-sol	100	10	1
+/	dir	0
+/mcp	dir	0
+/mcp/stub	dir	0
+/mcp/stub/resource-stub---big-b96b3a883930.json	file	469
+2	DELETE FROM "fs_entries" WHERE rowid = 1
+2	DELETE FROM "fs_entries" WHERE rowid = 2
+2	DELETE FROM "fs_entries" WHERE rowid = 3
+2	DELETE FROM "fs_blobs" WHERE rowid = 1
+2	DELETE FROM "fs_entries" WHERE rowid = 4
+agent-mcp	stub	1

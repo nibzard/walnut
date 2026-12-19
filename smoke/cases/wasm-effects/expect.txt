@@ -1,0 +1,74 @@
+1	outbox_emit	0	{"kind": "outbox_emit", "arguments": {"outbox_kind": "webhook", "payload": {"url": "https://example.com/hook", "note": "turn"}}}	{"error":"outbox emit requires --allow-delivery","fatal":true}
+1	host_call	0	{"kind": "host_call", "arguments": {"operation": "read_local", "arguments": {"path": "notes.txt"}}}	{"error":"host_call denied by capability policy. Start a chat with walnut --allow-local","fatal":true}
+1	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT count(*) AS c FROM fx"}}	"[1] c\n1"
+1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	{"error":"SQL write denied by capability policy. Start a new turn with --allow-destructive","fatal":true}
+1	outbox_emit	1	{"kind": "outbox_emit", "arguments": {"outbox_kind": "webhook", "payload": {"url": "https://example.com/hook", "note": "turn"}}}	{"id":1,"key":"walnut-wasm-N-mail2-1"}
+1	host_call	1	{"kind": "host_call", "arguments": {"operation": "read_local", "arguments": {"path": "notes.txt"}}}	"alpha\nbeta\n"
+1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	"ok, 1 rows changed"
+1	clock_now	1	{"kind": "clock_now"}	<clock>
+1	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT 1+1 AS two"}}	"[1] two\n2"
+1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "INSERT INTO fx VALUES (2)"}}	"ok, 1 rows changed"
+1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "CREATE TABLE fx(x)"}}	{"error":"table fx already exists in CREATE TABLE fx(x) at offset 13"}
+1	fs_write	1	{"kind": "fs_write", "arguments": {"path": "/w.txt", "content": "written by guest"}}	{"bytes":16}
+1	fs_read	1	{"kind": "fs_read", "arguments": {"path": "/w.txt"}}	"written by guest"
+1	fs_delete	1	{"kind": "fs_delete", "arguments": {"path": "/w.txt"}}	{"deleted":1}
+1	outbox_emit	1	{"kind": "outbox_emit", "arguments": {"outbox_kind": "webhook", "payload": {"url": "https://example.com/hook", "note": "guest"}}}	{"id":2,"key":"walnut-wasm-N-cli-71-1"}
+1	host_call	1	{"kind": "host_call", "arguments": {"operation": "read_local", "arguments": {"path": "notes.txt"}}}	"alpha\nbeta\n"
+1	nope	0	{"kind": "nope"}	{"error":"unknown WASM effect nope","fatal":true}
+1	clock_now	1	{"kind": "clock_now"}	<clock>
+1	clock_now	1	{"kind": "clock_now"}	<clock>
+2	clock_now	1	{"kind": "clock_now"}	<clock>
+1	clock_now	1	{"kind": "clock_now"}	<clock>
+62	64
+1	webhook	{"url":"https://example.com/hook","note":"turn"}	walnut-wasm-	-1	pending	0
+2	webhook	{"url":"https://example.com/hook","note":"guest"}	walnut-wasm-	-1	pending	0
+/	dir	0
+2
+8	3	1	2
+agent-plain	result	10
+agent-plain	result	error: error while executing at wasm backtrace:
+agent-plain	result	error: error while executing at wasm backtrace:
+agent-plain	result	error: error while executing at wasm backtrace:
+agent-plain	end	NULL
+agent-granted	result	39
+agent-granted	result	20
+agent-granted	result	15
+agent-granted	end	NULL
+wasm-cli	result	25
+wasm-cli	end	NULL
+wasm-cli	result	12
+wasm-cli	end	NULL
+wasm-cli	result	20
+wasm-cli	end	NULL
+wasm-cli	result	70
+wasm-cli	end	NULL
+wasm-cli	result	12
+wasm-cli	end	NULL
+wasm-cli	result	18
+wasm-cli	end	NULL
+wasm-cli	result	13
+wasm-cli	end	NULL
+wasm-cli	result	40
+wasm-cli	end	NULL
+wasm-cli	result	15
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL
+wasm-cli	result	error: error while executing at wasm backtrace:
+wasm-cli	end	NULL

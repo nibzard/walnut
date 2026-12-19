@@ -1,0 +1,101 @@
+{
+ "python": "cache",
+ "config": {
+  "cpython_auto_install": "0"
+ },
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "not-zip.bin"
+   ],
+   "status": 1,
+   "error": "Walnut · invalid Zip archive: Could not find EOCD"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "no-python.zip"
+   ],
+   "status": 1,
+   "error": "Walnut · extracted archive is missing python.wasm and lib/"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "bad-wasm.zip"
+   ],
+   "status": 1,
+   "error_contains": [
+    "CPython WASI precompile failed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "truncated.zip"
+   ],
+   "status": 1,
+   "error_contains": [
+    "invalid Zip archive"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  }
+ ]
+}

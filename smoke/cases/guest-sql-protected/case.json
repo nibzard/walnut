@@ -1,0 +1,57 @@
+{
+  "replies": [
+    {
+      "id": "w",
+      "exec": {
+        "language": "wat",
+        "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 2)\n  (global $heap (mut i32) (i32.const 4096))\n  (func $alloc (export \"alloc\") (param $n i32) (result i32)\n    (global.get $heap)\n    (global.set $heap (i32.add (global.get $heap) (local.get $n))))\n  (func (export \"dealloc\") (param i32 i32) nop)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"UPDATE _log SET body='x'\\\"}}\")\n  (func (export \"run\") (param $ptr i32) (param $len i32) (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 71) (i32.const 65536) (i32.const 60000)))\n    (i64.or (i64.shl (i64.extend_i32_u (i32.const 65536)) (i64.const 32)) (i64.extend_i32_u (local.get $n)))))\n"
+      }
+    },
+    {
+      "text": "The guest cannot write the journal."
+    }
+  ],
+  "turns": [
+    {
+      "session": "s",
+      "prompt": "Change a row of the journal with a guest."
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "wasm",
+        "exec",
+        "wat",
+        "logwrite.wat"
+      ],
+      "contains": [
+        "cannot write protected table _log. Use the workspace command for this operation"
+      ]
+    },
+    {
+      "args": [
+        "wasm",
+        "exec",
+        "wat",
+        "undowrite.wat"
+      ],
+      "contains": [
+        "cannot write protected table _undo. Use the workspace command for this operation"
+      ]
+    },
+    {
+      "args": [
+        "sql",
+        "SELECT count(*) FROM _log WHERE body = 'x'"
+      ],
+      "reply": "0"
+    },
+    {
+      "args": [
+        "sql",
+        "UPDATE _log SET body=json_set(body,'$.owner',1) WHERE session='agent-s' AND kind='result'"
+      ]
+    }
+  ]
+}

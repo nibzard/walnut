@@ -1,0 +1,20 @@
+(module
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 8192))
+  (func $alloc (export "alloc") (param $n i32) (result i32)
+    (global.get $heap)
+    (global.set $heap (i32.add (global.get $heap) (local.get $n))))
+  (func (export "dealloc") (param i32 i32) nop)
+  (func (export "run") (param $ptr i32) (param $len i32) (result i64)
+    (local $out i32) (local $i i32)
+    (local.set $out (call $alloc (local.get $len)))
+    (local.set $i (i32.const 0))
+    (block $done
+      (loop $loop
+        (br_if $done (i32.ge_s (local.get $i) (local.get $len)))
+        (i32.store8 (i32.add (local.get $out) (local.get $i))
+          (i32.load8_u (i32.add (local.get $ptr) (i32.sub (i32.sub (local.get $len) (local.get $i)) (i32.const 1)))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $loop)))
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $out)) (i64.const 32))
+            (i64.extend_i32_u (local.get $len)))))

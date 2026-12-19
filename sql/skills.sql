@@ -16,16 +16,17 @@ WITH catalog AS (
     AND length(s.skill) BETWEEN 1 AND 160 AND length(s.section)<=240
 ), terms AS (SELECT value FROM json_each(?1)), early AS (SELECT value FROM terms LIMIT ?2), recent AS (
   SELECT body->>'$' AS request FROM _log WHERE kind='user' ORDER BY id DESC LIMIT 40 OFFSET 1
+), scored AS MATERIALIZED (
+  SELECT skill,section,description,lower(skill) IN (SELECT value FROM terms) AS named,
+    (SELECT count(*) FROM terms WHERE instr(' '||name,' '||value)>0
+      OR instr(' '||lower(coalesce(description,section)),' '||value)>0) AS hits
+  FROM catalog
 ), candidates AS (
-  SELECT skill,section,description FROM catalog
-  WHERE lower(skill) IN (SELECT value FROM terms) OR EXISTS(SELECT 1 FROM terms WHERE instr(' '||name,' '||value)>0
-    OR instr(' '||lower(coalesce(description,section)),' '||value)>0)
+  SELECT skill,section,description FROM scored
+  WHERE named OR hits>0
   OR (skill='specialize' AND coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='auto_skills'),1)<>0
     AND (SELECT count(*) FROM recent WHERE EXISTS(
       SELECT 1 FROM early WHERE instr(' '||lower(request),' '||value)>0))>=2)
-  ORDER BY lower(skill) IN (SELECT value FROM terms) DESC,
-    (SELECT count(*) FROM terms WHERE instr(' '||name,' '||value)>0
-      OR instr(' '||lower(coalesce(description,section)),' '||value)>0) DESC,
-    skill,section LIMIT 8
+  ORDER BY named DESC,hits DESC,skill,section LIMIT 8
 )
 SELECT json_group_array(json_array(skill,section,description)) FROM candidates

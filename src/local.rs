@@ -53,7 +53,7 @@ pub struct Access {
 static ACCESS: Mutex<Option<Access>> = Mutex::new(None);
 
 pub fn with<T>(f: impl FnOnce(&mut Access) -> T) -> T {
-    let mut guard = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = crate::store::lock(&ACCESS);
     f(guard.get_or_insert_with(Access::default))
 }
 
@@ -149,10 +149,13 @@ pub fn adopt(turn: i64) {
 }
 
 pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTreeSet<String>> {
-    let mut grants = db
-        .prepare("SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))")?
-        .query_map(rusqlite::params![session, turn], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    let mut grants: BTreeSet<String> = db
+        .column(
+            "SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))",
+            rusqlite::params![session, turn],
+        )?
+        .into_iter()
+        .collect();
     with(|a| {
         let owned = match a.chat {
             Some((t, ask)) if t == turn => Some(ask),
@@ -359,8 +362,11 @@ fn parts(path: &str) -> Result<Vec<&str>> {
     Ok(parts)
 }
 
-fn opened(path: &str) -> Result<OwnedFd> {
-    let parts = parts(path)?;
+fn safe_read() -> OFlags {
+    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC
+}
+
+fn open_parts(parts: &[&str]) -> Result<OwnedFd> {
     let mut fd = fs::openat(
         CWD,
         ".",
@@ -369,11 +375,11 @@ fn opened(path: &str) -> Result<OwnedFd> {
     )
     .map_err(std::io::Error::from)?;
     for (index, part) in parts.iter().enumerate() {
-        let mut flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-        if index + 1 < parts.len() {
-            flags |= OFlags::DIRECTORY;
-        }
+        let flags = if index + 1 < parts.len() {
+            safe_read() | OFlags::DIRECTORY
+        } else {
+            safe_read()
+        };
         fd = fs::openat(&fd, *part, flags, Mode::empty()).map_err(std::io::Error::from)?;
     }
     Ok(fd)
@@ -384,16 +390,8 @@ fn kind(mode: u32) -> FileType {
 }
 
 fn read_upto(file: &File, offset: u64, size: usize) -> Result<Vec<u8>> {
-    let mut data = vec![0; size];
-    let mut filled = 0;
-    while filled < size {
-        let n = file.read_at(&mut data[filled..], offset + filled as u64)?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    data.truncate(filled);
+    let mut data = Vec::new();
+    read_into(file, offset, size, &mut data)?;
     Ok(data)
 }
 
@@ -443,7 +441,7 @@ pub fn read_bytes(path: &str, offset: i64, size: Option<i64>, limit: usize) -> R
     if offset < 0 || cap == 0 || size.is_some_and(|n| n < 1 || n > cap as i64) {
         return Err(format!("use a nonnegative byte offset and a size from 1 to {cap}").into());
     }
-    let fd = opened(path)?;
+    let fd = open_parts(&parts(path)?)?;
     if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
         return Err("expected a regular file".into());
     }
@@ -468,7 +466,7 @@ pub fn read_local(path: &str, offset: i64, limit: usize, requested: Option<i64>)
     if requested <= 0 {
         return Err("use a positive limit".into());
     }
-    let fd = opened(path)?;
+    let fd = open_parts(&parts(path)?)?;
     let info = fs::fstat(&fd).map_err(std::io::Error::from)?;
     match kind(info.st_mode) {
         FileType::Directory => {
@@ -552,13 +550,15 @@ pub fn clip(text: &str, size: usize) -> &str {
         .map_or(text, |(i, _)| &text[..i])
 }
 
-fn joined(base: &[&str], rest: &[&str]) -> String {
-    let all: Vec<&str> = base.iter().chain(rest).copied().collect();
-    if all.is_empty() {
-        ".".into()
-    } else {
-        all.join("/")
+pub fn flat(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
     }
+    out
 }
 
 enum Hit {
@@ -577,27 +577,11 @@ impl Hit {
 
 fn contains_icase(line: &str, term: &str, ascii_term: bool) -> bool {
     if ascii_term && line.is_ascii() {
-        let hay = line.as_bytes();
-        let needle = term.as_bytes();
-        if needle.is_empty() {
-            return true;
-        }
-        if needle.len() > hay.len() {
-            return false;
-        }
-        let first = needle[0];
-        let limit = hay.len() - needle.len();
-        for i in 0..=limit {
-            if hay[i].to_ascii_lowercase() == first
-                && hay[i + 1..i + needle.len()]
-                    .iter()
-                    .zip(&needle[1..])
-                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
-            {
-                return true;
-            }
-        }
-        return false;
+        return term.is_empty()
+            || line
+                .as_bytes()
+                .windows(term.len())
+                .any(|w| w.eq_ignore_ascii_case(term.as_bytes()));
     }
     line.to_lowercase().contains(term)
 }
@@ -647,9 +631,7 @@ impl Search<'_> {
     }
 
     fn scan_at(&mut self, dir: &OwnedFd, name: &str, relative: &str, size: usize) -> Result<()> {
-        let flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-        let fd = fs::openat(dir, name, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        let fd = fs::openat(dir, name, safe_read(), Mode::empty()).map_err(std::io::Error::from)?;
         if kind(fs::fstat(&fd).map_err(std::io::Error::from)?.st_mode) != FileType::RegularFile {
             return Err("not a regular file".into());
         }
@@ -698,8 +680,8 @@ impl Search<'_> {
             }
         }
         let make_path = |base: &[&str], folder: &[String], name: &str| {
-            let rest: Vec<&str> = folder.iter().map(String::as_str).chain([name]).collect();
-            joined(base, &rest)
+            let names: Vec<&str> = folder.iter().map(String::as_str).collect();
+            [base, &names, &[name]].concat().join("/")
         };
         for name in &dirs {
             if self.matcher.matches(name) && self.hits.len() < 30 {
@@ -708,7 +690,7 @@ impl Search<'_> {
             }
         }
         for name in &files {
-            if self.hits.len() >= 30 || self.scanned >= 2000 || Instant::now() > self.deadline {
+            if self.over() || self.scanned >= 2000 {
                 return Ok(true);
             }
             self.scanned += 1;
@@ -738,11 +720,7 @@ impl Search<'_> {
             }
         }
         for name in dirs {
-            let flags = OFlags::RDONLY
-                | OFlags::DIRECTORY
-                | OFlags::NOFOLLOW
-                | OFlags::NONBLOCK
-                | OFlags::CLOEXEC;
+            let flags = safe_read() | OFlags::DIRECTORY;
             let Ok(child) = fs::openat(fd, name.as_str(), flags, Mode::empty()) else {
                 continue;
             };
@@ -823,7 +801,7 @@ pub fn search_local(
         skipped: 0,
         deadline: Instant::now() + Duration::from_secs(3),
     };
-    let root = opened(path)?;
+    let root = open_parts(&search.base)?;
     let info = fs::fstat(&root).map_err(std::io::Error::from)?;
     let limited = match kind(info.st_mode) {
         FileType::RegularFile => {
@@ -882,9 +860,7 @@ pub fn search_local(
 }
 
 fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
-    let flags =
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let fd = match fs::openat(parent, name, flags, Mode::empty()) {
+    let fd = match fs::openat(parent, name, safe_read(), Mode::empty()) {
         Err(Errno::NOENT) => return Ok((None, 0o600)),
         other => other.map_err(std::io::Error::from)?,
     };
@@ -919,7 +895,7 @@ pub fn edit_local(
         return Err("give a visible filename and text".into());
     }
     let all = parts(path)?;
-    let parent = opened(&all[..all.len() - 1].join("/"))?;
+    let parent = open_parts(&all[..all.len() - 1])?;
     let (before, mode) = current(&parent, name)?;
     if before.is_none() && !old.is_empty() {
         return Err("file missing".into());

@@ -15,6 +15,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [Project intent](projects/walnut/intent.md)
 - [Research notes](../notes/sqlite-runtime.md) and [implementation learnings](../learnings.md)
 - [Improvement plan](../notes/improvement-plan.md): the order of work from the lessons of 2026-12-15
+- [Audit fixes and code reduction](../notes/2026-12-18-audit-fixes.md): the shared helpers of the audit of 2026-12-17, the defects that it showed, and the proofs of each change
 
 Start here to find context. Read records as history, references as current
 understanding, and specs as intended behavior. Verify current state in its

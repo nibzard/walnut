@@ -1,0 +1,7 @@
+2	4	2	2	3	2	1
+0	0	0	0	0	0	0
+mcp-stub-review	Review a change.	Imported from the MCP prompt review on server stub. Attach stub with /mcp before you use its tools. Walnut keeps your edits when the server refreshes.
+Required arguments: path (The path). Replace each {name} placeholder.
+
+Review again {path} [edited]
+37

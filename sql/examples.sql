@@ -1,9 +1,7 @@
 WITH eligible AS NOT MATERIALIZED (
   SELECT e.*,d.query FROM _read_examples e JOIN _team_drafts d ON d.id=e.draft
-  JOIN _log l ON l.turn=e.turn AND l.kind='end'
-  LEFT JOIN _team_tasks t ON t.turn=e.turn
-  WHERE (t.id IS NULL OR t.state='done')
-    AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name=e.source AND sql=e.ddl)
+  {finished}
+  WHERE EXISTS(SELECT 1 FROM sqlite_schema WHERE name=e.source AND sql=e.ddl)
 )
 SELECT a.template,a.source,a.ddl,a.draft,b.draft,a.query,a.value,b.query,b.value
 FROM eligible a JOIN eligible b USING(template,ddl)

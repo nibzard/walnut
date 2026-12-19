@@ -4,7 +4,7 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Par
 use rusqlite::{Connection, types::Value};
 use std::{
     io::{self, IsTerminal, Write},
-    sync::{LazyLock, Mutex, MutexGuard},
+    sync::{LazyLock, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -243,13 +243,8 @@ fn fit(text: &str, width: usize) -> String {
     out + "…"
 }
 
-fn pad(text: &str, width: usize, right: bool) -> String {
-    let gap = " ".repeat(width.saturating_sub(cols(text)));
-    if right {
-        gap + text
-    } else {
-        format!("{text}{gap}")
-    }
+fn pad(text: &str, width: usize) -> String {
+    format!("{text}{}", " ".repeat(width.saturating_sub(cols(text))))
 }
 
 pub fn heading(detail: &str) {
@@ -277,11 +272,7 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
             } else {
                 String::new()
             };
-            println!(
-                "{}   {}",
-                paint(GREEN, &pad(&label, key, false)),
-                join(line)
-            );
+            println!("{}   {}", paint(GREEN, &pad(&label, key)), join(line));
         }
     }
 }
@@ -343,20 +334,21 @@ pub fn text(value: &Value) -> String {
     }
 }
 
+fn comma(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
 fn grouped(value: &Value) -> String {
     match value {
-        Value::Integer(n) => {
-            let digits = n.unsigned_abs().to_string();
-            let mut out = String::new();
-            for (i, c) in digits.chars().enumerate() {
-                if i > 0 && (digits.len() - i) % 3 == 0 {
-                    out.push(',');
-                }
-                out.push(c);
-            }
-            if *n < 0 { format!("-{out}") } else { out }
-        }
-        Value::Null => "None".into(),
+        Value::Integer(n) => comma(*n),
         other => text(other),
     }
 }
@@ -460,22 +452,17 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
     } else {
         (headers, data)
     };
+    let shown = |v: &Value| match v {
+        Value::Null => "—".to_owned(),
+        v => clean(&text(v)).into_owned(),
+    };
     if headers.len() * 10 > width() || headers.contains(&"sha256") {
         for row in data {
             println!();
             let entries: Vec<_> = headers
                 .iter()
                 .zip(row)
-                .map(|(&key, v)| {
-                    (
-                        key,
-                        if matches!(v, Value::Null) {
-                            "—".into()
-                        } else {
-                            clean(&text(v)).into_owned()
-                        },
-                    )
-                })
+                .map(|(&key, v)| (key, shown(v)))
                 .collect();
             listing(&entries);
         }
@@ -494,12 +481,9 @@ pub fn rows(data: &[Vec<Value>], headers: &[&str]) {
         .iter()
         .map(|r| {
             r.iter()
-                .map(|v| {
-                    if matches!(v, Value::Null) {
-                        vec![("—".into(), MUTED.into())]
-                    } else {
-                        vec![(clean(&text(v)).into_owned(), String::new())]
-                    }
+                .map(|v| match v {
+                    Value::Null => vec![(shown(v), MUTED.into())],
+                    _ => vec![(shown(v), String::new())],
                 })
                 .collect()
         })
@@ -919,30 +903,18 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
         (SELECT count(*) FROM _artifacts WHERE turn_id IN turns)
         FROM _usage_turns m JOIN _usage u ON u.id=m.usage WHERE m.turn IN turns",
         [turn])?;
-    let count = |n: i64, unit: &str| {
-        format!(
-            "{} {unit}{}",
-            grouped(&Value::Integer(n)),
-            if n == 1 { "" } else { "s" }
-        )
-    };
+    let count =
+        |n: i64, unit: &str| format!("{} {unit}{}", comma(n), if n == 1 { "" } else { "s" });
     let uncached = tokens.saturating_sub(cached);
     let mut tokens = count(tokens, "token");
     if !tasks.is_empty() {
-        tokens.push_str(&format!(
-            " ({} orchestrator)",
-            grouped(&Value::Integer(parent_tokens))
-        ));
+        tokens.push_str(&format!(" ({} orchestrator)", comma(parent_tokens)));
     }
     let mut parts = vec![
         count(tasks.len() as i64, "agent"),
         count(calls, "call"),
         tokens,
-        format!(
-            "{} cached · {} uncached",
-            grouped(&Value::Integer(cached)),
-            grouped(&Value::Integer(uncached))
-        ),
+        format!("{} cached · {} uncached", comma(cached), comma(uncached)),
     ];
     if artifacts != 0 {
         parts.push(count(artifacts, "artifact"))
@@ -965,10 +937,6 @@ pub struct Progress(Option<thread::JoinHandle<()>>);
 
 static ACTIVE: Mutex<Option<State>> = Mutex::new(None);
 
-fn active() -> MutexGuard<'static, Option<State>> {
-    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 fn clear(out: &mut impl Write, drawn: usize) {
     if drawn == 0 {
         return;
@@ -981,7 +949,7 @@ fn clear(out: &mut impl Write, drawn: usize) {
 }
 
 pub fn status(event: &str) {
-    let mut guard = active();
+    let mut guard = crate::store::lock(&ACTIVE);
     let Some(state) = guard.as_mut() else {
         eprintln!("{}", clean(event));
         return;
@@ -993,19 +961,19 @@ pub fn status(event: &str) {
     } else if let Some(level) = line.strip_prefix("effort:") {
         format!("Thinking · {}", level.trim())
     } else {
-        line.chars().take(80).collect()
+        crate::local::clip(line, 80).to_owned()
     };
 }
 
 pub fn pause<T>(f: impl FnOnce() -> T) -> T {
-    if let Some(s) = active().as_mut() {
+    if let Some(s) = crate::store::lock(&ACTIVE).as_mut() {
         clear(&mut io::stdout(), s.drawn);
         s.drawn = 0;
         s.paused = true;
     }
     let started = Instant::now();
     let value = f();
-    if let Some(s) = active().as_mut() {
+    if let Some(s) = crate::store::lock(&ACTIVE).as_mut() {
         s.waiting += started.elapsed();
         s.paused = false;
     }
@@ -1013,12 +981,13 @@ pub fn pause<T>(f: impl FnOnce() -> T) -> T {
 }
 
 pub fn waiting() -> Duration {
-    active().as_ref().map_or(Duration::ZERO, |s| s.waiting)
+    let guard = crate::store::lock(&ACTIVE);
+    guard.as_ref().map_or(Duration::ZERO, |s| s.waiting)
 }
 
 impl Progress {
     pub fn start(path: &std::path::Path, turn: i64) -> Progress {
-        *active() = Some(State {
+        *crate::store::lock(&ACTIVE) = Some(State {
             label: "Thinking".into(),
             paused: false,
             waiting: Duration::ZERO,
@@ -1047,7 +1016,7 @@ impl Progress {
                         tasks_report(&mut sent, &stats.tasks);
                     }
                 }
-                let mut guard = active();
+                let mut guard = crate::store::lock(&ACTIVE);
                 let Some(s) = guard.as_mut() else { break };
                 if !s.paused {
                     tab_title(if (frame / 7) % 2 == 0 {
@@ -1074,7 +1043,7 @@ impl Progress {
                     )];
                     if let Some(stats) = &data {
                         for (number, name, state, task) in stats.tasks.iter().take(8) {
-                            let task = task.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let task = crate::local::flat(task);
                             lines.push(format!(
                                 "  {}",
                                 fit(&format!("{number} {state} · {name} · {task}"), room)
@@ -1104,7 +1073,7 @@ impl Progress {
 
 impl Drop for Progress {
     fn drop(&mut self) {
-        if let Some(state) = active().take() {
+        if let Some(state) = crate::store::lock(&ACTIVE).take() {
             clear(&mut io::stdout(), state.drawn);
         }
         if let Some(handle) = self.0.take() {
@@ -1117,37 +1086,36 @@ impl Drop for Progress {
 static REPORTED: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
 static TITLE: Mutex<(bool, Option<String>)> = Mutex::new((false, None));
 
+fn emit(bytes: &[u8]) {
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(bytes);
+    let _ = out.flush();
+}
+
 fn tab_title(text: &str) {
     if !enabled() {
         return;
     }
-    let mut last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = crate::store::lock(&TITLE);
     if last.1.as_deref() == Some(text) {
         return;
     }
     let push = !last.0;
     last.0 = true;
     last.1 = Some(text.to_string());
-    let mut out = io::stdout().lock();
-    if push {
-        let _ = out.write_all(b"\x1b[22;0t");
-    }
-    let _ = write!(out, "\x1b]0;{text}\x07");
-    let _ = out.flush();
+    emit(&format!("{}\x1b]0;{text}\x07", if push { "\x1b[22;0t" } else { "" }).into_bytes());
 }
 
 fn tab_clear() {
     if !enabled() {
         return;
     }
-    let mut last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = crate::store::lock(&TITLE);
     if !last.0 {
         return;
     }
     *last = (false, None);
-    let mut out = io::stdout().lock();
-    let _ = out.write_all(b"\x1b]0;\x07\x1b[23;0t");
-    let _ = out.flush();
+    emit(b"\x1b]0;\x07\x1b[23;0t");
 }
 
 fn state_title(state: &str) -> &'static str {
@@ -1179,9 +1147,7 @@ fn encoded(text: &str, limit: usize) -> Option<String> {
                 && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
         .collect();
-    while text.len() > limit {
-        text.pop();
-    }
+    text.truncate(text.floor_char_boundary(limit));
     (!text.is_empty()).then(|| base64::engine::general_purpose::STANDARD.encode(text))
 }
 
@@ -1203,15 +1169,13 @@ fn report(pairs: &[(&str, &str)], title: Option<&str>, msg: Option<&str>) {
         line.push_str(&format!(":msg={msg}"));
     }
     line.push_str("\x1b\\");
-    let mut out = io::stdout().lock();
-    let _ = out.write_all(line.as_bytes());
-    let _ = out.flush();
+    emit(line.as_bytes());
 }
 
 fn emit_program(state: &str, kind: Option<&str>, msg: Option<&str>, sticky: bool) {
     let key = format!("{state}:{}:{}", kind.unwrap_or(""), msg.unwrap_or(""));
     {
-        let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = crate::store::lock(&REPORTED);
         if state == "idle" && kind.is_none() && msg.is_none() && last.1 {
             return;
         }
@@ -1228,7 +1192,7 @@ fn emit_program(state: &str, kind: Option<&str>, msg: Option<&str>, sticky: bool
     report(&pairs, None, msg);
     if state == "working" {
         let active_moon = {
-            let last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
+            let last = crate::store::lock(&TITLE);
             matches!(last.1.as_deref(), Some("◐ walnut" | "◑ walnut"))
         };
         if !active_moon {
@@ -1248,7 +1212,7 @@ pub fn hold(state: &str, msg: Option<&str>) {
 }
 
 pub fn seen() {
-    let mut last = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = crate::store::lock(&REPORTED);
     if last.1 {
         *last = (None, false);
     }
@@ -1278,7 +1242,7 @@ fn tasks_report(
 }
 
 pub fn program_clear() {
-    *REPORTED.lock().unwrap_or_else(|e| e.into_inner()) = (None, false);
+    *crate::store::lock(&REPORTED) = (None, false);
     report(&[("state", "clear")], None, None);
     tab_clear();
     crate::mcp::close_pool();

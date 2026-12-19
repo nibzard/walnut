@@ -1,0 +1,108 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL);\nCREATE TABLE noc(k TEXT PRIMARY KEY COLLATE NOCASE, v TEXT) WITHOUT ROWID;\nINSERT INTO noc VALUES('a','1');\nCREATE TABLE sh(rowid INTEGER, v TEXT);\nINSERT INTO sh VALUES(1,'one');\nCREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\n",
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "keep"
+   ],
+   "save": "keep"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$keep",
+    "sql",
+    "UPDATE sh SET v='renamed' WHERE rowid=1; INSERT INTO sh(rowid, v) VALUES(2,'two'); INSERT INTO t VALUES(2,'two')"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$keep"
+   ],
+   "contains": [
+    ",\"sql_tables\":[\"sh\",\"t\"],\"dropped_tables\":[],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$keep"
+   ],
+   "contains": [
+    "\"committed\":true,\"sql_ops\":3,\"fs_ops\":0"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "edit"
+   ],
+   "save": "edit"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$edit",
+    "sql",
+    "INSERT INTO noc VALUES('b','2'); INSERT INTO t VALUES(3,'three')"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$edit"
+   ],
+   "status": 1,
+   "error_contains": [
+    "cannot merge table noc: unsupported primary key collation"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT * FROM t ORDER BY id"
+   ],
+   "contains": [
+    "1\tone",
+    "2\ttwo"
+   ],
+   "excludes": [
+    "three"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT * FROM noc"
+   ],
+   "contains": [
+    "a\t1"
+   ],
+   "excludes": [
+    "b\t2"
+   ]
+  }
+ ]
+}

@@ -8,8 +8,7 @@ benchmark = []
 
 [dependencies]
 base64 = "0.23.1"
-calamine = { version = "0.40.0", features = ["chrono"] }
-chrono = { version = "0.4.46", default-features = false }
+calamine = "0.40.0"
 csv-core = "0.1.13"
 deser = { version = "0.10.2", features = ["derive"] }
 deser-json = "0.10.2"
@@ -30,7 +29,6 @@ url = "2.5.9"
 ureq = "3.6.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 wait-timeout = "0.2.1"
-wasm-encoder = "0.264.0"
 wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
 wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2"] }
 wat = "1.264.0"

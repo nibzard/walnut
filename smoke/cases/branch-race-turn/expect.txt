@@ -1,0 +1,10 @@
+system	NULL
+user	NULL
+route	NULL
+model	NULL
+result	[{"label":"by-wat","ok":true,"detail":"verified"},{"label":"second","ok":true,"detail":"verified"}]
+model	NULL
+end	NULL
+totals
+committed	1
+discarded	1

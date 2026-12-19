@@ -1,9 +1,10 @@
 use crate::Result;
-use crate::store::Query;
+use crate::local::clip;
+use crate::store::{self, Query};
 use crate::terminal::Output;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::TcpListener,
@@ -20,6 +21,7 @@ use wait_timeout::ChildExt;
 const PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: u64 = 16 << 20;
 const MAX_BODY: u64 = 64 << 20;
+const OAUTH_HTTPS: &str = "MCP OAuth requires HTTPS";
 const USAGE: &str = "walnut mcp [list]
 walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--env KEY=SECRET]... -- COMMAND [ARGS...]
 walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--oauth] [--header 'Name=Value']... --url URL
@@ -30,8 +32,6 @@ walnut mcp call NAME TOOL [JSON]
 Store secrets with: walnut secret SECRET mcp:NAME
 Use a secret in a header value as {{secret:SECRET}}";
 
-static SECRET: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
 static POOL: LazyLock<Mutex<HashMap<(String, String, String), (Client, Instant)>>> =
     LazyLock::new(Default::default);
 
@@ -66,16 +66,12 @@ struct Client {
 }
 
 pub fn close_pool() {
-    POOL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    store::lock(&POOL).clear();
 }
 
 fn secret(db: &Connection, scope: &str, host: Option<&str>, name: &str) -> Result<String> {
     let (value, hosts): (String, String) = db
-        .query_row(
-            "SELECT value,hosts FROM _secrets WHERE name=?",
-            [name],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        .tuple("SELECT value,hosts FROM _secrets WHERE name=?", [name])
         .optional()?
         .ok_or_else(|| format!("missing secret {name}. Run walnut secret {name} {scope}"))?;
     if hosts
@@ -217,13 +213,13 @@ fn b64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn check_oauth_transport(url: &str) -> Result<String> {
+fn require_https(url: &str, message: &str) -> Result<()> {
     let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
     let host = uri.host().unwrap_or_default().to_ascii_lowercase();
     if uri.scheme_str() != Some("https") && !loopback(&host) {
-        return Err("MCP OAuth requires HTTPS".into());
+        return Err(message.into());
     }
-    Ok(host)
+    Ok(())
 }
 
 fn origin_of(url: &str) -> Result<String> {
@@ -243,47 +239,78 @@ fn http_get_json(db: &Connection, agent: &ureq::Agent, url: &str) -> Result<Opti
         return Ok(None);
     }
     let body = resp.body_mut().read_to_string()?;
-    let valid: bool = db.scalar("SELECT json_valid(?1) AND json_type(?1)='object'", [&body])?;
-    Ok(valid.then_some(body))
+    Ok(store::is_json_object(db, &body)?.then_some(body))
 }
 
-fn form_post(agent: &ureq::Agent, url: &str, form: &[(&str, &str)]) -> Result<String> {
-    let encoded: String = form
+fn encode_pairs(pairs: &[(&str, &str)]) -> String {
+    pairs
         .iter()
         .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
         .collect::<Vec<_>>()
-        .join("&");
+        .join("&")
+}
+
+fn http_post(
+    agent: &ureq::Agent,
+    url: &str,
+    content_type: &str,
+    body: &str,
+) -> std::result::Result<(u16, String), ureq::Error> {
     let mut resp = agent
         .post(url)
-        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Content-Type", content_type)
         .header("Accept", "application/json")
-        .send(&encoded)
-        .map_err(|e| format!("POST {url}: {e}"))?;
+        .send(body)?;
     let status = resp.status().as_u16();
-    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    Ok((status, text))
+}
+
+fn form_post(agent: &ureq::Agent, url: &str, form: &[(&str, &str)]) -> Result<String> {
+    let (status, body) = http_post(
+        agent,
+        url,
+        "application/x-www-form-urlencoded",
+        &encode_pairs(form),
+    )
+    .map_err(|e| format!("POST {url}: {e}"))?;
     if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}: {}", crate::local::clip(body.trim(), 300)).into());
+        return Err(format!("HTTP {status}: {}", clip(body.trim(), 300)).into());
     }
     Ok(body)
 }
 
+fn token_fields(
+    db: &Connection,
+    body: &str,
+    missing: &str,
+) -> Result<(String, Option<String>, Option<f64>)> {
+    let (access, refresh, expires_in) = db.tuple::<(Option<String>, Option<String>, Option<f64>)>(
+        "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
+        [body],
+    )?;
+    Ok((
+        access.filter(|s| !s.is_empty()).ok_or(missing)?,
+        refresh,
+        expires_in,
+    ))
+}
+
 fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<Option<String>> {
-    let row: Option<(String, String, Option<String>, String, Option<String>, Option<f64>)> = db
-        .query_row(
+    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = db
+        .tuple::<(String, String, Option<String>, String, Option<String>, Option<f64>)>(
             "SELECT token_url,client_id,client_secret,access_token,refresh_token,expires_at FROM _mcp_oauth WHERE server=?",
             [name],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
-        .optional()?;
-    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = row
+        .optional()?
     else {
         return Ok(None);
     };
-    check_oauth_transport(url)?;
+    require_https(url, OAUTH_HTTPS)?;
     let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
     if expires_at.is_some_and(|exp| now + 60.0 >= exp) {
         if let Some(rt) = refresh_token {
-            check_oauth_transport(&token_url)?;
+            require_https(&token_url, OAUTH_HTTPS)?;
             let mut form = vec![
                 ("grant_type", "refresh_token"),
                 ("refresh_token", rt.as_str()),
@@ -296,19 +323,13 @@ fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<O
             let body = form_post(&crate::tls::agent(seconds)?, &token_url, &form).map_err(|e| {
                 format!("MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}")
             })?;
-            let (new_access, new_refresh, expires_in): (
-                Option<String>,
-                Option<String>,
-                Option<f64>,
-            ) = db.tuple(
-                "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
-                [&body],
-            )?;
-            let new_access = new_access.filter(|s| !s.is_empty()).ok_or_else(|| {
-                format!(
+            let (new_access, new_refresh, expires_in) = token_fields(
+                db,
+                &body,
+                &format!(
                     "MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"
-                )
-            })?;
+                ),
+            )?;
             let new_exp = expires_in.map(|sec| now + sec);
             db.execute(
                 "UPDATE _mcp_oauth SET access_token=?,refresh_token=coalesce(?,refresh_token),expires_at=? WHERE server=?",
@@ -325,6 +346,10 @@ fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<O
     Ok(Some(access_token))
 }
 
+fn header<'a>(resp: &'a ureq::http::Response<ureq::Body>, key: &str) -> Option<&'a str> {
+    resp.headers().get(key).and_then(|v| v.to_str().ok())
+}
+
 impl Http {
     fn new(db: &Connection, name: &str, url: &str, headers: &str, seconds: u64) -> Result<Self> {
         let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
@@ -335,18 +360,10 @@ impl Http {
             "SELECT key,value FROM json_each(?) ORDER BY key",
             [headers],
         )? {
-            let mut text = String::new();
-            let mut pos = 0;
-            for cap in SECRET.captures_iter(&value) {
-                if uri.scheme_str() != Some("https") && !loopback(&host) {
-                    return Err("MCP credentials require HTTPS".into());
-                }
-                let span = cap.get(0).unwrap();
-                text.push_str(&value[pos..span.start()]);
-                text.push_str(&secret(db, &scope, Some(&host), &cap[1])?);
-                pos = span.end();
-            }
-            text.push_str(&value[pos..]);
+            let text = store::secrets(&value, |name| {
+                require_https(url, "MCP credentials require HTTPS")?;
+                secret(db, &scope, Some(&host), name)
+            })?;
             filled.push((key, text));
         }
         if !filled
@@ -366,15 +383,7 @@ impl Http {
         })
     }
 
-    fn post(&mut self, db: &Connection, name: &str, line: &str, want: Option<i64>) -> Result<()> {
-        if crate::runtime::interrupted() {
-            return Err(format!("MCP {name} interrupted").into());
-        }
-        let mut req = self
-            .agent
-            .post(&self.url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream");
+    fn with_headers<B>(&self, mut req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
         for (key, value) in &self.headers {
             req = req.header(key, value);
         }
@@ -384,16 +393,25 @@ impl Http {
         if let Some(protocol) = &self.protocol {
             req = req.header("MCP-Protocol-Version", protocol);
         }
-        let mut resp = req.send(line).map_err(|e| format!("MCP {name}: {e}"))?;
+        req
+    }
+
+    fn post(&mut self, db: &Connection, name: &str, line: &str, want: Option<i64>) -> Result<()> {
+        if crate::runtime::interrupted() {
+            return Err(format!("MCP {name} interrupted").into());
+        }
+        let mut resp = self
+            .with_headers(
+                self.agent
+                    .post(&self.url)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json, text/event-stream"),
+            )
+            .send(line)
+            .map_err(|e| format!("MCP {name}: {e}"))?;
         let status = resp.status().as_u16();
-        let header = |resp: &ureq::http::Response<ureq::Body>, key: &str| {
-            resp.headers()
-                .get(key)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-        };
         if let Some(session) = header(&resp, "mcp-session-id") {
-            self.session = Some(session);
+            self.session = Some(session.to_string());
         }
         let kind = header(&resp, "content-type")
             .unwrap_or_default()
@@ -407,7 +425,7 @@ impl Http {
             };
             return Err(format!(
                 "MCP {name}: HTTP {status}{hint}: {}",
-                crate::local::clip(body.trim(), 300)
+                clip(body.trim(), 300)
             )
             .into());
         }
@@ -458,18 +476,8 @@ impl Http {
 
 impl Drop for Http {
     fn drop(&mut self) {
-        if let Some(session) = &self.session {
-            let mut req = self
-                .agent
-                .delete(&self.url)
-                .header("Mcp-Session-Id", session);
-            for (key, value) in &self.headers {
-                req = req.header(key, value);
-            }
-            if let Some(protocol) = &self.protocol {
-                req = req.header("MCP-Protocol-Version", protocol);
-            }
-            let _ = req.call();
+        if self.session.is_some() {
+            let _ = self.with_headers(self.agent.delete(&self.url)).call();
         }
     }
 }
@@ -477,18 +485,22 @@ impl Drop for Http {
 impl Client {
     fn open(db: &Connection, name: &str, allow_pool: bool) -> Result<Self> {
         let (argv, url, env, headers): (Option<String>, Option<String>, String, String) = db
-            .query_row(
+            .tuple(
                 "SELECT argv,url,env,headers FROM _mcp_servers WHERE name=?",
                 [name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?
             .ok_or_else(|| format!("unknown MCP server {name}"))?;
-        let seconds = crate::team::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
-        let pooled = allow_pool && crate::team::cfg(db, "mcp_pool", 0)? > 0;
-        if pooled && let Some(argv_s) = argv.as_ref() {
-            let key = (name.to_string(), argv_s.clone(), env.clone());
-            let cached = POOL.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        let seconds = crate::store::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
+        let pooled = allow_pool && crate::store::cfg(db, "mcp_pool", 0)? > 0;
+        let pool_key = pooled
+            .then(|| {
+                argv.as_ref()
+                    .map(|a| (name.to_string(), a.clone(), env.clone()))
+            })
+            .flatten();
+        if let Some(key) = pool_key.clone() {
+            let cached = store::lock(&POOL).remove(&key);
             if let Some((mut client, at)) = cached
                 && at.elapsed() < Duration::from_secs(60)
                 && let Link::Process(p) = &mut client.link
@@ -499,12 +511,6 @@ impl Client {
                 return Ok(client);
             }
         }
-        let pool_key = if pooled {
-            argv.as_ref()
-                .map(|a| (name.to_string(), a.clone(), env.clone()))
-        } else {
-            None
-        };
         let link = match (argv, url) {
             (Some(argv), _) => Link::Process(Process::start(db, name, &argv, &env)?),
             (None, Some(url)) => Link::Http(Http::new(db, name, &url, &headers, seconds)?),
@@ -597,10 +603,7 @@ impl Client {
         self.send(db, &message, Some(id))?;
         loop {
             let line = self.recv()?;
-            if !db.scalar::<bool>(
-                "SELECT json_valid(?) AND json_type(?)='object'",
-                [&line, &line],
-            )? {
+            if !store::is_json_object(db, &line)? {
                 continue;
             }
             let (rid, call, result, error): (Option<i64>, Option<String>, Option<String>, Option<String>) = db.tuple(
@@ -659,38 +662,31 @@ impl Client {
     }
 }
 
-pub fn call(db: &Connection, server: &str, tool: &str, arguments: &str) -> Result<String> {
+fn pooled(db: &Connection, server: &str, method: &str, body: &str) -> Result<String> {
     let mut client = Client::open(db, server, true)?;
+    let res = client.request(db, method, body);
+    if res.is_ok()
+        && let Some(key) = client.pool_key.take()
+    {
+        store::lock(&POOL).insert(key, (client, Instant::now()));
+    }
+    res
+}
+
+pub fn call(db: &Connection, server: &str, tool: &str, arguments: &str) -> Result<String> {
     let body: String = db.scalar(
         "SELECT json_object('name',?1,'arguments',json(?2))",
         params![tool, arguments],
     )?;
-    let res = client.request(db, "tools/call", &body);
-    if res.is_ok()
-        && let Some(key) = client.pool_key.take()
-    {
-        POOL.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, (client, Instant::now()));
-    }
-    res
+    pooled(db, server, "tools/call", &body)
 }
 
 pub fn read(db: &Connection, server: &str, uri: &str) -> Result<String> {
-    let mut client = Client::open(db, server, true)?;
     let body: String = db.scalar("SELECT json_object('uri',?)", [uri])?;
-    let res = client.request(db, "resources/read", &body);
-    if res.is_ok()
-        && let Some(key) = client.pool_key.take()
-    {
-        POOL.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, (client, Instant::now()));
-    }
-    res
+    pooled(db, server, "resources/read", &body)
 }
 
-pub fn text(db: &Connection, result: &str) -> Result<String> {
+fn text(db: &Connection, result: &str) -> Result<String> {
     Ok(db.scalar(
         "SELECT CASE WHEN coalesce(?1->>'isError',0) THEN 'error: ' ELSE '' END||coalesce(
            CASE WHEN json_type(?1,'$.structuredContent') IS NOT NULL THEN json(?1->'structuredContent') END,
@@ -707,9 +703,8 @@ pub fn text(db: &Connection, result: &str) -> Result<String> {
     )?)
 }
 
-fn slug(text: &str) -> String {
-    let mut out: String = text
-        .chars()
+fn sanitize(text: &str, max: usize) -> String {
+    text.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
                 c
@@ -717,8 +712,12 @@ fn slug(text: &str) -> String {
                 '-'
             }
         })
-        .take(60)
-        .collect();
+        .take(max)
+        .collect()
+}
+
+fn slug(text: &str) -> String {
+    let mut out = sanitize(text, 60);
     if out.is_empty() {
         out.push('x');
     }
@@ -736,43 +735,41 @@ pub fn shown(
     let text = text(db, raw)?;
     if db.scalar::<bool>("SELECT coalesce(?->>'isError',0)", [raw])? {
         let message = text.strip_prefix("error: ").unwrap_or(&text);
-        return Err(crate::local::clip(message, limit).to_string().into());
+        return Err(clip(message, limit).to_string().into());
     }
     let total = text.chars().count();
     if total <= limit {
         return Ok(text);
     }
-    let cap = crate::team::cfg(db, "mcp_spill_bytes", 16 << 20)?.max(0) as usize;
+    let cap = crate::store::cfg(db, "mcp_spill_bytes", 16 << 20)?.max(0) as usize;
     let used: i64 = db.scalar(
         "SELECT coalesce(sum(size),0) FROM fs_entries WHERE kind='file'",
         [],
     )?;
-    if raw.len() > cap || (used.max(0) as usize).saturating_add(raw.len()) > 48 << 20 {
-        let footer = format!(
+    let footer = if raw.len() > cap || (used.max(0) as usize).saturating_add(raw.len()) > 48 << 20 {
+        format!(
             "\n[{total} characters, too large to save in /workspace. Python mcp() returns the full result]"
+        )
+    } else {
+        let (server, target): (String, String) = db.tuple(
+            "SELECT ?1->>'server',coalesce(?1->>'tool',?1->>'uri','')",
+            [args],
+        )?;
+        let kind = if resource { "resource" } else { "tool" };
+        let path = format!(
+            "/mcp/{}/{kind}-{}-{:.12}.json",
+            slug(&server),
+            slug(&target),
+            crate::sha256(raw)
         );
-        let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
-        return Ok(format!("{shown}{footer}"));
-    }
-    let (server, target): (String, String) = db.tuple(
-        "SELECT ?1->>'server',coalesce(?1->>'tool',?1->>'uri','')",
-        [args],
-    )?;
-    let kind = if resource { "resource" } else { "tool" };
-    let path = format!(
-        "/mcp/{}/{kind}-{}-{:.12}.json",
-        slug(&server),
-        slug(&target),
-        crate::sha256(raw)
-    );
-    let mut undo = crate::undo::Undo::new(db, turn, true)?;
-    undo.cover(db, &["fs_blobs".into(), "fs_entries".into()])?;
-    crate::wasm::vfs::write_bytes(db, &path, raw.as_bytes())?;
-    undo.reset(db)?;
-    let footer = format!(
-        "\n[{total} characters. Full JSON result in /workspace{path}. Load it in Python with json.load(open('/workspace{path}'))]"
-    );
-    let shown = crate::local::clip(&text, limit.saturating_sub(footer.chars().count()));
+        crate::undo::track(db, turn, true, &crate::undo::FS, |db| {
+            crate::wasm::vfs::write_bytes(db, &path, raw.as_bytes())
+        })?;
+        format!(
+            "\n[{total} characters. Full JSON result in /workspace{path}. Load it in Python with json.load(open('/workspace{path}'))]"
+        )
+    };
+    let shown = clip(&text, limit.saturating_sub(footer.chars().count()));
     Ok(format!("{shown}{footer}"))
 }
 
@@ -817,7 +814,7 @@ pub fn recorded(
     used: &mut Vec<i64>,
 ) -> Result<String> {
     read_only(db, request)?;
-    let (seq, response) = db.tuple::<(i64, Option<String>)>(
+    let (seq, response) = db.tuple::<(i64, String)>(
         "WITH want AS (SELECT group_concat(fullkey||'|'||type||'|'||quote(atom),char(31) ORDER BY fullkey) k
                        FROM json_tree(?3,'$.arguments'))
          SELECT e.seq,e.response FROM _wasm_effects e
@@ -832,9 +829,7 @@ pub fn recorded(
     .optional()?
     .ok_or("replay has no unused recorded MCP result for this request in the original turn")?;
     used.push(seq);
-    response.ok_or_else(|| {
-        "replay has no recorded MCP result for this request in the original turn".into()
-    })
+    Ok(response)
 }
 
 struct Prompt {
@@ -844,7 +839,7 @@ struct Prompt {
     body: String,
 }
 
-pub struct Refreshed {
+struct Refreshed {
     tools: i64,
     resources: i64,
     prompts: i64,
@@ -854,14 +849,8 @@ pub struct Refreshed {
 
 fn skill_name(server: &str, prompt: &str) -> String {
     let mut name = format!("mcp-{server}-");
-    for c in prompt.to_ascii_lowercase().chars() {
-        name.push(if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-            c
-        } else {
-            '-'
-        });
-    }
-    name.chars().take(120).collect()
+    name.push_str(&sanitize(&prompt.to_ascii_lowercase(), 120));
+    clip(&name, 120).to_string()
 }
 
 fn prompts(client: &mut Client, db: &Connection, server: &str) -> Result<Vec<Prompt>> {
@@ -937,10 +926,9 @@ fn import(db: &Connection, server: &str, found: &[Prompt], out: &mut Refreshed) 
     forget(db, server, &names)?;
     for prompt in found {
         let prior: Option<(String, String, String)> = db
-            .query_row(
+            .tuple(
                 "SELECT skill,section,imported FROM _mcp_prompts WHERE server=? AND name=?",
                 [server, &prompt.name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         let skill = match prior {
@@ -981,7 +969,7 @@ fn import(db: &Connection, server: &str, found: &[Prompt], out: &mut Refreshed) 
     Ok(())
 }
 
-pub fn refresh(db: &mut Connection, name: &str) -> Result<Refreshed> {
+fn refresh(db: &mut Connection, name: &str) -> Result<Refreshed> {
     let found = (|| -> Result<(String, Vec<String>, Vec<String>, Vec<Prompt>)> {
         let mut client = Client::open(db, name, false)?;
         let tools = client.pages(db, "tools/list")?;
@@ -1070,27 +1058,21 @@ pub fn attached(db: &Connection, session: &str) -> Result<Vec<String>> {
     )?)
 }
 
-pub fn attach(db: &Connection, session: &str, server: &str, on: bool) -> Result<()> {
-    db.execute_batch("SAVEPOINT mcp_attach")?;
-    let result = (|| -> Result<()> {
-        db.execute(
-            "INSERT INTO _mcp_chats(session,server,attached) VALUES(?,?,?)
-             ON CONFLICT(session,server) DO UPDATE SET attached=excluded.attached",
-            params![session, server, on],
+pub fn attach(db: &mut Connection, session: &str, server: &str, on: bool) -> Result<()> {
+    let tx = db.immediate()?;
+    tx.execute(
+        "INSERT INTO _mcp_chats(session,server,attached) VALUES(?,?,?)
+         ON CONFLICT(session,server) DO UPDATE SET attached=excluded.attached",
+        params![session, server, on],
+    )?;
+    if !on {
+        tx.execute(
+            "DELETE FROM _mcp_delegates WHERE session=? AND server=? AND allowed=1",
+            [session, server],
         )?;
-        if !on {
-            db.execute(
-                "DELETE FROM _mcp_delegates WHERE session=? AND server=? AND allowed=1",
-                [session, server],
-            )?;
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => db.execute_batch("RELEASE mcp_attach")?,
-        Err(_) => db.execute_batch("ROLLBACK TO mcp_attach; RELEASE mcp_attach")?,
     }
-    result
+    tx.commit()?;
+    Ok(())
 }
 
 pub fn root(db: &Connection, session: &str) -> Result<Option<(String, i64)>> {
@@ -1223,6 +1205,16 @@ fn exists(db: &Connection, name: &str) -> Result<()> {
     }
 }
 
+fn flag_value<'a>(
+    flags: &mut impl Iterator<Item = &'a str>,
+    flag: &str,
+    usage: &str,
+) -> Result<&'a str> {
+    flags
+        .next()
+        .ok_or_else(|| format!("unknown option {flag}{usage}").into())
+}
+
 fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
         return Err(
@@ -1233,26 +1225,19 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let mut scope: Option<String> = None;
     let mut client_id_arg: Option<String> = None;
     let mut no_browser = false;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
+    let mut flags = rest.iter().map(String::as_str);
+    while let Some(flag) = flags.next() {
+        match flag {
             "--no-browser" => no_browser = true,
-            "--scope" if i + 1 < rest.len() => {
-                i += 1;
-                scope = Some(rest[i].clone());
-            }
-            "--client-id" if i + 1 < rest.len() => {
-                i += 1;
-                client_id_arg = Some(rest[i].clone());
-            }
+            "--scope" => scope = Some(flag_value(&mut flags, flag, "")?.to_string()),
+            "--client-id" => client_id_arg = Some(flag_value(&mut flags, flag, "")?.to_string()),
             flag => return Err(format!("unknown option {flag}").into()),
         }
-        i += 1;
     }
     let url: Option<String> = db.scalar("SELECT url FROM _mcp_servers WHERE name=?", [name])?;
     let url = url.ok_or("OAuth applies only to --url MCP servers")?;
-    check_oauth_transport(&url)?;
-    let seconds = crate::team::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
+    require_https(&url, OAUTH_HTTPS)?;
+    let seconds = crate::store::cfg(db, "mcp_timeout", 60)?.max(1) as u64;
     let agent = crate::tls::agent(seconds)?;
 
     let probe = agent
@@ -1260,24 +1245,17 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
         .send("{}");
-    let www_auth = probe.ok().and_then(|resp| {
-        resp.headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-    });
+    let www_auth = probe
+        .ok()
+        .and_then(|resp| header(&resp, "www-authenticate").map(str::to_string));
     static RM_RE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r#"(?i)resource_metadata="([^"]+)""#).unwrap());
+    let origin = origin_of(&url).unwrap_or_default();
     let prm_url = www_auth
         .as_deref()
         .and_then(|h| RM_RE.captures(h).map(|c| c[1].to_string()))
-        .unwrap_or_else(|| {
-            format!(
-                "{}/.well-known/oauth-protected-resource",
-                origin_of(&url).unwrap_or_default()
-            )
-        });
-    let prm = if check_oauth_transport(&prm_url).is_ok() {
+        .unwrap_or_else(|| format!("{origin}/.well-known/oauth-protected-resource"));
+    let prm = if require_https(&prm_url, OAUTH_HTTPS).is_ok() {
         http_get_json(db, &agent, &prm_url)?
     } else {
         None
@@ -1291,31 +1269,33 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
             )?,
             None => (None, None, None),
         };
-    let issuer = issuer.unwrap_or_else(|| origin_of(&url).unwrap_or_default());
-    check_oauth_transport(&issuer)?;
+    let issuer = issuer.unwrap_or(origin);
+    require_https(&issuer, OAUTH_HTTPS)?;
     let resource = resource.unwrap_or_else(|| url.clone());
     let chosen_scope = scope.or(default_scope);
 
     let issuer_base = issuer.trim_end_matches('/');
-    let as_meta = http_get_json(
+    let as_meta = match http_get_json(
         db,
         &agent,
         &format!("{issuer_base}/.well-known/oauth-authorization-server"),
-    )?
-    .or(http_get_json(
-        db,
-        &agent,
-        &format!("{issuer_base}/.well-known/openid-configuration"),
-    )?)
-    .ok_or_else(|| format!("could not discover OAuth metadata at {issuer}"))?;
+    )? {
+        Some(meta) => meta,
+        None => http_get_json(
+            db,
+            &agent,
+            &format!("{issuer_base}/.well-known/openid-configuration"),
+        )?
+        .ok_or_else(|| format!("could not discover OAuth metadata at {issuer}"))?,
+    };
     let (auth_url, token_url, reg_url): (Option<String>, Option<String>, Option<String>) = db.tuple(
         "SELECT ?1->>'authorization_endpoint',?1->>'token_endpoint',?1->>'registration_endpoint'",
         [&as_meta],
     )?;
     let auth_url = auth_url.ok_or("OAuth server metadata missing authorization_endpoint")?;
     let token_url = token_url.ok_or("OAuth server metadata missing token_endpoint")?;
-    check_oauth_transport(&auth_url)?;
-    check_oauth_transport(&token_url)?;
+    require_https(&auth_url, OAUTH_HTTPS)?;
+    require_https(&token_url, OAUTH_HTTPS)?;
 
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -1324,32 +1304,25 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let (client_id, client_secret): (String, Option<String>) = if let Some(cid) = client_id_arg {
         (cid, None)
     } else if let Some(pair) = db
-        .query_row(
+        .tuple(
             "SELECT client_id,client_secret FROM _mcp_oauth WHERE server=? AND issuer=?",
             [name.as_str(), issuer.as_str()],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
         )
         .optional()?
     {
         pair
     } else if let Some(reg) = reg_url {
-        check_oauth_transport(&reg)?;
+        require_https(&reg, OAUTH_HTTPS)?;
         let reg_body: String = db.scalar(
             "SELECT json_object('client_name','walnut','redirect_uris',json_array(?1),'grant_types',json_array('authorization_code','refresh_token'),'response_types',json_array('code'),'token_endpoint_auth_method','none')",
             [&redirect_uri],
         )?;
-        let mut resp = agent
-            .post(&reg)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .send(&reg_body)
+        let (status, rbody) = http_post(&agent, &reg, "application/json", &reg_body)
             .map_err(|e| format!("OAuth client registration failed: {e}"))?;
-        let status = resp.status().as_u16();
-        let rbody = resp.body_mut().read_to_string().unwrap_or_default();
         if !(200..300).contains(&status) {
             return Err(format!(
                 "OAuth client registration HTTP {status}: {}",
-                crate::local::clip(rbody.trim(), 300)
+                clip(rbody.trim(), 300)
             )
             .into());
         }
@@ -1369,27 +1342,22 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
         use sha2::{Digest, Sha256};
         b64url(&Sha256::digest(verifier.as_bytes()))
     };
-    let state: String = db.scalar("SELECT lower(hex(randomblob(16)))", [])?;
+    let state = store::token(db)?;
 
     let mut query = vec![
-        ("response_type", "code".to_string()),
-        ("client_id", client_id.clone()),
-        ("redirect_uri", redirect_uri.clone()),
-        ("code_challenge", challenge),
-        ("code_challenge_method", "S256".into()),
-        ("state", state.clone()),
-        ("resource", resource.clone()),
+        ("response_type", "code"),
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", redirect_uri.as_str()),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("state", state.as_str()),
+        ("resource", resource.as_str()),
     ];
     if let Some(sc) = &chosen_scope {
-        query.push(("scope", sc.clone()));
+        query.push(("scope", sc.as_str()));
     }
     let sep = if auth_url.contains('?') { '&' } else { '?' };
-    let qs: String = query
-        .iter()
-        .map(|(k, v)| format!("{k}={}", urlencode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    let full_auth_url = format!("{auth_url}{sep}{qs}");
+    let full_auth_url = format!("{auth_url}{sep}{}", encode_pairs(&query));
     println!("Open to authorize {name}:\n  {full_auth_url}");
     if !no_browser {
         let opener = if cfg!(target_os = "macos") {
@@ -1474,14 +1442,8 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     }
     let tbody = form_post(&agent, &token_url, &form)
         .map_err(|e| format!("OAuth token exchange failed: {e}"))?;
-    let (access_token, refresh_token, expires_in): (Option<String>, Option<String>, Option<f64>) =
-        db.tuple(
-            "SELECT ?1->>'access_token',?1->>'refresh_token',CAST(?1->>'expires_in' AS REAL)",
-            [&tbody],
-        )?;
-    let access_token = access_token
-        .filter(|s| !s.is_empty())
-        .ok_or("OAuth token response missing access_token")?;
+    let (access_token, refresh_token, expires_in) =
+        token_fields(db, &tbody, "OAuth token response missing access_token")?;
     let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
     let expires_at = expires_in.map(|sec| now + sec);
     db.execute(
@@ -1512,39 +1474,33 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
         return Err(USAGE.into());
     };
-    let (mut policy, mut auto, mut oauth, mut env) =
-        ("ask".to_string(), false, false, "{}".to_string());
-    let (mut url, mut headers): (Option<String>, String) = (None, "{}".into());
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let (mut policy, mut auto, mut oauth) = ("ask".to_string(), false, false);
+    let (mut url, mut env, mut headers) = (None, BTreeMap::new(), BTreeMap::new());
+    let usage = format!("\n{USAGE}");
+    let (mut flags, mut argv) = (rest.iter().copied(), Vec::new());
+    while let Some(flag) = flags.next() {
+        match flag {
             "--auto" => auto = true,
             "--oauth" => oauth = true,
-            "--policy" if i + 1 < rest.len() => {
-                i += 1;
-                policy = rest[i].clone();
-            }
-            "--env" if i + 1 < rest.len() => {
-                i += 1;
-                let (key, secret) = rest[i].split_once('=').ok_or("use --env KEY=SECRET")?;
+            "--policy" => policy = flag_value(&mut flags, flag, &usage)?.to_string(),
+            "--env" => {
+                let (key, secret) = flag_value(&mut flags, flag, &usage)?
+                    .split_once('=')
+                    .ok_or("use --env KEY=SECRET")?;
                 if key.is_empty()
                     || key.starts_with(|c: char| c.is_ascii_digit())
                     || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 {
                     return Err(format!("invalid environment name {key}").into());
                 }
-                env = db.scalar(
-                    "SELECT json_set(?1,'$.'||json_quote(?2),?3)",
-                    params![env, key, secret],
-                )?;
+                env.insert(key, secret);
             }
-            "--url" if i + 1 < rest.len() => {
-                i += 1;
-                url = Some(rest[i].clone());
-            }
-            "--header" if i + 1 < rest.len() => {
-                i += 1;
-                let (key, value) = rest[i].split_once('=').ok_or("use --header 'Name=Value'")?;
+            "--url" => url = Some(flag_value(&mut flags, flag, &usage)?.to_string()),
+            "--header" => {
+                let (key, value) = flag_value(&mut flags, flag, &usage)?
+                    .split_once('=')
+                    .ok_or("use --header 'Name=Value'")?;
                 let key = key.trim();
                 let lower = key.to_ascii_lowercase();
                 if key.is_empty()
@@ -1557,44 +1513,48 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
                 if ["auth", "token", "key", "cookie", "secret"]
                     .iter()
                     .any(|w| lower.contains(w))
-                    && !SECRET.is_match(value)
+                    && !store::SECRET.is_match(value)
                 {
                     return Err(format!(
                         "store the credential with walnut secret SECRET mcp:{name} and use --header '{key}=Bearer {{{{secret:SECRET}}}}'"
                     )
                     .into());
                 }
-                headers = db.scalar(
-                    "SELECT json_set(?1,'$.'||json_quote(?2),?3)",
-                    params![headers, key, value],
-                )?;
+                headers.insert(key, value);
             }
-            "--" => {
-                i += 1;
-                break;
-            }
+            "--" => break,
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown option {flag}\n{USAGE}").into());
             }
-            _ => break,
+            _ => {
+                argv.push(flag);
+                break;
+            }
         }
-        i += 1;
     }
-    if url.is_some() && env != "{}" {
+    argv.extend(flags);
+    if url.is_some() && !env.is_empty() {
         return Err("--env applies only to stdio commands".into());
     }
-    if url.is_none() && (headers != "{}" || oauth) {
+    if url.is_none() && (!headers.is_empty() || oauth) {
         return Err("--header and --oauth apply only to --url servers".into());
     }
-    let argv = &rest[i..];
     let argv = match (&url, argv.is_empty()) {
         (Some(_), true) => None,
-        (None, false) => Some(deser_json::to_string(&argv.to_vec())?),
+        (None, false) => Some(deser_json::to_string(&argv)?),
         _ => return Err(USAGE.into()),
     };
     let inserted = db.execute(
         "INSERT INTO _mcp_servers(name,argv,url,env,headers,policy,auto) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-        params![name, argv, url, env, headers, policy, auto],
+        params![
+            name,
+            argv,
+            url,
+            deser_json::to_string(&env)?,
+            deser_json::to_string(&headers)?,
+            policy,
+            auto
+        ],
     );
     match inserted {
         Ok(0) => return Err(format!("{name} exists. Run walnut mcp remove {name} first").into()),
@@ -1640,14 +1600,9 @@ pub fn command(args: &[String]) -> Result<()> {
         }
         ["remove", name] => {
             exists(&db, name)?;
-            POOL.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|(n, _, _), _| n != name);
+            store::lock(&POOL).retain(|(n, _, _), _| n != name);
             let tx = db.immediate()?;
             forget(&tx, name, &[])?;
-            for table in ["_mcp_chats", "_mcp_delegates", "_mcp_tools", "_mcp_resources", "_mcp_oauth"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE server=?"), [name])?;
-            }
             tx.execute("DELETE FROM _mcp_servers WHERE name=?", [name])?;
             tx.commit()?;
             println!("removed {name}");
@@ -1689,7 +1644,7 @@ pub fn command(args: &[String]) -> Result<()> {
         }
         ["auto", name, state @ ("on" | "off")] => {
             exists(&db, name)?;
-            let tx = db.unchecked_transaction()?;
+            let tx = db.immediate()?;
             tx.execute(
                 "UPDATE _mcp_servers SET auto=? WHERE name=?",
                 params![*state == "on", name],
@@ -1712,7 +1667,7 @@ pub fn command(args: &[String]) -> Result<()> {
         ["call", name, tool, rest @ ..] if rest.len() <= 1 => {
             exists(&db, name)?;
             let arguments = rest.first().copied().unwrap_or("{}");
-            if !db.scalar::<bool>("SELECT json_valid(?1) AND json_type(?1)='object'", [arguments])? {
+            if !store::is_json_object(&db, arguments)? {
                 return Err("give the tool arguments as a JSON object".into());
             }
             let started = Instant::now();

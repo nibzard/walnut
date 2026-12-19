@@ -1,0 +1,192 @@
+{
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "r42.wat"
+   ],
+   "contains": [
+    "turn=2 call_id=cli-2\n42\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "(module (func (export \"run\") (result i64) i64.const 7))"
+   ],
+   "contains": [
+    "turn=8 call_id=cli-8\n7\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "start.wat"
+   ],
+   "contains": [
+    "turn=14 call_id=cli-14\nhi\n\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "quiet.wat"
+   ],
+   "contains": [
+    "turn=20 call_id=cli-20\nok\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "main.wat"
+   ],
+   "contains": [
+    "turn=26 call_id=cli-26\n3\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wasm",
+    "r42.wasm"
+   ],
+   "contains": [
+    "turn=32 call_id=cli-32\n42\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "rev.wat"
+   ],
+   "contains": [
+    "turn=38 call_id=cli-38\n}{\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "empty.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM module needs exported run or _start/main"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "noalloc.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM module missing alloc"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "nomem.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM module missing exported memory"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "bad.wat"
+   ],
+   "status": 1,
+   "error": "      | ^",
+   "error_contains": [
+    "Walnut \u00b7 error: invalid WAT/WASM: expected `)`"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "missing.wat"
+   ],
+   "status": 1,
+   "error": "      | ^",
+   "error_contains": [
+    "Walnut \u00b7 error: invalid WAT/WASM: expected `(`"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "trap.wat"
+   ],
+   "status": 1,
+   "error_contains": [
+    "Walnut \u00b7 error: error while executing at wasm backtrace:"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "bigout.wat"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: WASM output exceeds 256000 bytes"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "bogus",
+    "x"
+   ],
+   "status": 1,
+   "error": "      | ^",
+   "error_contains": [
+    "Walnut \u00b7 error: invalid WAT/WASM: expected `(`"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "wat",
+    "r42.wat",
+    "extra"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+  }
+ ]
+}

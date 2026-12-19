@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    store::{self, Query},
+    store::{self, CHAT_USER, Query},
 };
 use rusqlite::{
     Connection, OpenFlags,
@@ -70,14 +70,24 @@ fn destination(path: &Path) -> PathBuf {
     directory(path).join(format!("{id}.db"))
 }
 
-fn save(db: &Connection, target: &Path) -> Result<()> {
+pub fn staged(
+    target: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> Result<()>,
+) -> Result<(tempfile::NamedTempFile, &Path)> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let file = tempfile::NamedTempFile::new_in(parent)?;
-    db.backup("main", file.path(), NO_PROGRESS)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    write(&mut file)?;
     file.as_file().sync_all()?;
+    Ok((file, parent))
+}
+
+fn save(db: &Connection, target: &Path) -> Result<()> {
+    let (file, parent) = staged(target, |file| {
+        Ok(db.backup("main", file.path(), NO_PROGRESS)?)
+    })?;
     file.persist_noclobber(target).map_err(|e| e.error)?;
     fs::File::open(parent)?.sync_all()?;
     Ok(())
@@ -115,11 +125,9 @@ pub fn info(path: &Path) -> Result<()> {
         )?
     );
     if version == store::SCHEMA_VERSION {
+        let chats = format!("SELECT count(DISTINCT session) FROM _log WHERE {CHAT_USER}");
         for (label, sql) in [
-            (
-                "Conversations",
-                "SELECT count(DISTINCT session) FROM _log WHERE kind='user' AND session NOT GLOB 'agent-*' AND session NOT GLOB 'scheduled-*'",
-            ),
+            ("Conversations", chats.as_str()),
             (
                 "Custom skills",
                 "SELECT count(DISTINCT skill) FROM skills WHERE skill NOT IN (SELECT skill FROM _skill_seeds)",
@@ -168,7 +176,7 @@ pub fn replace(path: &Path, restore: Option<&str>) -> Result<()> {
         let file = backups(path)?
             .into_iter()
             .find(|f| f.file_stem().is_some_and(|s| s == id))
-            .unwrap_or(store::expand(id)?);
+            .map_or_else(|| store::expand(id), Ok)?;
         let db = read(&file)?;
         if exists && file.canonicalize()? == path.canonicalize()? {
             return Err("choose a different file to restore".into());
@@ -220,8 +228,6 @@ pub fn replace(path: &Path, restore: Option<&str>) -> Result<()> {
 
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     let path = store::location()?;
-    let usage =
-        "usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh";
     match (cmd, args) {
         ("info", []) => store::explain(&path, info(&path)),
         ("backup", []) => {
@@ -253,6 +259,6 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
             replace(&path, None)?;
             crate::chat::chat(&[], grants)
         }
-        _ => Err(usage.into()),
+        _ => Err("usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh".into()),
     }
 }

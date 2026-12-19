@@ -1,0 +1,24 @@
+0	POST	/mcp	{}
+1	GET	/.well-known/oauth-protected-resource	
+2	GET	/.well-known/oauth-authorization-server	
+3	POST	/mcp	{}
+4	GET	/.well-known/oauth-protected-resource	
+5	GET	/.well-known/oauth-authorization-server	
+6	GET	/.well-known/openid-configuration	
+7	POST	/mcp	{}
+8	GET	/.well-known/oauth-protected-resource	
+9	GET	/.well-known/oauth-authorization-server	
+10	POST	/mcp	{}
+11	GET	/.well-known/oauth-protected-resource	
+12	GET	/.well-known/oauth-authorization-server	
+13	GET	/.well-known/openid-configuration	
+14	POST	/mcp	{}
+15	GET	/.well-known/oauth-protected-resource	
+16	GET	/.well-known/oauth-authorization-server	
+17	GET	/.well-known/openid-configuration	
+18	POST	/mcp	{}
+19	GET	/.well-known/oauth-protected-resource	
+20	GET	/.well-known/oauth-authorization-server	
+21	GET	/.well-known/openid-configuration	
+demo	1	ask
+0

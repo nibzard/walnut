@@ -1,0 +1,33 @@
+/	dir	493	0
+/.pylib	dir	493	0
+/.pylib/back	dir	493	0
+/.pylib/back/slash.py	file	420	9
+/.pylib/docs	dir	493	0
+/.pylib/docs/readme.txt	file	420	6
+/.pylib/pkg	dir	493	0
+/.pylib/pkg/__init__.py	file	420	0
+/.pylib/pkg/mod.py	file	420	22
+/.pylib/pkg/sub	dir	493	0
+/.pylib/pkg/sub/deep.py	file	420	9
+/.pylib/top.py	file	420	8
+6	54
+0	DELETE FROM "fs_entries" WHERE rowid = 1
+0	DELETE FROM "fs_entries" WHERE rowid = 2
+0	DELETE FROM "fs_entries" WHERE rowid = 3
+0	DELETE FROM "fs_blobs" WHERE rowid = 1
+0	DELETE FROM "fs_entries" WHERE rowid = 4
+0	DELETE FROM "fs_blobs" WHERE rowid = 2
+0	DELETE FROM "fs_entries" WHERE rowid = 5
+0	DELETE FROM "fs_entries" WHERE rowid = 6
+0	DELETE FROM "fs_blobs" WHERE rowid = 3
+0	DELETE FROM "fs_entries" WHERE rowid = 7
+0	DELETE FROM "fs_entries" WHERE rowid = 8
+0	DELETE FROM "fs_blobs" WHERE rowid = 4
+0	DELETE FROM "fs_entries" WHERE rowid = 9
+0	DELETE FROM "fs_entries" WHERE rowid = 10
+0	DELETE FROM "fs_blobs" WHERE rowid = 5
+0	DELETE FROM "fs_entries" WHERE rowid = 11
+0	DELETE FROM "fs_blobs" WHERE rowid = 6
+0	DELETE FROM "fs_entries" WHERE rowid = 12
+table	_undo
+index	_undo_turn

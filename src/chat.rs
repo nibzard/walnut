@@ -1,5 +1,5 @@
 mod recall;
-use crate::store::Query;
+use crate::store::{CHAT_USER, Query};
 use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, paint, rows, say};
 use crate::{Result, local, runtime, store};
 pub use recall::recall;
@@ -13,15 +13,14 @@ use rustyline::{
 };
 use std::{
     collections::BTreeMap,
-    io::{self, IsTerminal, Read},
+    io::{self, IsTerminal},
     path::PathBuf,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
 const TASK_HEADERS: &[&str] = &["Task", "State", "Result"];
-const CHAT_USER: &str =
-    "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
+const EFFECTS: &str = "turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok AS OK,fuel_used AS Fuel,substr(coalesce(response,''),1,80) AS Output FROM _wasm_effects";
 
 const COMMON: &[(&str, &str)] = &[
     ("/help [all]", "Show common commands or the full list"),
@@ -196,9 +195,9 @@ impl Completer for Slash {
             "/assign" => "SELECT name FROM _team_agents WHERE active AND kind!='temporary'",
             "/skill" => "SELECT DISTINCT skill FROM skills ORDER BY skill",
             "/mcp" => "SELECT name FROM _mcp_servers ORDER BY name",
-            "/switch" => {
-                "SELECT session FROM _log WHERE kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*' GROUP BY session ORDER BY max(id) DESC LIMIT 50"
-            }
+            "/switch" => &format!(
+                "SELECT session FROM _log WHERE {CHAT_USER} GROUP BY session ORDER BY max(id) DESC LIMIT 50"
+            ),
             "/forget" => "SELECT id FROM walnut_memory ORDER BY id DESC",
             "/cancel" => "SELECT id FROM _schedules WHERE due_at IS NOT NULL ORDER BY id DESC",
             "/result" => {
@@ -228,17 +227,19 @@ impl Completer for Slash {
     }
 }
 
-fn ask(prompt: &str) -> Result<Option<String>> {
-    let mut editor = Editor::<(), DefaultHistory>::new()?;
-    match editor.readline(prompt) {
-        Ok(line) => Ok(Some(line)),
-        Err(ReadlineError::Interrupted) => {
+fn readline(mut editor: Editor<(), DefaultHistory>, prompt: &str) -> Result<Option<String>> {
+    editor.readline(prompt).map(Some).or_else(|e| match e {
+        ReadlineError::Interrupted => {
             runtime::INTERRUPT.store(false, Ordering::SeqCst);
             Ok(None)
         }
-        Err(ReadlineError::Eof) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+        ReadlineError::Eof => Ok(None),
+        other => Err(other.into()),
+    })
+}
+
+fn ask(prompt: &str) -> Result<Option<String>> {
+    readline(Editor::new()?, prompt)
 }
 
 fn approve(description: &str) -> bool {
@@ -425,13 +426,9 @@ fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result
             })),
         );
     }
-    let line = match editor.readline("  Choice › ") {
-        Ok(line) => line,
-        Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
-            runtime::INTERRUPT.store(false, Ordering::SeqCst);
-            return Ok(None);
-        }
-        Err(e) => return Err(e.into()),
+    let Some(line) = readline(editor, "  Choice › ")? else {
+        runtime::INTERRUPT.store(false, Ordering::SeqCst);
+        return Ok(None);
     };
     let line = line.trim();
     let index = if line.is_empty() {
@@ -444,7 +441,6 @@ fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result
 
 struct Chat<'a> {
     db: Connection,
-    defaults: BTreeMap<String, String>,
     path: PathBuf,
     session: String,
     grants: &'a [String],
@@ -453,19 +449,22 @@ struct Chat<'a> {
 
 impl Chat<'_> {
     fn cfg(&self, key: &str) -> Result<String> {
+        let defaults = store::defaults()?;
         Ok(self
             .db
             .scalar("SELECT CAST(v AS TEXT) FROM _config WHERE k=?", [key])
             .optional()?
-            .or_else(|| self.defaults.get(key).cloned())
+            .or_else(|| {
+                defaults
+                    .iter()
+                    .find(|(k, _, _)| k == key)
+                    .map(|(_, v, _)| v.clone())
+            })
             .unwrap_or_default())
     }
 
     fn open(&mut self, session: Option<String>) -> Result<()> {
-        self.session = match session {
-            Some(s) => s,
-            None => fresh(&self.db)?,
-        };
+        self.session = session.map_or_else(|| fresh(&self.db), Ok)?;
         local::configure(
             self.grants,
             self.interactive.then_some(approve as local::Approve),
@@ -521,17 +520,22 @@ impl Chat<'_> {
         }
         let previous: Option<(String, Option<String>)> = self
             .db
-            .query_row("SELECT json_extract(u.body,'$'),(SELECT json_extract(e.body,'$.answer') FROM _log e WHERE e.session=u.session AND e.turn=u.id AND e.kind='end') FROM _log u WHERE u.session=? AND u.kind='user' ORDER BY u.id DESC LIMIT 1",
-                [&self.session], |r| Ok((r.get(0)?, r.get(1)?)))
+            .tuple("SELECT json_extract(u.body,'$'),(SELECT json_extract(e.body,'$.answer') FROM _log e WHERE e.session=u.session AND e.turn=u.id AND e.kind='end') FROM _log u WHERE u.session=? AND u.kind='user' ORDER BY u.id DESC LIMIT 1",
+                [&self.session])
             .optional()?;
         if let Some((asked, answer)) = previous {
-            let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
             say(
                 MUTED,
-                &format!("  Continuing chat · you asked   {:.80}", flat(&asked)),
+                &format!(
+                    "  Continuing chat · you asked   {:.80}",
+                    local::flat(&asked)
+                ),
             );
             match answer {
-                Some(answer) => say(MUTED, &format!("  Last reply   {:.90}", flat(&answer))),
+                Some(answer) => say(
+                    MUTED,
+                    &format!("  Last reply   {:.90}", local::flat(&answer)),
+                ),
                 None => say(GOLD, "  Unfinished turn · /resume to continue"),
             }
         }
@@ -551,6 +555,15 @@ impl Chat<'_> {
 
     fn open_turn(&self) -> Result<Option<i64>> {
         runtime::open_turn(&self.db, &self.session)
+    }
+
+    fn show_if_any(&self, sql: &str) -> Result<()> {
+        let mut stmt = self.db.prepare(sql)?;
+        let data = terminal::data(&mut stmt, [])?;
+        if !data.is_empty() {
+            rows(&data, &stmt.column_names().collect::<Vec<_>>());
+        }
+        Ok(())
     }
 
     fn work(&mut self, message: Option<&str>) -> Result<i32> {
@@ -590,19 +603,21 @@ impl Chat<'_> {
                 "SELECT EXISTS(SELECT 1 FROM _team_waits WHERE turn=?)",
                 [turn],
             )?;
-            if waiting {
-                terminal::hold("working", Some("Waiting for agents"));
+            let (state, label, note) = if waiting {
+                (
+                    "working",
+                    Some("Waiting for agents"),
+                    "  Waiting for agents · /tree for status · /budget for limits · /resume to retry",
+                )
             } else {
-                terminal::hold("idle", Some("Paused until walnut worker --once"));
-            }
-            say(
-                GOLD,
-                if waiting {
-                    "  Waiting for agents · /tree for status · /budget for limits · /resume to retry"
-                } else {
-                    "  Paused · run walnut worker --once when due"
-                },
-            );
+                (
+                    "idle",
+                    Some("Paused until walnut worker --once"),
+                    "  Paused · run walnut worker --once when due",
+                )
+            };
+            terminal::hold(state, label);
+            say(GOLD, note);
             return Ok(3);
         };
         println!(
@@ -739,7 +754,7 @@ impl Chat<'_> {
             }
             Some(name) => {
                 let on = !attached(self)?.iter().any(|n| n == name);
-                crate::mcp::attach(&self.db, &self.session, name, on)?;
+                crate::mcp::attach(&mut self.db, &self.session, name, on)?;
             }
             None => loop {
                 let on = attached(self)?;
@@ -761,7 +776,7 @@ impl Chat<'_> {
                     None | Some("") => break,
                     Some(choice) => {
                         let flip = !on.iter().any(|n| n == choice);
-                        crate::mcp::attach(&self.db, &self.session, choice, flip)?;
+                        crate::mcp::attach(&mut self.db, &self.session, choice, flip)?;
                     }
                 }
             },
@@ -786,12 +801,10 @@ impl Chat<'_> {
         let mut args = vec![op.to_string()];
         args.extend(value.split_whitespace().map(String::from));
         if crate::team::is_report(op) {
-            crate::team::install(&mut self.db)?;
             let (sql, id) = crate::team::query(op, &args[1..])?;
             return Output::Report.show(&self.db, &sql, rusqlite::params_from_iter(id));
         }
         if command == "/wait" && args.len() > 1 {
-            crate::team::install(&mut self.db)?;
             let result = crate::team::wait(&mut self.db, &args[1])?;
             let row = result.map(|(id, state, text)| {
                 vec![Value::Integer(id), Value::Text(state), Value::Text(text)]
@@ -835,11 +848,11 @@ impl Chat<'_> {
         }
     }
 
-    fn handle(&mut self, line: &str) -> Result<Option<i32>> {
+    fn handle(&mut self, line: &str) -> Result<bool> {
         let (command, value) = line.split_once(' ').unwrap_or((line, ""));
         let has = |g: &str| self.grants.iter().any(|s| s == g);
         match (line, command) {
-            ("/exit" | "/quit", _) => return Ok(Some(0)),
+            ("/exit" | "/quit", _) => return Ok(true),
             (_, "/attach") => {
                 let info = crate::artifact::ingest(&mut self.db, value.trim())?;
                 println!("Saved artifact {info}");
@@ -854,13 +867,13 @@ impl Chat<'_> {
             ("/model", _) => self.model()?,
             ("/info", _) => crate::workspace::info(&self.path)?,
             ("/new", _) => self.open(None)?,
-            ("/sessions", _) => Output::Table.show(&self.db, crate::owner::SESSIONS, [])?,
+            ("/sessions", _) => Output::Table.show(&self.db, &crate::owner::SESSIONS, [])?,
             (_, "/switch") => {
                 let exists: bool = self.db.scalar(
                     "SELECT EXISTS(SELECT 1 FROM _log WHERE session=? AND kind='user')",
                     [value],
                 )?;
-                if !exists || value.starts_with("agent-") || value.starts_with("scheduled-") {
+                if !exists || !runtime::is_chat(value) {
                     say(GOLD, "  Use an ID from /sessions.");
                 } else {
                     let folder: Option<String> = self.db.scalar("SELECT r.path FROM _log u LEFT JOIN _turn_roots r ON r.turn=u.id WHERE u.session=? AND u.kind='user' ORDER BY id DESC LIMIT 1",[value])?;
@@ -891,7 +904,7 @@ impl Chat<'_> {
             (_, "/permissions") => say(GOLD, "Use /permissions read or /permissions ask in a chat without local access flags."),
             ("/mcp", _) => self.mcp(None)?,
             (_, "/mcp") => self.mcp(Some(value.trim()))?,
-            ("/clock", _) => println!("{}", crate::model::clock()?),
+            ("/clock", _) => println!("{}", crate::model::clock()),
             (_, "/show") => crate::owner::show_turn(&self.db,value.trim(),Some(&self.session))?,
             ("/history", _) => Output::Table.show(&self.db, "SELECT turn AS Turn,datetime(at,'unixepoch','localtime') AS [Local time],substr(json_extract(body,'$'),1,120) AS Question FROM _log WHERE session=? AND kind='user' ORDER BY id DESC LIMIT 20", [&self.session])?,
             ("/memory", _) => Output::Table.show(&self.db, "SELECT id AS ID,fact AS Preference FROM walnut_memory ORDER BY id DESC", [])?,
@@ -919,19 +932,10 @@ impl Chat<'_> {
             ("/artifacts", _) | (_, "/files") => {
                 if value.is_empty() {
                     Output::Table.show(&self.db, crate::artifact::LIST, [])?;
-                    let vfs_count: i64 = self
-                        .db
-                        .scalar("SELECT count(*) FROM fs_entries WHERE kind='file'", [])?;
-                    if vfs_count > 0 {
-                        Output::Table.show(
-                            &self.db,
-                            "SELECT path AS Workspace,size AS Bytes,substr(coalesce(blob_sha256,''),1,12) AS SHA256 FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 50",
-                            [],
-                        )?;
-                    }
+                    self.show_if_any("SELECT path AS Workspace,size AS Bytes,substr(coalesce(blob_sha256,''),1,12) AS SHA256 FROM fs_entries WHERE kind='file' ORDER BY path LIMIT 50")?;
                 }
                 if command == "/artifacts" {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 local::with(|a| a.declined = false);
                 if local::allow_reads() {
@@ -962,34 +966,9 @@ impl Chat<'_> {
                             "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
                             [],
                         )?;
-                        let branches: i64 =
-                            self.db.scalar("SELECT count(*) FROM _wasm_branches", [])?;
-                        if branches > 0 {
-                            Output::Table.show(
-                                &self.db,
-                                "SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20",
-                                [],
-                            )?;
-                        }
-                        let effects: i64 =
-                            self.db.scalar("SELECT count(*) FROM _wasm_effects", [])?;
-                        if effects > 0 {
-                            Output::Table.show(
-                                &self.db,
-                                "SELECT turn AS Turn,call_id AS Call,count(*) AS Effects,sum(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS Errors,sum(fuel_used) AS Fuel FROM _wasm_effects GROUP BY turn,call_id ORDER BY turn DESC, rowid DESC LIMIT 20",
-                                [],
-                            )?;
-                        }
-                        let fallbacks: i64 = self
-                            .db
-                            .scalar("SELECT count(*) FROM _skill_runs WHERE ok=0", [])?;
-                        if fallbacks > 0 {
-                            Output::Table.show(
-                                &self.db,
-                                "SELECT turn AS Turn,skill AS Skill,language AS Lang,round(seconds,4) AS Sec FROM _skill_runs WHERE ok=0 ORDER BY rowid DESC LIMIT 10",
-                                [],
-                            )?;
-                        }
+                        self.show_if_any("SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20")?;
+                        self.show_if_any("SELECT turn AS Turn,call_id AS Call,count(*) AS Effects,sum(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS Errors,sum(fuel_used) AS Fuel FROM _wasm_effects GROUP BY turn,call_id ORDER BY turn DESC, rowid DESC LIMIT 20")?;
+                        self.show_if_any("SELECT turn AS Turn,skill AS Skill,language AS Lang,round(seconds,4) AS Sec FROM _skill_runs WHERE ok=0 ORDER BY rowid DESC LIMIT 10")?;
                     }
                     ["branches"] => {
                         Output::Table.show(
@@ -999,24 +978,16 @@ impl Chat<'_> {
                         )?;
                     }
                     ["effects"] => {
-                        Output::Table.show(
-                            &self.db,
-                            "SELECT turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok AS OK,fuel_used AS Fuel,substr(coalesce(response,''),1,80) AS Output FROM _wasm_effects ORDER BY rowid DESC LIMIT 30",
-                            [],
-                        )?;
+                        Output::Table.show(&self.db, &format!("SELECT {EFFECTS} ORDER BY rowid DESC LIMIT 30"), [])?;
                     }
                     ["effects", turn_str] => {
-                        let t: i64 = turn_str.parse()?;
-                        Output::Table.show(
-                            &self.db,
-                            "SELECT turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok AS OK,fuel_used AS Fuel,substr(coalesce(response,''),1,80) AS Output FROM _wasm_effects WHERE turn=? ORDER BY seq LIMIT 50",
-                            [t],
-                        )?;
+                        Output::Table.show(&self.db, &format!("SELECT {EFFECTS} WHERE turn=? ORDER BY seq LIMIT 50"), [turn_str.parse::<i64>()?])?;
                     }
                     ["replay", turn_str, call_id] => {
                         let t: i64 = turn_str.parse()?;
                         let (replayed, recorded) =
                             crate::wasm::runtime::replay_logged(&mut self.db, t, call_id)?;
+                        let replayed = replayed.unwrap_or_else(|e| format!("error: {e}"));
                         println!("  replayed: {replayed}");
                         if let Some(rec) = recorded {
                             println!("  recorded: {rec}");
@@ -1138,7 +1109,7 @@ impl Chat<'_> {
                 self.work(Some(line))?;
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     fn interrupted(&self) -> bool {
@@ -1247,8 +1218,8 @@ impl Chat<'_> {
                 Err(e) => return Err(e.into()),
             };
             match outcome {
-                Ok(Some(_)) => return Ok(false),
-                Ok(None) => (),
+                Ok(true) => return Ok(false),
+                Ok(false) => (),
                 Err(e) if self.interrupted() || e.to_string() == "interrupted" => {
                     terminal::seen();
                     let now = Instant::now();
@@ -1283,13 +1254,12 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         args.join(" ")
     };
     if !io::stdin().is_terminal() {
-        let mut input = String::new();
-        io::stdin().read_to_string(&mut input)?;
+        let input = io::read_to_string(io::stdin())?;
         if !input.trim().is_empty() {
             prompt = format!("{prompt}\n\n{}", input.trim()).trim().into();
         }
     }
-    let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let tty = crate::workspace::interactive();
     if !tty && prompt.is_empty() {
         return Ok(());
     }
@@ -1297,19 +1267,9 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
     let mut db = store::open()?;
     let last = if new { None } else { last_session(&db)? };
     if tty {
-        let flag = runtime::INTERRUPT.clone();
-        signal_hook::flag::register_conditional_shutdown(
-            signal_hook::consts::SIGINT,
-            130,
-            flag.clone(),
-        )?;
-        signal_hook::flag::register(signal_hook::consts::SIGINT, flag)?;
+        runtime::trap_interrupt()?;
         let mut chat = Chat {
             db,
-            defaults: store::defaults()?
-                .iter()
-                .map(|(k, v, _)| (k.clone(), v.clone()))
-                .collect(),
             path,
             session: String::new(),
             grants,
@@ -1361,10 +1321,7 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
             }
         }
     }
-    let session = match last {
-        Some(s) => s,
-        None => fresh(&db)?,
-    };
+    let session = last.map_or_else(|| fresh(&db), Ok)?;
     if let Some(turn) = runtime::open_turn(&db, &session)? {
         runtime::say(&session, &format!("  resuming turn {turn}"));
         match runtime::run(&mut db, &session, turn)? {

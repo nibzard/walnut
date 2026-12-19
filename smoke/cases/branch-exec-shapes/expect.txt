@@ -1,0 +1,10 @@
+shapes	discarded	NULL
+odd	discarded	NULL
+bad	discarded	NULL
+good	committed	sql:1 fs:0
+odd	discarded	NULL
+bad	discarded	NULL
+good	discarded	NULL
+1
+0	DROP TABLE IF EXISTS "picked"
+7

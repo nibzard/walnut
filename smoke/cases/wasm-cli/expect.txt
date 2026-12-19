@@ -1,0 +1,15 @@
+bothskill	udf-json-v1	wat	47df562ef54d6aefeab7968272a06b554c09daf858cdccef23cf170238df32f2	0	1
+pyread	udf-json-v1	python-tier2	4643d64ee1d5e1d7e2c6e3cba9118f1c5895362e8b326501acd32003918da2c8	0	1
+rev	udf-json-v1	wat	da1e1905603668f7462be073b8feab074cee5870ff13abb8c9d6b7168bc093d3	0	1
+revv	vtab-json-v1	wat	6444868580512cbf624c8e9befa96ec7ab02e748c30d6399bcb21ca0b5188ebe	0	1
+scalarpy	udf-json-v1	python-tier2	6c7b2dc038171a3e3b381410c54a37fb802a0b9dc1986dd41f90f61d4156ba45	0	1
+typedbin	udf-json-v1	wasm	f1dc91dec6a42a16a817fa3f7e7864543df4b2f4ac4dddc939f540bded5522ad	1	1
+watskill	udf-json-v1	wat	d9bfd888ce905d0539978195a116cae8584b05134949f0dcde8901f904d56b0a	0	1
+nopy	python
+readskill	reads
+scalarpy	python
+watskill	wat
+2	result	x
+2	end	NULL
+8	result	error: error while executing at wasm backtrace:
+8	end	NULL

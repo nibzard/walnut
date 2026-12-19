@@ -1,0 +1,17 @@
+agent-a	result	70
+agent-a	end	NULL
+agent-b	result	ves data in ft; this turn needs --allow-destructive permission
+agent-b	end	NULL
+agent-c	result	70
+agent-c	end	NULL
+1	hello world
+3	third row
+grow	committed	sql:20 fs:0
+trim	committed	sql:24 fs:0
+g	1	sql_exec	1	"id\n<grow>"
+g	2	branch_commit	1	{"branch":"<grow>","committed":true,"sql_ops":20,"fs_ops":0}
+d	1	sql_exec	1	"id\n<trim>"
+d	2	branch_commit	0	{"error":"branch merge changes or removes data in ft; this turn needs --allow-destructive permission","fatal":true}
+a	1	sql_exec	1	"id\n<trim>"
+a	2	branch_commit	1	{"branch":"<trim>","committed":true,"sql_ops":24,"fs_ops":0}
+0

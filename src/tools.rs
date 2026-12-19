@@ -2,7 +2,7 @@ use crate::store::Query;
 use crate::{
     Result,
     artifact::{self, Artifact},
-    local, runtime, team,
+    local, runtime, store, team,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Instant;
@@ -45,15 +45,8 @@ pub fn program(
     id: &str,
     name: &str,
 ) -> Result<Option<(String, String)>> {
-    let saved: Option<(String, String, String)> = db
-        .tuple(
-            "SELECT skill,language,code FROM _skill_runs WHERE turn=? AND call_id=?",
-            params![turn, id],
-        )
-        .optional()?;
-    if let Some((name, language, code)) = saved {
-        check_skill(db, &name, &language, &code)?;
-        return Ok(Some((language, code)));
+    if let Some(saved) = saved_program(db, turn, id)? {
+        return saved.map(Some);
     }
     let call = name.trim();
     let (first, json) = call.split_once(char::is_whitespace).unwrap_or((call, ""));
@@ -188,10 +181,10 @@ impl Compilation {
             _ => return Err("supply both language and code".into()),
         };
         let sql = crate::store::json_text(db, args, "$.sql")?;
-        let hash = db.scalar("SELECT digest FROM _replay_schema", [])?;
+        let hash = crate::replay::schema(db)?;
         let compiled = if language == "rust" {
             let grants = local::grants(db, call.session, call.turn)?;
-            if team::cfg(db, "wasm_rustc", 0)? == 0 || !db.is_autocommit() {
+            if store::cfg(db, "wasm_rustc", 0)? == 0 || !db.is_autocommit() {
                 return Err("Rust compilation requires wasm_rustc and a standalone request".into());
             }
             if db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='approved' AND body->>'$'=?)",params![call.turn,call.id])? {
@@ -234,13 +227,13 @@ impl Compilation {
             hash,
             compiled,
         } = self;
-        if hash != db.scalar::<String>("SELECT digest FROM _replay_schema", [])?
+        if hash != crate::replay::schema(db)?
             || (!explicit
                 && !db.scalar::<bool>(
                     "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=? AND section=? AND body=?)",
                     [&skill, &language, &code],
                 )?)
-            || (compiled.is_some() && team::cfg(db, "wasm_rustc", 0)? == 0)
+            || (compiled.is_some() && store::cfg(db, "wasm_rustc", 0)? == 0)
         {
             return Err("compilation inputs changed".into());
         }
@@ -254,9 +247,11 @@ impl Compilation {
                 compiled,
             );
         }
-        let artifact = compiled
-            .or(crate::wasm::compile::compile_candidate(&language, &code)?)
-            .ok_or("skill is not eligible for WASM compilation")?;
+        let artifact = match compiled {
+            Some(artifact) => Some(artifact),
+            None => crate::wasm::compile::compile_candidate(&language, &code)?,
+        }
+        .ok_or("skill is not eligible for WASM compilation")?;
         let digest = crate::wasm::compile::save_artifact(db, &skill, &code, &hash, &artifact)?;
         Ok(format!("compiled {skill} -> {digest}"))
     }
@@ -302,19 +297,13 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
         "fs_write"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let content=crate::store::json_text(db,args,"$.content")?.ok_or("missing content")?;
-            let mut u=crate::undo::Undo::new(db,turn,true)?;
-            u.cover(db,&["fs_blobs".into(),"fs_entries".into()])?;
-            let n=crate::wasm::vfs::write_bytes(db,&path,content.as_bytes())?;
-            u.reset(db)?;
+            let n=crate::undo::track(db,turn,true,&crate::undo::FS,|db| crate::wasm::vfs::write_bytes(db,&path,content.as_bytes()))?;
             Ok(format!("wrote {n} bytes to {path}"))
         }
         "fs_delete"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let recursive:bool=db.scalar("SELECT coalesce(?->>'recursive',0)",[args])?;
-            let mut u=crate::undo::Undo::new(db,turn,true)?;
-            u.cover(db,&["fs_entries".into()])?;
-            let n=crate::wasm::vfs::delete_path(db,&path,recursive)?;
-            u.reset(db)?;
+            let n=crate::undo::track(db,turn,true,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
         _=>Err(format!("unknown tool {op}").into())
@@ -333,7 +322,7 @@ fn when(db: &Connection, turn: i64, args: &str) -> Result<Option<String>> {
             let due = (requested + delay as f64) as i64;
             Ok(Some(crate::model::stamp(jiff::Timestamp::from_second(
                 due,
-            )?)?))
+            )?)))
         }
         _ => Err("use a positive whole number of seconds for after and omit when".into()),
     }
@@ -392,17 +381,7 @@ pub(crate) fn prepare_compilation(
     id: &str,
     args: &str,
 ) -> Result<Compilation> {
-    Compilation::prepare(
-        db,
-        &Local {
-            session,
-            turn,
-            owner,
-            id,
-            excerpts: Default::default(),
-        },
-        args,
-    )
+    Compilation::prepare(db, &Local::new(session, turn, owner, id), args)
 }
 
 pub fn run_subcall(
@@ -414,32 +393,25 @@ pub fn run_subcall(
     op: &str,
     args: &str,
 ) -> Result<String> {
-    let call = Local {
-        session,
-        turn,
-        owner,
-        id,
-        excerpts: Default::default(),
-    };
-    if LOCAL.contains(&op) {
-        return call.run(db, op, args, None);
-    }
-    if let Some(prepared) = prepare_subcall(db, session, op, args) {
-        let prepared = prepared?;
-        let tx = runtime::owned(db, session, owner)?;
-        let out = apply_subcall(&tx, session, turn, prepared)?;
-        tx.commit()?;
-        return Ok(out);
-    }
+    let call = Local::new(session, turn, owner, id);
     match op {
-        "branch_race" => {
-            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
-            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
-            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
-        }
+        name if LOCAL.contains(&name) => call.run(db, name, args, None),
+        "branch_race" => branch_race(db, session, turn, owner, args),
         "mcp_call" | "mcp_read" => call.mcp(db, op, args),
         _ => Err(format!("unsupported host_call operation {op}").into()),
     }
+}
+
+fn branch_race(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    args: &str,
+) -> Result<String> {
+    let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
+    let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
+    crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
 }
 
 pub enum Prepared {
@@ -454,9 +426,20 @@ pub fn prepare_subcall(
     op: &str,
     args: &str,
 ) -> Option<Result<Prepared>> {
-    let prepared = match op {
+    match op {
         "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
-        | "fs_read" | "fs_write" | "fs_delete" => Ok(Prepared::Apply(op.into(), args.into())),
+        | "fs_read" | "fs_write" | "fs_delete" => Some(Ok(Prepared::Apply(op.into(), args.into()))),
+        _ => prepare_network(db, session, op, args),
+    }
+}
+
+fn prepare_network(
+    db: &Connection,
+    session: &str,
+    op: &str,
+    args: &str,
+) -> Option<Result<Prepared>> {
+    let prepared = match op {
         "search_sources" => (|| {
             let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
             let (text, response, model, seconds) = crate::sources::search(db, &query)?;
@@ -472,7 +455,7 @@ pub fn prepare_subcall(
             let clock = Instant::now();
             let response = crate::model::post("/responses", &body)?;
             let seconds = clock.elapsed().as_secs_f64();
-            let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'", [&response])?;
+            let text = crate::model::output_text(db, &response, "$.output")?;
             Ok(Prepared::Usage("consult", model, response, seconds, text))
         })(),
         _ => return None,
@@ -514,20 +497,8 @@ fn finish(
     call: &Local,
     result: Result<String>,
     started: Instant,
-    usage: Option<(&str, String, String, f64)>,
 ) -> Result<bool> {
     let tx = runtime::owned(db, call.session, call.owner)?;
-    if let Some((kind, model, response, seconds)) = usage {
-        crate::model::usage(
-            &tx,
-            call.session,
-            call.turn,
-            kind,
-            &model,
-            &response,
-            seconds,
-        )?;
-    }
     let ok = result.is_ok();
     let row = record(&tx, call.session, call.turn, call.id, result, started)?;
     let excerpts = call.excerpts.take();
@@ -539,7 +510,7 @@ fn finish(
 }
 
 fn consult(db: &Connection, session: &str, args: &str) -> Result<(String, String)> {
-    if team::cfg(db, "team_max_agents", 5)? == 0 {
+    if store::cfg(db, "team_max_agents", 5)? == 0 {
         return local::denied("consultations are disabled");
     }
     let question = crate::store::json_text(db, args, "$.question")?;
@@ -584,33 +555,23 @@ pub fn execute(
     code: &str,
 ) -> Result<bool> {
     let started = Instant::now();
-    let outer = Local {
-        session,
-        turn,
-        owner,
-        id,
-        excerpts: Default::default(),
-    };
+    let outer = Local::new(session, turn, owner, id);
     if let Some(json) = crate::wasm::fast_req::parse_request_expr(code) {
-        return dispatch(db, outer, &json, started);
+        return dispatch(db, outer, &json, target(db, &json)?, started);
     }
     match crate::wasm::cpython::run_python_outcome(db, session, turn, owner, id, code) {
         Ok((outcome, had_effects)) => {
             if !had_effects
                 && let Some(ref json) = outcome.result_json
-                && db.scalar::<bool>(
-                    "SELECT coalesce((json_type(?1)='object' AND json_type(?1,'$.operation') IS 'text')
-                     OR (json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1)
-                         WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END)), 0)",
-                    [json],
-                )?
+                && let found = target(db, json)?
+                && is_request(&found)
             {
-                return dispatch(db, outer, json, started);
+                return dispatch(db, outer, json, found, started);
             }
             let text = crate::wasm::cpython::format_outcome(db, outcome);
-            finish(db, &outer, text, started, None)
+            finish(db, &outer, text, started)
         }
-        Err(e) => finish(db, &outer, Err(e), started, None),
+        Err(e) => finish(db, &outer, Err(e), started),
     }
 }
 
@@ -620,13 +581,7 @@ fn work(
     started: Instant,
     run: impl FnOnce(&Connection) -> Result<Option<String>>,
 ) -> Result<bool> {
-    let point = tx.savepoint()?;
-    let result = run(&point);
-    if result.is_ok() {
-        point.commit()?;
-    } else {
-        point.finish()?;
-    }
+    let result = crate::store::in_savepoint(&mut tx, |point| run(point));
     let pending = matches!(result, Ok(None));
     if let Some(output) = result.transpose() {
         record(&tx, call.session, call.turn, call.id, output, started)?;
@@ -635,7 +590,31 @@ fn work(
     Ok(pending)
 }
 
-fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) -> Result<bool> {
+type Target = (bool, Option<String>, Option<String>);
+
+fn target(db: &Connection, json: &str) -> Result<Target> {
+    Ok(db.tuple(
+        "SELECT coalesce(json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END), 0),
+        CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' END,?1->'arguments'",
+        [&json],
+    )?)
+}
+
+fn is_request(found: &Target) -> bool {
+    found.0 || found.1.is_some()
+}
+
+pub(crate) fn is_request_json(db: &Connection, json: &str) -> Result<bool> {
+    Ok(is_request(&target(db, json)?))
+}
+
+fn dispatch(
+    db: &mut Connection,
+    call: Local<'_>,
+    json: &str,
+    target: Target,
+    started: Instant,
+) -> Result<bool> {
     let Local {
         session,
         turn,
@@ -643,29 +622,25 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
         id,
         ..
     } = call;
-    let (list, op, arguments): (bool, Option<String>, Option<String>) = db.tuple("SELECT coalesce(json_type(?1)='array' AND EXISTS(SELECT 1 FROM json_each(?1) WHERE CASE WHEN type='object' THEN json_type(value,'$.operation') IS NOT NULL ELSE 0 END), 0),
-        CASE WHEN json_type(?1,'$.operation')='text' THEN ?1->>'operation' END,?1->'arguments'",
-        [&json])?;
-    let done = |db: &mut Connection, result| finish(db, &call, result, started, None);
+    let (list, op, arguments) = target;
+    let done = |db: &mut Connection, result| finish(db, &call, result, started);
     if list {
         let result = call.read_many(db, json);
         return done(db, result);
     }
     let Some(op) = op else {
-        let value: Option<String> = db.scalar(
-            "SELECT CASE WHEN json_type(?1,'$.operation') IS NULL THEN py_json(?1,0) END",
-            [&json],
-        )?;
-        return done(
-            db,
-            value.ok_or_else(|| "use request(operation, arguments) as the final expression".into()),
-        );
+        let text: String = db.scalar("SELECT py_json(?1,0)", [&json])?;
+        return done(db, Ok(text));
     };
     let args = arguments.as_deref().unwrap_or("null");
-    let mut usage = None;
+    if let Some(prepared) = prepare_network(db, session, &op, args) {
+        return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+            apply_subcall(tx, session, turn, prepared?).map(Some)
+        });
+    }
     let result = match op.as_str() {
         "compact" => {
-            if team::cfg(db, "context_mode", 0)? != 2 {
+            if store::cfg(db, "context_mode", 0)? != 2 {
                 return done(db, Err("model compaction is disabled".into()));
             }
             if db.scalar::<bool>(
@@ -705,39 +680,12 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
         }
         name if LOCAL.contains(&name) => call.run(db, name, args, None),
         "mcp_call" | "mcp_read" => {
-            let limit = team::cfg(db, "max_chars", 8000)?.max(0) as usize;
+            let limit = store::cfg(db, "max_chars", 8000)?.max(0) as usize;
             let fetched = call.mcp(db, &op, args);
             let resource = op == "mcp_read";
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 crate::mcp::shown(tx, turn, args, resource, &fetched?, limit).map(Some)
             });
-        }
-        "search_sources" => {
-            let query = crate::store::json_text(db, args, "$.query")?;
-            query
-                .ok_or_else(|| "give a text query".into())
-                .and_then(|q| crate::sources::search(db, &q))
-                .map(|(text, response, model, seconds)| {
-                    usage = Some(("search", model, response, seconds));
-                    text
-                })
-        }
-        "consult" => {
-            let prepared = consult(db, session, args);
-            let sent = prepared.and_then(|(model, body)| {
-                let clock = Instant::now();
-                let response = crate::model::post("/responses", &body)?;
-                Ok((model, response, clock.elapsed().as_secs_f64()))
-            });
-            match sent {
-                Ok((model, response, seconds)) => {
-                    let text: String = db.scalar("SELECT coalesce(group_concat(c.value->>'text',char(10)),'') FROM json_each(?1,'$.output') i,json_each(i.value,'$.content') c WHERE i.value->>'type'='message' AND c.value->>'type'='output_text'",
-                        [&response])?;
-                    usage = Some(("consult", model, response, seconds));
-                    Ok(text)
-                }
-                Err(e) => Err(e),
-            }
         }
         "replay" => {
             let checked = crate::replay::evaluate(db, args);
@@ -745,32 +693,7 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
                 checked?.save(tx, turn, started).map(Some)
             });
         }
-        "branch_race" => {
-            let raw: String = db.scalar("SELECT coalesce(?->'candidates','[]')", [args])?;
-            let candidates: Vec<crate::wasm::branch::Candidate> = deser_json::from_str(&raw)?;
-            crate::wasm::branch::race_candidates(db, session, turn, owner, &candidates)
-        }
-        "fetch_source" => {
-            let url = crate::store::json_text(db, args, "$.url")?;
-            let fetched: Result<_> = url
-                .ok_or_else(|| "give a text URL".into())
-                .and_then(|u| crate::sources::fetch(&u));
-            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
-                let (url, content) = fetched?;
-                let id = Artifact {
-                    name: local::clip(&url, 200),
-                    format: "txt",
-                    content: content.as_bytes(),
-                    source: Some(&url),
-                    inputs: &[],
-                }
-                .save(tx, Some(session), Some(turn))?;
-                Ok(Some(format!(
-                    "Source artifact {id}\nURL: {url}\n{}",
-                    local::clip(&content, 6000)
-                )))
-            });
-        }
+        "branch_race" => branch_race(db, session, turn, owner, args),
         "wasm_compile" => {
             let prepared = Compilation::prepare(db, &call, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
@@ -797,9 +720,7 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
                             ),
                         );
                     }
-                    let granted =
-                        local::with(|a| a.permissions.iter().cloned().collect::<Vec<_>>());
-                    call.owned(db, "permissions", &deser_json::to_string(&granted)?)?;
+                    call.save_permissions(db)?;
                 }
             }
             let tx = runtime::owned(db, session, owner)?;
@@ -833,18 +754,21 @@ fn dispatch(db: &mut Connection, call: Local<'_>, json: &str, started: Instant) 
             });
         }
     };
-    finish(db, &call, result, started, usage)
+    finish(db, &call, result, started)
 }
 
 fn source(db: &Connection, name: &str, args: &str) -> Result<String> {
-    let items = db
-        .prepare("SELECT key,type='text',CASE WHEN type='text' THEN value ELSE json_quote(value) END FROM json_each(?) ORDER BY key")?
-        .query_map([args], |row| {
-            let (key, text, value): (String, bool, String) = row.try_into()?;
+    let items: Vec<String> = db
+        .tuples::<(String, bool, String)>(
+            "SELECT key,type='text',CASE WHEN type='text' THEN value ELSE json_quote(value) END FROM json_each(?) ORDER BY key",
+            [args],
+        )?
+        .into_iter()
+        .map(|(key, text, value)| {
             let value = if text { local::py(&value) } else { value };
-            Ok(format!("{}: {value}", local::py(&key)))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+            format!("{}: {value}", local::py(&key))
+        })
+        .collect();
     Ok(format!("[{}, {{{}}}]", local::py(name), items.join(", ")))
 }
 
@@ -896,6 +820,14 @@ fn fields(db: &Connection, args: &str, required: &[&str], optional: &[&str]) -> 
     Ok(())
 }
 
+struct Lax<T>(Option<T>);
+
+impl<T: rusqlite::types::FromSql> rusqlite::types::FromSql for Lax<T> {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Ok(Self(T::column_result(value).ok()))
+    }
+}
+
 fn field<T: rusqlite::types::FromSql>(
     db: &Connection,
     args: &str,
@@ -903,10 +835,9 @@ fn field<T: rusqlite::types::FromSql>(
     kind: &str,
 ) -> Result<Option<T>> {
     let path = format!("$.\"{key}\"");
-    let (found, value): (Option<String>, Option<T>) = db.query_row(
+    let (found, Lax(value)): (Option<String>, Lax<T>) = db.tuple(
         "SELECT json_type(?1,?2),json_extract(?1,?2)",
         params![args, path],
-        |r| Ok((r.get(0)?, r.get(1).ok().flatten())),
     )?;
     match found {
         None => Ok(None),
@@ -915,12 +846,37 @@ fn field<T: rusqlite::types::FromSql>(
     }
 }
 
-impl Local<'_> {
+impl<'a> Local<'a> {
+    fn new(session: &'a str, turn: i64, owner: &'a str, id: &'a str) -> Self {
+        Self {
+            session,
+            turn,
+            owner,
+            id,
+            excerpts: Default::default(),
+        }
+    }
+
     fn owned(&self, db: &mut Connection, kind: &str, body: &str) -> Result<()> {
         let tx = runtime::owned(db, self.session, self.owner)?;
         runtime::log(&tx, self.session, self.turn, kind, body)?;
         tx.commit()?;
         Ok(())
+    }
+
+    fn save_permissions(&self, db: &mut Connection) -> Result<()> {
+        let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
+        self.owned(db, "permissions", &deser_json::to_string(&granted)?)
+    }
+
+    fn may_start(&self, db: &Connection) -> Result<bool> {
+        let (owned, approved, recorded): (bool, bool, bool) = db.tuple(
+            "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
+             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
+            params![self.session, self.owner, self.turn, self.id],
+        )?;
+        Ok(crate::recovery::may_start(owned, approved, recorded))
     }
 
     fn run(
@@ -930,7 +886,7 @@ impl Local<'_> {
         args: &str,
         limit: Option<usize>,
     ) -> Result<String> {
-        let grants = local::grants(db, self.session, self.turn)?;
+        let mut grants = local::grants(db, self.session, self.turn)?;
         let declined = local::with(|a| a.declined);
         if !crate::permission::may_access(
             grants.contains("local"),
@@ -943,17 +899,14 @@ impl Local<'_> {
                 "start chat with walnut --allow-local"
             });
         }
-        let save_permissions = |db: &mut Connection| {
-            let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
-            self.owned(db, "permissions", &deser_json::to_string(&granted)?)
-        };
         if name != "command" && !grants.contains("local") {
             if !local::allow_reads() {
                 return local::denied("local access declined for this turn");
             }
-            save_permissions(db)?;
+            self.save_permissions(db)?;
+            grants = local::grants(db, self.session, self.turn)?;
         }
-        let max_chars = || -> Result<usize> { Ok(team::cfg(db, "max_chars", 8000)? as usize) };
+        let max_chars = || -> Result<usize> { Ok(store::cfg(db, "max_chars", 8000)? as usize) };
         let result = match name {
             "read_bytes" | "read_local" => {
                 let bytes = name == "read_bytes";
@@ -982,7 +935,7 @@ impl Local<'_> {
                 })
             }
             "repository" => {
-                if !local::grants(db, self.session, self.turn)?.contains("repository") {
+                if !grants.contains("repository") {
                     return local::denied(
                         "Git access unavailable. Use read_local and search_local for visible files.",
                     );
@@ -1014,16 +967,11 @@ impl Local<'_> {
                 .push((source(db, name, args)?, result.clone()));
             return Ok(result);
         }
-        let (owned,approved,recorded):(bool,bool,bool)=db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
-             params![self.session,self.owner,self.turn,self.id])?;
-        if !crate::recovery::may_start(owned, approved, recorded) {
+        if !self.may_start(db)? {
             return local::denied(
                 "interrupted after approval, verify the outcome before requesting another action",
             );
         }
-        let grants = local::grants(db, self.session, self.turn)?;
         if !grants.contains("ask") && !grants.contains("review") && !grants.contains("yolo") {
             return local::denied(
                 "Local files are read only. Use read_local and search_local. Do not retry commands or edits.",
@@ -1042,7 +990,7 @@ impl Local<'_> {
                     local::Choice::Deny => return Ok(false),
                     local::Choice::ReadOnly => {
                         local::read_only();
-                        save_permissions(db)?;
+                        self.save_permissions(db)?;
                         return local::denied(
                             "Skipped. Local files are read only for this chat. Use read_local and search_local. Do not retry commands or edits.",
                         );
@@ -1068,8 +1016,7 @@ impl Local<'_> {
             "command" => {
                 fields(db, args, &["argv"], &[])?;
                 let argv = db
-                    .prepare("SELECT json_type(?1,'$.argv')='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.argv') WHERE type!='text')")?
-                    .query_row([args], |r| r.get::<_, bool>(0))?
+                    .scalar::<bool>("SELECT json_type(?1,'$.argv')='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.argv') WHERE type!='text')", [args])?
                     .then(|| {
                         db.column::<String>("SELECT value FROM json_each(?,'$.argv') ORDER BY key", [args])
                     })
@@ -1141,11 +1088,7 @@ impl Local<'_> {
         if branch && !read_only {
             return local::denied("branches run only read-only MCP tools");
         }
-        let (owned, approved, recorded): (bool, bool, bool) = db.tuple("SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='approved' AND json_extract(body,'$')=?4),
-             EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
-             params![self.session, self.owner, self.turn, self.id])?;
-        if !read_only && !crate::recovery::may_start(owned, approved, recorded) {
+        if !read_only && !self.may_start(db)? {
             return local::denied(
                 "interrupted during an MCP call, verify the outcome before calling the tool again",
             );
@@ -1161,7 +1104,7 @@ impl Local<'_> {
         };
         let mut asked = false;
         if let Some((root, root_turn)) = &parent {
-            let _turn = local::PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+            let _turn = crate::store::lock(&local::PROMPT);
             match crate::mcp::delegate(shared, root, &server, self.session)? {
                 Some(true) => (),
                 Some(false) => {
@@ -1227,7 +1170,7 @@ impl Local<'_> {
                     "MCP server {server} needs approval. Use interactive walnut, or ask the owner to run walnut mcp policy {server} {wider}"
                 ));
             };
-            let _turn = local::PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+            let _turn = crate::store::lock(&local::PROMPT);
             let who = if parent.is_some() {
                 "An agent asks to"
             } else {
@@ -1274,7 +1217,7 @@ impl Local<'_> {
             ELSE json_quote(value) END FROM json_each(?) ORDER BY key",
             [json],
         )?;
-        let max_chars = team::cfg(db, "max_chars", 8000)?;
+        let max_chars = store::cfg(db, "max_chars", 8000)?;
         let (reads, kept) = requests
             .iter()
             .fold((0i64, 0i64), |(n, size), (read, _, value)| {

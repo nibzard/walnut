@@ -1,0 +1,229 @@
+{
+ "setup": "INSERT INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES('/','dir',NULL,493,0,1700000000,NULL);\nCREATE VIRTUAL TABLE ft USING fts5(content);\nINSERT INTO ft(rowid, content) VALUES(1,'hello world'),(2,'goodbye');\nCREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO t VALUES(1,'one');\n",
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "rows"
+   ],
+   "save": "rows"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$rows",
+    "sql",
+    "INSERT INTO ft(rowid, content) VALUES(3,'third row'); UPDATE ft SET content='changed' WHERE rowid=2; INSERT INTO t VALUES(2,'two')"
+   ],
+   "contains": [
+    "ok, "
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$rows"
+   ],
+   "contains": [
+    ",\"sql_tables\":[\"ft\",\"t\"],\"dropped_tables\":[],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$rows"
+   ],
+   "contains": [
+    "\"committed\":true"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, content FROM ft ORDER BY rowid"
+   ],
+   "contains": [
+    "1\thello world",
+    "2\tchanged",
+    "3\tthird row"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid FROM ft WHERE ft MATCH 'changed OR third'"
+   ],
+   "contains": [
+    "2\n3"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "drop"
+   ],
+   "save": "drop"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$drop",
+    "sql",
+    "DROP TABLE ft"
+   ],
+   "contains": [
+    "ok, 0 rows changed",
+    "(not undoable: ft)"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$drop"
+   ],
+   "contains": [
+    ",\"sql_tables\":[],\"dropped_tables\":[\"ft\"],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$drop"
+   ],
+   "contains": [
+    "\"committed\":true,\"sql_ops\":1,\"fs_ops\":0"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'ft*'"
+   ],
+   "contains": [
+    "0\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "fresh"
+   ],
+   "save": "fresh"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$fresh",
+    "sql",
+    "CREATE VIRTUAL TABLE note USING fts5(body); INSERT INTO note(rowid, body) VALUES(1,'a fresh table')"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "diff",
+    "$fresh"
+   ],
+   "contains": [
+    ",\"sql_tables\":[\"note\"],\"dropped_tables\":[],\"indexes\":[]}"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$fresh"
+   ],
+   "contains": [
+    "\"committed\":true"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, body FROM note WHERE note MATCH 'fresh'"
+   ],
+   "contains": [
+    "1\ta fresh table"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "race"
+   ],
+   "save": "race"
+  },
+  {
+   "args": [
+    "sql",
+    "INSERT INTO note(rowid, body) VALUES(2,'from main')"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$race",
+    "sql",
+    "INSERT INTO note(rowid, body) VALUES(3,'from branch')"
+   ],
+   "contains": [
+    "ok, 1 rows changed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "commit",
+    "$race"
+   ],
+   "status": 1,
+   "error_contains": [
+    "branch merge conflict on table note"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, body FROM note ORDER BY rowid"
+   ],
+   "contains": [
+    "1\ta fresh table",
+    "2\tfrom main"
+   ],
+   "excludes": [
+    "from branch"
+   ]
+  }
+ ]
+}

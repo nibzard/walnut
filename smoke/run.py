@@ -3,6 +3,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -40,10 +43,12 @@ def connect(path):
     return con
 
 
-def rows(path, sql, requests):
+def rows(path, sql, requests, routes=(), url=""):
     con = connect(path)
     try:
         con.create_function("walnut_requests", 0, lambda: json.dumps(requests))
+        con.create_function("walnut_routes", 0, lambda: json.dumps(routes))
+        con.create_function("walnut_url", 0, lambda: url)
         out = []
         for statement in filter(str.strip, sql.split(";\n")):
             for row in con.execute(statement):
@@ -76,21 +81,37 @@ def fresh_layout(binary, tmp):
     return layout(db)
 
 
-def fill(value, binary):
+def fill(value, marks):
     if isinstance(value, str):
-        return value.replace("$BINARY", binary)
+        for key, text in marks.items():
+            value = value.replace(key, text)
+        return value
     if isinstance(value, list):
-        return [fill(item, binary) for item in value]
+        return [fill(item, marks) for item in value]
     if isinstance(value, dict):
-        return {key: fill(item, binary) for key, item in value.items()}
+        return {key: fill(item, marks) for key, item in value.items()}
     return value
+
+
+def visits_of(visits, url):
+    text = re.sub(r"http://127\.0\.0\.1:\d+/callback|127\.0\.0\.1%3A\d+%2Fcallback", "$CALLBACK", json.dumps(visits))
+    text = text.replace(url, "$URL").replace(quote(url, safe=""), "$URL")
+    return [tuple(v.values()) for v in json.loads(text)]
+
+
+def consent_url(stream):
+    head = ""
+    for line in stream:
+        head += line
+        if line.strip().startswith("http"):
+            return head, line.strip()
+    return head, None
 
 
 def run_case(binary, case_dir, out_dir):
     case = json.loads((case_dir / "case.json").read_text())
     if case.get("python") and not RUNTIME:
         return None
-    replies = fill(case.get("replies", []), binary)
     with tempfile.TemporaryDirectory(prefix=f"walnut-smoke-{case_dir.name}-") as tmp:
         work = Path(tmp) / "work"
         if (case_dir / "files").is_dir():
@@ -101,28 +122,49 @@ def run_case(binary, case_dir, out_dir):
         if case.get("workspace"):
             shutil.copyfile(ROOT / "fixtures" / case["workspace"], db)
         log = []
-        with serve(replies, case.get("final", "done")) as provider:
+        with serve() as provider:
+            marks = {"$BINARY": binary, "$URL": provider.url}
+            provider.replies = fill(case.get("replies", []), marks)
+            provider.gets = fill(case.get("gets", {}), marks)
+            provider.routes = fill(case.get("routes", {}), marks)
+            provider.mask = set(case.get("mask", []))
             selected = ["--db", str(db)] if case.get("db_flag") else []
             env = dict(os.environ, HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
             env.pop("WALNUT_DB", None)
             if not case.get("db_flag"):
                 env["WALNUT_DB"] = str(db)
             if case.get("python"):
-                env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
+                if case["python"] == "cache":
+                    marks["$RUNTIME"] = str(RUNTIME)
+                    env.pop("WALNUT_CPYTHON_WASM", None)
+                else:
+                    env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
 
-            def walnut(*args, status=0, interrupt=False, reply=None, error=None):
+            def walnut(*args, status=0, interrupt=False, reply=None, error=None, consent=None):
                 command = [binary, *selected, *args]
                 limit = case.get("timeout", 120)
-                if interrupt:
+                if interrupt or consent is not None:
                     proc = subprocess.Popen(command, env=env, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                             stderr=subprocess.PIPE, text=True)
-                    if not provider.paused.wait(limit):
-                        proc.kill()
-                        raise RuntimeError(f"walnut {' '.join(args)} did not wait for the model")
-                    proc.send_signal(signal.SIGINT)
+                    head = ""
+                    if consent is not None:
+                        head, url = consent_url(proc.stdout)
+                        query = url and dict(parse_qsl(urlsplit(url).query))
+                        consent = query and query["redirect_uri"] + "?" + consent.replace("$STATE", query["state"])
+                        for target in (url, consent):
+                            if target:
+                                try:
+                                    urlopen(target, timeout=limit).close()
+                                except OSError:
+                                    pass
+                    else:
+                        if not provider.paused.wait(limit):
+                            proc.kill()
+                            raise RuntimeError(f"walnut {' '.join(args)} did not wait for the model")
+                        proc.send_signal(signal.SIGINT)
                     stdout, stderr = proc.communicate(timeout=limit)
                     provider.release.set()
-                    done = subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+                    done = subprocess.CompletedProcess(command, proc.returncode, head + stdout, stderr)
                 else:
                     done = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True, timeout=limit)
                 log.append(dict(args=list(args), status=done.returncode, stdout=done.stdout, stderr=done.stderr))
@@ -139,26 +181,39 @@ def run_case(binary, case_dir, out_dir):
                 walnut("config", key, str(value))
             if case.get("setup"):
                 con = sqlite3.connect(db)
-                con.executescript(case["setup"])
+                con.executescript(fill(case["setup"], marks))
                 con.commit()
                 con.close()
-            for turn in case.get("turns", [case] if "prompt" in case else []):
+            def command(entry):
+                entry = fill(entry, marks)
+                result = walnut(*entry["args"], status=entry.get("status", 0), reply=entry.get("reply"),
+                                error=entry.get("error"), consent=entry.get("consent"))
+                if entry.get("save"):
+                    marks["$" + entry["save"]] = result.stdout.strip().splitlines()[-1]
+                if any(text not in result.stdout for text in entry.get("contains", [])) or any(
+                        text in result.stdout for text in entry.get("excludes", [])) or any(
+                        text not in result.stderr for text in entry.get("error_contains", [])):
+                    raise RuntimeError(f"unexpected output for {entry['args']}")
+
+            for raw in case.get("turns", [case] if "prompt" in case else []):
+                if "args" in raw:
+                    command(raw)
+                    continue
+                turn = fill(raw, marks)
                 same = ["--session", turn["session"]] if turn.get("session") else []
                 resume = ["--resume"] if turn.get("resume") else []
                 walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),
                        status=turn.get("status", 0), interrupt=turn.get("interrupt", False), reply=turn.get("reply"))
-            for command in case.get("commands", []):
-                result = walnut(*command["args"], status=command.get("status", 0), reply=command.get("reply"), error=command.get("error"))
-                if any(text not in result.stdout for text in command.get("contains", [])) or any(
-                        text in result.stdout for text in command.get("excludes", [])):
-                    raise RuntimeError(f"unexpected output for {command['args']}")
+            for raw in case.get("commands", []):
+                command(raw)
             if "files" in case:
                 base = Path(db).parent
                 left = sorted(str(path.relative_to(base)) for path in base.rglob("*")
                               if path.is_file() and not path.name.startswith(Path(db).name))
                 if left != case["files"]:
                     raise RuntimeError(f"files beside the workspace differ from {case['files']}: {left}")
-            actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests)
+            routes = visits_of(provider.visits, provider.url)
+            actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests, routes, provider.url)
             if case.get("same_layout_as_new"):
                 upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
                 if upgraded != new:
@@ -167,6 +222,7 @@ def run_case(binary, case_dir, out_dir):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "requests.json").write_text(json.dumps(provider.requests, indent=1))
         (out_dir / "commands.json").write_text(json.dumps(log, indent=1))
+        (out_dir / "routes.json").write_text(json.dumps(provider.visits, indent=1))
         (out_dir / "actual.txt").write_text(actual)
         return actual
 

@@ -3,7 +3,12 @@ use deser::Deserialize;
 use rusqlite::{
     Connection, Params, Result as SqlResult, TransactionBehavior, params, types::FromSql,
 };
-use std::{env, time::Duration};
+use std::{
+    env,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 
 pub trait Query {
     fn immediate(&mut self) -> SqlResult<rusqlite::Transaction<'_>>;
@@ -56,13 +61,87 @@ pub fn json_text(db: &Connection, json: &str, path: &str) -> SqlResult<Option<St
     )
 }
 
+pub fn is_json_object(db: &Connection, text: &str) -> SqlResult<bool> {
+    db.scalar("SELECT json_valid(?1) AND json_type(?1)='object'", [text])
+}
+
+pub fn token(db: &Connection) -> SqlResult<String> {
+    db.scalar("SELECT lower(hex(randomblob(16)))", [])
+}
+
+pub fn in_savepoint<T>(
+    tx: &mut rusqlite::Transaction<'_>,
+    run: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    let point = tx.savepoint()?;
+    let out = run(&point);
+    if out.is_ok() {
+        point.commit()?;
+    } else {
+        point.finish()?;
+    }
+    out
+}
+
+pub fn json_err(db: &Connection, text: &str) -> SqlResult<String> {
+    db.scalar("SELECT json_object('error',?)", [text])
+}
+
+pub fn json_answer(db: &Connection, text: &str) -> SqlResult<String> {
+    db.scalar("SELECT json_object('answer',?)", [text])
+}
+
+pub const CHAT_USER: &str =
+    "kind='user' AND session NOT GLOB 'scheduled-*' AND session NOT GLOB 'agent-*'";
+pub const LEASE_UNTIL: &str =
+    "unixepoch('subsec')+coalesce((SELECT v FROM _config WHERE k='lease'),120)";
+
+pub fn cfg(db: &Connection, key: &str, default: i64) -> Result<i64> {
+    Ok(db.scalar(
+        "SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k=?),?)",
+        params![key, default],
+    )?)
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub static SECRET: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"\{\{secret:(\w+)\}\}").unwrap());
+
+pub fn secrets(text: &str, mut each: impl FnMut(&str) -> Result<String>) -> Result<String> {
+    let mut filled = String::new();
+    let mut pos = 0;
+    for cap in SECRET.captures_iter(text) {
+        let span = cap.get(0).unwrap();
+        filled.push_str(&text[pos..span.start()]);
+        filled.push_str(&each(&cap[1])?);
+        pos = span.end();
+    }
+    filled.push_str(&text[pos..]);
+    Ok(filled)
+}
+
+pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
+    let name = def.split(' ').next().unwrap_or_default();
+    if !db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+        [table, name],
+    )? {
+        db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {def}"))?;
+    }
+    Ok(())
+}
+
+const SCHEMA: &str = include_str!("../sql/schema.sql");
 pub const SCHEMA_VERSION: i64 = 20;
 
 #[derive(Deserialize)]
-pub struct Seeds {
+struct Seeds {
     soul: String,
     skills: Vec<(String, String, String)>,
-    pub defaults: Vec<(String, String, bool)>,
+    defaults: Vec<(String, String, bool)>,
 }
 
 static SEEDS: std::sync::OnceLock<Seeds> = std::sync::OnceLock::new();
@@ -88,28 +167,17 @@ fn seed(db: &Connection, data: &Seeds) -> Result<()> {
         deser_json::from_str(include_str!("../sql/previous-defaults.json"))?;
     for (name, section, hash) in prior {
         if name.is_empty() {
-            for text in db.column::<String>(
-                "SELECT text FROM soul WHERE (SELECT count(*) FROM soul)=1",
-                [],
-            )? {
-                if crate::sha256(&text) == hash {
-                    db.execute("UPDATE soul SET text=?", [&data.soul])?;
-                }
-            }
+            db.execute(
+                "UPDATE soul SET text=?1 WHERE (SELECT count(*) FROM soul)=1 AND walnut_sha256(text)=?2",
+                params![&data.soul, &hash],
+            )?;
         } else if let Some((_, new_section, body)) =
             data.skills.iter().find(|(skill, _, _)| skill == &name)
         {
-            for old in db.column::<String>(
-                "SELECT body FROM skills WHERE skill=? AND section=?",
-                [&name, &section],
-            )? {
-                if crate::sha256(old) == hash {
-                    db.execute(
-                        "UPDATE OR IGNORE skills SET section=?,body=? WHERE skill=? AND section=?",
-                        [new_section, body, &name, &section],
-                    )?;
-                }
-            }
+            db.execute(
+                "UPDATE OR IGNORE skills SET section=?1,body=?2 WHERE skill=?3 AND section=?4 AND walnut_sha256(body)=?5",
+                params![new_section, body, &name, &section, &hash],
+            )?;
         }
     }
     for (skill, section, body) in &data.skills {
@@ -174,10 +242,13 @@ pub fn location() -> Result<std::path::PathBuf> {
 }
 
 pub fn connect(path: &str) -> Result<Connection> {
-    let file = expand(path)?;
+    open_at(&expand(path)?)
+}
+
+fn open_at(file: &Path) -> Result<Connection> {
     let db =
-        Connection::open(&file).map_err(|e| format!("cannot open workspace {:?}: {e}", file))?;
-    explain(&file, ready(db))
+        Connection::open(file).map_err(|e| format!("cannot open workspace {:?}: {e}", file))?;
+    explain(file, ready(db))
 }
 
 fn ready(mut db: Connection) -> Result<Connection> {
@@ -252,7 +323,7 @@ pub fn open() -> Result<Connection> {
     {
         crate::workspace::confirm(&format!("Create workspace {}?", file.display()))?;
     }
-    explain(&file, initialize(connect(path)?, Some(&file)))
+    explain(&file, initialize(open_at(&file)?, Some(&file)))
 }
 
 pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<Connection> {
@@ -280,15 +351,17 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
             }
             let had_recall = tx.table_exists(None, "_recall")?;
             tx.execute_batch(
-                "DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;",
+                "DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;
+                DROP INDEX IF EXISTS _team_sources;",
             )?;
-            tx.execute_batch(include_str!("../sql/schema.sql"))?;
-            tx.execute_batch(include_str!("../sql/workspace.sql"))?;
+            tx.execute_batch(SCHEMA)?;
             if !had_recall {
-                tx.execute_batch("INSERT INTO _recall(rowid,question,answer)
+                tx.execute_batch(&format!(
+                    "INSERT INTO _recall(rowid,question,answer)
                 SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
                 FROM _log e JOIN _log u ON u.id=e.turn
-                WHERE e.kind='end' AND u.kind='user' AND u.session NOT GLOB 'agent-*' AND u.session NOT GLOB 'scheduled-*'")?;
+                WHERE e.kind='end' AND u.id IN (SELECT id FROM _log WHERE {CHAT_USER})"
+                ))?;
             }
             for (table, column) in [
                 ("outbox", "claim TEXT"),
@@ -299,13 +372,7 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
                 ("_wasm_branches", "path TEXT"),
                 ("_usage", "cache_write_tokens INT"),
             ] {
-                let name = column.split(' ').next().unwrap_or_default();
-                if !tx.scalar::<bool>(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
-                    [table, name],
-                )? {
-                    tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
-                }
+                add_column(&tx, table, column)?;
             }
             constrain(
                 &tx,
@@ -332,8 +399,8 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
         if let Some(message) = notice {
             eprintln!("{message}");
         }
+        crate::wasm::sync_registry(&db)?;
     }
-    crate::wasm::sync_registry(&db)?;
     Ok(db)
 }
 
@@ -363,11 +430,10 @@ fn constrain(
         );
         return Ok(());
     }
-    let schema = include_str!("../sql/schema.sql");
     let head = format!("CREATE TABLE IF NOT EXISTS {table} ");
-    let start = schema.find(&head).ok_or("missing table schema")?;
-    let end = start + schema[start..].find(';').ok_or("missing table schema")?;
-    let ddl = schema[start..end].replacen(&format!("{table} ("), "_checked_table (", 1);
+    let start = SCHEMA.find(&head).ok_or("missing table schema")?;
+    let end = start + SCHEMA[start..].find(';').ok_or("missing table schema")?;
+    let ddl = SCHEMA[start..end].replacen(&format!("{table} ("), "_checked_table (", 1);
     tx.execute_batch(&format!(
         "{ddl}; INSERT INTO _checked_table({columns}) SELECT {columns} FROM {table}; DROP TABLE {table}; ALTER TABLE _checked_table RENAME TO {table};"
     ))?;

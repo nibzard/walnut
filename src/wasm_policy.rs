@@ -7,10 +7,6 @@ pub fn may_sql_write(
     !replay && !reads_only && (!destructive_op || destructive_grant)
 }
 
-pub fn may_fs_write(replay: bool, reads_only: bool) -> bool {
-    !replay && !reads_only
-}
-
 pub fn may_outbox(replay: bool, delivery_grant: bool) -> bool {
     !replay && delivery_grant
 }

@@ -1,0 +1,34 @@
+/	dir	493	0	NULL
+/check	file	420	11	NULL
+/check2	dir	493	0	NULL
+/check2/a.txt	file	420	2	NULL
+/check2/sub	dir	493	0	NULL
+/check2/sub/b.txt	file	420	2	NULL
+/copied	dir	493	0	NULL
+/copied/a.txt	file	420	2	NULL
+/copied/sub	dir	493	0	NULL
+/copied/sub/b.txt	file	420	2	NULL
+/docs	dir	493	0	NULL
+/docs/readme.md	file	420	11	NULL
+/note.txt	file	420	10	NULL
+06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0	2
+3592c120a48f9545b8b8ea70641ffddaab2b597d8c525a6664623eea110725a5	10
+b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9	11
+c0cde77fa8fef97d476c10aad3d2d54fcc2f336140d073651c2dcccf1e379fd6	2
+1	4	0	0	1
+2	2	0	0	1
+3	6	0	0	2
+9	1	0	0	0
+10	4	0	0	0
+1	owner	0	owner	"fs write"
+2	owner	0	owner	"fs import"
+3	owner	0	owner	"fs import"
+4	owner	0	owner	"fs rm"
+5	owner	0	owner	"fs rm"
+6	owner	0	owner	"fs write"
+7	owner	0	owner	"fs gc"
+8	owner	7	end	{"answer":"reclaimed 0 blobs"}
+9	owner	0	owner	"fs import"
+10	owner	0	owner	"fs import"
+index	_undo_turn
+table	_undo

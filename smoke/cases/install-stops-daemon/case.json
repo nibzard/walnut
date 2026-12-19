@@ -1,0 +1,90 @@
+{
+ "python": "cache",
+ "config": {
+  "cpython_auto_install": "0"
+ },
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "daemon",
+    "start"
+   ],
+   "contains": [
+    "cpython-daemon running at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "bad-wasm.zip"
+   ],
+   "status": 1,
+   "error_contains": [
+    "CPython WASI precompile failed"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "daemon",
+    "status"
+   ],
+   "contains": [
+    "cpython-daemon running at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "daemon",
+    "status"
+   ],
+   "contains": [
+    "cpython-daemon stopped"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  }
+ ]
+}

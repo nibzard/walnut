@@ -1,0 +1,16 @@
+2	error: WASM trap: error while executing at wasm backtr
+8	error: invalid alloc pointer
+14	error: WASM memory write out of bounds
+20	error: WASM output slice out of bounds
+26	error: WASM trap: error while executing at wasm backtr
+32	error: WASM trap: error while executing at wasm backtr
+38	error: WASM trap: error while executing at wasm backtr
+44	error: WASM compile failed: failed to compile: wasm[0]
+2	ction 2>: wasm trap: wasm `unreachable` instruction executed	0
+8	error: invalid alloc pointer	0
+14	error: WASM memory write out of bounds	0
+20	error: WASM output slice out of bounds	0
+26	92 - <unknown>!<wasm function 3>: unknown WASM effect nosuch	1
+32	 <unknown>!<wasm function 3>: effect output buffer too small	1
+38	2 - <unknown>!<wasm function 3>: missing host_call operation	1
+44	ly code at offset 51: type mismatch: expected i64, found i32	0

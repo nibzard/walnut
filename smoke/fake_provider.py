@@ -3,6 +3,8 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+SKIP = ("host", "content-length")
+
 
 def item(reply):
     if "text" in reply:
@@ -22,6 +24,17 @@ def decision(name, answer):
                 probabilities=[dict(value=answer["choice"], probability=answer["probability"])])
 
 
+def masked(text, keys):
+    return "&".join(f"{k}=..." if k in keys else part for part in text.split("&") for k in [part.partition("=")[0]])
+
+
+def rpc(entry, request):
+    reply = dict(jsonrpc="2.0", **{k: entry[k] for k in ("result", "error", "method", "params") if k in entry})
+    if "method" not in entry or "id" in entry:
+        reply["id"] = entry.get("id", request.get("id"))
+    return reply
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -37,8 +50,45 @@ class Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
+    def route(self, data=b""):
+        server = self.server
+        path, _, query = self.path.partition("?")
+        with server.lock:
+            script = server.routes.get(path)
+            try:
+                body = json.loads(data or b"")
+            except ValueError:
+                body = masked(data.decode(), server.mask)
+            server.visits.append(dict(method=self.command, path=path, query=masked(query, server.mask), body=body,
+                                      headers={k: v for k, v in self.headers.items() if k.lower() not in SKIP}))
+        if not script or script[0] is None:
+            self.close_connection = True
+            return
+        entry = script.pop(0) if len(script) > 1 else script[0]
+        request = body if isinstance(body, dict) else {}
+        headers = dict(entry.get("headers") or {})
+        if "sse" in entry:
+            text = "".join(f"data: {json.dumps(rpc(event, request))}\n\n" for event in entry["sse"])
+            headers.setdefault("Content-Type", "text/event-stream")
+        elif "result" in entry or "error" in entry:
+            text = json.dumps(rpc(entry, request))
+        else:
+            text = entry.get("text", json.dumps(entry.get("body")))
+        raw = text.encode()
+        self.send_response(entry.get("status", 200))
+        for key, value in {**headers, "Content-Length": str(len(raw))}.items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except BrokenPipeError:
+            pass
+
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.partition("?")[0] in getattr(self.server, "routes", {}):
+            self.route(data)
+            return
         request = json.loads(data or b"{}")
         server = self.server
         if self.path == "/decisions":
@@ -76,12 +126,33 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send(dict(output=[item(reply)], usage=reply.get("usage", dict(input_tokens=100, output_tokens=10))))
 
+    def do_GET(self):
+        reply = getattr(self.server, "gets", {}).get(self.path)
+        if reply is None and self.path.partition("?")[0] in getattr(self.server, "routes", {}):
+            self.route()
+        elif reply == "reset":
+            self.close_connection = True
+        elif reply is None:
+            self.send_error(404)
+        else:
+            self.send(reply)
+
+    def do_DELETE(self):
+        self.route()
+
+    def do_PUT(self):
+        self.route(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+
 
 @contextmanager
-def serve(replies=(), final="done", hook=None):
+def serve(replies=(), final="done", hook=None, gets=None, routes=None, mask=()):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.replies = list(replies)
         server.final = final
+        server.gets = dict(gets or {})
+        server.routes = dict(routes or {})
+        server.mask = set(mask)
+        server.visits = []
         server.hook = hook
         server.requests = []
         server.request_bytes = 0

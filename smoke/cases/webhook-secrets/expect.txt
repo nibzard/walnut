@@ -1,0 +1,37 @@
+1	webhook	k1	failed	1	use an HTTP or HTTPS webhook URL without credentials	1	1
+2	webhook	NULL	failed	1	webhook payload needs a nonempty url field	1	1
+3	mail	k3	failed	1	unknown outbox handler	1	1
+4	webhook	k4	failed	1	use an HTTP or HTTPS webhook URL without credentials	1	1
+5	webhook	k5	failed	1	webhook payload needs a nonempty url field	1	1
+6	webhook	k6	failed	1	unknown webhook secret	1	1
+7	webhook	k7	failed	1	secret not allowed for this host	1	1
+8	webhook	k8	failed	1	webhook host has no public address; set webhook_private 1 to allow private hosts	1	1
+9	webhook	k9	failed	1	webhook credentials require HTTPS	1	1
+10	webhook	k10	failed	1	webhook HTTP 500	1	1
+11	webhook	k11	sent	1	NULL	1	1
+12	webhook	k12	sent	1	NULL	1	1
+13	webhook	NULL	sent	1	NULL	1	1
+0	POST	/fail	NULL	accept	*/*
+0	POST	/fail	NULL	accept-encoding	gzip
+0	POST	/fail	NULL	content-type	application/json
+0	POST	/fail	NULL	idempotency-key	k10
+0	POST	/fail	NULL	user-agent	ureq/3.6.0
+1	POST	/hook	{"n":1}	accept	*/*
+1	POST	/hook	{"n":1}	accept-encoding	gzip
+1	POST	/hook	{"n":1}	content-type	application/json
+1	POST	/hook	{"n":1}	idempotency-key	k11
+1	POST	/hook	{"n":1}	user-agent	ureq/3.6.0
+1	POST	/hook	{"n":1}	x-trace	one
+2	PUT	/hook	hello	accept	*/*
+2	PUT	/hook	hello	accept-encoding	gzip
+2	PUT	/hook	hello	content-type	text/plain
+2	PUT	/hook	hello	idempotency-key	k12
+2	PUT	/hook	hello	user-agent	ureq/3.6.0
+3	POST	/hook	NULL	accept	*/*
+3	POST	/hook	NULL	accept-encoding	gzip
+3	POST	/hook	NULL	content-type	application/json
+3	POST	/hook	NULL	idempotency-key	walnut-outbox-13
+3	POST	/hook	NULL	user-agent	ureq/3.6.0
+tok	s3"cret	127.0.0.1
+cap	c1	LOCALHOST
+far	f1	example.com
