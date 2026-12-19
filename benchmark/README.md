@@ -566,16 +566,18 @@ digest with each result. A dash means no verified candidate result yet.
 Check the [backlog](../notes/improvement-plan.md#15-close-the-check-backlog-and-add-a-release-checklist)
 for the original evidence. Never tag a candidate with a missing required result.
 
-The Candidate column holds the results of 2026-12-16 on revision
-`d9221c7` and its packaged executable `c06bcaa82ca0a644`. The
-[record](../notes/guide-checks.md#release-checks-on-d9221c7) holds the
+The Candidate column holds the results of 2026-12-19 on revision
+`a7effa8` and its packaged executable `7e0528abbfc21dc7`. The
+[record](../notes/guide-checks.md#release-checks-on-a7effa8) holds the
 digests, the numbers, and the remaining limitations. The results of
-`4a54e41` are in [its record](../notes/guide-checks.md#release-checks-on-4a54e41).
+`d9221c7` and of `4a54e41` are in
+[the record of `d9221c7`](../notes/guide-checks.md#release-checks-on-d9221c7)
+and [the record of `4a54e41`](../notes/guide-checks.md#release-checks-on-4a54e41).
 
 | Path | Command or procedure and expected result | Candidate |
 | --- | --- | --- |
-| Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked` and a remap of the build folder, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. On one machine, a rebuild of the same revision has the same digest. Publish the archive that you check. | Pass. The archive is `14b05ad658b6bfb0` and the executable is `c06bcaa82ca0a644`. A rebuild in another folder gave the same executable. |
-| Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | Pass: 229 of 229 checks with six old builds and a copy of a real workspace. |
+| Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked` and a remap of the build folder, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. On one machine, a rebuild of the same revision has the same digest. Publish the archive that you check. | Pass. The archive is `87a9d8acecfa5109` and the executable is `7e0528abbfc21dc7`. A rebuild in another folder gave the same archive. |
+| Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | Pass: 229 of 229 checks with six old builds and a copy of a real workspace, in a clone of `main` alone. A checkout with each branch reports 229 of 231, because of a commit of the unmerged branch `context-recovery`. |
 | Invalid old data | `upgrade.py` upgrades an outbox and a `_wasm_effects` table with bad rows. Check the notice and the unchanged rows. | Pass: the upgrade succeeds, each bad table gives one notice, and no bad row changes. |
 | Backup and recovery | Run `python3 benchmark/backup.py PATH`. It exercises `backup`, `restore`, and `--fresh`, with cancellation, concurrent access, pending work, and invalid input. | Pass: 84 of 84 checks. |
 | Folder, permission, and lease recovery | Run `python3 benchmark/recovery.py PATH`. Check journal results and contention. | Pass in the modes `folder`, `same`, `other`, `none`, and `old`. |
@@ -589,7 +591,7 @@ digests, the numbers, and the remaining limitations. The results of
 | WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. | Pass: four suites, replay and race match, parity 6 of 6, the CPython turn reverts cleanly. |
 | Merge by primary key | Run `python3 benchmark/branch_keys.py --binary PATH` from the repository root. All six races must pass: a composite key, a binary key and a key of an unsupported type. | Pass: 6 of 6 checks. |
 | Tool servers | Run `python3 benchmark/mcp.py PATH`. Check ordered replay, error results, interrupted calls and grant changes after detach. | Pass: 33 of 33 checks. |
-| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account, sign in in a browser on any computer, paste the address of the last page of the sign-in, and type `1` at the question. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/guide-checks.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. | Mock provider: 20 of 20 checks in five runs. Real provider: needs a person. |
+| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account, sign in in a browser on any computer, paste the address of the last page of the sign-in, and type `1` at the question. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/guide-checks.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. | Mock provider: 25 of 25 checks in five runs. The kit passes 9 of 9 in a pseudo-terminal with a typed address. Real provider: needs a person. |
 | Skills | Run `python3 benchmark/skills.py PATH`. Run a learned tool call with new inputs. Check routing, verification, and review thresholds. | Pass: 34 of 34 checks. |
 | SQL limits | `faults.py` triggers a query timeout. Check rollback and the next query. | Pass: 5 of 5 checks. |
 | Search and imports | Run `python3 benchmark/sources.py PATH`. Verify a web result with a live model and compare it with an independent source. Import an invalid workbook and inspect the error. | Pass: 45 checks pass and one is skipped offline. Live, the report names Rust `1.100.1`, and the GitHub API agrees. |
@@ -598,5 +600,5 @@ digests, the numbers, and the remaining limitations. The results of
 | Redirects and artifacts | `sources.py` resolves a redirect with a live model and compares exported bytes with the saved file. | Pass: five byte comparisons. Live, the final address is `releases/tag/1.100.1`. |
 | Command input | Run `python3 benchmark/input.py PATH`. Redirect input to fresh, continued, paused, and nested calls. Check exit status and structured output. | Pass: 56 of 56 checks. |
 | Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | Pass: eight TLC models and four Lean models. The two expected counterexamples reproduce. The four Anneal receipts of 2026-12-13 hold the digests of the unchanged modules. |
-| Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | Pass: 33 trials on `c06bcaa8…`, all `ok`, all facts correct on both arms. The candidate used more cached input tokens and cost less. |
-| Review | Verify each finding against the candidate. Record remaining limitations. | Done. Commit `fd730fa` repairs ten defects from the review of `4a54e41`. Each repair has a check. The checks on `c06bcaa8…` found no defect in the runtime and two defects in check scripts. |
+| Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | Pass: 33 trials on `7e0528ab…`, all `ok`, all facts correct on both arms. The candidate cost less: 0.21 dollars against 0.45 for 15 trials with one agent. |
+| Review | Verify each finding against the candidate. Record remaining limitations. | Done. Commit `fd730fa` repairs ten defects from the review of `4a54e41`. Each repair has a check. The first check with a real provider found one defect, the sign-in from another computer. Commit `a7effa8` repairs it. The other checks on `7e0528ab…` found no defect. |

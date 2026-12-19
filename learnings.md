@@ -1130,3 +1130,19 @@ See [the record](notes/implementation.md#item-13-the-second-full-draft).
 - `Popen.communicate()` flushes a pipe of input that is already closed,
   and it fails with `ValueError`. Write, flush, and let `communicate`
   close the pipe.
+- A difference between two builds can come from the model of that day.
+  On 2026-12-16, the `review` task used more tokens on 0.4.0 in each
+  trial. On 2026-12-19, both builds used about 16,300 tokens, and the
+  baseline made more calls. Three trials per task do not separate two
+  builds when the model changes from one day to the next. Repeat a
+  comparison before you change code for one difference.
+- A check that reads the history of a repository must name its
+  branches. `upgrade.py` runs `git log --all`. It saw two commits of the
+  unmerged branch `context-recovery`, and the check reported 229 of 231
+  on a correct build. In a clone of `main` alone, it passes 229 of 229.
+  Run a release check in a clone of the branch of the release.
+- The guide deploys from `main` at each push. A version bump on `main`
+  publishes a guide with a link to a release that does not exist. On
+  2026-12-16 the bump went to `main`, and the release waited for the
+  check with a real provider. For the next release, keep the bump on a
+  branch until each row passes, and merge it on the day of the tag.

@@ -1616,14 +1616,15 @@ session.
   - `review-flags-missing` and `review-flags-contradiction` return a
     list now. The check of Luna reads the new text.
   - `smoke/fake_provider.py` accepts `pause` in a reply to a decision.
-- **Measurement with the live model** (2026-12-16): six runs on the
-  candidate `c06bcaa8…` of `d9221c7` and six on the installed program
+- **Measurement with the live model** (2026-12-19): six runs on the
+  candidate `7e0528ab…` of `a7effa8` and six on the installed program
   `a628fd2…`, in the order old, new, old, new. The median falls from
-  90.9 to 55.1 seconds and from 0.1108 to 0.0806 dollars. The median
-  count of calls stays at 17. Walnut applied a list in five turns of
-  six. One of them got a second flag and a complete second draft. The
-  twelve reports have no wrong fact. See
-  [the live checks](guide-checks.md#live-checks-on-d9221c7).
+  85.7 to 53.8 seconds and from 0.1157 to 0.0787 dollars. The median
+  count of calls falls from 19 to 17. Walnut applied a list in five
+  turns of six. One of them got a second flag and a complete second
+  draft. The twelve reports have no wrong fact. The same measurement on
+  `c06bcaa8…` of `d9221c7` on 2026-12-16 gave 90.9 against 55.1
+  seconds. See [the live checks](guide-checks.md#live-checks-on-a7effa8).
 - **Defects in the check scripts**: `benchmark/skills.py` and
   `benchmark/authorization.py` needed a change. See
   [the record](guide-checks.md#two-defects-in-check-scripts).
