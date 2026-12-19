@@ -2019,3 +2019,15 @@ steps. A direct read of a protected table beside the pragma still fails.
 The section [Table-valued pragmas in a
 turn](2026-12-19-reversibility-gate.md#table-valued-pragmas-in-a-turn)
 holds the cause and the results. The case is `pragma-table-list`.
+
+## One fork primitive (2026-12-19)
+
+The model has one operation to start helpers: `delegate`. The call joins
+its assignments unless it passes `wait: false`. The operation `spawn`
+returns an error that names `delegate`. A helper inherits the local
+reads of the session that queues it at any depth, unless the call sets
+`local: false`. The records above that describe `spawn` with
+`local: true` and "direct researchers" describe the build of their
+date. The [note](2026-12-19-one-fork-primitive.md) holds the rule, the
+case `delegate-local-read`, and the benchmark checks. The case
+`spawn-local-read` is removed. The schema version is 23.

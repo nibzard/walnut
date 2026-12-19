@@ -1521,3 +1521,37 @@ has the details. The case is `pragma-table-list`.
   callbacks of the authorizer on the bundled SQLite. The SQLite of the
   host (3.45.1) reports other reads at the prepare. Check on the
   bundled version.
+
+## 2026-12-19 — One fork primitive
+
+`delegate` takes `wait: false` and `spawn` is removed for the model. A
+helper inherits the local reads of its parent at any depth. The
+[note](notes/2026-12-19-one-fork-primitive.md) has the rule and the
+cases.
+
+- SQLite 3.55.0 returns integer `0` for `->>` of a JSON `false`, and
+  integer `1` for `true`. The test `x->>'$.wait' IN ('false','0','')`
+  does not match a `false`. Use `json_extract(x,'$.wait') IN
+  (0,'false','')`.
+- Each reply of a smoke case has the call id `step` unless it sets
+  `id`. Two `delegate` calls in one turn then get the same request key.
+  The second fails with "request key already used by a different
+  assignment". Give each call its own `id`.
+- The stub provider answers with the first reply whose `for` is absent
+  or equals the session key. Put the untagged replies of a parent
+  before the tagged replies of its helpers.
+- A nested task is owned by the helper that queues it. The root gets
+  "wait only for your own assignments" for that task. The drain runs a
+  nested task in the same drain, so a joined `delegate` of a helper
+  returns before the parent continues.
+- `local: true` from a helper needs no question when the helper has the
+  grant. The check in `src/tools.rs` runs before the operation. It
+  reads the permissions of the turn.
+- `benchmark/permissions.py` keys a plan with a parent name by the
+  session key of `walnut run --session NAME`. A chat without a session
+  name needs `lab.model(plan)` without a parent. With the wrong key,
+  the provider returns no reply, and the turn ends without a question.
+- In Lean, `simpa … using h` is a tactic and not a term. Put it in a
+  `have` with a type. `simp` on `a && b && c = true` gives `(a ∧ b) ∧
+  c`, and `∧` parses from the right. `local` is a keyword, so a
+  constructor cannot have that name.

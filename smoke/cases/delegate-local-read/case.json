@@ -1,0 +1,49 @@
+{
+ "python": true,
+ "files": [
+  "work/notes.txt"
+ ],
+ "replies": [
+  {"id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt and quote it.'], 'wait': False})"}},
+  {"id": "w1", "exec": {"language": "python", "code": "request('wait', {'tasks': [1]})"}},
+  {"for": "agent-team-1", "id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['A reader below the reader.'], 'wait': False})"}},
+  {"for": "agent-team-1", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-1", "text": "quoted"},
+  {"for": "agent-team-2", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-2", "text": "quoted"},
+  {"for": "agent-parent", "id": "s1", "exec": {"language": "sql", "code": "SELECT count(*) FROM _team_tasks WHERE state = 'done'"}},
+  {"for": "agent-parent", "id": "d2", "exec": {"language": "python", "code": "request('delegate', {'tasks': [{'task': 'Read notes.txt again.', 'key': 'again'}], 'wait': False})"}},
+  {"for": "agent-parent", "id": "d3", "exec": {"language": "python", "code": "request('delegate', {'tasks': [{'task': 'Read notes.txt again.', 'key': 'again'}], 'wait': False})"}},
+  {"for": "agent-parent", "id": "w2", "exec": {"language": "python", "code": "request('wait', {'tasks': [3]})"}},
+  {"for": "agent-team-3", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-3", "text": "quoted"},
+  {"for": "agent-parent", "id": "d4", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt with an explicit wait.'], 'wait': True})"}},
+  {"for": "agent-team-4", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-4", "text": "quoted"},
+  {"for": "agent-parent", "id": "s2", "exec": {"language": "python", "code": "request('spawn', {'task': 'Read notes.txt the old way.'})"}},
+  {"for": "agent-parent", "text": "The readers quoted the notes."},
+  {"id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt without local reads.'], 'local': False, 'wait': False})"}},
+  {"id": "w1", "exec": {"language": "python", "code": "request('wait', {'tasks': [5]})"}},
+  {"for": "agent-team-5", "id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['A reader below the withheld reader.'], 'wait': False})"}},
+  {"for": "agent-team-5", "id": "d2", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['A reader that asks for reads.'], 'local': True, 'wait': False})"}},
+  {"for": "agent-team-5", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-5", "text": "cannot read"},
+  {"for": "agent-team-6", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-6", "text": "cannot read"},
+  {"for": "agent-withheld", "text": "The withheld readers could not read."},
+  {"id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt and ask first.'], 'local': True, 'wait': False})"}},
+  {"id": "d2", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt without a grant.'], 'wait': False})"}},
+  {"id": "w1", "exec": {"language": "python", "code": "request('wait', {'tasks': [7]})"}},
+  {"for": "agent-team-7", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
+  {"for": "agent-team-7", "text": "cannot read"},
+  {"for": "agent-second", "text": "No reader could read."},
+  {"id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Say done.'], 'wait': False})"}},
+  {"text": "Queued one task."}
+ ],
+ "turns": [
+  {"session": "parent", "prompt": "Start readers for notes.txt.", "flags": ["--allow-local"]},
+  {"session": "withheld", "prompt": "Start readers without local reads.", "flags": ["--allow-local"]},
+  {"session": "second", "prompt": "Start a reader for notes.txt."},
+  {"session": "later", "prompt": "Queue one task."}
+ ]
+}

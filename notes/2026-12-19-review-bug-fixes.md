@@ -90,6 +90,11 @@ old denial text. They do not change.
 
 ## Bug 2: `spawn` ignores `local: true`
 
+**Replaced later on the same day.** The operation `spawn` is removed.
+`delegate` takes `wait: false`, and a helper inherits the local reads of
+its parent at any depth. The table and the case below describe the build
+of `9a33f49`. See [one fork primitive](2026-12-19-one-fork-primitive.md).
+
 **Defect.** Only `delegate` wrote a row in `_team_roots`. A helper gets
 the `local` grant only through such a row. At row 190 of `_log` in the
 workspace, the model called `request('spawn', {…, 'local': True})`. The

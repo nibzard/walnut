@@ -306,6 +306,7 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             let n=crate::undo::track(db,turn,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
+        "spawn"=>Err("spawn is removed. Use delegate with wait false for work in the background".into()),
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -701,16 +702,10 @@ fn dispatch(
             });
         }
         name if team::OPERATIONS.contains(&name) => {
-            if matches!(name, "delegate" | "spawn")
+            if name == "delegate"
                 && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
             {
                 let grants = local::grants(db, session, turn)?;
-                if team::delegated(session) {
-                    return done(
-                        db,
-                        local::denied("local reads cannot be delegated beyond direct researchers"),
-                    );
-                }
                 if !grants.contains("local") {
                     if !grants.contains("ask") || !local::allow_reads() {
                         return done(

@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 22 in one transaction.
+Walnut upgrades existing workspaces to schema version 23 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -218,7 +218,7 @@ searchable. Use a separate `WALNUT_DB` for work that needs isolation.
 Run `walnut` in a folder that contains only files you want to share.
 Ask “What is in the examples folder?” or “Summarize the meeting notes.”
 In a default chat, use `/permissions read` before a code review. This grants
-folder reads to the chat and its direct agents. It blocks local edits and
+folder reads to the chat and its agents. It blocks local edits and
 all commands, including Git. Walnut can still list, read, and search files.
 This setting controls local files and commands only.
 
@@ -718,12 +718,21 @@ work, identify duplicate assignments, and flag conflicting results.
 
 Use `walnut team --help` for the shell commands. For background work,
 run `walnut worker` with the same database. Children share workspace
-data. Direct delegates and verifiers inherit approved local reads for the
-same directory. A background assignment gets them only with `local: true`
-in the `spawn` call. Nested assignments do not. Children receive
+data. Each assignment inherits the approved local reads of the session
+that queues it, at any depth. This includes work in the background. Set
+`local` to `false` in the call to withhold them. Children receive
 no command, edit, or delivery grant. A child can run SQL that has no undo
 only when the process that starts its turn has `--allow-destructive` or `--yolo`.
 A task from a model turn also needs that grant in the delegating turn.
+
+Pass `wait: false` to queue work in the background:
+
+```json
+{"tasks": ["Read the report"], "wait": false}
+```
+
+The call returns the assignments at once. Save the task IDs. Call
+`wait` later to join them. The operation `spawn` is removed.
 
 Add `isolate: true` to a task to run that worker in a copy of the
 workspace. Walnut checks the copy with `verify_sql` and merges its changes

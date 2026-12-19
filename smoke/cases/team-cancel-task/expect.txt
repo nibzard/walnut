@@ -1,7 +1,7 @@
 1	agent-other	walnut-1	agent-team-1	queued	NULL
 2	agent-parent	walnut-2	agent-team-2	cancelled	cancelled by owner
-agent-other	result	{"task": 1, "agent": "walnut-1", "budget": 1}
-agent-parent	result	{"task": 2, "agent": "walnut-2", "budget": 2}
+agent-other	result	[{"task": 1, "agent": "walnut-1", "budget": 1}]
+agent-parent	result	[{"task": 2, "agent": "walnut-2", "budget": 2}]
 agent-parent	result	error: cancel only your own assignments
 agent-parent	result	error: cancel only your own assignments
 agent-parent	result	error: cancel only your own assignments

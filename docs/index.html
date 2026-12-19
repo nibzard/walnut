@@ -282,7 +282,7 @@ walnut --help</code></pre>
     r  Read only · block edits and commands
     y  Allow reads · ask for edits and commands
     g  Read only with Git status, history and diffs, including hidden tracked files
-  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Reads cover this chat and its agents. Excerpts go to the model and journal.
   Enter a choice or press Enter to deny &gt; y
   ⠸ Working in SQLite · 4s
   Walnut   5.2s
@@ -448,7 +448,7 @@ walnut import data/expenses.csv</code></pre>
   Read files in "/home/you/wal"?
     r  Read only · block edits and commands
     y  Allow reads · ask for edits and commands
-  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Reads cover this chat and its agents. Excerpts go to the model and journal.
   Enter a choice or press Enter to deny &gt; y</code></pre>
 <p>Read the folder path in the question before you type <code>y</code>. With <code>r</code>, Walnut reads files, but it does not edit files or run commands in this conversation.</p>
 <p>Each command and each file edit has its own question. This is the question for a command:</p>
@@ -458,7 +458,7 @@ walnut import data/expenses.csv</code></pre>
   Full account access, including other folders and the network. Output goes to the model.
     y  Approve once
     r  Skip · allow folder reads only for this chat
-  Reads cover this chat and its direct agents. Excerpts go to the model and journal.
+  Reads cover this chat and its agents. Excerpts go to the model and journal.
   Enter a choice or press Enter to deny &gt; y</code></pre>
 <p>Type <code>y</code> or <code>yes</code> to approve the command once. Type <code>r</code> to skip the command and to make this conversation read only. Press <kbd>Enter</kbd> to deny the command. For a file edit, the question shows the file, the old text, and the new text. With <code>walnut --review</code>, the question ends with <code>Type yes to approve this action &gt;</code>, and only <code>yes</code> approves.</p>
 <div class="table-wrap wide">
@@ -1489,7 +1489,7 @@ walnut team budget</code></pre>
 <thead><tr><th scope="col">Form</th><th scope="col">Behavior</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>delegate</code></th><td>The parent queues the tasks and waits. It continues when all results are in. An optional verifier reads the results.</td></tr>
-<tr><th scope="row"><code>spawn</code> and <code>wait</code></th><td>The parent queues a task in the background and continues. It waits for the result later.</td></tr>
+<tr><th scope="row"><code>delegate</code> with <code>"wait": false</code></th><td>The parent queues tasks in the background and continues. The call returns the assignments. The parent calls <code>wait</code> later to get the results.</td></tr>
 <tr><th scope="row"><code>assign NAME</code></th><td>The task goes to a named agent. The agent keeps its role for later assignments.</td></tr>
 </tbody>
 </table>
@@ -1506,7 +1506,7 @@ walnut team budget</code></pre>
 <h4>What an agent inherits</h4>
 <ul>
 <li>Agents in one workspace share the tables, the skills, and the saved files. A name identifies a role. It does not isolate data.</li>
-<li>Children of a direct <code>delegate</code> call, and the verifier, can use the local reads that you approved for the same folder. Work in the background gets them only when the <code>spawn</code> call has <code>{"local": true}</code> in its arguments. Nested delegation cannot use them.</li>
+<li>Each child can use the local reads that you approved for the same folder. This includes the verifier, work in the background, and a child of a child. Add <code>{"local": false}</code> to the call to withhold them.</li>
 <li>Children never inherit your approval for commands, file edits, delivery, or <code>--yolo</code>. A child can run SQL that has no undo only when you start Walnut with <code>--allow-destructive</code> or <code>--yolo</code>, and when the parent turn has that grant.</li>
 <li>A child gets no MCP server. Walnut asks you before a child first uses a server of your conversation. See <a href="#mcp-agents">Agents of a team</a> under MCP.</li>
 </ul>
