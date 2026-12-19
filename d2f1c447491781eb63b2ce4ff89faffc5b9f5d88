@@ -1,0 +1,25 @@
+# Context
+
+## Background
+The three Walnut Cloud documents were written on 2026-12-17 and
+the pitch page on 2026-12-18. They stayed untracked. The user
+asked on 2026-12-19 to commit and push everything.
+
+## Why This Way
+- The documents are proposals without code, so they are in a
+  commit of their own.
+- The knowledge index links the spec and the vision. The
+  archived draft keeps the first designs and estimates for
+  later experiments.
+- The pitch page presents the same idea. No other file links
+  to it.
+
+## Gotchas
+- The commands, table names, and acceptance tests of
+  walnut-cloud-v1.md are proposals. No code implements them.
+
+## Related
+- notes/walnut-cloud-v1.md
+- notes/walnut-cloud-spec.md
+- notes/walnut-cloud-architecture-draft.md
+- walnut-cloud-pitch.html
