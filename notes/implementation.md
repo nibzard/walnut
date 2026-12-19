@@ -2063,3 +2063,12 @@ programs](2026-12-19-python-sqlite3.md#addendum-after-the-merge-of-main-2026-12-
 and [Complete inputs for Python
 programs](2026-12-19-complete-inputs.md) hold the details. Which typed
 path stays is open.
+
+## The second worktree (2026-12-19)
+
+The worktree `/home/agent/wal-wt/request-cache` is gone. Its branch
+`release-checks` (`c806c21`) is in `main`, and the merge `4e0f028`
+brings `context-recovery` into `main`. The 21 run folders of
+`benchmark/.runs/` that the records above cite moved to
+`benchmark/.runs/` of `/home/agent/wal`. They keep their names. The
+`target` folder and the other ignored files of the worktree are gone.

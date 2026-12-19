@@ -1742,3 +1742,30 @@ compares the two typed paths.
 - A read-only open of a workspace in WAL mode creates `-wal` and `-shm`
   files beside it. The file `-wal` is empty when no connection wrote.
   Check its size before you copy a workspace as a fixture.
+
+## 2026-12-19 — Merge of `context-recovery` into main
+
+The merge `4e0f028` brings the four commits of the branch into `main`.
+The branch took `main` in `2e15a94` twelve minutes before, so the
+merge adds no change to the tree.
+
+- Two sessions that merge two branches in both directions get two
+  resolutions of the same conflicts. The session that starts second
+  stops its merge with `git merge --abort` and merges the commit of the
+  first session. One resolution exists, and one set of checks covers
+  it. Compare `git write-tree` with the tree of the branch before you
+  commit.
+- The smoke suite needs the network for two cases: `paste-rules` and
+  `team-cancel-task`. Each has a Python reply and no `python` mark, so
+  the runner does not set `WALNUT_CPYTHON_WASM`, and the binary
+  downloads the runtime from GitHub into its temporary home. With the
+  network blocked, the suite passes 131 of 133 cases. With
+  `WALNUT_CPYTHON_WASM` set to an installed runtime, it passes 133 of
+  133 cases with the network blocked, and it takes 24 seconds less. A
+  trace of the 17 cases that have a Python reply and no mark shows two
+  processes that connect to GitHub.
+- `git worktree remove` deletes the ignored files of a worktree. Before
+  you remove one, read `git status --short --ignored` and search the
+  notes for its path. The worktree `wal-wt/request-cache` held 21 run
+  folders of 2026-12-16 that `notes/implementation.md` cites. They are
+  now under `benchmark/.runs/` of `/home/agent/wal`.
