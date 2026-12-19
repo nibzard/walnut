@@ -1,0 +1,8 @@
+7	result	error: line 318: raise ValueError('the program stops here') | ValueError: the program stops here
+9	end	NULL
+14	result	queries: 1 characters: 26636 bytes: 27962 same bytes as the original: True
+16	end	NULL
+10	recover	1	sql_query	1	41669
+10	recover	2	wasi_fs_commit	1	24
+/expected.txt	27962	1
+/recovered.py	27962	1

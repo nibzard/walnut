@@ -1,0 +1,59 @@
+{
+ "python": true,
+ "turns": [
+  {
+   "session": "s",
+   "prompt": "Here are my meals. Parse all rows and give the daily totals.\n\n```meals.csv\ndate,meal,calories\n2026-10-01,breakfast,380\n2026-10-01,lunch,520\n2026-10-01,dinner,610\n2026-10-01,snack,150\n2026-10-02,breakfast,387\n2026-10-02,lunch,533\n2026-10-02,dinner,621\n2026-10-02,snack,167\n2026-10-03,breakfast,394\n2026-10-03,lunch,546\n2026-10-03,dinner,632\n2026-10-03,snack,184\n2026-10-04,breakfast,401\n2026-10-04,lunch,559\n2026-10-04,dinner,643\n2026-10-05,breakfast,408\n2026-10-05,lunch,572\n2026-10-05,dinner,654\n2026-10-05,snack,218\n2026-10-06,breakfast,415\n2026-10-06,lunch,585\n2026-10-06,dinner,665\n2026-10-06,snack,235\n2026-10-07,breakfast,422\n2026-10-07,lunch,598\n2026-10-07,dinner,676\n2026-10-07,snack,252\n2026-10-08,breakfast,429\n2026-10-08,lunch,611\n2026-10-08,dinner,687\n2026-10-09,breakfast,436\n2026-10-09,lunch,624\n2026-10-09,dinner,698\n2026-10-09,snack,156\n2026-10-10,breakfast,443\n2026-10-10,lunch,637\n2026-10-10,dinner,709\n2026-10-10,snack,173\n2026-10-11,breakfast,450\n2026-10-11,lunch,650\n2026-10-11,dinner,720\n2026-10-11,snack,190\n2026-10-12,breakfast,457\n2026-10-12,lunch,663\n2026-10-12,dinner,731\n2026-10-13,breakfast,464\n2026-10-13,lunch,676\n2026-10-13,dinner,742\n2026-10-13,snack,224\n2026-10-14,breakfast,471\n2026-10-14,lunch,689\n2026-10-14,dinner,753\n2026-10-14,snack,241\n2026-10-15,breakfast,478\n2026-10-15,lunch,522\n2026-10-15,dinner,764\n2026-10-15,snack,258\n2026-10-16,breakfast,485\n2026-10-16,lunch,535\n2026-10-16,dinner,775\n2026-10-17,breakfast,492\n2026-10-17,lunch,548\n2026-10-17,dinner,786\n2026-10-17,snack,162\n2026-10-18,breakfast,499\n2026-10-18,lunch,561\n2026-10-18,dinner,797\n2026-10-18,snack,179\n2026-10-19,breakfast,386\n2026-10-19,lunch,574\n2026-10-19,dinner,808\n2026-10-19,snack,196\n2026-10-20,breakfast,393\n2026-10-20,lunch,587\n2026-10-20,dinner,619\n2026-10-21,breakfast,400\n2026-10-21,lunch,600\n2026-10-21,dinner,630\n2026-10-21,snack,230\n2026-10-22,breakfast,407\n2026-10-22,lunch,613\n2026-10-22,dinner,641\n2026-10-22,snack,247\n2026-10-23,breakfast,414\n2026-10-23,lunch,626\n2026-10-23,dinner,652\n2026-10-23,snack,264\n2026-10-24,breakfast,421\n2026-10-24,lunch,639\n2026-10-24,dinner,663\n2026-10-25,breakfast,428\n2026-10-25,lunch,652\n2026-10-25,dinner,674\n2026-10-25,snack,168\n2026-10-26,breakfast,435\n2026-10-26,lunch,665\n2026-10-26,dinner,685\n2026-10-26,snack,185\n2026-10-27,breakfast,442\n2026-10-27,lunch,678\n2026-10-27,dinner,696\n2026-10-27,snack,202\n2026-10-28,breakfast,449\n2026-10-28,lunch,691\n2026-10-28,dinner,707\n2026-10-29,breakfast,456\n2026-10-29,lunch,524\n2026-10-29,dinner,718\n2026-10-29,snack,236\n2026-10-30,breakfast,463\n2026-10-30,lunch,537\n2026-10-30,dinner,729\n2026-10-30,snack,253\n2026-10-31,breakfast,470\n2026-10-31,lunch,550\n2026-10-31,dinner,740\n2026-10-31,snack,270\n2026-11-01,breakfast,477\n2026-11-01,lunch,563\n2026-11-01,dinner,751\n2026-11-02,breakfast,484\n2026-11-02,lunch,576\n2026-11-02,dinner,762\n2026-11-02,snack,174\n2026-11-03,breakfast,491\n2026-11-03,lunch,589\n2026-11-03,dinner,773\n2026-11-03,snack,191\n2026-11-04,breakfast,498\n2026-11-04,lunch,602\n2026-11-04,dinner,784\n2026-11-04,snack,208\n2026-11-05,breakfast,385\n2026-11-05,lunch,615\n2026-11-05,dinner,795\n2026-11-06,breakfast,392\n2026-11-06,lunch,628\n2026-11-06,dinner,806\n2026-11-06,snack,242\n2026-11-07,breakfast,399\n2026-11-07,lunch,641\n2026-11-07,dinner,617\n2026-11-07,snack,259\n2026-11-08,breakfast,406\n2026-11-08,lunch,654\n2026-11-08,dinner,628\n2026-11-08,snack,276\n2026-11-09,breakfast,413\n2026-11-09,lunch,667\n2026-11-09,dinner,639\n2026-11-10,breakfast,420\n2026-11-10,lunch,680\n2026-11-10,dinner,650\n2026-11-10,snack,180\n2026-11-11,breakfast,427\n2026-11-11,lunch,693\n2026-11-11,dinner,661\n2026-11-11,snack,197\n2026-11-12,breakfast,434\n2026-11-12,lunch,526\n2026-11-12,dinner,672\n2026-11-12,snack,214\n2026-11-13,breakfast,441\n2026-11-13,lunch,539\n2026-11-13,dinner,683\n2026-11-14,breakfast,448\n2026-11-14,lunch,552\n2026-11-14,dinner,694\n2026-11-14,snack,248\n2026-11-15,breakfast,455\n2026-11-15,lunch,565\n2026-11-15,dinner,705\n2026-11-15,snack,265\n2026-11-16,breakfast,462\n2026-11-16,lunch,578\n2026-11-16,dinner,716\n2026-11-16,snack,152\n2026-11-17,breakfast,469\n2026-11-17,lunch,591\n2026-11-17,dinner,727\n2026-11-18,breakfast,476\n2026-11-18,lunch,604\n2026-11-18,dinner,738\n2026-11-18,snack,186\n2026-11-19,breakfast,483\n2026-11-19,lunch,617\n2026-11-19,dinner,749\n2026-11-19,snack,203\n2026-11-20,breakfast,490\n2026-11-20,lunch,630\n2026-11-20,dinner,760\n2026-11-20,snack,220\n2026-11-21,breakfast,497\n2026-11-21,lunch,643\n2026-11-21,dinner,771\n2026-11-22,breakfast,384\n2026-11-22,lunch,656\n2026-11-22,dinner,782\n2026-11-22,snack,254\n2026-11-23,breakfast,391\n2026-11-23,lunch,669\n2026-11-23,dinner,793\n2026-11-23,snack,271\n2026-11-24,breakfast,398\n2026-11-24,lunch,682\n2026-11-24,dinner,804\n2026-11-24,snack,158\n```"
+  },
+  {
+   "session": "s",
+   "prompt": "I corrected one amount. Compare the daily totals with the first file and list the days that changed.\n\n```meals.csv\ndate,meal,calories\n2026-10-01,breakfast,380\n2026-10-01,lunch,520\n2026-10-01,dinner,610\n2026-10-01,snack,150\n2026-10-02,breakfast,387\n2026-10-02,lunch,533\n2026-10-02,dinner,621\n2026-10-02,snack,167\n2026-10-03,breakfast,394\n2026-10-03,lunch,546\n2026-10-03,dinner,632\n2026-10-03,snack,184\n2026-10-04,breakfast,401\n2026-10-04,lunch,559\n2026-10-04,dinner,643\n2026-10-05,breakfast,408\n2026-10-05,lunch,572\n2026-10-05,dinner,654\n2026-10-05,snack,218\n2026-10-06,breakfast,415\n2026-10-06,lunch,585\n2026-10-06,dinner,665\n2026-10-06,snack,235\n2026-10-07,breakfast,422\n2026-10-07,lunch,598\n2026-10-07,dinner,676\n2026-10-07,snack,252\n2026-10-08,breakfast,429\n2026-10-08,lunch,611\n2026-10-08,dinner,687\n2026-10-09,breakfast,436\n2026-10-09,lunch,624\n2026-10-09,dinner,698\n2026-10-09,snack,156\n2026-10-10,breakfast,443\n2026-10-10,lunch,637\n2026-10-10,dinner,709\n2026-10-10,snack,173\n2026-10-11,breakfast,450\n2026-10-11,lunch,650\n2026-10-11,dinner,970\n2026-10-11,snack,190\n2026-10-12,breakfast,457\n2026-10-12,lunch,663\n2026-10-12,dinner,731\n2026-10-13,breakfast,464\n2026-10-13,lunch,676\n2026-10-13,dinner,742\n2026-10-13,snack,224\n2026-10-14,breakfast,471\n2026-10-14,lunch,689\n2026-10-14,dinner,753\n2026-10-14,snack,241\n2026-10-15,breakfast,478\n2026-10-15,lunch,522\n2026-10-15,dinner,764\n2026-10-15,snack,258\n2026-10-16,breakfast,485\n2026-10-16,lunch,535\n2026-10-16,dinner,775\n2026-10-17,breakfast,492\n2026-10-17,lunch,548\n2026-10-17,dinner,786\n2026-10-17,snack,162\n2026-10-18,breakfast,499\n2026-10-18,lunch,561\n2026-10-18,dinner,797\n2026-10-18,snack,179\n2026-10-19,breakfast,386\n2026-10-19,lunch,574\n2026-10-19,dinner,808\n2026-10-19,snack,196\n2026-10-20,breakfast,393\n2026-10-20,lunch,587\n2026-10-20,dinner,619\n2026-10-21,breakfast,400\n2026-10-21,lunch,600\n2026-10-21,dinner,630\n2026-10-21,snack,230\n2026-10-22,breakfast,407\n2026-10-22,lunch,613\n2026-10-22,dinner,641\n2026-10-22,snack,247\n2026-10-23,breakfast,414\n2026-10-23,lunch,626\n2026-10-23,dinner,652\n2026-10-23,snack,264\n2026-10-24,breakfast,421\n2026-10-24,lunch,639\n2026-10-24,dinner,663\n2026-10-25,breakfast,428\n2026-10-25,lunch,652\n2026-10-25,dinner,674\n2026-10-25,snack,168\n2026-10-26,breakfast,435\n2026-10-26,lunch,665\n2026-10-26,dinner,685\n2026-10-26,snack,185\n2026-10-27,breakfast,442\n2026-10-27,lunch,678\n2026-10-27,dinner,696\n2026-10-27,snack,202\n2026-10-28,breakfast,449\n2026-10-28,lunch,691\n2026-10-28,dinner,707\n2026-10-29,breakfast,456\n2026-10-29,lunch,524\n2026-10-29,dinner,718\n2026-10-29,snack,236\n2026-10-30,breakfast,463\n2026-10-30,lunch,537\n2026-10-30,dinner,729\n2026-10-30,snack,253\n2026-10-31,breakfast,470\n2026-10-31,lunch,550\n2026-10-31,dinner,740\n2026-10-31,snack,270\n2026-11-01,breakfast,477\n2026-11-01,lunch,563\n2026-11-01,dinner,751\n2026-11-02,breakfast,484\n2026-11-02,lunch,576\n2026-11-02,dinner,762\n2026-11-02,snack,174\n2026-11-03,breakfast,491\n2026-11-03,lunch,589\n2026-11-03,dinner,773\n2026-11-03,snack,191\n2026-11-04,breakfast,498\n2026-11-04,lunch,602\n2026-11-04,dinner,784\n2026-11-04,snack,208\n2026-11-05,breakfast,385\n2026-11-05,lunch,615\n2026-11-05,dinner,795\n2026-11-06,breakfast,392\n2026-11-06,lunch,628\n2026-11-06,dinner,806\n2026-11-06,snack,242\n2026-11-07,breakfast,399\n2026-11-07,lunch,641\n2026-11-07,dinner,617\n2026-11-07,snack,259\n2026-11-08,breakfast,406\n2026-11-08,lunch,654\n2026-11-08,dinner,628\n2026-11-08,snack,276\n2026-11-09,breakfast,413\n2026-11-09,lunch,667\n2026-11-09,dinner,639\n2026-11-10,breakfast,420\n2026-11-10,lunch,680\n2026-11-10,dinner,650\n2026-11-10,snack,180\n2026-11-11,breakfast,427\n2026-11-11,lunch,693\n2026-11-11,dinner,661\n2026-11-11,snack,197\n2026-11-12,breakfast,434\n2026-11-12,lunch,526\n2026-11-12,dinner,672\n2026-11-12,snack,214\n2026-11-13,breakfast,441\n2026-11-13,lunch,539\n2026-11-13,dinner,683\n2026-11-14,breakfast,448\n2026-11-14,lunch,552\n2026-11-14,dinner,694\n2026-11-14,snack,248\n2026-11-15,breakfast,455\n2026-11-15,lunch,565\n2026-11-15,dinner,705\n2026-11-15,snack,265\n2026-11-16,breakfast,462\n2026-11-16,lunch,578\n2026-11-16,dinner,716\n2026-11-16,snack,152\n2026-11-17,breakfast,469\n2026-11-17,lunch,591\n2026-11-17,dinner,727\n2026-11-18,breakfast,476\n2026-11-18,lunch,604\n2026-11-18,dinner,738\n2026-11-18,snack,186\n2026-11-19,breakfast,483\n2026-11-19,lunch,617\n2026-11-19,dinner,749\n2026-11-19,snack,203\n2026-11-20,breakfast,490\n2026-11-20,lunch,630\n2026-11-20,dinner,760\n2026-11-20,snack,220\n2026-11-21,breakfast,497\n2026-11-21,lunch,643\n2026-11-21,dinner,771\n2026-11-22,breakfast,384\n2026-11-22,lunch,656\n2026-11-22,dinner,782\n2026-11-22,snack,254\n2026-11-23,breakfast,391\n2026-11-23,lunch,669\n2026-11-23,dinner,793\n2026-11-23,snack,271\n2026-11-24,breakfast,398\n2026-11-24,lunch,682\n2026-11-24,dinner,804\n2026-11-24,snack,158\n```"
+  },
+  {
+   "session": "t",
+   "prompt": "What are the daily calorie totals in /workspace/meals.csv?"
+  }
+ ],
+ "replies": [
+  {
+   "id": "parse",
+   "exec": {
+    "language": "python",
+    "code": "import csv, hashlib, json\nraw = open('/workspace/meals.csv', 'rb').read()\nrows = list(csv.DictReader(open('/workspace/meals.csv', newline='')))\ntotals = {}\nfor row in rows:\n    totals[row['date']] = totals.get(row['date'], 0) + int(row['calories'])\nreport = {'rows': len(rows), 'days': len(totals), 'bytes': len(raw),\n          'sha256': hashlib.sha256(raw).hexdigest(),\n          'totals': [[day, totals[day]] for day in sorted(totals)]}\nopen('/workspace/totals.json', 'w').write(json.dumps(report, indent=1))\nprint('rows', len(rows), 'days', len(totals), 'bytes', len(raw))\n"
+   }
+  },
+  {
+   "text": "The file has 207 rows over 55 days."
+  },
+  {
+   "id": "compare",
+   "exec": {
+    "language": "python",
+    "code": "import csv\ndef totals(path):\n    out = {}\n    for row in csv.DictReader(open(path, newline='')):\n        out[row['date']] = out.get(row['date'], 0) + int(row['calories'])\n    return out\nold, new = totals('/workspace/meals.csv'), totals('/workspace/meals-2.csv')\nchanged = sorted([day, new[day] - old[day]] for day in old if new[day] != old[day])\nprint('changed', changed, 'days', len(new), 'same days', sum(new[d] == old[d] for d in old))\n"
+   }
+  },
+  {
+   "text": "One day changed by 250."
+  },
+  {
+   "id": "again",
+   "exec": {
+    "language": "python",
+    "code": "import csv\ntotals = {}\nfor row in csv.DictReader(open('/workspace/meals.csv', newline='')):\n    totals[row['date']] = totals.get(row['date'], 0) + int(row['calories'])\nprint('days', len(totals), 'sum', sum(totals.values()))\n"
+   }
+  },
+  {
+   "text": "The totals are ready."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "artifacts"
+   ],
+   "contains": [
+    "meals.csv"
+   ]
+  }
+ ]
+}

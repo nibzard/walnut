@@ -187,6 +187,15 @@ pub fn start_in(
             params![turn, path, device, inode, interactive],
         )?;
     }
+    let pasted = if !crate::team::delegated(session)
+        && !session.starts_with("scheduled-")
+        && text.contains("```")
+    {
+        crate::artifact::paste(tx, session, turn, text)?
+    } else {
+        None
+    };
+    let text = pasted.as_deref().unwrap_or(text);
     crate::chat::recall(tx, session, turn, text)?;
     let mut extra = Vec::new();
     if !crate::team::delegated(session)

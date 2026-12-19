@@ -1590,3 +1590,155 @@ differences from CPython and the cases.
   seconds without work.
 - `import sqlite3` costs 11 to 14 ms in a job. Four rows of 6,000,000
   characters pass through the daemon in one script in 0.32 seconds.
+
+## 2026-12-19 — Complete inputs for Python
+
+The bullets of this section came from `main` (`aacc240` and `e042887`).
+They describe the build of their date, before the merge with the
+`sqlite3` module. The [note](notes/2026-12-19-complete-inputs.md) holds
+the design and the measurements.
+
+- Two Python calls of one turn with the same call ID are a replay. The
+  kernel compares the request hash and stops with `nondeterministic wasm
+  replay mismatch`. The scripted provider gives the ID `step` to a reply
+  without `id`. Give each reply of a turn its own `id`.
+- With the default limits, the fuel limit stops a typed result of
+  400,000 narrow rows or 150,000 wide rows before the memory limit does.
+  One text value of 36 MiB gives `MemoryError` at 128 MiB of Python
+  memory; 32 MiB passes. The next call runs without a restart. The
+  default `query_max_bytes` of 32 MiB keeps the three shapes under the
+  two limits and leaves memory for the work of the script.
+- `walnut config` accepts only the keys in `defaults` of
+  `sql/seeds.json`. `store::cfg` reads `_config` and then the default in
+  the code. A new setting needs both places.
+- The estimate of the memory of a result is close for long text and
+  conservative by 1.5 to 1.8 for rows of many cells. A budget on the
+  estimate stops a large result with a clear error, never a part.
+- A file block in a message writes three journal rows of the turn. The
+  `user` row holds the message with a reference line for each block. The
+  `paste` row holds the complete message. The `paste_files` row lists
+  the files. The history, the skills, the recall, and `walnut log` read
+  the `user` row. The partial index `_log_paste_files` serves the query
+  for the 10 most recent pasted files, as `_recent_requests` does for
+  requests.
+- The paste parser runs in `start_in` for every caller: the interactive
+  chat, `walnut "prompt"`, `walnut run`, a team `execute`, a benchmark
+  trial, and `wasm exec`. Skip `scheduled-*` sessions and
+  `team::delegated` sessions. A worker assignment is text that the model
+  wrote, so a fenced block in it must stay text.
+- `walnut "prompt"` adds piped stdin to the prompt. A shell can send a
+  file block: `{ printf '```meals.csv\n'; cat meals.csv; printf
+  '```\n'; } | walnut "Give the daily totals."`
+- A `Validator` of `rustyline` keeps a message open. Return
+  `ValidationResult::Incomplete` while `artifact::split(input).open` is
+  `Some`. Enter then starts a new line, and a `Hinter` shows the closing
+  line.
+- A CSV block makes the table `input_ID_1` with the columns `c1` to
+  `cN`. `_inputs.headings` keeps the first row. The reference line names
+  the columns.
+- `fence` accepts three or more backticks after fewer than four spaces
+  of indent. A tab at the start of a line is an indent of four. The
+  closing line has backticks only and at least as many as the first
+  line. A line in an ordinary code block is never a file block. The
+  content of a block loses its CR characters: `\r\n` becomes `\n`.
+- A real paste has no line break after its last row. The closing line
+  shared that row, so Walnut rejected the complete message. Write the
+  closing line on its own line. The error names the block and the number
+  of backticks.
+- `sql/previous-defaults.json` holds the name, the section, and the hash
+  of the skill text of an earlier version. `seed()` sets the new text
+  only where the stored text has that hash. A skill that the user
+  changed keeps its text. Add an entry for each new version of a
+  shipped text, and keep the older entries. Schema 22 and schema 23
+  each changed the `python` skill.
+- The scripted provider gives the first reply of `/decisions` to each
+  model request. `server.hook` runs before it. The `for` of a reply must
+  be `None` or the `prompt_cache_key` of the request. The benchmark sets
+  `route` and `luna_review` to `0`, so no helper call is in its numbers.
+- A top-level `exec` call with the language `reads` writes no row in
+  `_wasm_effects`. Count the read statements in the scripted replies to
+  compare the old interface with `walnut.query`.
+- A message with an invalid file block stops before the model call. The
+  rollback of the turn covers the `paste` row and the files of the
+  blocks before the error. Prove this in a case, not only in the code.
+- The seconds of a turn with Python change with the load of the machine.
+  Other sessions were building at the same time. The byte counts were
+  equal in each run of one build. Compare bytes and effects first, and
+  give the range of the seconds.
+- Run a development binary only with an isolated workspace and without
+  the credentials of a provider. `walnut worker --help` is not a help
+  request: it opened `~/.walnut.db` and upgraded it. A shell with a
+  provider key sent a prompt to the live model.
+- The second developer message of a request starts with the time of the
+  request. The history comes after it. Thus the first difference between
+  the last request of a turn and the first request of the next turn is
+  that time.
+- A paste needs more space in the workspace: the artifact, the blob, the
+  file in `/workspace`, the `paste` row, and the table of a CSV. For the
+  same task, a paste sends 92% fewer request bytes and the workspace
+  grows 48% more. Pasted files count toward the limit of 64 MiB of
+  `/workspace`.
+
+## 2026-12-19 — Sign-in from another computer
+
+- A mock cannot find each defect of a procedure for a person. The mock
+  opened the link on the computer of Walnut. A person with a browser on
+  another computer could not complete the sign-in. The first run with a
+  real provider found the defect.
+- The answer of a sign-in goes to a port on the computer of Walnut. A
+  browser on another computer cannot reach it. Walnut reads the pasted
+  address of that page from the terminal now, with the same check of the
+  state.
+- A time limit for a person must leave time for the person. Walnut has
+  no limit when its standard input is a terminal, and keeps 180 seconds
+  without one.
+- A procedure for a person must show each line that comes after the
+  link. `ask()` read the lines up to the link and discarded the rest.
+  The person then saw no hint.
+- `Popen.communicate()` flushes a pipe of input that is already closed,
+  and it fails with `ValueError`. Write, flush, and let `communicate`
+  close the pipe.
+- A difference between two builds can come from the model of that day.
+  On 2026-12-16, the `review` task used more tokens on 0.4.0 in each
+  trial. On 2026-12-19, both builds used about 16,300 tokens, and the
+  baseline made more calls. Three trials per task do not separate two
+  builds when the model changes from one day to the next. Repeat a
+  comparison before you change code for one difference.
+- A check that reads the history of a repository must name its
+  branches. `upgrade.py` runs `git log --all`. It saw two commits of the
+  unmerged branch `context-recovery`, and the check reported 229 of 231
+  on a correct build. In a clone of `main` alone, it passes 229 of 229.
+  Run a release check in a clone of the branch of the release.
+- The guide deploys from `main` at each push. A version bump on `main`
+  publishes a guide with a link to a release that does not exist. On
+  2026-12-16 the bump went to `main`, and the release waited for the
+  check with a real provider. For the next release, keep the bump on a
+  branch until each row passes, and merge it on the day of the tag.
+
+## 2026-12-19 — Merge of `main` into `context-recovery`
+
+The merge of `b6507fc` brings `walnut.query` and the file blocks into
+the branch that has `sqlite3`. The [note](notes/2026-12-19-python-sqlite3.md#addendum-after-the-merge-of-main-2026-12-19)
+compares the two typed paths.
+
+- Two branches can add private functions with the same name and
+  different signatures. The textual merge of `src/sandbox.rs` had no
+  conflict, and the build failed on duplicate definitions of `bind` and
+  `typed_query`. After a merge of a parallel branch, search for each
+  name that both sides add before you build. Keep the code of the other
+  branch as it is, and rename the function of this branch.
+- Two branches can add a capability that overlaps. A merge that drops
+  one of them loses the cases and the records that a session verified.
+  Keep both, describe each one in the skill text, and leave the choice
+  to the owner.
+- `sql/previous-defaults.json` must hold the hash of each body that a
+  build wrote into a workspace. Collect the hashes of both branches
+  before the merge, or a workspace of the other lineage keeps its old
+  skill text.
+- A fixture for an upgrade case must come from a build of the other
+  lineage. Build that commit in a scratch worktree with its own target
+  directory, make the workspace there, and copy the file. The case
+  `upgrade-from-23` has such a fixture.
+- A read-only open of a workspace in WAL mode creates `-wal` and `-shm`
+  files beside it. The file `-wal` is empty when no connection wrote.
+  Check its size before you copy a workspace as a fixture.

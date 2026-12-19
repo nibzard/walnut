@@ -151,6 +151,7 @@ CREATE VIEW IF NOT EXISTS _replay_schema AS
 SELECT walnut_sha256(json_group_array(json_array(name,sql) ORDER BY name)) digest
 FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*';
 CREATE INDEX IF NOT EXISTS _recent_requests ON _log(id) WHERE kind='user';
+CREATE INDEX IF NOT EXISTS _log_paste_files ON _log(id) WHERE kind='paste_files';
 CREATE VIEW IF NOT EXISTS _learning_policy AS
 WITH settings AS (
   SELECT CASE WHEN json_valid(body) THEN body END AS doc

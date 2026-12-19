@@ -1,0 +1,34 @@
+{
+ "python": true,
+ "prompt": "Read more than the budget permits.",
+ "config": {
+  "query_max_bytes": "65536"
+ },
+ "setup": "CREATE TABLE long(id INTEGER PRIMARY KEY, t TEXT);\nINSERT INTO long VALUES (1, replace(hex(zeroblob(2500)),'0','ab')), (2, replace(hex(zeroblob(5000)),'0','ab')), (3, replace(hex(zeroblob(4000)),'0','ab'));\nCREATE TABLE nums(n INTEGER);\nINSERT INTO nums WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<100) SELECT n FROM c;\n",
+ "replies": [
+  {
+   "id": "first",
+   "exec": {
+    "language": "python",
+    "code": "rows = ['unchanged']\ntry:\n    rows = walnut.query('SELECT t FROM long WHERE id = 2')\nexcept walnut.QueryError as e:\n    print('over budget:', str(e)[:70])\nprint('rows kept:', rows == ['unchanged'])\npart = walnut.query('SELECT substr(t, 1, 10000) AS part FROM long WHERE id = 2')\nprint('narrower query:', len(part[0]['part']))\nwide = walnut.query('SELECT n FROM nums')\nprint('many rows:', len(wide))\n"
+   }
+  },
+  {
+   "id": "cap",
+   "exec": {
+    "language": "python",
+    "code": "for i in range(6):\n    try:\n        rows = walnut.query('SELECT t FROM long WHERE id = 3')\n        print('fetch', i + 1, len(rows[0]['t']))\n    except walnut.QueryError as e:\n        print('fetch', i + 1, 'ERR', str(e)[:110])\n"
+   }
+  },
+  {
+   "id": "again",
+   "exec": {
+    "language": "python",
+    "code": "print('new call:', len(walnut.query('SELECT t FROM long WHERE id = 1')[0]['t']))"
+   }
+  },
+  {
+   "text": "The result stopped at the limit."
+  }
+ ]
+}

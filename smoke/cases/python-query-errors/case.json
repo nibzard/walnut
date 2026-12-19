@@ -1,0 +1,276 @@
+{
+ "python": true,
+ "prompt": "Probe the errors of walnut.query.",
+ "setup": "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL);\nINSERT INTO items VALUES (1,'a',1.5),(2,'b',2.5),(3,NULL,NULL);\nCREATE TABLE nums(n INTEGER);\nINSERT INTO nums VALUES (1),(2),(3);\n",
+ "replies": [
+  {
+   "id": "c0",
+   "exec": {
+    "language": "python",
+    "code": "print('is subclass', issubclass(walnut.QueryError, RuntimeError))"
+   }
+  },
+  {
+   "id": "c1",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT * FROM _artifacts')\nexcept walnut.QueryError as e:\n    print('protected artifacts', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('protected artifacts', type(e).__name__, str(e)[:150])\nelse:\n    print('protected artifacts', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c2",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT count(*) FROM _wasm_effects')\nexcept walnut.QueryError as e:\n    print('protected effects', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('protected effects', type(e).__name__, str(e)[:150])\nelse:\n    print('protected effects', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c3",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT * FROM _undo')\nexcept walnut.QueryError as e:\n    print('protected undo', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('protected undo', type(e).__name__, str(e)[:150])\nelse:\n    print('protected undo', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c4",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('UPDATE items SET price = 0')\nexcept walnut.QueryError as e:\n    print('update', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('update', type(e).__name__, str(e)[:150])\nelse:\n    print('update', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c5",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query(\"INSERT INTO items(name) VALUES('x')\")\nexcept walnut.QueryError as e:\n    print('insert', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('insert', type(e).__name__, str(e)[:150])\nelse:\n    print('insert', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c6",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('DELETE FROM items')\nexcept walnut.QueryError as e:\n    print('delete', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('delete', type(e).__name__, str(e)[:150])\nelse:\n    print('delete', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c7",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('DROP TABLE items')\nexcept walnut.QueryError as e:\n    print('drop', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('drop', type(e).__name__, str(e)[:150])\nelse:\n    print('drop', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c8",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('CREATE TABLE x(a)')\nexcept walnut.QueryError as e:\n    print('create', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('create', type(e).__name__, str(e)[:150])\nelse:\n    print('create', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c9",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('PRAGMA user_version = 5')\nexcept walnut.QueryError as e:\n    print('pragma', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('pragma', type(e).__name__, str(e)[:150])\nelse:\n    print('pragma', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c37",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('VACUUM')\nexcept walnut.QueryError as e:\n    print('vacuum', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('vacuum', type(e).__name__, str(e)[:150])\nelse:\n    print('vacuum', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c10",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query(\"ATTACH DATABASE '/tmp/x.db' AS x\")\nexcept walnut.QueryError as e:\n    print('attach', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('attach', type(e).__name__, str(e)[:150])\nelse:\n    print('attach', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c11",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT 1; SELECT 2')\nexcept walnut.QueryError as e:\n    print('two statements', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('two statements', type(e).__name__, str(e)[:150])\nelse:\n    print('two statements', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c12",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('')\nexcept walnut.QueryError as e:\n    print('empty', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('empty', type(e).__name__, str(e)[:150])\nelse:\n    print('empty', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c13",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('/* nothing */')\nexcept walnut.QueryError as e:\n    print('comment only', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('comment only', type(e).__name__, str(e)[:150])\nelse:\n    print('comment only', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c14",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?')\nexcept walnut.QueryError as e:\n    print('missing params', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('missing params', type(e).__name__, str(e)[:150])\nelse:\n    print('missing params', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c15",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [1, 2])\nexcept walnut.QueryError as e:\n    print('extra params', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('extra params', type(e).__name__, str(e)[:150])\nelse:\n    print('extra params', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c16",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT :b', {'a': 1})\nexcept walnut.QueryError as e:\n    print('unknown name', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('unknown name', type(e).__name__, str(e)[:150])\nelse:\n    print('unknown name', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c17",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', {'a': 1})\nexcept walnut.QueryError as e:\n    print('name on positional', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('name on positional', type(e).__name__, str(e)[:150])\nelse:\n    print('name on positional', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c18",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT :a, :b', {'a': 1})\nexcept walnut.QueryError as e:\n    print('missing name', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('missing name', type(e).__name__, str(e)[:150])\nelse:\n    print('missing name', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c19",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?, :a', {'a': 1})\nexcept walnut.QueryError as e:\n    print('mixed styles', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('mixed styles', type(e).__name__, str(e)[:150])\nelse:\n    print('mixed styles', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c20",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [[1]])\nexcept walnut.QueryError as e:\n    print('nested', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('nested', type(e).__name__, str(e)[:150])\nelse:\n    print('nested', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c21",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [9223372036854775808])\nexcept walnut.QueryError as e:\n    print('big int', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('big int', type(e).__name__, str(e)[:150])\nelse:\n    print('big int', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c22",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [float('inf')])\nexcept walnut.QueryError as e:\n    print('inf float', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('inf float', type(e).__name__, str(e)[:150])\nelse:\n    print('inf float', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c23",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [float('nan')])\nexcept walnut.QueryError as e:\n    print('nan float', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('nan float', type(e).__name__, str(e)[:150])\nelse:\n    print('nan float', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c24",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT ?', [object()])\nexcept walnut.QueryError as e:\n    print('bad type', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('bad type', type(e).__name__, str(e)[:150])\nelse:\n    print('bad type', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c25",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT 1', 'abc')\nexcept walnut.QueryError as e:\n    print('string params', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('string params', type(e).__name__, str(e)[:150])\nelse:\n    print('string params', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c26",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query(5)\nexcept walnut.QueryError as e:\n    print('not sql string', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('not sql string', type(e).__name__, str(e)[:150])\nelse:\n    print('not sql string', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c27",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT 1 AS a, 2 AS a')\nexcept walnut.QueryError as e:\n    print('dup column', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('dup column', type(e).__name__, str(e)[:150])\nelse:\n    print('dup column', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c28",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT n, n FROM nums WHERE n < 3')\nexcept walnut.QueryError as e:\n    print('dup expression', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('dup expression', type(e).__name__, str(e)[:150])\nelse:\n    print('dup expression', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c29",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query(\"SELECT CAST(x'ff' AS TEXT) AS t\")\nexcept walnut.QueryError as e:\n    print('bad utf8', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('bad utf8', type(e).__name__, str(e)[:150])\nelse:\n    print('bad utf8', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c30",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT 9e999 AS r')\nexcept walnut.QueryError as e:\n    print('inf real', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('inf real', type(e).__name__, str(e)[:150])\nelse:\n    print('inf real', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c31",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELEC 1')\nexcept walnut.QueryError as e:\n    print('syntax', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('syntax', type(e).__name__, str(e)[:150])\nelse:\n    print('syntax', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c32",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT * FROM nosuch')\nexcept walnut.QueryError as e:\n    print('no table', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('no table', type(e).__name__, str(e)[:150])\nelse:\n    print('no table', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c33",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('SELECT nosuch FROM items')\nexcept walnut.QueryError as e:\n    print('no column', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('no column', type(e).__name__, str(e)[:150])\nelse:\n    print('no column', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
+   "id": "c34",
+   "exec": {
+    "language": "python",
+    "code": "print('named', walnut.query('SELECT :a AS a, @b, $c', {'a': 1, 'b': 'two', 'c': None}))"
+   }
+  },
+  {
+   "id": "c35",
+   "exec": {
+    "language": "python",
+    "code": "print('positional', walnut.query('SELECT ?, ?, ?', (1, 'two', None)))"
+   }
+  },
+  {
+   "id": "c36",
+   "exec": {
+    "language": "python",
+    "code": "print('after errors', walnut.query('SELECT count(*) AS n, sum(price) AS total FROM items'))"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ]
+}

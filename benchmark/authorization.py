@@ -1,6 +1,7 @@
 import argparse
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -231,9 +232,11 @@ class Screen(Chat):
         return bool(data)
 
 
-def ask(lab, verb, url, show=lambda line: None, browser=None):
+def ask(lab, verb, url, show=lambda line: None, browser=None, typed=None):
     command = ["mcp", "add", NAME, "--oauth", "--url", url] if verb == "add" else ["mcp", "auth", NAME]
-    proc = subprocess.Popen([lab.binary, *command], env=lab.env, cwd=lab.work, stdin=subprocess.DEVNULL,
+    person = typed is None and sys.stdin.isatty()
+    proc = subprocess.Popen([lab.binary, *command], env=lab.env, cwd=lab.work,
+                            stdin=sys.stdin if person else subprocess.PIPE if typed else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     link, out, opening = None, "", False
     while link is None:
@@ -247,8 +250,14 @@ def ask(lab, verb, url, show=lambda line: None, browser=None):
         opening = line.startswith("Open to authorize")
     if link and browser:
         browser(link)
+    if link and typed:
+        proc.stdin.write("".join(text + "\n" for text in typed(link)))
+        proc.stdin.flush()
     try:
-        rest, err = proc.communicate(timeout=240)
+        for line in proc.stdout:
+            out += line
+            show(line)
+        rest, err = proc.communicate(timeout=30)
     except BaseException:
         proc.kill()
         raise
@@ -259,14 +268,38 @@ def open_link(url):
     return urllib.request.urlopen(url, timeout=30).read()
 
 
+def redirect(link):
+    url = urllib.parse.urlsplit(link)
+    con = http.client.HTTPConnection(url.hostname, url.port, timeout=30)
+    try:
+        con.request("GET", url.path + "?" + url.query)
+        return con.getresponse().headers["Location"]
+    finally:
+        con.close()
+
+
 def telling(line):
     print(line, end="", flush=True)
-    port = re.search(r"://127\.0\.0\.1:(\d+)/", line)
-    where = os.environ.get("SSH_CONNECTION", "").split()
-    if port and where:
-        login = f"YOUR_LOGIN@{where[2]}" + (f" -p {where[3]}" if where[3] != "22" else "")
-        print(f"  The browser must reach this computer. For a browser on another computer, open a tunnel now:\n"
-              f"    ssh -N -L {port.group(1)}:127.0.0.1:{port.group(1)} {login}", flush=True)
+
+
+def pasted(report, lab, mock):
+    mock.answer = "allow"
+    rc, out, err, link = ask(lab, "auth", mock.resource, typed=lambda link: [link, redirect(link)])
+    report.check("paste: an address of another page is refused, then the address of the answer page completes the sign-in",
+                 [rc, len(stored(lab)), out.count("That address is not the end of this sign-in"), "Address received. You can close that tab." in out]
+                 == [0, 1, 1, True], f"err={err.strip()[-200:]!r} out={out[-300:]!r}")
+    report.check("paste: the output of Walnut shows no token", not any(secret in out + err for secret in mock.secrets()),
+                 f"out={out[-200:]!r} err={err[-200:]!r}")
+    lab.run("mcp", "logout", NAME, status=0)
+    mock.answer = "deny"
+    rc, out, err, link = ask(lab, "auth", mock.resource, typed=lambda link: [redirect(link)])
+    same(report, "paste: a denied sign-in names the error and stores no token",
+         [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth authorization denied: access_denied", [(0,)]])
+    mock.answer = "state"
+    rc, out, err, link = ask(lab, "auth", mock.resource, typed=lambda link: [redirect(link)])
+    same(report, "paste: an address with another state is refused and stores no token",
+         [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth state mismatch", [(0,)]])
+    mock.answer = "allow"
 
 
 def stored(lab):
@@ -419,7 +452,10 @@ def procedure(binary, url, tool, arguments, folder):
         lab.run("sql", "select 1", status=0)
         for key, value in (("route", "0"), ("luna_review", "0"), ("team_max_tokens", "100000")):
             lab.run("config", key, value, status=0)
-        print("\nStep 1 of 3. Sign in with the dedicated account. Walnut waits 180 seconds for the browser.", flush=True)
+        print("\nStep 1 of 3. Sign in with the dedicated account.\n"
+              "  If your browser is on another computer, sign in there. The last page of the sign-in does not open.\n"
+              "  Copy the address of that page, paste it here, and press Enter.\n"
+              "  Ctrl-C stops the check.", flush=True)
         rc, out, err, link = ask(lab, "add", url, telling)
         same(report, "sign-in: walnut mcp add --oauth ends with exit code 0 and names the next step",
              [rc, bool(link), "Attach it in chat with /mcp provider" in out], [0, True, True])
@@ -511,6 +547,8 @@ def person(report, mock, provider, binary, tmp):
             raise Failure(f"no link in the output of the procedure: {chat.take()[-300:]!r}")
         chat.drain()
         shown = chat.take()
+        report.check("procedure: at a terminal, the sign-in names the way for a browser on another computer",
+                     "paste it here, and press Enter" in shown, f"screen: {shown[-300:]!r}")
         link = re.search(r"(https?://\S+)", shown.split("Open to authorize provider", 1)[1]).group(1)
         try:
             open_link(link)
@@ -612,7 +650,7 @@ def main():
             rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
             same(report, "state: a callback with another state is refused and stores no token",
                  [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth state mismatch", [(0,)]])
-            mock.answer = "allow"
+            pasted(report, lab, mock)
             rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
             same(report, "sign-in: walnut mcp auth signs in to a registered server", [rc, len(stored(lab))], [0, 1])
             approvals(report, lab, mock, provider)

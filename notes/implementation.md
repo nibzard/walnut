@@ -1616,14 +1616,15 @@ session.
   - `review-flags-missing` and `review-flags-contradiction` return a
     list now. The check of Luna reads the new text.
   - `smoke/fake_provider.py` accepts `pause` in a reply to a decision.
-- **Measurement with the live model** (2026-12-16): six runs on the
-  candidate `c06bcaa8…` of `d9221c7` and six on the installed program
+- **Measurement with the live model** (2026-12-19): six runs on the
+  candidate `7e0528ab…` of `a7effa8` and six on the installed program
   `a628fd2…`, in the order old, new, old, new. The median falls from
-  90.9 to 55.1 seconds and from 0.1108 to 0.0806 dollars. The median
-  count of calls stays at 17. Walnut applied a list in five turns of
-  six. One of them got a second flag and a complete second draft. The
-  twelve reports have no wrong fact. See
-  [the live checks](guide-checks.md#live-checks-on-d9221c7).
+  85.7 to 53.8 seconds and from 0.1157 to 0.0787 dollars. The median
+  count of calls falls from 19 to 17. Walnut applied a list in five
+  turns of six. One of them got a second flag and a complete second
+  draft. The twelve reports have no wrong fact. The same measurement on
+  `c06bcaa8…` of `d9221c7` on 2026-12-16 gave 90.9 against 55.1
+  seconds. See [the live checks](guide-checks.md#live-checks-on-a7effa8).
 - **Defects in the check scripts**: `benchmark/skills.py` and
   `benchmark/authorization.py` needed a change. See
   [the record](guide-checks.md#two-defects-in-check-scripts).
@@ -2042,3 +2043,23 @@ The case `python-sqlite-hint` is removed. The records above that name
 [note](2026-12-19-python-sqlite3.md) holds the design, the differences
 from CPython and the six cases. Replay returns the printed text of a
 Python program without a final expression. The schema version is 24.
+
+## Two typed paths and file blocks (2026-12-19)
+
+The merge of `main` (`b6507fc`) brings two features of a second session
+into this branch: `walnut.query(sql, params)` (`aacc240`) and file
+blocks for pasted files (`e042887`). `walnut.query` reads one statement
+and returns a list of dictionaries. It does not change the workspace.
+`import sqlite3` stays for reads and for changes with the gate of the
+turn and an undo. The `python` skill names both. The hint of
+`walnut.query` for a statement that is not a read, such as `VACUUM`,
+names `sqlite3.connect()`. The schema version is 25. A workspace of either lineage gets the merged
+text of the `python` skill. The case `upgrade-from-23` opens a workspace
+that the build of `main` made. After the upgrade, it reads and changes
+the workspace through `sqlite3`, and it reads through `walnut.query`.
+The sections above that give the schema versions 23 and 24 describe the
+build of their date. The notes [SQLite access for Python
+programs](2026-12-19-python-sqlite3.md#addendum-after-the-merge-of-main-2026-12-19)
+and [Complete inputs for Python
+programs](2026-12-19-complete-inputs.md) hold the details. Which typed
+path stays is open.

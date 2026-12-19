@@ -31,5 +31,8 @@
   ["team", "Delegate parallel tasks, collaborate and verify", "e815b311b7fdacc3d77892883463ad21ce477d21aab7cbb15dbd0065d38cc069"],
   ["workspace", "Remember preferences, reuse procedures and schedule work", "d623d98817a0f8a88eb0d501d31c478efdd26dcfb7e11746e93866d4377e6720"],
   ["workspace", "Remember preferences, reuse procedures and schedule work", "fe32e7e97fbc2d3b556c4b06e2394cbcee73a439bea4b69709ae2d4cd69200ea"],
-  ["sql", "Inspect tables and run atomic batches", "f696a18b9ed0c08985312fe70d989a0e5172b0bb59b9d37b89edb550c184d35e"]
+  ["sql", "Inspect tables and run atomic batches", "f696a18b9ed0c08985312fe70d989a0e5172b0bb59b9d37b89edb550c184d35e"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "393238e3550822dcda549ed380fbae10935851f1b5ed9bf9c92074c0cd951cce"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "0003345319cf6334daf747db2cae66c1f78b41f0c8ccb65254b4b5e62ad4370a"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "37da0f0b0dbc1593a716a0423be3922cebf1e1535e77de824a2b3cb04adf4a45"]
 ]

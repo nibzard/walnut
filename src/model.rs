@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For Python use python (runs full CPython 3.15 in WASM over /workspace with stdlib, sqlite3.connect() for the workspace, host('reads'|'sql', {'code': ...}), and walnut.* RPC). Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
+const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For Python use python (runs full CPython 3.15 in WASM over /workspace with stdlib, sqlite3.connect() for the workspace and walnut.query(SQL, params) for one typed read, host('reads'|'sql', {'code': ...}), and walnut.* RPC). Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
 pub fn configured(db: &Connection) -> Result<String> {
     Ok(db.scalar(
@@ -516,6 +516,11 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
         }
     }
     text.push_str(" List SQLite /workspace paths in fs_entries. Files of the local folder and imported artifacts are not there: use read_local, search_local or list_artifacts.");
+    if let Some(pasted) = crate::artifact::pasted(db)? {
+        text.push_str(&format!(
+            " Pasted files in /workspace (read them with open() in Python): {pasted}."
+        ));
+    }
     if let Some(mcp) = crate::mcp::context(db, session)? {
         text.push(' ');
         text.push_str(&mcp);

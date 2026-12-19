@@ -583,10 +583,12 @@ Each publishes a registration endpoint and the method `none`. GitHub
 `https://api.githubcopilot.com/mcp/` publishes no registration
 endpoint, so it needs `--client-id`.
 
-A limit of the procedure: the callback uses a random port on the
-computer of Walnut. A browser on another computer needs a tunnel, and
-Walnut waits 180 seconds. The script prints the command of the tunnel
-when `SSH_CONNECTION` is set.
+A limit of the procedure on that day: the callback used a random port
+on the computer of Walnut, and Walnut waited 180 seconds. A browser on
+another computer could not reach that port. The first run with a real
+provider found this limit on 2026-12-19. Walnut reads the pasted
+address of the last page now. See [the check with a real
+provider](#the-check-with-a-real-provider).
 
 ### Remaining limitations
 
@@ -628,19 +630,20 @@ minutes and 53 seconds. The archive
 `14b05ad658b6bfb044747f7d1b897c4a92eed2b9b0c13d59f49ab558bcea1d33`.
 The executable in it has the SHA-256
 `c06bcaa82ca0a6442c83648bf3c6269bc17d376b2efb49724f9b9686b351616b`.
-The host is the same as for `4a54e41`. A copy of the archive and of
-its list of digests is in `/home/agent/.cache/walnut/release-d9221c7/`,
-because a reboot clears `/tmp`.
+The host is the same as for `4a54e41`. A copy of the archive was in
+`/home/agent/.cache/walnut/release-d9221c7/`, because a reboot clears
+`/tmp`. I removed it on 2026-12-19, when `a7effa8` replaced this
+candidate.
 
 A second build of `d9221c7` in `/tmp/wal-release/repro/c` with the
 same remap gave the same executable, `c06bcaa8…`. It ran at the same
 time as the first build and took 8 minutes and 50 seconds. No string
 in the executable holds the path of a build folder. The name of the
-archive holds the short revision. The release needs the two assets
+archive holds the short revision. A release needs the two assets
 `walnut-v0.4.0-x86_64-unknown-linux-gnu.tar.gz` and
-`walnut-v0.4.0-x86_64-unknown-linux-gnu.tar.gz.sha256`. They are in
-the same folder as the copy, with the bytes of the checked archive. The
-draft of the release notes is `release-notes.md` there.
+`walnut-v0.4.0-x86_64-unknown-linux-gnu.tar.gz.sha256`, with the bytes
+of the checked archive. The assets of `a7effa8` are in
+`/home/agent/.cache/walnut/release-a7effa8/`.
 
 I ran each row of the checklist on that executable. Each run had a
 private home folder, a new workspace, and a loopback server for the
@@ -788,37 +791,269 @@ comparison, the candidate with one agent used more cached input tokens
 than the baseline. Its cost is 0.22 dollars for 15 trials against 0.35
 dollars.
 
-### The check with a real provider
+### The first attempt with a real provider
 
 The row Authorization has no result from a real provider. The checklist
 does not permit a tag with a missing required result. The tag `v0.4.0`
 and the release wait for that result. Only a person can do the check,
 because a person must sign in and must approve a call.
 
+**The attempt of 2026-12-19.** A person ran the kit on `c06bcaa8…` with
+`https://mcp.notion.com/mcp.`. Notion opened the page of the consent,
+and the person signed in and approved. The browser then opened the
+address of the callback, `http://127.0.0.1:PORT/callback?…`. It
+reported `ERR_CONNECTION_REFUSED`, because the browser was on another
+computer. That address names a port on the computer of Walnut. Walnut
+waited 180 seconds, and the person stopped the check with Ctrl-C. The
+record shows `0/1 checks passed`. The private workspace holds no token.
+The period at the end of the address made no difference. The mock
+provider could not find this defect, because the mock opened the link
+on the computer of Walnut.
+
+**The repair.** Walnut reads the address of the last page from the
+terminal now.
+
+- With a terminal on its standard input, Walnut prints the way for a
+  browser on another computer. Then it has no time limit. Ctrl-C stops
+  the wait.
+- Without a terminal, Walnut keeps the limit of 180 seconds.
+- The address must start with the address of the callback of that
+  sign-in. Walnut checks the state, the denial, and the code as before.
+  Another address gives a message, and the wait continues.
+- `benchmark/authorization.py` passes 25 of 25 checks with the mock
+  provider. Four new checks cover a pasted address: another address and
+  then the correct one, a denial, another state, and no token in the
+  output. One new check reads the hint at a terminal.
+- I ran the procedure in a pseudo-terminal, and no browser reached
+  Walnut. A typed address completed the sign-in after 5 seconds and
+  after 190 seconds. Each record shows `9/9 checks passed`. Ctrl-C in
+  the wait gave a record with `stopped with Ctrl-C`.
+
+The repair is in `a7effa8`. [The check with a real
+provider](#the-check-with-a-real-provider) in the record of
+`a7effa8` holds the kit with that executable and the steps for a
+person.
+
+## Release checks on a7effa8
+
+Research date: 2026-12-19. The candidate is commit `a7effa8`, "Accept a
+pasted address at sign-in". It adds to `d9221c7` the pasted address of
+the last page of a sign-in, five new checks of the sign-in script, and
+one sentence of the guide. The version is 0.4.0. I built it with `bash
+benchmark/package.sh a7effa8 /tmp/wal-release/candidate-a7effa8` from a
+clean tree. The build took 9 minutes and 40 seconds. The archive
+`walnut-a7effa8-x86_64-unknown-linux-gnu.tar.gz` has the SHA-256
+`87a9d8acecfa51098bc15d898c43d5dad5d68a45aec44ccd534502f1a88fcb26`.
+The executable in it has the SHA-256
+`7e0528abbfc21dc7415b82a5237e51992b9126e5e799d75e740c7ed4e1393e8f`.
+It prints `walnut 0.4.0`.
+
+A second build in `/tmp/wal-release/repro-a7effa8` gave the same archive
+and the same executable. It ran at the same time as the first build and
+took 9 minutes and 39 seconds.
+
+`c06bcaa8…` of `d9221c7` is not the candidate now. Its results are in
+[its record](#release-checks-on-d9221c7). Only `src/mcp.rs` changed
+between the two candidates.
+
+A copy of the archive, its list of digests, the two assets of the
+release, and the draft of the release notes are in
+`/home/agent/.cache/walnut/release-a7effa8/`.
+
+I ran each row of the checklist on `7e0528ab…`. Each run had a private
+home folder, a new workspace, and a loopback server for the model.
+
+| Row | Result on `7e0528ab…` |
+| --- | --- |
+| Source and archive | Pass. The tree is clean, `sha256sum -c` passes, and a build in another folder gave the same archive. |
+| Upgrade | Pass: 229 of 229 checks with the history of `main`. The old builds are the same six builds as on `d9221c7`, and a copy of the real workspace. The default run reads each branch and reports 229 of 231. See below. |
+| Invalid old data | Pass. The upgrade gives one notice for each table with a bad row and changes no bad row. |
+| Backup and recovery | Pass: 84 of 84 checks. |
+| Folder, permission, and lease recovery | Pass in the modes `folder`, `same`, `other`, `none`, and `old`. |
+| Parent and child completion | Pass: 32 of 32 checks. The two live restarts passed on the executable of `4a54e41`. I did not repeat them. |
+| Team lease and retries | Pass: `lease-one-owner`, `lease-result`, `retry-owner`, `retry-result`, `crash-retry`, and `crash-child`. |
+| Merge cancellation | Pass: the five `merge-cancel` checks `branch`, `delivery`, `records`, `usage`, and `write`. |
+| Model errors | Pass: 16 of 16 checks. |
+| Messages to the model | Pass: 31 of 31 cases. |
+| Request layout | Pass: 54 of 54 checks. |
+| Compaction | Pass: 10 of 10 checks. |
+| WebAssembly | Pass: four suites. `replay_match` and `race_winner` are true, and the parity is 6 of 6. |
+| Merge by primary key | Pass: 6 of 6 checks. |
+| Tool servers | Pass: 33 of 33 checks. |
+| Authorization | Mock provider: 25 of 25 checks in five runs. The kit passes 9 of 9 in a pseudo-terminal with a typed address. Real provider: needs a person. |
+| Skills | Pass: 34 of 34 checks. |
+| SQL limits | Pass: 5 of 5 checks. |
+| Search and imports | Pass: 45 checks pass and one is skipped offline, because Walnut refuses a private address. The live web search passes: the report names Rust `1.100.1` and cites `https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/`. The GitHub API names the same version. |
+| Permissions | Pass: 49 of 49 checks. |
+| Schedules | Pass: 91 of 91 checks. |
+| Redirects and artifacts | Pass: five byte comparisons. The live redirect ends at `releases/tag/1.100.1`. |
+| Command input | Pass: 56 of 56 checks. |
+| Formal models | Pass. `formal/` and the four modules of Anneal have the same bytes as on `4a54e41`. |
+| Live comparison | Pass: 33 trials on `7e0528ab…` and on the baseline `e3d9b7ca…` of `v0.3.0`. Each answer is correct on both builds. The candidate cost less: 0.21 dollars against 0.45 for 15 trials with one agent. See below. |
+| Review | Done. The first check with a real provider found one defect: the sign-in from another computer. Commit `a7effa8` repairs it. The other checks found no defect. |
+
+The smoke suite passes 40 of 40 cases and the seven guide scripts pass
+240 of 240 checks on the same executable. The guide shows 0.4.0 and the
+new sentence of the sign-in.
+
+### A commit of another branch in the upgrade check
+
+`benchmark/upgrade.py` reads `git log --all -- sql/seeds.json`. The
+repository holds the branch `context-recovery` of another session. Its
+commits `4932c2d` of 2026-12-17 and `9a33f49` of 2026-12-19 change
+`sql/seeds.json` and are not on `main`. On that account the default run
+of the check reports 229 of 231. Two checks fail, and both name
+`9a33f49`. The body of its `team` skill has no hash in
+`sql/previous-defaults.json` of `main`, and an upgrade from that body
+keeps the skill. That commit adds the hash on its branch, and it moves
+the schema to 21. A workspace of that branch is newer than the
+candidate, and the candidate refuses it.
+
+I ran the check again with a clone of `main` alone, with
+`git clone --single-branch --branch main`. It passes 229 of 229. The two
+commits are not in the candidate. A merge of that branch into `main`
+changes the source, and the release check must run again on the result.
+
+### Live checks on a7effa8
+
+The live checks ran on 2026-12-19 with `gpt-6.2-sol` for the model and
+`gpt-6-luna` for Luna. Each run had a private home folder and a new
+workspace.
+
+- **Web search.** I asked for the current stable version of Rust. The
+  report names `1.100.1` and cites
+  `https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/`. The API of
+  GitHub names the same version, published on 2026-11-27. The run made
+  7 calls in 18.2 seconds.
+- **Redirect.** The answer names
+  `https://github.com/rust-lang/rust/releases/tag/1.100.1` and
+  `1.100.1`. The run made 3 calls in 3.6 seconds.
+
+**The list of changes with the live model.** I repeated the twelve
+runs of Item 13 with the method of 2026-12-16. The old executable is
+the installed program `a628fd2…` of `375f85d`, which asks for a
+complete second draft after a flag. The new executable is the
+candidate `7e0528ab…`. Each value is the median of six runs.
+
+| Executable | Seconds | Calls | Tokens | Cost USD | Turns with a flag | Outcome |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `a628fd2…`, second full draft | 85.7 | 19 | 53,827 | 0.1157 | 5 of 6 | Each wrote a second full draft. One turn wrote two. |
+| `7e0528ab…`, list of changes | 53.8 | 17 | 43,289 | 0.0787 | 5 of 6 | Four applied a list and passed the check of Luna. One applied a list, got a second flag, and wrote a second full draft. |
+
+- The time falls by 37 percent and the cost by 32 percent. The
+  measurement of 2026-12-16 on `c06bcaa8…` gave 39 and 27 percent. The
+  two candidates differ only in the wait of the sign-in.
+- After a flag, the old flow made one request of 31.7 to 43.3 seconds
+  with 2,827 to 3,863 output tokens. The new flow made one request of
+  2.6 to 21.1 seconds with 153 to 1,858 output tokens. The lists had 5,
+  4, 4, 2, and 2 items. The list of 5 items took 21.1 seconds.
+- I read each `edits` row and each number that `facts.py` could not
+  source. Each one is a correct calculation, a date, or a count of the
+  sources: 23 destination entries and the revision `2026-03` of the
+  policy. The reports of twelve turns have no wrong fact. The check
+  names `IS: source 4, report 3` in four reports, three on the old flow
+  and one on the candidate. That is the billing rule of the policy for
+  Iceland, and each report states both zones.
+- The workspaces hold two results of a tool with an error. A child
+  agent sent a message to an unknown recipient on the old flow. The
+  model called the `team` skill without one executable section on the
+  candidate. The message of Walnut names the repair, and the model
+  recovered in each run.
+
+**The everyday comparison.** `bash benchmark/everyday.sh` compared the
+executable `e3d9b7ca…` of `v0.3.0` with the candidate `7e0528ab…`. The
+run had three rounds and took 326 seconds. Each value is the median of
+three trials.
+
+| Task | Baseline: seconds, calls, tokens | Candidate: seconds, calls, tokens |
+| --- | --- | --- |
+| research | 8.00, 7, 12,017 | 6.71, 6, 13,131 |
+| expenses | 7.30, 6, 6,941 | 8.10, 6, 6,951 |
+| review | 9.98, 8, 16,545 | 9.40, 7, 16,292 |
+| files | 16.79, 12, 44,916 | 7.91, 6, 19,086 |
+| files with two agents | not run | 23.37, 23, 99,470 |
+| recall | 1.23, 3, 2,007 | 2.20, 4, 3,234 |
+
+- I read the 33 answers. Each has the status `ok`, and each fact is
+  correct: 47 rows and 1,019,515 cents in `expenses`, a cap of 5
+  agents, 8,000 characters of SQL output, 20,000 rows and 100 columns
+  in a sheet, 5 attempts of a webhook, 15,675 cents in `recall`, and
+  `opened` at `src/local.rs:291`.
+- The `files` task is faster on the candidate and uses less than half
+  of the tokens: 7.91 against 16.79 seconds, and 19,086 against 44,916
+  tokens. The baseline took 14.43 to 21.73 seconds in its three trials
+  and the candidate took 7.41 to 8.96 seconds. The baseline read
+  143,890 input tokens in three trials and the candidate read 56,970.
+- The difference in `review` of 2026-12-16 did not repeat. That day the
+  baseline used 10,939 tokens and the candidate 16,747 tokens. Today
+  the baseline used 15,346 to 18,560 tokens and the candidate 15,534 to
+  16,629 tokens. The baseline made 8 calls in the median against 7. Its
+  model called the `local_files` skill in a wrong form in two trials.
+  Three trials per task do not separate two builds when the model
+  changes from one day to the next.
+- One difference repeats the two earlier records. The candidate makes
+  one more call in `recall`, 4 against 3. I changed nothing.
+- In `research`, `expenses`, and `review`, the candidate read more
+  input tokens from the cache than the baseline. Its cost for 15 trials
+  is 0.21 dollars against 0.45 dollars.
+- The metrics hold 15 results of a tool with an error: 10 on the
+  baseline, 1 on the candidate with one agent, and 4 in the trials with
+  two agents. Each error is a Python script that failed, a call of a
+  skill in a wrong form, a message to an unknown recipient, or a read
+  of a file that does not exist. The model recovered in each trial.
+- In `files` with two agents, one trial took 32.3 seconds and 30 calls,
+  with 150,480 tokens. The other two took 21.5 and 23.4 seconds. The
+  three answers are correct.
+
+The estimated cost of the live calls on 2026-12-19 is 2.23 dollars at
+the prices in `benchmark/agents.py`: 513 rows of usage and 1,374,072
+tokens. The everyday comparison used 0.96 dollars, the twelve runs of
+item 13 used 1.22 dollars, and the two web checks used 0.05 dollars.
+
+### The check with a real provider
+
+The row Authorization still has no result from a real provider. The tag
+`v0.4.0` and the release of `a7effa8` wait for that result. Only a
+person can do the check, because a person must sign in and must approve
+a call.
+
 The kit for the person is in `~/.cache/walnut/authorization-kit/`. It
-holds the candidate `c06bcaa8…`, the copies of
-`benchmark/authorization.py`, `benchmark/mcp.py`, and
-`smoke/fake_provider.py` of `be3c926`, and the script `check.sh`. The
-script runs `authorization.py` with `--url` and that executable. The kit
-passes 9 of 9 checks against the mock provider. The repair of
-`authorization.py` is in `be3c926`, after the release commit.
+holds `7e0528ab…` and the copies of `benchmark/authorization.py`,
+`benchmark/mcp.py`, and `smoke/fake_provider.py`. The three copies are
+identical to the files of `a7effa8`. The script `check.sh` runs
+`authorization.py` with `--url` and that executable. The runtime of
+CPython is at `~/.cache/walnut/cpython-wasi`. I ran the kit against the
+mock provider in a pseudo-terminal, and no browser reached Walnut. A
+typed address completed the sign-in. The record shows `9/9 checks
+passed`.
 
 1. Create a dedicated account at Notion `https://mcp.notion.com/mcp`,
    Linear `https://mcp.linear.app/mcp`, or Sentry
    `https://mcp.sentry.dev/mcp`. The account must hold no data of value.
 2. Open a terminal on this computer. Run
-   `~/.cache/walnut/authorization-kit/check.sh URL`. The shell must hold
+   `~/.cache/walnut/authorization-kit/check.sh URL` with the address of
+   that provider. Put no period at the end. The shell must hold
    `OPENAI_API_KEY`, because step 2 of the script needs the model.
-3. The script prints a link and waits 180 seconds. Open the link in a
-   browser in that time. If the browser is on another computer, open the
-   tunnel that the script prints first. Sign in with the dedicated
-   account and approve the access.
-4. A chat opens. The script names the read-only tool that it calls. When
-   the chat asks about the agent, type `1` and press Enter. When the turn
-   ends, type `/exit` and press Enter.
-5. Read `~/.cache/walnut/authorization/result.txt`. Its last line must
-   be `9/9 checks passed`.
+3. Open the link in a browser on any computer. Sign in with the
+   dedicated account and approve the access. The last page of the
+   sign-in does not open in the browser. Copy its full address from the
+   address bar.
+4. Paste the address into the terminal and press Enter. The script
+   then calls one read-only tool and opens a chat. When the chat asks
+   about the agent, type `1` and press Enter. When the turn ends, type
+   `/exit` and press Enter. If no read-only tool takes no arguments,
+   the script lists the tools and asks for one name and its arguments.
+5. Tell the agent when the script ends. The last line of the record
+   `~/.cache/walnut/authorization/result.txt` must be
+   `9/9 checks passed`.
 
 The result of the tool call goes to the model provider. That is the
 behavior that the check approves. The record holds the digest of the
 executable and no token. Step 3 of the script signs out.
+
+The two assets of the release are in
+`/home/agent/.cache/walnut/release-a7effa8/`, with the bytes of the
+checked archive. The [published guide](https://nibzard.github.io/walnut/)
+shows 0.4.0 on 2026-12-19. Its commands to download the release fail
+with 404 until the release exists.
+
