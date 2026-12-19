@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 23 in one transaction.
+Walnut upgrades existing workspaces to schema version 25 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -221,7 +221,7 @@ searchable. Use a separate `WALNUT_DB` for work that needs isolation.
 Run `walnut` in a folder that contains only files you want to share.
 Ask “What is in the examples folder?” or “Summarize the meeting notes.”
 In a default chat, use `/permissions read` before a code review. This grants
-folder reads to the chat and its direct agents. It blocks local edits and
+folder reads to the chat and its agents. It blocks local edits and
 all commands, including Git. Walnut can still list, read, and search files.
 This setting controls local files and commands only.
 
@@ -374,7 +374,9 @@ walnut backup snapshot.db
 
 - `undo [turn]` reverses the tracked changes of the latest turn, or of the
   turn that you give. This includes the changes of `/workspace` that the
-  model made in that turn. It also reverses `walnut import`, `walnut fs
+  model made in that turn. It restores a dropped table, view, index, or
+  trigger. It reverses an `ALTER TABLE` that adds or renames a column, or
+  that renames a table. It also reverses `walnut import`, `walnut fs
   write`, `walnut fs rm`, and `walnut fs import`. Each of these owner
   commands gets its own turn number. It also removes a
   [pasted file](#paste-a-file) of that turn with its table and artifact.
@@ -416,18 +418,25 @@ the next normal command upgrades it again.
 
 ### Give extra permissions
 
-By default, Walnut blocks destructive SQL and webhook requests. To grant
-access for a single request, put the flag before the prompt.
+Walnut records an undo for each SQL change of the model, and `walnut undo`
+reverses a turn. By default, Walnut blocks webhook requests and SQL changes
+that have no undo. To permit them for a single request, put the flag before
+the prompt.
 
 ```sh
-walnut --allow-destructive "Remove duplicate rows from expenses."
+walnut --allow-destructive "Drop the column notes.extra."
 walnut --allow-delivery "Post the weekly summary to our webhook."
 ```
+
+A change has no undo when Walnut cannot build its inverse. Examples are a
+dropped column, a change of `sqlite_sequence`, a change of a shadow table,
+and the drop of a virtual table. With the grant, Walnut runs the change and
+prints `(not undoable: TABLE)`.
 
 In interactive chat, these flags apply to each new turn. Both grants
 persist when Walnut recovers a turn. Delivery also permits messages to
 configured peers. Children do not inherit the delivery grant. A child can
-run destructive SQL only when the process that starts its turn has
+run SQL that has no undo only when the process that starts its turn has
 `--allow-destructive` or `--yolo`. A task from a model turn also needs that
 grant in the delegating turn.
 
@@ -440,7 +449,8 @@ walnut run --yolo "List the files in examples"
 ```
 
 **Use `--yolo` only with trusted content.** It enables local reads, edits,
-commands, schedules, destructive SQL, and chat undo without confirmation.
+commands, schedules, SQL changes that have no undo, and chat undo without
+confirmation.
 Commands have your full account access. They can delete files or send data
 over the network. The built-in webhook queue still requires `--allow-delivery`.
 
@@ -539,8 +549,9 @@ request("replay", {"proposal": 1, "cases": [[88, ["west", 40]]]})
 Call the verified procedure with language `skill` and code
 `regional-total ["east", 25]`. SQL receives one JSON text parameter
 named `:input`. Python receives the decoded argument as `value`.
-Only `host("reads", {"code": sql})` is available inside replayed Python.
-`walnut.query` is not available inside replayed Python.
+Inside replayed Python, reads with `sqlite3` and `host("reads", {"code": sql})`
+run, and a write fails. `walnut.query` is not available inside replayed
+Python.
 To rerun one old computation without proposing a skill, use
 `request("replay", {"result": 35})`.
 
@@ -645,7 +656,7 @@ Facts about skills:
 - Each section describes when to use the procedure.
 - Walnut installs each starter skill one time per database. Your edits and
   deletions survive restarts.
-- The model needs `--allow-destructive` to update or delete a section.
+- The model can update or delete a section. `walnut undo` reverses the change.
 - Skills give instructions. They grant no permissions.
 
 The model also saves knowledge during a turn. It creates its own tables,
@@ -776,12 +787,21 @@ work, identify duplicate assignments, and flag conflicting results.
 
 Use `walnut team --help` for the shell commands. For background work,
 run `walnut worker` with the same database. Children share workspace
-data. Direct delegates and verifiers inherit approved local reads for the
-same directory. A background assignment gets them only with `local: true`
-in the `spawn` call. Nested assignments do not. Children receive
-no command, edit, or delivery grant. A child can run destructive SQL only
-when the process that starts its turn has `--allow-destructive` or `--yolo`.
+data. Each assignment inherits the approved local reads of the session
+that queues it, at any depth. This includes work in the background. Set
+`local` to `false` in the call to withhold them. Children receive
+no command, edit, or delivery grant. A child can run SQL that has no undo
+only when the process that starts its turn has `--allow-destructive` or `--yolo`.
 A task from a model turn also needs that grant in the delegating turn.
+
+Pass `wait: false` to queue work in the background:
+
+```json
+{"tasks": ["Read the report"], "wait": false}
+```
+
+The call returns the assignments at once. Save the task IDs. Call
+`wait` later to join them. The operation `spawn` is removed.
 
 Add `isolate: true` to a task to run that worker in a copy of the
 workspace. Walnut checks the copy with `verify_sql` and merges its changes
@@ -840,7 +860,8 @@ A typical response:
 - Without `--session`, each call starts a new conversation and returns its
   ID. Pass that ID to continue.
 - `--resume` recovers an unfinished turn without a new message. It keeps the
-  explicit destructive SQL and delivery grants. Automatic approval expires.
+  explicit grants for SQL changes that have no undo and for delivery.
+  Automatic approval expires.
   To renew a previous read grant, add `--allow-local` in the same folder.
 - `walnut log agent-review` shows the journal for `--session review`.
 - `--non-interactive` and `--json` at the top level are aliases for `run`.
@@ -923,8 +944,38 @@ Then install the file with `walnut wasm install-cpython --path PATH`.
 
 The interpreter has no direct access to your files or to the network. It
 reads and writes `/workspace`, a file store inside the workspace database.
-See [/workspace files](#workspace-files). A script calls the runtime with
-the functions below. Each call uses the current permissions.
+See [/workspace files](#workspace-files).
+
+The module `sqlite3` gives a script the workspace. `sqlite3.connect()`
+opens it. For example, run this script with the Python language.
+
+```python
+import sqlite3
+
+db = sqlite3.connect()
+db.execute("INSERT INTO notes(body) VALUES (?)", ("draft",))
+print(db.execute("SELECT count(*) FROM notes").fetchone()[0])
+```
+
+- `execute(sql, params)` runs one statement with `?` parameters. A read
+  returns typed values: integers, real numbers, text, bytes or `NULL`.
+- `executemany(sql, rows)` runs one statement for up to 100,000 rows.
+- `executescript(sql)` runs several statements in one transaction. An
+  error rolls back the whole script.
+- Each statement commits when it runs. A later error does not undo it, and
+  `rollback()` raises an error.
+- A statement returns at most 100,000 rows and 8 MiB. A script moves at
+  most 32 MiB of SQL data. These ceilings replace the limits `max_rows`
+  and `max_chars` for reads into Python.
+- Each statement uses the current permissions. A statement that a
+  permission denies raises `OperationalError`.
+
+The module is a package of pure Python over the runtime of Walnut. It
+does not open `:memory:` or another database file. `detect_types` is not
+available.
+
+A script can also call the runtime with the functions below. Each call
+uses the current permissions.
 
 | Function | It does |
 | --- | --- |
@@ -937,13 +988,7 @@ the functions below. Each call uses the current permissions.
 | `walnut.rand_u64()` | Get a random number |
 
 The SQL functions return text. Text that starts with `error:` is a failed
-query. A call that a permission denies raises `RuntimeError`. For example,
-run this script with the Python language.
-
-```python
-rows = host("sql", {"code": "SELECT count(*) AS n FROM skills"})
-rows if rows.startswith("error:") else int(rows.splitlines()[1])
-```
+query. A call that a permission denies raises `RuntimeError`.
 
 `walnut.query` returns complete rows. It does not cut a result at
 `max_rows` or `max_chars`. Each row is a dictionary. An integer stays an
@@ -964,7 +1009,9 @@ Facts about a script:
 
 - A script can have up to 32,000 characters and 30 seconds.
 - A script can make up to 64 calls to the runtime. Each call is an effect.
-  Each SQL change commits at once. A later error does not undo it.
+  A statement through `sqlite3` is also an effect. A script can run up to
+  4,096 statements.
+- Each SQL change commits at once. A later error does not undo it.
 - The results of all `walnut.query` calls in one script can add up to
   `query_max_bytes` bytes in the journal. When the limit stops a script,
   write the rows to `/workspace` and continue in a new script.
@@ -1026,7 +1073,7 @@ ends without a trap.
 
 Use `reads` for several read-only SQL statements. Each result gets a
 number. The batch shares the output and time limits. It rejects writes
-even with destructive access. For example, use
+in each turn, also with `--allow-destructive`. For example, use
 `SELECT count(*) FROM skills; SELECT count(*) FROM walnut_memory;`.
 
 Python can return a list of up to eight independent file or artifact reads.
@@ -1217,8 +1264,8 @@ own tables and some harness tables, such as `_log`, `_usage`,
 `_decisions`, `_wasm_artifacts`, and `_wasm_branches`. It cannot read
 `_wasm_effects` or `_secrets`. It cannot attach databases, open
 transactions, or create temporary objects. It can only add rows to
-`outbox`. Destructive SQL and webhook delivery need the flags in
-[Give extra permissions](#give-extra-permissions).
+`outbox`. SQL changes that have no undo and webhook delivery need the
+flags in [Give extra permissions](#give-extra-permissions).
 
 ### Recovery
 

@@ -4,7 +4,7 @@
    "id": "sp",
    "exec": {
     "language": "python",
-    "code": "request('spawn', {'task': 'Foreign task'})"
+    "code": "request('delegate', {'tasks': ['Foreign task'], 'wait': False})"
    }
   },
   {
@@ -14,7 +14,7 @@
    "id": "sp",
    "exec": {
     "language": "python",
-    "code": "request('spawn', {'task': 'Own task'})"
+    "code": "request('delegate', {'tasks': ['Own task'], 'wait': False})"
    }
   },
   {

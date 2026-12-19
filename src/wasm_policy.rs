@@ -1,10 +1,10 @@
 pub fn may_sql_write(
     replay: bool,
     reads_only: bool,
-    destructive_op: bool,
+    irreversible: bool,
     destructive_grant: bool,
 ) -> bool {
-    !replay && !reads_only && (!destructive_op || destructive_grant)
+    !replay && !reads_only && (!irreversible || destructive_grant)
 }
 
 pub fn may_outbox(replay: bool, delivery_grant: bool) -> bool {

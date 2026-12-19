@@ -74,6 +74,13 @@
    }
   },
   {
+   "id": "c37",
+   "exec": {
+    "language": "python",
+    "code": "try:\n    r = walnut.query('VACUUM')\nexcept walnut.QueryError as e:\n    print('vacuum', 'QueryError', str(e)[:150])\nexcept Exception as e:\n    print('vacuum', type(e).__name__, str(e)[:150])\nelse:\n    print('vacuum', 'OK', r if len(repr(r)) < 150 else len(r))"
+   }
+  },
+  {
    "id": "c10",
    "exec": {
     "language": "python",

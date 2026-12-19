@@ -864,25 +864,8 @@ fn merge_changes(
             Err(format!("branch merge changes or removes data in {name}; this turn needs --allow-destructive permission").into())
         }
     };
-    for (name, actions) in &table_row_plans {
-        if actions
-            .iter()
-            .any(|a| matches!(a, RowAction::Delete(_) | RowAction::Update(..)))
-        {
-            denied(name)?;
-        }
-    }
     for v in &unit_denied {
         denied(v)?;
-    }
-    for name in changed.iter().filter(|name| unit_of(name).is_none()) {
-        if !table_row_plans.contains_key(name) {
-            match (main_tables.get(name), branch_tables.get(name)) {
-                (Some(_), None) => denied(name)?,
-                (Some(mt), Some(bt)) if mt.ddl != bt.ddl => denied(name)?,
-                _ => {}
-            }
-        }
     }
 
     let mut changed_indexes = BTreeSet::new();
@@ -903,18 +886,32 @@ fn merge_changes(
         if current != before {
             return Err(format!("branch merge conflict on index {name}").into());
         }
-        if before.is_some() {
-            denied(name)?;
-        }
         changed_indexes.insert(name);
     }
 
-    let mut u = undo::Undo::new(&tx, turn, destructive)?;
+    let mut u = undo::Undo::new(&tx, turn)?;
+    let restructured = |name: &str| {
+        main_tables.contains_key(name)
+            && unit_of(name).is_none()
+            && !table_row_plans.contains_key(name)
+    };
+    let redefined = |name: &str| {
+        restructured(name)
+            && matches!((main_tables.get(name), branch_tables.get(name)), (Some(m), Some(b)) if m.ddl != b.ddl)
+    };
     let mut cover_list: Vec<String> = changed
         .iter()
-        .filter(|name| main_tables.contains_key(*name) && unit_of(name).is_none())
+        .filter(|name| {
+            main_tables.contains_key(*name) && unit_of(name).is_none() && !redefined(name)
+        })
         .cloned()
         .collect();
+    for name in changed.iter().filter(|name| restructured(name)) {
+        cover_list.extend(tx.column::<String>(
+            "SELECT DISTINCT m.name FROM sqlite_schema m, pragma_foreign_key_list(m.name) f WHERE m.type='table' AND f.\"table\"=?1 COLLATE NOCASE",
+            [name],
+        )?);
+    }
     if !changed_paths.is_empty() {
         cover_list.push("fs_blobs".into());
         cover_list.push("fs_entries".into());
@@ -978,12 +975,27 @@ fn merge_changes(
         }
         match (main_tables.get(name), branch_tables.get(name)) {
             (Some(_), None) => {
+                undo::restore(&tx, name)?;
                 tx.execute_batch(&format!("DROP TABLE {ident}"))?;
+                undo::flush(&tx, turn)?;
                 sql_ops += 1;
             }
             (main, Some(bt)) if main.is_none_or(|m| m.ddl != bt.ddl) => {
+                if main.is_some() {
+                    undo::restore(&tx, name)?;
+                }
                 redefine(&tx, bt, name, turn)?;
+                undo::flush(&tx, turn)?;
+                if main.is_some() {
+                    undo::record(&tx, turn, &format!("DROP TABLE IF EXISTS {ident}"))?;
+                }
                 sql_ops += bt.populate(&tx, &ident)?;
+                for sql in branch_db.column::<String>(
+                    "SELECT sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?1 COLLATE NOCASE ORDER BY name",
+                    [name.as_str()],
+                )? {
+                    tx.execute_batch(&sql)?;
+                }
             }
             _ => {}
         }

@@ -16,7 +16,7 @@ fn fs_tx<T>(
 ) -> Result<T> {
     let tx = db.immediate()?;
     let turn = undo::owner_turn(&tx, action)?;
-    let out = undo::track(&tx, turn, true, &undo::FS, run)?;
+    let out = undo::track(&tx, turn, &undo::FS, run)?;
     tx.commit()?;
     Ok(out)
 }

@@ -300,7 +300,7 @@ pub fn local_prompt(action: Option<&str>) -> local::Choice {
         }
         terminal::wrapped(
             MUTED,
-            "Reads cover this chat and its direct agents. Excerpts go to the model and journal.",
+            "Reads cover this chat and its agents. Excerpts go to the model and journal.",
         );
         match ask("  Enter a choice or press Enter to deny > ")
             .ok()
@@ -915,7 +915,7 @@ impl Chat<'_> {
                     local::read_only();
                     terminal::wrapped(
                         MUTED,
-                        "Reads cover this chat and its direct agents. Excerpts go to the model and journal.",
+                        "Reads cover this chat and its agents. Excerpts go to the model and journal.",
                     );
                 } else {
                     local::with(|a| {
@@ -1047,8 +1047,13 @@ impl Chat<'_> {
                     ))?
                     .is_some_and(|l| l.trim() == "yes")
                 {
-                    let (_, n) = crate::owner::undo(&mut self.db, turn)?;
-                    println!("  Reversed {n} changes.");
+                    let (_, n, left) = crate::owner::undo(&mut self.db, turn)?;
+                    if n > 0 {
+                        println!("  Reversed {n} changes.");
+                    }
+                    if let Some(note) = crate::owner::remaining(turn, &left) {
+                        println!("  {note}");
+                    }
                 }
             }
             (_, "/watch" | "/cancel") if value.starts_with("task ") => {

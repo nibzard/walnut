@@ -1,0 +1,22 @@
+3.55.0 qmark
+[('a', None, None, None, None, None, None), ('v', None, None, None, None, None, None)] -1 [(1, 1.5)]
+60 (1,) (60,)
+{'k': 'b', 'v': None}
+2 4
+IntegrityError UNIQUE constraint failed: public.k
+ProgrammingError execute takes one statement. Use executescript(sql) for several statements
+ProgrammingError Error binding parameter 1: type 'list' is not supported. Bind None, int, float, str or bytes, or use json.dumps(value)
+no error [(None,)]
+OverflowError Python int too large to convert to SQLite INTEGER
+1 5 [(5, 'e')]
+1 None
+1 (b'\x00\xff', 'blob')
+NotSupportedError connect() opens only the workspace of Walnut. It does not open ':memory:'. Keep temporary data in a table of the workspace
+1	a	1.0
+2	b	NULL
+3	c	3.5
+4	d	NULL
+5	e	NULL
+0	2	NULL
+1	10	5
+0

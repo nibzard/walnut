@@ -162,3 +162,20 @@ Anneal did not run again. The four receipts of 2026-12-13 hold the
 SHA-256 of each source file, and the candidate has the same bytes in the
 four modules. See the
 [release checks](guide-checks.md#release-checks-on-4a54e41).
+
+## Helper grants on 2026-12-19
+
+Added [TeamGrants.lean](../formal/lean/TeamGrants.lean). It models the
+permissions at the start of a turn of a helper in `execute` of
+`src/team.rs`. See [one fork primitive](2026-12-19-one-fork-primitive.md).
+
+| Check | Result |
+| --- | --- |
+| `child_reads_need_an_unwithheld_grant`, `child_gets_no_new_read`, `child_gets_no_action_grant`, `destructive_needs_the_root`, `reads_come_from_the_root` | Checked with Lean 4.36.0, exit 0 |
+| All 5 Lean 4 models | Checked with Lean 4.36.0, exit 0 |
+| Mutant that gives reads to a helper without a row | `child_reads_need_an_unwithheld_grant` fails |
+
+The model assumes that a turn logs only the grants of its start
+(`Honest`). It does not cover the question that grants access, the
+comparison of the workspace root, and the flags of the process. I did
+not run TLA+ again, because no model under `formal/*.tla` changed.

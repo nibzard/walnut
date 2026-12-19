@@ -1,0 +1,9 @@
+agent-plain	2	OperationalError SQL write denied by capability policy. Start a new turn with --allow-destructive
+after (2,)
+agent-granted	10	['the change of notes has no undo'] 1 (0,)
+0
+permissions	["destructive"]
+2	1	0	{"error":"SQL write denied by capability policy. Start a new turn with --allow-destructive","fatal":true}
+2	2	1	{"columns":["count(*)"],"rows":[[2]],"rowcount":-1,"lastrowid":null,"warnings":[]}
+10	1	1	{"columns":[],"rows":[],"rowcount":1,"lastrowid":null,"warnings":["notes"]}
+10	2	1	{"columns":["count(*)"],"rows":[[0]],"rowcount":-1,"lastrowid":null,"warnings":[]}

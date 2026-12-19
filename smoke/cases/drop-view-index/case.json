@@ -1,0 +1,38 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\nCREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1;\nCREATE UNIQUE INDEX p_v ON p(v);\n",
+ "prompt": "Remove the view and the index.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP VIEW pv; DROP INDEX p_v"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name IN ('pv','p_v')"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "CREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1 | CREATE UNIQUE INDEX p_v ON p(v)"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 2 changes"
+  }
+ ]
+}

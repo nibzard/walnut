@@ -1,0 +1,8 @@
+OperationalError cannot roll back. Walnut commits each statement when it runs. Use executescript(sql) for statements that must succeed together
+IntegrityError UNIQUE constraint failed: public.k
+('acdef',)
+1	a	1.5
+2	b	NULL
+0
+0	1
+1	5

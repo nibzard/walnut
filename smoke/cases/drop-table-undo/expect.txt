@@ -1,0 +1,10 @@
+ok, 0 rows changed
+1	one
+2	two
+3	three
+10	1	x
+11	2	y
+1	one
+index	p_v	CREATE INDEX p_v ON p(v)
+view	pv	CREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1
+0

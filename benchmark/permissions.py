@@ -331,7 +331,7 @@ def delegation():
             if answer == "y":
                 check("a delegate with local access asks before the first call in a chat",
                       f'Read files in "{lab.work}"?' in question and "y  Allow reads · ask for edits and commands" in question
-                      and "Reads cover this chat and its direct agents." in question and lab.rows("select id from _team_tasks") == []
+                      and "Reads cover this chat and its agents." in question and lab.rows("select id from _team_tasks") == []
                       and lab.outputs() == [], question[-400:])
             chat.send(answer)
             final = "The second researchers are done." if answer == "y" else "The researchers are done."
@@ -370,10 +370,11 @@ def delegation():
     runs = [
         ("walnut run without a grant starts no researcher for a delegate with local access and gives a reason", [],
          {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("parent done")}),
-        ("a researcher cannot delegate local reads under --yolo", ["--yolo"],
+        ("a researcher hands its local reads to a nested helper under --yolo", ["--yolo"],
          steps("agent-team-1", call(READ, "read"), delegate(["Read notes.txt again"]), text("child done"))
+         | steps("agent-team-2", call(READ, "read"), text("grandchild done"))
          | {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("parent done")}),
-        ("a second-level researcher gets no local reads under --yolo", ["--yolo"],
+        ("a nested helper gets no local reads after local false under --yolo", ["--yolo"],
          steps("agent-team-1", call(READ, "read"), delegate(["Read notes.txt again"], local=False), text("child done"))
          | steps("agent-team-2", call(READ, "read"), text("grandchild done"))
          | {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("parent done")}),
@@ -391,16 +392,36 @@ def delegation():
                 check(name, code == 0 and results == [("agent-parent", "delegate", NO_RESEARCHERS)] and tasks == [] and roots == [],
                       f"exit {code} {results} {err.strip()}")
             elif index == 1:
-                check(name, code == 0 and results == [("agent-team-1", "read", "alpha beta gamma\n"),
-                                                           ("agent-team-1", "delegate", "error: local reads cannot be delegated beyond direct researchers"),
-                                                           ("agent-parent", "delegate", '[[1, "done", "child done"]]')]
-                      and tasks == [(1, "done")] and roots == [(1,)], f"exit {code} {results} {tasks} {roots}")
+                check(name, code == 0 and results == [("agent-team-1", "read", "alpha beta gamma\n"), ("agent-team-2", "read", "alpha beta gamma\n"),
+                                                       ("agent-team-1", "delegate", '[[2, "done", "grandchild done"]]'),
+                                                       ("agent-parent", "delegate", '[[1, "done", "child done"]]')]
+                      and tasks == [(1, "done"), (2, "done")] and roots == [(1,), (2,)], f"exit {code} {results} {tasks} {roots}")
             else:
                 check(name, code == 0 and ("agent-team-1", "read", "alpha beta gamma\n") in results
                       and ("agent-team-2", "read", NO_ACCESS) in results and ("agent-team-1", "delegate", '[[2, "done", "grandchild done"]]') in results
                       and tasks == [(1, "done"), (2, "done")] and roots == [(1,)], f"exit {code} {results} {tasks} {roots}")
         finally:
             lab.close()
+    if not all(Path(path).is_file() for path in ("/usr/bin/bwrap", "/usr/bin/git")):
+        skip("a nested researcher inherits the Git view after the Git choice", "needs /usr/bin/bwrap and /usr/bin/git")
+        return
+    lab = Lab()
+    try:
+        repo = checkout(lab)
+        lab.model(steps("agent-team-1", view("status"), delegate(["Read notes.txt again"]), text("child done"))
+                  | steps("agent-team-2", view("status"), call(READ, "read"), text("grandchild done"))
+                  | {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("The researchers are done.")})
+        chat, _ = start(lab, repo, "Delegate a read.")
+        chat.send("g")
+        chat.wait(re.escape("The researchers are done."), 180, quiet=2.5)
+        status = "Exit 0\n## main\n M .hidden-tracked\n M tracked.txt\n?? untracked.txt\n"
+        results = lab.results()
+        grants = lab.rows("select body from _log where kind='permissions' and session like 'agent-team-%' order by id")
+        check("a nested researcher inherits the Git view after the Git choice",
+              results[:3] == [("agent-team-1", "git-status", status), ("agent-team-2", "git-status", status), ("agent-team-2", "read", "alpha\n")]
+              and grants == [('["local","repository"]',)] * 2, f"{results} {grants}")
+    finally:
+        lab.close()
 
 
 def fingerprint(root):

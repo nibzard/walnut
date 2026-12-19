@@ -1,7 +1,7 @@
 namespace Walnut.WasmPolicy
 
-def maySqlWrite (replay readsOnly destructiveOp destructiveGrant : Bool) : Bool :=
-  !replay && !readsOnly && (!destructiveOp || destructiveGrant)
+def maySqlWrite (replay readsOnly irreversible destructiveGrant : Bool) : Bool :=
+  !replay && !readsOnly && (!irreversible || destructiveGrant)
 
 def mayFsWrite (replay readsOnly : Bool) : Bool :=
   !replay && !readsOnly
@@ -13,17 +13,21 @@ def mayHostCall (replay localGrant ask declined : Bool) : Bool :=
   !replay && (localGrant || ask) && !declined
 
 theorem replay_denies_all
-    (readsOnly destructiveOp destructiveGrant deliveryGrant localGrant ask declined : Bool) :
-    maySqlWrite true readsOnly destructiveOp destructiveGrant = false ∧
+    (readsOnly irreversible destructiveGrant deliveryGrant localGrant ask declined : Bool) :
+    maySqlWrite true readsOnly irreversible destructiveGrant = false ∧
     mayFsWrite true readsOnly = false ∧
     mayOutbox true deliveryGrant = false ∧
     mayHostCall true localGrant ask declined = false := by
   simp [maySqlWrite, mayFsWrite, mayOutbox, mayHostCall]
 
-theorem destructive_sql_requires_grant (replay readsOnly destructiveGrant : Bool)
+theorem irreversible_sql_requires_grant (replay readsOnly destructiveGrant : Bool)
     (h : maySqlWrite replay readsOnly true destructiveGrant = true) :
     destructiveGrant = true := by
   cases replay <;> cases readsOnly <;> cases destructiveGrant <;> simp_all [maySqlWrite]
+
+theorem reversible_sql_needs_no_grant (replay readsOnly destructiveGrant : Bool) :
+    maySqlWrite replay readsOnly false destructiveGrant = (!replay && !readsOnly) := by
+  simp [maySqlWrite]
 
 theorem outbox_requires_delivery_grant (replay deliveryGrant : Bool)
     (h : mayOutbox replay deliveryGrant = true) :

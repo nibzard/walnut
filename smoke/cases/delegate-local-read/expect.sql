@@ -1,0 +1,11 @@
+SELECT task, path LIKE '%/work' FROM _team_roots ORDER BY task;
+SELECT id, owner, session, state, result FROM _team_tasks ORDER BY id;
+SELECT session, body FROM _log WHERE kind = 'permissions' ORDER BY session, id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-parent' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-team-1' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-team-2' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-team-5' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-team-6' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-withheld' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-second' ORDER BY id;
+SELECT body->>'output' FROM _log WHERE kind = 'result' AND session = 'agent-later' ORDER BY id;

@@ -1,0 +1,122 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT, w TEXT);\nINSERT INTO p VALUES(1,'a','aw'),(2,'b','bw');\nCREATE TABLE q(id INTEGER PRIMARY KEY, t TEXT, n INT);\nCREATE INDEX q_n ON q(n);\nINSERT INTO q VALUES(1,'x',7);\n",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "UPDATE p SET v = upper(v); INSERT INTO p(v, w) VALUES('c', 'cw'); ALTER TABLE p DROP COLUMN w"
+   }
+  },
+  {
+   "text": "done"
+  },
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP INDEX q_n; ALTER TABLE q DROP COLUMN n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "session": "a",
+   "flags": [
+    "--allow-destructive"
+   ],
+   "prompt": "Shout the values, add one note, then drop the third column."
+  },
+  {
+   "session": "b",
+   "flags": [
+    "--allow-destructive"
+   ],
+   "prompt": "Drop the index and its column."
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(name, ',') FROM pragma_table_info('p')"
+   ],
+   "reply": "id,v"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(name, ',') FROM pragma_table_info('q')"
+   ],
+   "reply": "id,t"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "status": 1,
+   "reply": "undid turn 2: 1 changes",
+   "error": "Walnut \u00b7 2 changes of turn 2 cannot run. They stay in the journal. Restore what they need, or delete their rows from _undo. Then run undo again. First error: no such column: w"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(id || ':' || v, ' ') FROM p"
+   ],
+   "reply": "1:A 2:B"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 2 changes of turn 2 cannot run. They stay in the journal. Restore what they need, or delete their rows from _undo. Then run undo again. First error: no such column: w"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM _undo WHERE turn = 2"
+   ],
+   "reply": "2"
+  },
+  {
+   "args": [
+    "sql",
+    "ALTER TABLE p ADD COLUMN w TEXT"
+   ]
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 2 changes"
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 1 change of turn 10 cannot run. It stays in the journal. Restore what it needs, or delete its row from _undo. Then run undo again. First error: no such column: n"
+  },
+  {
+   "args": [
+    "sql",
+    "ALTER TABLE q ADD COLUMN n INT"
+   ]
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "reply": "undid turn 10: 1 changes"
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "reply": "nothing to undo"
+  }
+ ]
+}

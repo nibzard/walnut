@@ -1,0 +1,38 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\n",
+ "prompt": "Change the shape of the parent table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "ALTER TABLE p ADD COLUMN n TEXT; ALTER TABLE p RENAME COLUMN v TO value; ALTER TABLE p RENAME TO items; INSERT INTO items(id, value, n) VALUES(3,'three','n3')"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(name, ',') FROM pragma_table_info('items')"
+   ],
+   "reply": "id,value,n"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "ALTER TABLE \"p\" DROP COLUMN \"n\" | ALTER TABLE \"p\" RENAME COLUMN \"value\" TO \"v\" | ALTER TABLE \"items\" RENAME TO \"p\" | DELETE FROM \"items\" WHERE rowid = 3"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 4 changes"
+  }
+ ]
+}

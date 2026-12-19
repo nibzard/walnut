@@ -297,15 +297,16 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
         "fs_write"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let content=crate::store::json_text(db,args,"$.content")?.ok_or("missing content")?;
-            let n=crate::undo::track(db,turn,true,&crate::undo::FS,|db| crate::wasm::vfs::write_bytes(db,&path,content.as_bytes()))?;
+            let n=crate::undo::track(db,turn,&crate::undo::FS,|db| crate::wasm::vfs::write_bytes(db,&path,content.as_bytes()))?;
             Ok(format!("wrote {n} bytes to {path}"))
         }
         "fs_delete"=>{
             let path=crate::store::json_text(db,args,"$.path")?.ok_or("missing path")?;
             let recursive:bool=db.scalar("SELECT coalesce(?->>'recursive',0)",[args])?;
-            let n=crate::undo::track(db,turn,true,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
+            let n=crate::undo::track(db,turn,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
+        "spawn"=>Err("spawn is removed. Use delegate with wait false for work in the background".into()),
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -701,16 +702,10 @@ fn dispatch(
             });
         }
         name if team::OPERATIONS.contains(&name) => {
-            if matches!(name, "delegate" | "spawn")
+            if name == "delegate"
                 && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
             {
                 let grants = local::grants(db, session, turn)?;
-                if team::delegated(session) {
-                    return done(
-                        db,
-                        local::denied("local reads cannot be delegated beyond direct researchers"),
-                    );
-                }
                 if !grants.contains("local") {
                     if !grants.contains("ask") || !local::allow_reads() {
                         return done(

@@ -1,0 +1,66 @@
+{
+ "setup": "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);\nCREATE VIRTUAL TABLE nf USING fts5(body);\nCREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN INSERT INTO nf(rowid, body) VALUES (new.id, new.body); END;\nCREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN DELETE FROM nf WHERE rowid = old.id; END;\nCREATE TRIGGER notes_au AFTER UPDATE OF body ON notes BEGIN DELETE FROM nf WHERE rowid = old.id; INSERT INTO nf(rowid, body) VALUES(new.id, new.body); END;\nINSERT INTO notes VALUES(1,'one'),(2,'two');\n",
+ "prompt": "Edit the notes.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "INSERT INTO notes(id, body) VALUES(10, 'ten');\nUPDATE notes SET body = 'TWO' WHERE id = 2;\nDELETE FROM notes WHERE id = 1;\nINSERT INTO notes(body) VALUES('zero key')"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, body FROM nf ORDER BY rowid"
+   ],
+   "reply": "11\tzero key"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "DELETE FROM \"notes\" WHERE rowid = 10 | DELETE FROM \"nf\" WHERE rowid = 10 | UPDATE \"notes\" SET \"id\" = 2, \"body\" = 'two', rowid = 2 WHERE rowid = 2 | UPDATE \"nf\" SET \"body\" = 'two' WHERE rowid = 2 | INSERT INTO \"notes\" (rowid, \"id\", \"body\") VALUES (1,1,'one') | INSERT INTO \"nf\" (rowid, \"body\") VALUES (1,'one') | DELETE FROM \"notes\" WHERE rowid = 11 | DELETE FROM \"nf\" WHERE rowid = 11"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 8 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id, body FROM notes ORDER BY id"
+   ],
+   "reply": "2\ttwo"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT rowid, body FROM nf ORDER BY rowid"
+   ],
+   "reply": "2\ttwo"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT ifnull(group_concat(rowid, ' '), 'none') FROM nf WHERE nf MATCH 'ten'"
+   ],
+   "reply": "none"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(rowid, ' ') FROM nf WHERE nf MATCH 'one'"
+   ],
+   "reply": "1"
+  }
+ ]
+}

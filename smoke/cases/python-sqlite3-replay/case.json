@@ -1,0 +1,112 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE items(k TEXT); INSERT INTO items VALUES('a'),('b'),('c');",
+ "replies": [
+  {
+   "id": "s1",
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nprint(sqlite3.connect().execute(\"SELECT count(*) FROM items WHERE k >= 'a'\").fetchone()[0])"
+   }
+  },
+  {
+   "id": "t0",
+   "text": "One count."
+  },
+  {
+   "id": "s2",
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nprint(sqlite3.connect().execute(\"SELECT count(*) FROM items WHERE k >= 'c'\").fetchone()[0])"
+   }
+  },
+  {
+   "id": "t1b",
+   "text": "One count."
+  },
+  {
+   "id": "s4",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"count-from\", \"language\": \"python\", \"code\": \"import sqlite3\\nprint(sqlite3.connect().execute('SELECT count(*) FROM items WHERE k >= ?', (value[\\\"k\\\"],)).fetchone()[0])\", \"description\": \"count the items from a key\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "s5",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"add-item\", \"language\": \"python\", \"code\": \"import sqlite3\\nsqlite3.connect().execute(\\\"INSERT INTO items VALUES ('z')\\\")\", \"description\": \"add an item\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "t3",
+   "text": "Proposed."
+  },
+  {
+   "id": "s3",
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nprint(sqlite3.connect().execute(\"SELECT count(*) FROM items WHERE k >= 'b'\").fetchone()[0])"
+   }
+  },
+  {
+   "id": "t2b",
+   "text": "One more count."
+  },
+  {
+   "id": "s6",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"proposal\": 1, \"cases\": [[30, {\"k\": \"b\"}]]})"
+   }
+  },
+  {
+   "id": "t4",
+   "text": "Verified."
+  },
+  {
+   "id": "s7",
+   "exec": {
+    "language": "skill",
+    "code": "count-from {\"k\": \"a\"}"
+   }
+  },
+  {
+   "id": "s8",
+   "exec": {
+    "language": "skill",
+    "code": "count-from {\"k\": \"c\"}"
+   }
+  },
+  {
+   "id": "t5",
+   "text": "Used."
+  }
+ ],
+ "turns": [
+  {
+   "session": "first",
+   "prompt": "Count the items first."
+  },
+  {
+   "session": "second",
+   "prompt": "Count the items second."
+  },
+  {
+   "session": "propose",
+   "prompt": "Propose a skill."
+  },
+  {
+   "session": "later",
+   "prompt": "Count the items later."
+  },
+  {
+   "session": "verify",
+   "prompt": "Verify the proposal."
+  },
+  {
+   "session": "use",
+   "prompt": "Call the skill."
+  }
+ ]
+}

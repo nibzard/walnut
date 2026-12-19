@@ -1,0 +1,39 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'a');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id));\nINSERT INTO c VALUES(1,1);\nCREATE TABLE x(id INTEGER PRIMARY KEY);\nINSERT INTO x VALUES(5);\n",
+ "prompt": "Remove the two tables.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in ['DROP TABLE p', 'DROP TABLE x']:\n    try:\n        print(code, '=>', host('sql', {'code': code}))\n    except RuntimeError as error:\n        print(code, '=> error:', error)\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name='x'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "INSERT INTO \"x\" (rowid, \"id\") VALUES (5,5) | CREATE TABLE x(id INTEGER PRIMARY KEY)"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 2 changes"
+  }
+ ]
+}

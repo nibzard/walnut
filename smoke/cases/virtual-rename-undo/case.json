@@ -1,0 +1,38 @@
+{
+ "setup": "CREATE VIRTUAL TABLE fts USING fts5(body);\nINSERT INTO fts(body) VALUES('hello world');\n",
+ "prompt": "Rename the index table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "ALTER TABLE fts RENAME TO fts2"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM fts2 WHERE fts2 MATCH 'hello'"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "ALTER TABLE \"fts2\" RENAME TO \"fts\""
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 1 changes"
+  }
+ ]
+}

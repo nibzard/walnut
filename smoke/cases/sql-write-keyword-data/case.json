@@ -5,20 +5,11 @@
   {
    "exec": {
     "language": "python",
-    "code": "for code in ['CREATE TABLE plan(day TEXT)', \"INSERT INTO diary VALUES (2, '2 drops agave'), (3, 'Walter deleted truncate')\", \"INSERT INTO diary VALUES (4, replace('alpha-beta', '-', ' '))\", 'DELETE FROM diary WHERE id = 2', 'DROP TABLE plan', 'ALTER TABLE diary ADD COLUMN grams INTEGER', \"REPLACE INTO diary VALUES (1, 'replaced')\"]:\n    try:\n        print(code, '=>', host('sql', {'code': code}))\n    except RuntimeError as error:\n        print(code, '=> denied:', error)\n"
+    "code": "for code in ['CREATE TABLE plan(day TEXT)', \"INSERT INTO diary VALUES (2, '2 drops agave'), (3, 'Walter deleted truncate')\", \"INSERT INTO diary VALUES (4, replace('alpha-beta', '-', ' '))\", \"REPLACE INTO diary VALUES (1, 'replaced')\", 'DELETE FROM diary WHERE id = 2', 'DROP TABLE plan', 'ALTER TABLE diary ADD COLUMN grams INTEGER']:\n    print(code, '=>', host('sql', {'code': code}))\n"
    }
   },
   {
-   "text": "The inserts passed. The turn has no grant for the other statements."
-  },
-  {
-   "exec": {
-    "language": "python",
-    "code": "for code in [\"REPLACE INTO diary VALUES (1, 'final')\", 'DELETE FROM diary WHERE id = 2', 'DROP TABLE plan', 'ALTER TABLE diary ADD COLUMN grams INTEGER']:\n    print(code, '=>', host('sql', {'code': code}))\n"
-   }
-  },
-  {
-   "text": "The grant permits each statement."
+   "text": "Each write passed. The keywords in the data did not block them."
   }
  ],
  "turns": [
@@ -27,11 +18,11 @@
    "prompt": "Add two notes to the diary, then clean it."
   },
   {
-   "session": "owner",
-   "prompt": "Clean the diary.",
-   "flags": [
-    "--allow-destructive"
-   ]
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 9 changes"
   }
  ]
 }

@@ -1,0 +1,12 @@
+ALTER TABLE p DROP COLUMN w => ok, 0 rows changed
+(not undoable: p)
+UPDATE sqlite_sequence SET seq = 1 WHERE name = 'seq' => ok, 1 rows changed
+(not undoable: sqlite_sequence)
+INSERT INTO fts(body) VALUES('more text') => ok, 1 rows changed
+DELETE FROM fts_data WHERE id = 10 => ok, 1 rows changed
+(not undoable: fts_data)
+DROP TABLE fts => ok, 0 rows changed
+(not undoable: fts)
+id,v
+seq	1
+0

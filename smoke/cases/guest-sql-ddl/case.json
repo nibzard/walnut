@@ -126,8 +126,10 @@
    ],
    "contains": [
     "ok, 1 rows changed",
-    "(not undoable: u)",
     "\"[1] a\\nx\""
+   ],
+   "excludes": [
+    "not undoable"
    ]
   },
   {

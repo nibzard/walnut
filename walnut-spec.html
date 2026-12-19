@@ -151,7 +151,7 @@ FROM expenses GROUP BY category;</code></pre>
 <h2>Operations</h2>
 <ol>
 <li><strong>Run the Rust executable.</strong> Use <code>walnut --help</code> to see the workspace, filesystem, WebAssembly, MCP, scheduling, and inspection commands.</li>
-<li><strong>Protect owner actions.</strong> Use <code>--allow-destructive</code> for a turn that can modify or remove existing data. Webhook delivery uses its own <code>--allow-delivery</code> permission.</li>
+<li><strong>Protect owner actions.</strong> Use <code>--allow-destructive</code> for a turn that can run a change without an undo. Each other change of the model gets an undo. Webhook delivery uses its own <code>--allow-delivery</code> permission.</li>
 <li><strong>Inspect deliverables.</strong> Use <code>walnut artifacts ID</code> to find the sources and producing turn. Use <code>walnut export ID PATH</code> to write the artifact.</li>
 <li><strong>Run a worker.</strong> Use <code>walnut tick</code> or install the supplied systemd timer. It wakes due schedules and paused turns.</li>
 <li><strong>Measure routing.</strong> Use <code>walnut usage</code> to compare calls, model time, and tokens with Luna routing enabled and disabled.</li>

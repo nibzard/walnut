@@ -1,0 +1,36 @@
+{
+ "prompt": "Change the skills.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "UPDATE skills SET body = body || ' NOTE' WHERE skill = 'sql'; DELETE FROM skills WHERE skill = 'batch'"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": ["sql", "SELECT count(*) FROM skills WHERE skill = 'batch'"],
+   "reply": "0"
+  },
+  {
+   "args": ["sql", "SELECT substr(body, -5) FROM skills WHERE skill = 'sql'"],
+   "reply": "NOTE"
+  },
+  {
+   "args": ["undo", "2"],
+   "reply": "undid turn 2: 2 changes"
+  },
+  {
+   "args": ["sql", "SELECT count(*) FROM skills WHERE skill = 'batch'"],
+   "reply": "1"
+  },
+  {
+   "args": ["sql", "SELECT count(*) FROM _undo"],
+   "reply": "0"
+  }
+ ]
+}

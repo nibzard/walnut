@@ -1,0 +1,42 @@
+1	1
+2	1
+3	1
+4	1
+1	agent-parent	agent-team-1	done	quoted
+2	agent-team-1	agent-team-2	done	quoted
+3	agent-parent	agent-team-3	done	quoted
+4	agent-parent	agent-team-4	done	quoted
+5	agent-withheld	agent-team-5	done	cannot read
+6	agent-team-5	agent-team-6	done	cannot read
+7	agent-second	agent-team-7	done	cannot read
+8	agent-later	agent-team-8	queued	NULL
+agent-parent	["local"]
+agent-team-1	["local"]
+agent-team-2	["local"]
+agent-team-3	["local"]
+agent-team-4	["local"]
+agent-withheld	["local"]
+[{"task": 1, "agent": "walnut-1", "budget": 1}]
+[[1, "done", "quoted"]]
+count(*)
+2
+[{"task": 3, "agent": "walnut-3", "budget": 1}]
+[{"task": 3, "agent": "walnut-3", "reused": true}]
+[[3, "done", "quoted"]]
+[[4, "done", "quoted"]]
+error: spawn is removed. Use delegate with wait false for work in the background
+[{"task": 2, "agent": "walnut-2", "budget": 1}]
+"alpha\nbeta\n"
+"alpha\nbeta\n"
+[{"task": 6, "agent": "walnut-6", "budget": 2}]
+error: directory reads unavailable or declined; no researchers started
+error: line 1: host('read_local', {'path': 'notes.txt'})
+RuntimeError: host_call denied by capability policy. Start a chat with walnut --allow-local
+error: line 1: host('read_local', {'path': 'notes.txt'})
+RuntimeError: host_call denied by capability policy. Start a chat with walnut --allow-local
+[{"task": 5, "agent": "walnut-5", "budget": 2}]
+[[5, "done", "cannot read"]]
+error: directory reads unavailable or declined; no researchers started
+[{"task": 7, "agent": "walnut-7", "budget": 3}]
+[[7, "done", "cannot read"]]
+[{"task": 8, "agent": "walnut-8", "budget": 4}]

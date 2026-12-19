@@ -1,0 +1,10 @@
+ok, 1 rows changed
+1	one+
+2	two
+10	1	x
+11	2	y
+12	1	z
+index	p_v
+trigger	c_add
+view	pv
+0

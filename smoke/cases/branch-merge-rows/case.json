@@ -1,0 +1,97 @@
+{
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id) ON DELETE CASCADE, w TEXT);\nINSERT INTO c VALUES(10,1,'x'),(11,2,'y');\nCREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END;\nCREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1;\nCREATE INDEX p_v ON p(v);\nCREATE INDEX p_id ON p(id);\n",
+ "replies": [
+  {
+   "id": "g",
+   "exec": {
+    "language": "wat",
+    "code": "(module\n  (import \"walnut\" \"effect\" (func $effect (param i32 i32 i32 i32) (result i32)))\n  (memory (export \"memory\") 1)\n  (data (i32.const 1024) \"{\\\"kind\\\": \\\"sql_exec\\\", \\\"arguments\\\": {\\\"code\\\": \\\"SELECT id FROM _wasm_branches WHERE label='trim'\\\"}}\")\n  (data (i32.const 2048) \"{\\\"kind\\\": \\\"branch_commit\\\", \\\"arguments\\\": {\\\"branch\\\": \\\"                \\\"}}\")\n  (func (export \"run\") (result i64)\n    (local $n i32)\n    (local.set $n (call $effect (i32.const 1024) (i32.const 96) (i32.const 8192) (i32.const 4096)))\n    (memory.copy (i32.const 5120) (i32.const 8197) (i32.const 16))\n    (memory.copy (i32.const 2099) (i32.const 5120) (i32.const 16))\n    (local.set $n (call $effect (i32.const 2048) (i32.const 70) (i32.const 8192) (i32.const 4096)))\n    (i64.extend_i32_u (local.get $n))))"
+   }
+  },
+  {
+   "text": "Committed."
+  }
+ ],
+ "turns": [
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "fork",
+    "trim"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id FROM _wasm_branches WHERE label='trim'"
+   ],
+   "save": "id"
+  },
+  {
+   "args": [
+    "wasm",
+    "branch",
+    "exec",
+    "$id",
+    "sql",
+    "DELETE FROM p WHERE id=2; DROP INDEX p_v; CREATE INDEX p_v ON p(id); CREATE INDEX p_extra ON p(id)"
+   ],
+   "contains": [
+    "ok, 0 rows changed"
+   ]
+  },
+  {
+   "session": "a",
+   "prompt": "Commit the branch."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT id, v FROM p ORDER BY id"
+   ],
+   "reply": "1\tone"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT id, w FROM c ORDER BY id"
+   ],
+   "reply": "10\tx"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT name, \"sql\" FROM sqlite_schema WHERE type='index' AND tbl_name='p' ORDER BY name"
+   ],
+   "reply": "p_v\tCREATE INDEX p_v ON p(id)",
+   "contains": [
+    "p_id\tCREATE INDEX p_id ON p(id)",
+    "p_extra\tCREATE INDEX p_extra ON p(id)"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT ok, json_extract(response,'$.committed') FROM _wasm_effects WHERE json_extract(request,'$.kind')='branch_commit' ORDER BY rowid"
+   ],
+   "reply": "1\t1"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "CREATE INDEX p_v ON p(v) | INSERT INTO \"c\" (rowid, \"id\", \"pid\", \"w\") VALUES (11,11,2,'y') | INSERT INTO \"p\" (rowid, \"id\", \"v\") VALUES (2,2,'two') | DROP INDEX IF EXISTS \"p_extra\" | DROP INDEX IF EXISTS \"p_v\""
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 5 changes"
+  }
+ ]
+}

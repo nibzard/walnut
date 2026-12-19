@@ -1,0 +1,44 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE public(k TEXT PRIMARY KEY, v REAL); INSERT INTO public VALUES('a', 1.5), ('b', NULL);",
+ "prompt": "Change the workspace with sqlite3.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "import sqlite3\nconn = sqlite3.connect()\nconn.executemany(\"INSERT INTO public(k, v) VALUES (?, ?)\", [(\"c\", 3.5), (\"d\", None)])\nconn.execute(\"UPDATE public SET v = 9 WHERE k = 'a'\")\nconn.execute(\"DELETE FROM public WHERE k = 'b'\")\nconn.executescript(\"BEGIN; INSERT INTO public(k) VALUES ('e'); INSERT INTO public(k) VALUES ('f'); COMMIT;\")\ntry:\n    conn.rollback()\nexcept sqlite3.OperationalError as error:\n    print(\"OperationalError\", error)\ntry:\n    conn.executescript(\"INSERT INTO public(k) VALUES ('g'); INSERT INTO public(k) VALUES ('a');\")\nexcept sqlite3.IntegrityError as error:\n    print(\"IntegrityError\", error)\nprint(conn.execute(\"SELECT group_concat(k, '') FROM (SELECT k FROM public ORDER BY k)\").fetchone())\n"
+   }
+  },
+  {
+   "id": "after",
+   "text": "undone"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(k || '=' || ifnull(v, 'null'), ' ') FROM (SELECT * FROM public ORDER BY k)"
+   ],
+   "contains": [
+    "a=9.0 c=3.5 d=null e=null f=null"
+   ]
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 6 changes"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(k || '=' || ifnull(v, 'null'), ' ') FROM (SELECT * FROM public ORDER BY k)"
+   ],
+   "contains": [
+    "a=1.5 b=null"
+   ]
+  }
+ ]
+}

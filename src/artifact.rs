@@ -323,7 +323,7 @@ impl Attachment {
             None => format!("/{name}"),
             Some(_) => free_path(tx, &name, id)?,
         };
-        track(tx, turn, true, &FS, |tx| {
+        track(tx, turn, &FS, |tx| {
             crate::wasm::vfs::write_bytes(tx, &path, &data)
         })?;
         let tables = match format.as_str() {

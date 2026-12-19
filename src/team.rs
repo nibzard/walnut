@@ -25,8 +25,7 @@ const LIMITS: [&str; 5] = [
     "deadline_seconds",
     "max_cents",
 ];
-pub const OPERATIONS: [&str; 8] = [
-    "spawn",
+pub const OPERATIONS: [&str; 7] = [
     "delegate",
     "wait",
     "send",
@@ -493,16 +492,6 @@ pub fn operation(
     let sender = parent.as_ref().map_or(session, |p| p.agent.as_str());
     let scope = format!("turn:{turn}");
     match name {
-        "spawn" => {
-            let assignment = spawn(db, session, &scope, args, parent.as_ref())?;
-            if grants.contains("local")
-                && parent.is_none()
-                && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
-            {
-                root_grant(db, &[assignment.task])?;
-            }
-            Ok(Some(assignment.to_string()))
-        }
         "delegate" | "wait" => {
             let mut waiting = db.column::<i64>(
                 "SELECT task FROM _team_waits WHERE turn=? AND call=? ORDER BY rowid",
@@ -518,16 +507,14 @@ pub fn operation(
                     }
                     let budget = raw(db, args, "budget")?.unwrap_or_else(|| "{}".into());
                     let isolate_raw = raw(db, args, "isolate")?.unwrap_or_else(|| "null".into());
-                    let assign = |spec: &str| {
-                        spawn(db, session, &scope, spec, parent.as_ref()).map(|a| a.task)
-                    };
+                    let mut fresh: Vec<Assignment> = Vec::new();
                     for i in 0..count {
                         let spec: Option<String> = db.scalar("WITH item(v,t) AS (SELECT ?1->(?2),json_type(?1,'$['||?2||']'))
                             SELECT CASE t WHEN 'text' THEN json_object('task',v->>'$','key',?3,'budget',json(?4),'isolate',json(?5))
                             WHEN 'object' THEN json_set(CASE WHEN json_type(v,'$.key') IS NULL THEN json_set(v,'$.key',?3) ELSE v END,'$.budget',json(?4),'$.isolate',coalesce(v->'$.isolate',json(?5))) END FROM item",
                             params![items, i, format!("{call}:{i}"), budget, isolate_raw])?;
                         let spec = spec.ok_or("give each task as text or a table")?;
-                        waiting.push(assign(&spec)?);
+                        fresh.push(spawn(db, session, &scope, &spec, parent.as_ref())?);
                     }
                     let verify: bool = db.scalar("SELECT coalesce(json_type(?1,'$.verify') NOT IN ('null','false') AND coalesce(?1->>'$.verify','') NOT IN ('',0),0)",
                         [args])?;
@@ -536,21 +523,30 @@ pub fn operation(
                             "SELECT json_object('task',?1,'depends_on',json(?2),'key',?3)",
                             params![
                                 VERIFY,
-                                deser_json::to_string(&waiting)?,
+                                deser_json::to_string(
+                                    &fresh.iter().map(|a| a.task).collect::<Vec<_>>()
+                                )?,
                                 format!("{call}:verify")
                             ],
                         )?;
-                        waiting.push(assign(&spec)?);
+                        fresh.push(spawn(db, session, &scope, &spec, parent.as_ref())?);
                     }
+                    let tasks: Vec<i64> = fresh.iter().map(|a| a.task).collect();
+                    if grants.contains("local")
+                        && !db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'false'", [args])?
+                    {
+                        root_grant(db, &tasks)?;
+                    }
+                    if db.scalar::<bool>(
+                        "SELECT coalesce(json_extract(?1,'$.wait') IN (0,'false',''),0)",
+                        [args],
+                    )? {
+                        let shown: Vec<String> = fresh.iter().map(ToString::to_string).collect();
+                        return Ok(Some(format!("[{}]", shown.join(", "))));
+                    }
+                    waiting = tasks;
                 } else {
                     waiting = ids(db, raw(db, args, "tasks")?)?;
-                }
-                if name == "delegate"
-                    && grants.contains("local")
-                    && parent.is_none()
-                    && !db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'false'", [args])?
-                {
-                    root_grant(db, &waiting)?;
                 }
                 for job in &waiting {
                     if !db.scalar::<bool>(

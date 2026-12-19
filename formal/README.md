@@ -71,13 +71,20 @@ and record the new [results](../notes/formal-verification.md).
 ## Check the Lean models
 
 Install Lean 4. The recorded run used Lean 4.36.0. Run each file from the
-repository root. Each command prints nothing on success. The four models
-cover grants, interruption, the outbox queue, and the policy for
-effects, branch merges, and compiled skills.
+repository root. Each command prints nothing on success. The five models
+cover grants, the grants of a helper of a team, interruption, the outbox
+queue, and the policy for effects, branch merges, and compiled skills.
 
 ```bash
 for f in formal/lean/*.lean; do lean "$f" || break; done
 ```
+
+`TeamGrants` models the permissions at the start of a helper turn. It
+checks that a helper gets reads only when its parent has them and the
+call does not withhold them, that a helper gets the Git view only when
+the journal of its parent has it, that a chain of helpers gets no read
+that its root lacks, and that commands, edits, and delivery never pass
+to a helper. It assumes that a turn logs only the grants of its start.
 
 ## Verify four runtime decisions
 

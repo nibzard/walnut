@@ -1,0 +1,5 @@
+ok, 0 rows changed
+1	one
+index	p_v	CREATE UNIQUE INDEX p_v ON p(v)
+view	pv	CREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1
+0

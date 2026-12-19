@@ -1430,6 +1430,174 @@ keyword check in Python SQL writes, and `spawn` without the local grant.
   the sha256 of the last build before the fixes. Compare two builds from
   scratch. Compare a build with a recorded sha256 only after
   `cargo clean -p walnut --profile ci`.
+
+## 2026-12-19 — Gate on reversibility
+
+The [note](notes/2026-12-19-reversibility-gate.md) lists each change and
+each proof. A turn without `--allow-destructive` now runs each SQL change
+that has an inverse in `_undo`. The grant is necessary only for a change
+without an inverse.
+
+- Gate on the inverse, not on the name of a statement. The sandbox
+  writes the inverse first. Then it compares the plan of the statement
+  with `_undo`. A changed table without an inverse stops the batch.
+- The SQLite authorizer reports the plan of a statement at prepare.
+  `rusqlite::Batch::next()` only prepares. Prepare once to read the
+  plan, stage the inverse, then prepare again and step.
+- A pre-pass prepare with triggers disabled does not report the tables
+  of trigger bodies and of foreign key actions. Use the real prepare
+  with the triggers on. It is the exact source for the tables to cover.
+- `db.authorizer()` takes `&mut Connection` in this rusqlite version. A
+  statement cannot stay alive when the authorizer is lifted. Walnut's
+  own pragmas need the authorizer lifted, because `pragma_table_list`
+  reads protected views under the policy.
+- In SQLite 3.55.0, the prepare of `DROP TABLE` on an fts5 table reports
+  a row-change action on the virtual table and `DropTable` on each
+  shadow table. Do not copy a table that the statement drops. Remove
+  the journal rows of the turn that target it, or `walnut undo` fails
+  on a table that no longer exists.
+- SQLite 3.45.1 of the host reports no action on the virtual table for
+  the same statement. Check a question about the authorizer on the
+  bundled version of SQLite, not on the version of the host.
+- A virtual table accepts no trigger. An fts5 table has no primary key
+  that SQLite reports. For a direct insert, read the largest rowid
+  first and record `DELETE … WHERE rowid>N`. For any other change, copy
+  the table before the statement and record the difference for each row.
+  If the count of new rows differs from the count of changed rows, roll
+  back to a savepoint and use the copy.
+- Shadow tables have the type "shadow" in `pragma_table_list`. They are
+  not ordinary tables. A change of a shadow table needs the grant.
+- An external-content table keeps its rows in another table, and a
+  contentless table keeps no content. Both have no cheap inverse. A
+  contentless table with `contentless_delete=1` accepts the direct
+  inverse for an insert.
+- The sandbox removes the undo triggers before a statement that alters
+  a table. Then it records the inverse from the column lists: an added
+  column, a renamed column, or a renamed table.
+- `DROP TABLE` removes a temporary trigger on the table without firing
+  it. Stage the rows and the definition before the statement. A delete
+  with a cascade fires the triggers of the child tables.
+- A failed batch rolls back with its journal rows. Read the count of
+  changed rows before you write a journal row. The old code read the
+  count after the insert into `_undo`, so a `CREATE` reported one
+  changed row.
+- A table without a primary key and without an alias of the rowid has
+  no inverse for a row change. The sandbox refuses the change with or
+  without the grant. A drop of that table has an inverse, because the
+  sandbox copies the rows.
+- `seed()` in `src/store.rs` runs only when the workspace version
+  differs from `SCHEMA_VERSION`. Schema 22 ships the new `sql` body.
+- A benchmark script that holds a message of the sandbox fails when the
+  message changes. `benchmark/messages.py` and `benchmark/guide/s2.py`
+  now hold the new contract.
+- Open limits: a merge that makes a unit grow gets no inverse. The drop
+  of a virtual table and a command of fts5 that changes its
+  configuration get no inverse. The copy path costs time in proportion
+  to the number of rows.
+
+## 2026-12-19 — Table-valued pragmas in a turn
+
+The first `pragma_table_list` in a process failed in a turn with "cannot
+read _learning_policy.pattern in this SQL scope". The
+[note](2026-12-19-reversibility-gate.md#table-valued-pragmas-in-a-turn)
+has the details. The case is `pragma-table-list`.
+
+- SQLite 3.55.0 reports the `Pragma` action and the column names of the
+  views at the first step of `pragma_table_list`, not at the prepare.
+  The authorizer then reads each view, also a view with a protected
+  name.
+- SQLite ignores a denial in that read. The statement ends without an
+  error. The sandbox reports the denial after the statement.
+- A connection keeps the column names of a view. The first
+  `pragma_table_list` in a process failed, and a later one passed. A
+  case needs a new process to show the defect.
+- The authorizer permits a read only while a statement with
+  `pragma_table_list` steps. The sandbox sets the flag for the step
+  after the last prepare. A direct read of a protected table beside the
+  pragma fails at the prepare, in each order.
+- The read returns column names only. The model can read the same
+  names in `sqlite_master`.
+- A C program that links `libsqlite3.a` of the build shows the
+  callbacks of the authorizer on the bundled SQLite. The SQLite of the
+  host (3.45.1) reports other reads at the prepare. Check on the
+  bundled version.
+
+## 2026-12-19 — One fork primitive
+
+`delegate` takes `wait: false` and `spawn` is removed for the model. A
+helper inherits the local reads of its parent at any depth. The
+[note](notes/2026-12-19-one-fork-primitive.md) has the rule and the
+cases.
+
+- SQLite 3.55.0 returns integer `0` for `->>` of a JSON `false`, and
+  integer `1` for `true`. The test `x->>'$.wait' IN ('false','0','')`
+  does not match a `false`. Use `json_extract(x,'$.wait') IN
+  (0,'false','')`.
+- Each reply of a smoke case has the call id `step` unless it sets
+  `id`. Two `delegate` calls in one turn then get the same request key.
+  The second fails with "request key already used by a different
+  assignment". Give each call its own `id`.
+- The stub provider answers with the first reply whose `for` is absent
+  or equals the session key. Put the untagged replies of a parent
+  before the tagged replies of its helpers.
+- A nested task is owned by the helper that queues it. The root gets
+  "wait only for your own assignments" for that task. The drain runs a
+  nested task in the same drain, so a joined `delegate` of a helper
+  returns before the parent continues.
+- `local: true` from a helper needs no question when the helper has the
+  grant. The check in `src/tools.rs` runs before the operation. It
+  reads the permissions of the turn.
+- `benchmark/permissions.py` keys a plan with a parent name by the
+  session key of `walnut run --session NAME`. A chat without a session
+  name needs `lab.model(plan)` without a parent. With the wrong key,
+  the provider returns no reply, and the turn ends without a question.
+- In Lean, `simpa … using h` is a tactic and not a term. Put it in a
+  `have` with a type. `simp` on `a && b && c = true` gives `(a ∧ b) ∧
+  c`, and `∧` parses from the right. `local` is a keyword, so a
+  constructor cannot have that name.
+
+## 2026-12-19 — SQLite access for Python
+
+`import sqlite3` works in the sandbox over the effect `db_query`. The
+[note](notes/2026-12-19-python-sqlite3.md) has the design, the
+differences from CPython and the cases.
+
+- A fake host of a differential test can hide a defect of the real
+  host. The fake host tolerated `BEGIN; …; COMMIT;` on one line. The
+  kernel refused it. Run each script in the real guest before you
+  write the case.
+- A regex on lines cannot split the statements of a SQL script. Use
+  the state machine of `sqlite3_complete`. It skips strings and
+  comments, and it keeps the body of a trigger whole.
+- `warnings.warn(message, Warning)` raises `TypeError` when the module
+  has its own class `Warning` that is not a subclass of the class of
+  Python. Keep the default category.
+- A replay that returns only the final expression makes print-style
+  code vacuous: the original and each candidate give `null`. Fall back
+  to the printed text.
+- After a ceiling or the budget stops a script, each further effect of
+  that script fails with the same error. Catch the first error and
+  stop.
+- A Python job that ends with an error loses its printed text. Catch
+  the error and print it.
+- There is no schema `public`. The tables of the owner live in `main`.
+  A public table is a table of `main` whose name does not start with
+  an underscore.
+- `WALNUT_CPYTHON_DAEMON=1` makes a turn start the daemon. A turn
+  connects without the flag when the socket exists. The key `daemon`
+  of a smoke case sets the flag and a socket in its scratch directory.
+  Stop the daemon in `commands`. Without a stop, it stops after 120
+  seconds without work.
+- `import sqlite3` costs 11 to 14 ms in a job. Four rows of 6,000,000
+  characters pass through the daemon in one script in 0.32 seconds.
+
+## 2026-12-19 — Complete inputs for Python
+
+The bullets of this section came from `main` (`aacc240` and `e042887`).
+They describe the build of their date, before the merge with the
+`sqlite3` module. The [note](notes/2026-12-19-complete-inputs.md) holds
+the design and the measurements.
+
 - Two Python calls of one turn with the same call ID are a replay. The
   kernel compares the request hash and stops with `nondeterministic wasm
   replay mismatch`. The scripted provider gives the ID `step` to a reply
@@ -1546,3 +1714,31 @@ keyword check in Python SQL writes, and `spawn` without the local grant.
   2026-12-16 the bump went to `main`, and the release waited for the
   check with a real provider. For the next release, keep the bump on a
   branch until each row passes, and merge it on the day of the tag.
+
+## 2026-12-19 — Merge of `main` into `context-recovery`
+
+The merge of `b6507fc` brings `walnut.query` and the file blocks into
+the branch that has `sqlite3`. The [note](notes/2026-12-19-python-sqlite3.md#addendum-after-the-merge-of-main-2026-12-19)
+compares the two typed paths.
+
+- Two branches can add private functions with the same name and
+  different signatures. The textual merge of `src/sandbox.rs` had no
+  conflict, and the build failed on duplicate definitions of `bind` and
+  `typed_query`. After a merge of a parallel branch, search for each
+  name that both sides add before you build. Keep the code of the other
+  branch as it is, and rename the function of this branch.
+- Two branches can add a capability that overlaps. A merge that drops
+  one of them loses the cases and the records that a session verified.
+  Keep both, describe each one in the skill text, and leave the choice
+  to the owner.
+- `sql/previous-defaults.json` must hold the hash of each body that a
+  build wrote into a workspace. Collect the hashes of both branches
+  before the merge, or a workspace of the other lineage keeps its old
+  skill text.
+- A fixture for an upgrade case must come from a build of the other
+  lineage. Build that commit in a scratch worktree with its own target
+  directory, make the workspace there, and copy the file. The case
+  `upgrade-from-23` has such a fixture.
+- A read-only open of a workspace in WAL mode creates `-wal` and `-shm`
+  files beside it. The file `-wal` is empty when no connection wrote.
+  Check its size before you copy a workspace as a fixture.

@@ -1,0 +1,35 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT);\nINSERT INTO p VALUES(1,'one'),(2,'two');\nCREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p(id), w TEXT);\nCREATE TRIGGER c_add AFTER INSERT ON c BEGIN UPDATE p SET v = v || '+' WHERE id = NEW.pid; END;\n",
+ "prompt": "Write rows with each conflict form.",
+ "replies": [
+  {
+   "exec": {
+    "language": "python",
+    "code": "for code in [\"INSERT OR REPLACE INTO p(id, v) VALUES(1, 'uno')\", \"REPLACE INTO p VALUES(2, 'dos')\", \"INSERT INTO p VALUES(2, 'two again') ON CONFLICT(id) DO UPDATE SET v = 'dos dos'\", \"INSERT INTO c VALUES(10, 1, 'x')\", \"INSERT OR IGNORE INTO p VALUES(1, 'ignored')\"]:\n    print(code, '=>', host('sql', {'code': code}))\n"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT id, v FROM p ORDER BY id"
+   ],
+   "reply": "2\tdos dos",
+   "contains": [
+    "1\tuno+"
+   ]
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 7 changes"
+  }
+ ]
+}

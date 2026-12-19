@@ -359,15 +359,15 @@ results = [b for k, b in journal('edit-local') if k == 'result']
 check('--allow-local does not permit an edit', rc == 0 and not (WORK / 'notes/out.txt').exists(), f'rc={rc} results={results} exists={(WORK / "notes/out.txt").exists()}')
 print('  edit with --allow-local:', [b[:200] for b in results])
 for label, flags, session in (('without a grant', [], 'destructive_none'), ('with --allow-destructive', ['--allow-destructive'], 'destructive_yes')):
-    plan(('exec', 'sql', f'CREATE TABLE {session}(x)'), ('exec', 'sql', f"INSERT INTO {session} VALUES (1), (2)"), ('exec', 'sql', f'UPDATE {session} SET x=3 WHERE x=1'), ('exec', 'sql', f"DELETE FROM {session} WHERE x=2"), ('final', 'after the changes'))
+    plan(('exec', 'sql', f'CREATE TABLE {session}(x, y)'), ('exec', 'sql', f"INSERT INTO {session} VALUES (1, 'a'), (2, 'b')"), ('exec', 'sql', f'UPDATE {session} SET x=3 WHERE x=1'), ('exec', 'sql', f"DELETE FROM {session} WHERE x=2"), ('exec', 'sql', f'ALTER TABLE {session} DROP COLUMN y'), ('final', 'after the changes'))
     rc, out, err = run('run', *flags, '--session', session, 'Change data')
     results = [json.loads(b)['output'] for k, b in journal(session) if k == 'result']
     rcq, left, errq = run('sql', f'SELECT group_concat(x) FROM {session}')
     print(f'  changes {label}: {[r[:90] for r in results]} table={left.strip()!r}')
     if flags:
-        check('--allow-destructive permits UPDATE and DELETE', rc == 0 and left.strip() == '3', f'rc={rc} results={results} table={left!r}')
+        check('--allow-destructive permits UPDATE, DELETE and a dropped column', rc == 0 and left.strip() == '3' and all(not r.startswith('error') for r in results), f'rc={rc} results={results} table={left!r}')
     else:
-        check('without a grant UPDATE and DELETE are refused and the rows stay', rc == 0 and any('allow-destructive' in r for r in results) and left.strip() == '1,2', f'rc={rc} results={results} table={left!r}')
+        check('without a grant UPDATE and DELETE get an undo, and a dropped column is refused', rc == 0 and any('allow-destructive' in r for r in results) and left.strip() == '3', f'rc={rc} results={results} table={left!r}')
 
 section('Webhooks')
 receivers = []

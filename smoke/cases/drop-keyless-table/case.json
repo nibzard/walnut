@@ -1,0 +1,38 @@
+{
+ "setup": "CREATE TABLE k(rowid, _rowid_, oid, v);\nINSERT INTO k VALUES(1,1,1,'a'),(2,2,2,'b');\n",
+ "prompt": "Remove the table.",
+ "replies": [
+  {
+   "exec": {
+    "language": "sql",
+    "code": "DROP TABLE k"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "sql",
+    "SELECT count(*) FROM sqlite_schema WHERE name='k'"
+   ],
+   "reply": "0"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT group_concat(replace(sql, char(10), ' '), ' | ' ORDER BY id) FROM _undo"
+   ],
+   "reply": "INSERT INTO \"k\" (\"rowid\", \"_rowid_\", \"oid\", \"v\") VALUES (1,1,1,'a') | INSERT INTO \"k\" (\"rowid\", \"_rowid_\", \"oid\", \"v\") VALUES (2,2,2,'b') | CREATE TABLE k(rowid, _rowid_, oid, v)"
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "reply": "undid turn 2: 3 changes"
+  }
+ ]
+}

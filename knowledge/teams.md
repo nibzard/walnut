@@ -73,15 +73,13 @@ Omit it to use the current grant. With Git access, use
 `request("repository", {"view": "diff", "path": "README.md"})`.
 Other views are `status` and `history`.
 
-An approved read grant extends to the parent's direct `delegate` assignments,
-including the verifier. Walnut records the path, device and inode for each
-assignment. A worker must run in that directory, including after a restart.
-A different root fails the assignment. File contents can change between
-reads. A background `spawn` receives the grant only when its arguments set
-`local` to `True`. The call then requests access in the same way. Without
-`local`, the helper gets no local reads. Nested delegation and message
-subscriptions receive no such grant. Children never inherit command approval, local edits,
-webhook delivery or `--yolo`. A child can run destructive SQL only when the
+An approved read grant extends to each `delegate` assignment, including the
+verifier, a background task and a nested one. Walnut records the path, device
+and inode for each assignment. A worker must run in that directory, including
+after a restart. A different root fails the assignment. File contents can
+change between reads. Message subscriptions, schedules and peer requests
+receive no such grant. Children never inherit command approval, local edits,
+webhook delivery or `--yolo`. A child can run SQL that has no undo only when the
 process that starts its turn has `--allow-destructive` or `--yolo`. A task
 from a model turn also needs that grant in the delegating turn. The same
 rules apply to a child in an isolated copy.
@@ -250,21 +248,23 @@ and records the overrun in `_team_events`. A required review needs a remaining
 budget to start. If the budget runs out first, the assignment fails and the
 draft remains unverified. Cancellation and deadlines still apply.
 
-For background work, use one call per line. Substitute the returned IDs.
+`delegate` joins the assignments unless you pass `wait: false`. The call
+then returns the assignments at once. Substitute the returned IDs.
 
 ```python
-request("spawn",{"task": "Count expenses","key": "counts"})
-request("spawn",{"task": "Check the count","depends_on": [1]})
+request("delegate",{"tasks": [{"task": "Count expenses","key": "counts"}],"wait": False})
+request("delegate",{"tasks": [{"task": "Check the count","depends_on": [1]}],"wait": False})
 request("wait",{"tasks": [1,2]})
 ```
 
-Pass `local: true` in a `spawn` call to give that helper the folder reads
-that you approve for it. A helper without it cannot read local files.
-A repeated spawn key in the same budget and owner scope reuses the task.
-Without a key, `spawn` uses the prompt. Dependencies can refer only to
-earlier siblings in that budget. Agents can only wait for or cancel their
-own assignments. Use `cancel_task` with a numeric `task` field. The owner
-can cancel any tree from chat or the shell.
+A task has no key unless you give one. Each task in a call gets the key
+`CALL:INDEX` otherwise, where `CALL` is the call id and `INDEX` is the
+position in the list. A repeated key in the same budget and owner scope
+reuses the task. Dependencies can refer only to earlier siblings in that
+budget. Agents can only wait for or cancel their own assignments. Use
+`cancel_task` with a numeric `task` field. The owner can cancel any tree
+from chat or the shell. The operation `spawn` is removed. Walnut returns an
+error that names `delegate` with `wait: false`.
 
 The runtime records work in protected SQLite tables. The model can query
 `_team_agents`, `_team_tasks`, `_team_dependencies`, `_team_budgets`,

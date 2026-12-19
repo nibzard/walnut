@@ -1,0 +1,13 @@
+Committed.
+del	committed	sql:5 fs:0
+1	one
+2	two
+10	1	x
+11	2	y
+id,v
+id,pid,w
+index	p_id	CREATE INDEX p_id ON p(id)
+index	p_v	CREATE INDEX p_v ON p(v)
+view	pv	CREATE VIEW pv AS SELECT id, v FROM p WHERE id = 1
+c
+0

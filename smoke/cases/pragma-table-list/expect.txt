@@ -1,0 +1,12 @@
+name	type
+_undo	table
+p	table
+pv	view
+name
+key_name
+error: batch rolled back: cannot read _undo. in this SQL scope. Use a permitted table
+error: batch rolled back: cannot read _undo. in this SQL scope. Use a permitted table
+[1] name	type
+_undo	table
+p	table
+pv	view

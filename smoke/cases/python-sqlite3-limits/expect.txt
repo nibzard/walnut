@@ -1,0 +1,9 @@
+rows OperationalError the statement returns more than 100000 rows. Add LIMIT and OFFSET, or aggregate
+exact 100000 (1,) (100000,)
+bytes OperationalError the statement returns more than 8 MiB. Select fewer columns or shorter text
+budget OperationalError more than 32 MiB of SQL data in one WASM call. Aggregate or filter the reads
+sizes [6000000, 6000000, 6000000, 6000000, 6000000]
+effects OperationalError exceeded 4096 db_query effects per WASM call. Use executemany(sql, rows) for many rows
+0	{"error":"the statement returns more than 100000 rows. Add LIMIT and OFFSET, or aggregate","class":"Operationa
+0	{"error":"the statement returns more than 8 MiB. Select fewer columns or shorter text","class":"OperationalErr
+0	{"error":"more than 32 MiB of SQL data in one WASM call. Aggregate or filter the reads"}

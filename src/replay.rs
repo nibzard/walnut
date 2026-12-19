@@ -195,7 +195,23 @@ fn compute(
                     }
                 }
             }
-            _ => Err("only host('reads', ...), mcp() and mcp_read() run in replay".into()),
+            (Some("db_query"), _) => {
+                let args: String =
+                    conn.scalar("SELECT coalesce(?1->'arguments', ?1)", [request])?;
+                let typed = sandbox::typed(conn, &args)?;
+                if !typed.readonly {
+                    return Err(
+                        "replay runs only reads. A replayed Python call cannot change the workspace".into(),
+                    );
+                }
+                let timeout = p
+                    .timeout
+                    .min(deadline.get().saturating_duration_since(Instant::now()));
+                sandbox::run_typed(conn, 0, &typed, Policy { timeout, ..p })?.response()
+            }
+            _ => Err(
+                "only host('reads', ...), sqlite3 reads, mcp() and mcp_read() run in replay".into(),
+            ),
         }
     })
 }

@@ -1,5 +1,0 @@
-{
-  "setup": "CREATE TABLE notes(t TEXT); INSERT INTO notes VALUES ('a');",
-  "prompt": "Delete all notes.",
-  "replies": [{"exec": {"language": "sql", "code": "DELETE FROM notes"}}, {"text": "done"}]
-}

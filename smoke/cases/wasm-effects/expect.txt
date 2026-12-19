@@ -1,10 +1,10 @@
 1	outbox_emit	0	{"kind": "outbox_emit", "arguments": {"outbox_kind": "webhook", "payload": {"url": "https://example.com/hook", "note": "turn"}}}	{"error":"outbox emit requires --allow-delivery","fatal":true}
 1	host_call	0	{"kind": "host_call", "arguments": {"operation": "read_local", "arguments": {"path": "notes.txt"}}}	{"error":"host_call denied by capability policy. Start a chat with walnut --allow-local","fatal":true}
 1	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT count(*) AS c FROM fx"}}	"[1] c\n1"
-1	sql_exec	0	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	{"error":"SQL write denied by capability policy. Start a new turn with --allow-destructive","fatal":true}
+1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	"ok, 1 rows changed"
 1	outbox_emit	1	{"kind": "outbox_emit", "arguments": {"outbox_kind": "webhook", "payload": {"url": "https://example.com/hook", "note": "turn"}}}	{"id":1,"key":"walnut-wasm-N-mail2-1"}
 1	host_call	1	{"kind": "host_call", "arguments": {"operation": "read_local", "arguments": {"path": "notes.txt"}}}	"alpha\nbeta\n"
-1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	"ok, 1 rows changed"
+1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "DELETE FROM fx"}}	"ok, 0 rows changed"
 1	clock_now	1	{"kind": "clock_now"}	<clock>
 1	sql_read	1	{"kind": "sql_read", "arguments": {"code": "SELECT 1+1 AS two"}}	"[1] two\n2"
 1	sql_exec	1	{"kind": "sql_exec", "arguments": {"code": "INSERT INTO fx VALUES (2)"}}	"ok, 1 rows changed"
@@ -27,7 +27,7 @@
 8	3	1	2
 agent-plain	result	10
 agent-plain	result	error: error while executing at wasm backtrace:
-agent-plain	result	error: error while executing at wasm backtrace:
+agent-plain	result	20
 agent-plain	result	error: error while executing at wasm backtrace:
 agent-plain	end	NULL
 agent-granted	result	39

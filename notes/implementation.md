@@ -1999,3 +1999,67 @@ and changed it from version 16 to version 17. It saved the managed backup
   [help and the daemon](#help-and-the-daemon-before-the-workspace-opens).
 - The live workspace is at version 18 since 08:08 UTC on 2026-12-16. See
   [the state on this machine](#state-on-this-machine).
+
+## Gate on reversibility (2026-12-19)
+
+The sandbox no longer refuses an `UPDATE`, a `DELETE`, a `DROP`, or an
+`ALTER` by the name of the statement. A change needs `--allow-destructive`
+only when it has no inverse. The records above that name the messages
+`this turn needs --allow-destructive permission` and `cannot delete rows
+from …` describe the build of their date. The
+[note](2026-12-19-reversibility-gate.md) holds the current rule and its
+cases. The case `delete-needs-grant` is now `row-writes-without-grant`.
+The case `sql-write-denied-next-step` is now `python-row-writes`.
+
+## Table-valued pragmas in a turn (2026-12-19)
+
+The first `pragma_table_list` in a process no longer fails in a turn
+with `cannot read _learning_policy.pattern in this SQL scope`. The
+authorizer permits a read while a statement with `pragma_table_list`
+steps. A direct read of a protected table beside the pragma still fails.
+The section [Table-valued pragmas in a
+turn](2026-12-19-reversibility-gate.md#table-valued-pragmas-in-a-turn)
+holds the cause and the results. The case is `pragma-table-list`.
+
+## One fork primitive (2026-12-19)
+
+The model has one operation to start helpers: `delegate`. The call joins
+its assignments unless it passes `wait: false`. The operation `spawn`
+returns an error that names `delegate`. A helper inherits the local
+reads of the session that queues it at any depth, unless the call sets
+`local: false`. The records above that describe `spawn` with
+`local: true` and "direct researchers" describe the build of their
+date. The [note](2026-12-19-one-fork-primitive.md) holds the rule, the
+case `delegate-local-read`, and the benchmark checks. The case
+`spawn-local-read` is removed. The schema version is 23.
+
+## SQLite access for Python (2026-12-19)
+
+`import sqlite3` works in the sandbox. `sqlite3.connect()` opens the
+workspace. The statements run in Rust as effects `db_query`, with typed
+values, parameters, an undo for each change and the gate of the turn.
+The case `python-sqlite-hint` is removed. The records above that name
+`No module named '_sqlite3'` describe the build of their date. The
+[note](2026-12-19-python-sqlite3.md) holds the design, the differences
+from CPython and the six cases. Replay returns the printed text of a
+Python program without a final expression. The schema version is 24.
+
+## Two typed paths and file blocks (2026-12-19)
+
+The merge of `main` (`b6507fc`) brings two features of a second session
+into this branch: `walnut.query(sql, params)` (`aacc240`) and file
+blocks for pasted files (`e042887`). `walnut.query` reads one statement
+and returns a list of dictionaries. It does not change the workspace.
+`import sqlite3` stays for reads and for changes with the gate of the
+turn and an undo. The `python` skill names both. The hint of
+`walnut.query` for a statement that is not a read, such as `VACUUM`,
+names `sqlite3.connect()`. The schema version is 25. A workspace of either lineage gets the merged
+text of the `python` skill. The case `upgrade-from-23` opens a workspace
+that the build of `main` made. After the upgrade, it reads and changes
+the workspace through `sqlite3`, and it reads through `walnut.query`.
+The sections above that give the schema versions 23 and 24 describe the
+build of their date. The notes [SQLite access for Python
+programs](2026-12-19-python-sqlite3.md#addendum-after-the-merge-of-main-2026-12-19)
+and [Complete inputs for Python
+programs](2026-12-19-complete-inputs.md) hold the details. Which typed
+path stays is open.

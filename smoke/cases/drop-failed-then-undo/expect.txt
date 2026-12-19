@@ -1,0 +1,5 @@
+DROP TABLE p => error: FOREIGN KEY constraint failed
+DROP TABLE x => ok, 0 rows changed
+1	a
+5
+0

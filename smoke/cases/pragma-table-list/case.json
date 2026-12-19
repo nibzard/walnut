@@ -1,0 +1,52 @@
+{
+  "setup": "CREATE TABLE p(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO p VALUES (1,'a'); CREATE VIEW pv AS SELECT id, v FROM p; CREATE VIEW _secret AS SELECT k AS key_name FROM _config; INSERT INTO skills VALUES ('tl','reads','SELECT name, type FROM pragma_table_list WHERE schema=''main'' AND name IN (''p'',''pv'',''_undo'') ORDER BY name');",
+  "prompt": "List the tables.",
+  "replies": [
+    {
+      "exec": {
+        "language": "sql",
+        "code": "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name IN ('p','pv','_undo') ORDER BY name"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "SELECT name FROM pragma_table_info('_secret')"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "SELECT count(*) FROM pragma_table_list, _undo"
+      }
+    },
+    {
+      "exec": {
+        "language": "sql",
+        "code": "SELECT count(*) FROM _undo, pragma_table_list"
+      }
+    },
+    {
+      "text": "done"
+    },
+    {
+      "exec": {
+        "language": "skill",
+        "code": "tl"
+      }
+    },
+    {
+      "text": "done"
+    }
+  ],
+  "turns": [
+    {
+      "session": "first",
+      "prompt": "List the tables."
+    },
+    {
+      "session": "second",
+      "prompt": "Read the list."
+    }
+  ]
+}
