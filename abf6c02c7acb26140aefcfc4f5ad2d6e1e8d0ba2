@@ -1,0 +1,48 @@
+# Context
+
+## Background
+The Antigravity audit of 4932c2d looked for duplicated and
+oversized code in this repository. From 2026-12-17 to
+2026-12-18, two rounds implemented its reductions and fixed
+the defects that the proofs showed. The note of the audit has
+each defect, each change, and each proof.
+
+## Why This Way
+- This commit holds the state of the final verification of the
+  audit: 21,445 lines in src/, 93 smoke cases, and schema 20.
+  Two bug fixes of 2026-12-19 changed eight of these files
+  after that verification. They are in the next commit. For
+  this reason eight files of this commit hold an earlier text
+  than the working tree of 2026-12-19.
+- Round 1 took each reduction that saved lines. Round 2 took
+  the other 35 items of the audit. The shared helpers of round
+  2 add lines: 20,928 became 21,445.
+- The scored common table expression in sql/skills.sql is
+  MATERIALIZED. Without it, the eight-all query was slower:
+  8,260 became 12,332 microseconds.
+
+## Verification on this commit
+On 2026-12-19 I built this commit in a git worktree at
+10:36 UTC. The four commands of CI pass, with 93 of 93 smoke
+cases. The binary has the sha256 f8f614ae. The audit note
+records the same sha256 for the last complete build of the
+audit state. For this reason the compiled inputs of this
+commit are the same as those of that build. The line counts
+that the note records were also the same.
+
+## Gotchas
+- notes/2026-12-17-paired-review.md is not in the commit. The
+  reason is the same as on 4932c2d: the repository is public,
+  and the file lists defects of another project with file and
+  line.
+- The note of the audit records two incidents: development
+  builds that opened the default workspace, and proof drivers
+  that made real model calls.
+- A build in the worktree replaced target/ci/walnut of the
+  main tree. Cargo did not build it again until
+  `cargo clean -p walnut --profile ci`.
+
+## Related
+- notes/2026-12-18-audit-fixes.md
+- learnings.md, the section of 2026-12-18
+- ohya session antigravity:05b0ff2c233cb6a22d24cb1722f9204f:65a8db26-e8cc-40ae-bbb9-17d0be3c92e3
