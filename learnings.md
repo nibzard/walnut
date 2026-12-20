@@ -1747,3 +1747,28 @@ compares the two typed paths.
 - A read-only open of a workspace in WAL mode creates `-wal` and `-shm`
   files beside it. The file `-wal` is empty when no connection wrote.
   Check its size before you copy a workspace as a fixture.
+
+## 2026-12-20 — Dependency audit and the CPython digest
+
+The [dependency report](/notes/2026-12-17-walnut-dependency-research.md)
+listed risks on 2026-12-17. This session closed two of them.
+
+- RustSec published three `wasmtime` 51.0.1 advisories on 2026-12-19,
+  two days after a clean audit. The fixed release was not on crates.io
+  on 2026-12-20. `deny.toml` ignores them with a reason each, because
+  none matches the configuration: no async support, Cranelift and not
+  Winch, and no `gc` feature. A feature that a dependency turns on
+  (`async` through `wasmtime-wasi`) is not the same as a feature that
+  Walnut uses. Search `src/` for the call before you rate an advisory.
+- The default CPython download now has a stored SHA-256 hash.
+  `install-cpython --sha256 HEX` checks a `--path` zip or a `--url`
+  download. Each archive entry has a cap of 64 MiB and the archive a cap
+  of 256 MiB. GitHub publishes the digest of a release asset in the
+  `digest` field of the release API. Compare it with a hash of your own
+  download before you store it.
+- A smoke case cannot test the default download, because `tls::download`
+  accepts only HTTPS and the fake provider serves HTTP. The case
+  `install-cpython-digest` tests the check through `--path`.
+- A smoke case that measures request lengths breaks when the day name
+  changes. The model request holds "Local time Sunday ...". Remove the
+  day name in `expect.sql` before you measure, as `paste-file` does.

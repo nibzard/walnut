@@ -1,0 +1,86 @@
+{
+ "python": "cache",
+ "config": {
+  "cpython_auto_install": "0"
+ },
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "no-python.zip",
+    "--sha256",
+    "0000000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "status": 1,
+   "error": "Walnut · CPython archive sha256 88c0f2d93a4529bde76104099453404357357138ccc1ad45e5cf70fbb626929b does not match the expected 0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "no-python.zip",
+    "--sha256",
+    "88C0F2D93A4529BDE76104099453404357357138CCC1AD45E5CF70FBB626929B"
+   ],
+   "status": 1,
+   "error": "Walnut · extracted archive is missing python.wasm and lib/"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME",
+    "--sha256",
+    "88c0f2d93a4529bde76104099453404357357138ccc1ad45e5cf70fbb626929b"
+   ],
+   "status": 1,
+   "error": "Walnut · --sha256 needs a .zip file or a URL"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "no-python.zip",
+    "--sha256",
+    "abc"
+   ],
+   "status": 1,
+   "error": "Walnut · usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]"
+  },
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "big-entry.zip"
+   ],
+   "status": 1,
+   "error": "Walnut · archive entry python.wasm exceeds 64 MiB"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "python",
+    "print(6*7)"
+   ],
+   "reply": "42"
+  }
+ ]
+}

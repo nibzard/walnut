@@ -979,10 +979,20 @@ simple totals and counts, Walnut recommends a direct SQL query.
 
 Python runs on CPython 3.15 inside a WebAssembly sandbox. Walnut downloads
 the interpreter on first use and stores it in `~/.cache/walnut/cpython-wasi`.
-If the download fails, Walnut reports `invalid Zip archive`. In that case,
-download `python-3.15.2-wasi_sdk-33.zip` from the
+Walnut compares the SHA-256 hash of the download with the hash of the
+release and refuses a different file. If the download fails, Walnut
+reports `invalid Zip archive`. In that case, download
+`python-3.15.2-wasi_sdk-33.zip` from the
 [release page](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2).
-Then install the file with `walnut wasm install-cpython --path PATH`.
+Then install the file with this command:
+
+```sh
+walnut wasm install-cpython --path PATH \
+  --sha256 b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888
+```
+
+`--sha256` also checks a file from `--url`. Without `--sha256`, Walnut
+checks only the default download.
 
 The interpreter has no direct access to your files or to the network. It
 reads and writes `/workspace`, a file store inside the workspace database.

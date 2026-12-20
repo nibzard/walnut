@@ -87,7 +87,7 @@
     "install-cpython",
     "--help"
    ],
-   "reply": "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]"
+   "reply": "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]"
   },
   {
    "args": [
