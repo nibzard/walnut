@@ -1,196 +1,166 @@
-# Walnut recommendations from a real workspace
+# Give Walnut's Python programs access to complete inputs
 
-Date: 2026-12-18. Evidence: a read-only snapshot of `/home/agent/.walnut.db`
-(6 sessions, 2026-12-17 to 2026-12-18). Detailed findings are in
-[the workspace review](2026-12-18-walnut-db-review.md). The principles are in
-[the intent](../knowledge/projects/walnut/intent.md).
+Reviewed on 2026-12-18. Revised on 2026-12-19 against `9a33f49`.
 
-## Summary
+In turn 239, Walnut made 123 database reads to recover one failed command.
+The command was already in the journal. Python retrieved it as hexadecimal
+text in pieces of 225 characters.
 
-The infrastructure works: the journal, undo, memory, the sandbox, and recall.
-The weak parts are hand-built judgment logic: a keyword permission check, a
-classifier reviewer with a narrow evidence window, a regex learning trigger,
-and a custom tool grammar with output caps. These parts cause the bugs and
-most of the waste. The recommendation is to keep the infrastructure, delete
-the judgment logic, and measure each deletion on tasks from the user's own
-journal.
+**Start by separating the data Python can process from the text the model
+sees.** Keep the existing CPython runtime in WebAssembly (Wasm). Add typed,
+parameterized reads through Rust. Then make pasted files available through
+`/workspace`. Measure each change separately.
 
-## Verdict by promise
+The [workspace review](2026-12-18-walnut-db-review.md) covers six sessions
+from December 17 and 18. It shows where Walnut repeated work. It cannot
+tell us how often other workspaces encounter the same problems.
 
-| Promise | Delivered | Evidence |
-|---|---|---|
-| Save evidence and deliverables | Yes | `_log`, `_wasm_effects`, and `_undo` hold every call, effect, and inverse. |
-| Continue from committed steps | Yes, at a high cost | Recall found the `zping` work. Re-reads and cache misses cost tokens. |
-| Verify the answer independently | Partly | The reviewer sees only this turn's tool output. |
-| Turn recurring inference into computation | No | `skills` holds only the 32 seeds. No proposal, specialization, or skill run exists. |
-| Enforce permissions in the runtime | Yes, with 2 bugs | False-positive `DROP` check. `spawn` does not grant file access. |
+## What to keep
 
-## Findings that drive the recommendations
+The journal helped Walnut resume the `zping` work across sessions. The
+reviewer could check the edits on disk and inspect the logged test results.
+Memory supplied facts from earlier turns. The workspace recorded inverse
+statements for the diary changes.
 
-### Bugs
+Two defects from the review now have [fixes and smoke cases](2026-12-19-review-bug-fixes.md).
 
-1. **Keyword check in Python SQL writes.** `is_destructive_sql` in
-   `src/wasm/runtime.rs` matches `DROP`, `DELETE`, `ALTER`, `TRUNCATE`, and
-   `REPLACE` as substrings of the whole SQL text, data included. The food
-   import contained "2 drops agave". The runtime denied a plain `CREATE TABLE`
-   plus `INSERT`. The direct `sql` path uses the SQLite authorizer in
-   `src/sandbox.rs` and allowed the same kind of statement at turn 483. The
-   agent then told the user to enable `--allow-destructive`, which was not
-   necessary. In a chat, `/permissions` accepts only `read` and `ask`, so the
-   user cannot grant the flag without a restart and a new session.
-2. **`spawn` ignores `local: true`.** Only `delegate` writes `_team_roots`
-   (`src/team.rs`, near line 533). Helper task 3 got `["destructive"]` from
-   the parent's `yolo`, but not `local`. It could write but could not read
-   files, so its review was empty.
+- The SQLite authorizer now checks Python writes. An insert containing
+  "2 drops agave" no longer needs permission to drop a table.
+- A direct `spawn` can request local reads with `local: true`. Omitting
+  `local` grants no file access. A helper cannot pass the grant to a child.
 
-### Mechanics
+Keep the current permission rules. The [sandbox](../src/sandbox.rs)
+reports some schema changes as impossible to undo. A branch can isolate
+a trial, but it cannot restore a table dropped in the live workspace.
+Neither fix requires merging `spawn` and `delegate`.
 
-1. **Review loop.** `review` in `src/decisions.rs` sends only the current
-   turn's tool outputs as evidence: 4,000 characters for each result and
-   19,000 in total. Facts from memory or earlier turns look unsupported.
-   All 4 food turns with tool calls were rewritten.
-   - Turn 497 was a real catch: the draft hid a failed `UPDATE`.
-   - Turns 465 and 483 were mostly rewording. Turn 483 removed a correct
-     target BMI (26.0 = 90 / 1.86²).
-   - Each rewrite is a second full answer and adds 7–10 s.
-   - Coding turns 2, 173, and 239 scored `contradicted` at 0.45–0.49, below
-     the 0.7 flag, so the review had no effect there.
-2. **History and cache.** `sql/history.sql` keeps only the user message and
-   the final answer of a completed turn. Later turns must re-read `_log`. In
-   turn 239, 30 of 61 calls had only 2,770 cached tokens (the instructions)
-   or 0. Uncached input was 521 k of 1.03 M tokens. Hypothesis, not
-   verified: replayed reasoning items or the provider break the cached
-   prefix.
-3. **Tool grammar and caps.** `host('reads')` returns a text table capped by
-   `max_chars` (8,000). The agent made 123 reads in turn 239 to get its own
-   failed command back from `_log` as hex, and 26 reads in turn 523 for the
-   pasted CSV. Grammar errors such as "use a list of up to eight file or
-   artifact reads" also cost calls.
-4. **Pasted data.** A pasted 17.8 kB CSV stays in `_log`. It never becomes
-   an `_inputs` table, so the `spreadsheets` skill pointed at an empty
-   table.
-5. **Routing.** Turn 515 (207 CSV rows plus analysis) routed to `low`
-   effort at 0.83. The model then typed 55 daily totals into a Python
-   literal. All 55 were correct, but no code parsed the data.
-6. **Learning trigger.** `sql/repeated.sql` promotes only `_team_drafts`
-   queries that match a regex for `SELECT agg(col) FROM t WHERE col op
-   NUMBER`. Food logging uses inserts and string dates, so it never
-   qualifies. The model never called `specialize`.
-7. **Helper cost.** Two read-only `ohya-cloud` review helpers used 557,363
-   tokens. One used 427 k input tokens in 41 calls.
+## First change — return typed rows to Python
 
-### What works
+Today, [the Python interface](../src/wasm/cpython.rs) returns text from
+both `walnut.reads()` and `host("reads", ...)`. The [Rust host](../src/wasm/runtime.rs)
+defaults to 50 rows and 8,000 characters for this path. Those limits help
+keep model responses short. They also force Python to reconstruct data
+before it can use it.
 
-- The journal recovered the `zping` work across sessions. The claimed edits
-  exist on disk, and the logged test and Clippy runs passed.
-- `_undo` holds inverse SQL for every insert and update.
-- `walnut_memory` facts reach later turns as context.
-- The terminal token footer matches `_usage` exactly.
+Add a read-only function to the existing `walnut` module. This proposed
+example checks a saved command against a known copy without printing
+either command. The example uses a test table.
 
-## Principle
+```python
+import walnut
 
-Apply the Bitter Lesson: give the model general capabilities and let compute
-and data do the work. Treat two kinds of code differently:
+rows = walnut.query(
+    "SELECT command FROM saved_commands WHERE turn = ?",
+    [239],
+)
+with open("/workspace/expected.txt", "rb") as source:
+    expected = source.read()
+print(len(rows) == 1 and rows[0]["command"].encode("utf-8") == expected)
+```
 
-- **Infrastructure** gives the model abilities: the SQLite journal, undo,
-  branches, the WASM sandbox, and runtime checks on irreversible effects.
-  Keep it and make it stronger.
-- **Judgment logic** encodes human guesses about what the model should do:
-  keyword checks, fixed review questions, thresholds, regex learning
-  triggers, effort routing, and tool grammar rules. Delete it unless an
-  evaluation shows that it pays for itself.
+- Rust binds the parameters and checks one read-only statement under the
+  existing policy. Keep the SQLite connection and transactions in Rust.
+- Return named fields. Preserve integers, real numbers, text, bytes, and
+  null values. Raise an error on denial or failure.
+- Keep time and memory limits. If the result exceeds the computation
+  budget, fail explicitly. A partial result can produce a plausible but
+  incorrect total.
+- Keep the display limits and existing text functions. Record the read
+  for replay. Measure journal growth as well as model input.
 
-## Recommendations
+This proposal needs no new dependency. The current Python build lacks
+`_sqlite3`. The existing host can execute the query. The new work is to
+bind values and transfer typed results across the Wasm boundary. Leave
+writes, shell access, and the other tools unchanged.
 
-1. **Gate on reversibility, not on keywords.** Every workspace write can be
-   undone or run on a branch. Allow all workspace writes, including
-   `UPDATE`, `DELETE`, and `DROP`. Keep permission prompts only for
-   irreversible effects: network calls, the outbox, and local files. This
-   removes `is_destructive_sql`, the false positive, and the restart dead
-   end.
-2. **Give one general tool.** Replace the `exec` languages, `request()`
-   descriptors, `host()`, and the list rules with plain Python that has a
-   real `sqlite3` connection, `/workspace` files, and a shell. Remove the
-   output caps for reads into Python. Save a pasted table as a file in
-   `/workspace`.
-3. **Keep full context and let the model compact.** Keep earlier tool
-   results in an append-only history so the cached prefix stays valid. Let
-   the model call `compact` when the context fills (`context_mode` 2
-   already supports this). Measure the cache hit rate before and after.
-4. **Verify by computation.** Replace the classifier reviewer with checks
-   that execute: re-run the query, run the tests, recompute the totals.
-   Where a model judgment is still necessary, give it the full transcript
-   and spend compute on independent samples and a vote. Remove the fixed
-   questions and thresholds.
-5. **Learn by search over the journal.** Add a background job that:
-   1. Finds recurring tasks in `_log`.
-   2. Asks the model to write a skill as a program.
-   3. Replays the program on previous inputs and on new inputs with the
-      existing replay machinery.
-   4. Promotes the program only when it matches on correctness, latency,
-      and tokens.
+**First test.** Recover the complete command from turn 239 in one Python
+query. Compare the bytes with the original. Add smoke cases for more than
+50 rows, a value longer than 8,000 characters, quoted parameters, nulls,
+binary data, denied reads, attempted writes, and budget exhaustion.
 
-   This replaces the regex in `sql/repeated.sql`. Food logging is a test
-   case: after a few days it should become a `log_meal` program.
-6. **Use one fork primitive for helpers.** A helper inherits the parent's
-   grants or fewer, never more. Merge `spawn` and `delegate`. This removes
-   the bug where a helper can write but cannot read.
-7. **Let the main model choose effort and skills.** Remove the Luna router.
-   It routed the CSV turn to `low` effort. Keep it only if the evaluation
-   shows a saving without a loss of quality.
+## Second change — make pasted data available as a file
 
-## How to decide what to delete
+In turn 515, the model copied 55 daily totals into Python by hand.
+All 55 matched the 207 rows of comma-separated values (CSV). The
+calculation still depended on the model transcribing the input correctly.
+In turn 523, Walnut made 26 reads to recover the CSV from the journal.
 
-Build the evaluation set from the user's own `_log`: real tasks with
-outcomes that you can check.
+Reuse the [file import path](../src/artifact.rs) for a paste with clear
+file boundaries. Preserve the original input in the journal. Give Python
+a unique path under `/workspace` and make that path available on later
+turns. Leave ordinary chat text alone.
 
-1. Score the current build on quality, latency, input tokens, and uncached
-   tokens.
-2. Remove one piece of judgment logic.
-3. Score the build again.
-4. Keep the deletion if quality holds, even if cost rises a little. Model
-   cost falls over time.
-5. Track the lines of code removed as a progress metric.
+Python can already use the standard library once the file exists.
 
-## Order of work
+```python
+import csv
 
-1. Reversibility gating, and merge `spawn` into `delegate`. These are
-   small changes that fix both bugs. Add a smoke case for each: an insert
-   with "drops" in the data, and a spawned helper that reads a local file.
-2. Full Python access to SQLite, and pastes saved as files.
-3. Append-only context with compaction by the model. Measure the cache hit
-   rate.
-4. Replace the reviewer with re-execution and voting.
-5. The background learning job. This step delivers "turn inference into
-   computation".
+with open("/workspace/meals.csv", newline="") as source:
+    print(sum(1 for row in csv.DictReader(source)))
+```
 
-Steps 1–3 mostly delete code. Step 5 is the only large new feature, and it
-learns from the accumulated data through search, not from fixed rules.
+**First test.** Parse all 207 rows and reproduce the 55 daily totals.
+Change one input amount and check that only the expected total changes.
+Repeat in a new session without reading the paste back in chunks.
 
-## Update of 2026-12-19
+## How to measure the changes
 
-Both bugs are fixed with small changes. `is_destructive_sql` is replaced
-by the SQLite authorizer (`sandbox::destructive` in `src/sandbox.rs`).
-`spawn` gives local reads to its helper when the call sets `local: True`.
-Each fix has a smoke case. See
-[the bug fixes](2026-12-19-review-bug-fixes.md). The fix of `spawn` keeps
-the old default: a call without `local` gives no grant.
+1. Recreate the tasks in [isolated workspaces](../benchmark/README.md).
+   Use synthetic fixtures for private data. Record expected results
+   independently of the model's answers.
+2. Run the current build first. Keep the starting data, model, and grants
+   fixed. Repeat each task to measure variation.
+3. Change one feature at a time. Compare results and committed effects
+   before comparing elapsed time, host calls, total and uncached input
+   tokens, output tokens, and journal size. Include helper calls.
+4. Reject changes that lose data, bypass permissions, or report failed
+   work as complete. Report the cost and quality differences for each task.
 
-Step 1 of the order of work still has two parts: reversibility gating and
-the merge of `spawn` into `delegate`.
+## What to test next
 
-## Out of scope
+### Learn one recurring task
 
-Terminal layout and paste display were set aside. Examples: the stacked
-tables below 66 columns, long answers, and the echo of a 207-line paste.
-They do not affect the runtime mechanics.
+The workspace contained only the 32 seed skills. No skill ran or became
+specialized. The [reuse query](../sql/repeated.sql) looks for repeated
+team drafts. The diary workflow includes inserts and corrections.
+
+Start with an editable `log_meal` procedure. Use earlier entries to design
+it and reserve later entries for testing. Run it on isolated copies.
+Compare the rows it adds or changes, including a correction and a retry.
+Check that a retry creates no duplicate. Measure how often Walnut can use
+the procedure and when it must ask the model for help.
+
+This tests the [project goal](../knowledge/projects/walnut/intent.md) of
+turning recurring work into computation before we build a background job
+to search every journal.
+
+### Verify claims against committed results
+
+The reviewer caught a failed `UPDATE` in turn 497. In turn 483, it removed
+a correct calculation that depended on earlier facts. Each rewrite took
+another 7–10 seconds.
+
+Use both turns as tests. Check a claimed write against its journal result
+and the stored rows. Recompute a numerical claim from its source values.
+Give the reviewer relevant earlier evidence for claims that still require
+judgment. Measure missed failures and unnecessary rewrites separately.
+
+### Test history and routing independently
+
+In turn 239, 30 of 61 calls reused at most 2,770 cached tokens. Compare
+the [current history](../sql/history.sql) with retained tool results and
+model-directed compaction. Inspect the first difference between successive
+requests. A higher cache hit rate can still leave more uncached tokens
+if the prompt grows.
+
+Luna selected low effort for turn 515. All 55 totals were correct.
+Repeat the task with the same data access and vary only the routing
+decision. Include the cost of choosing the route.
 
 ## Open questions
 
-- Does any part of Walnut depend on `UPDATE` being treated as destructive?
-- What breaks the prompt cache in turn 239: replayed reasoning items or the
-  provider?
-- What does the Luna router save in tokens and latency compared with
-  routing by the main model?
-- How many repeated tasks does the background learning job find in this
-  journal, and how many of its programs pass replay?
+- How large can a typed result be before Python needs to read it in batches?
+- How can the terminal distinguish a file paste from a message that mixes
+  instructions and data?
+- What caused the cache misses in turn 239?
+- How often does a verified diary procedure work on unseen entries?

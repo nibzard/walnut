@@ -1495,6 +1495,11 @@ without an inverse.
   configuration get no inverse. The copy path costs time in proportion
   to the number of rows.
 
+- 2026-12-19. [Python reads](src/wasm/cpython.rs) return text under the
+  [host's display limits](src/wasm/runtime.rs). Turn 239 used 123 reads
+  to recover one command. The [revised recommendations](notes/2026-12-18-walnut-recommendations.md)
+  propose a separate read path for typed values through the existing host.
+
 ## 2026-12-19 — Table-valued pragmas in a turn
 
 The first `pragma_table_list` in a process failed in a turn with "cannot
