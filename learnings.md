@@ -1855,3 +1855,33 @@ See [the record](notes/guide-checks.md#a-sandbox-defect-in-the-candidate).
   candidate `a7effa8` passed 25 of 26 rows and had this defect.
 - Two sessions that append a section at the end of `learnings.md` on two
   branches get a conflict at the merge. Keep both sections.
+## 2026-12-20 — A skill that the code adds
+
+The preview of `9bab467` failed three checks in `benchmark/backup.py`
+and `benchmark/upgrade.py`. One stale expectation caused each. Since
+`4932c2d`, `seed()` adds the skills `context_index` and `recover_result`
+in code. A fresh workspace holds 34 skills, and `sql/seeds.json` lists
+32. Commit `9ccc3ee` repairs the two scripts. See
+[the record](notes/guide-checks.md#the-checks-on-the-tip-of-the-branch).
+
+- A seed file is not the only source of shipped skills. A check that
+  compares a workspace with the seeds must read each place that ships a
+  default. `CODE_SKILLS` in the two scripts is a copy of `seed()`. A third
+  skill in code makes two checks fail, and that is the signal to extend
+  the list.
+- A build changes and its check scripts must change with it. Commit
+  `4932c2d` changed `seed()` and left the two scripts. Run each release
+  check after a change of the seeds.
+- The upgrade check reads the history with `git log --all`. A checkout
+  that has an unmerged branch gives two false failures on a binary that
+  does not contain that branch. Pass `--history PATH` with a clone of one
+  branch. That folder needs a working tree, because the script reads
+  `sql/previous-defaults.json` from it.
+- A tool in `/tmp` does not stay. The script of the TLA+ checks looks for
+  `/tmp/wal-tlc.jar`, and the file was gone. `formal/README.md` names the
+  jar and its hash. Compare the hash before you use a copy, and keep the
+  copy with the other release files.
+- Run the free checks on a preview before the merge. The merge commit has
+  the same executable when `main` changed no file of the executable since
+  the merge base. Check that with `git diff --stat MERGE_BASE MAIN -- src
+  sql Cargo.toml Cargo.lock`.

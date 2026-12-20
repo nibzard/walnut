@@ -1185,14 +1185,117 @@ and a new executable needs its own run.
 
 ### Two ways to `v0.4.0`
 
-The table shows the state of each way on 2026-12-20 at 12:40 CET.
+The table shows the state of each way on 2026-12-20 at 12:35 CET.
 
 | Way | State |
 | --- | --- |
 | Tag `a7effa8` as `v0.4.0` | Withdrawn. The executable has the two defects above. |
 | Tag the tip of `main` as `v0.4.0` | The branch `context-recovery` must be in `main` first. The other session merges only on the word of the user. A merge conflicts in `learnings.md` only. Then: a new candidate, the 26 rows again with live checks near 2.23 dollars, new release notes, and one run of the kit by the person on the new executable. |
 
-I build a preview candidate of `9bab467` on 2026-12-20 and run the checks
-that cost no money. The code of the merge commit must equal the code of
-`9bab467` for the results to carry over.
+I built a preview candidate of `9bab467` on 2026-12-20 and ran the checks
+that cost no money. The section below holds the results.
+
+### The checks on the tip of the branch
+
+I built `9bab467` with
+`bash benchmark/package.sh 9bab467 /tmp/wal-release/candidate-9bab467`, from
+11:32:01 to 11:37:34 UTC. The executable is `831fff3cc6510e7f` and the
+archive is `29f8bcf081357c73`. The executable writes schema 26. In a
+private workspace, `walnut wasm run r7 run` printed `7` with the compiled
+bytes of another module in the row of `r7`. The column `precompiled` stays
+NULL.
+
+Each script uses the scripted provider. The commands are in
+`/tmp/wal-rel/final-run-tip.sh`, a copy of `/tmp/wal-release/final-run.sh`.
+
+| Row of the checklist | Result on `831fff3c…` |
+| --- | --- |
+| Source and archive | Pass. The archive agrees with its unpacked files. |
+| Upgrade, invalid old data | 242 of 242 checks with the script of commit `9ccc3ee`. The script of `main` reported 241 of 242. |
+| Backup and recovery | 84 of 84 checks with the script of commit `9ccc3ee`. The script of `main` reported 82 of 84. |
+| Folder, permission, and lease recovery | Pass in each mode. |
+| Parent and child completion, team lease and retries, merge cancellation | 32 of 32 checks. |
+| Model errors, compaction, SQL limits | 31 of 31 checks. |
+| Messages to the model | 34 of 34 cases. |
+| Request layout | 67 of 67 checks. |
+| WebAssembly | Pass. |
+| Merge by primary key | 6 of 6 checks. |
+| Tool servers | 33 of 33 checks. |
+| Authorization | 28 of 28 checks against the mock provider, with the script of commit `927e86f`. |
+| Skills | 34 of 34 checks. |
+| Search and imports, redirects and artifacts | 45 of 45 checks offline. |
+| Permissions | 50 of 50 checks. |
+| Schedules | 91 of 91 checks. |
+| Command input | 56 of 56 checks. |
+| Guide | 240 of 240 checks. |
+| Smoke cases | 139 of 139 cases. |
+| Formal models | Pass. The eight models of `formal/README.md` complete with no error: Outbox, Runtime, RuntimeStall, Scheduler, WasmReplay, WasmReplayStall, WasmBranchMerge, and McpCall. The two expected counterexamples reproduce: `RuntimeWaste` violates `NoWaste`, and `McpCallRetry` violates `AtMostOnce`. Lean passes for the five files. |
+| Authorization at a real provider, live search, live comparison, Review | No result. These need the live checks and one run of the kit by the person. |
+
+In sum, 21 of the 26 rows pass offline on `831fff3c…`. Three rows have a
+result offline only: Authorization, Search and imports, and Redirects and
+artifacts. Two rows have no result: Live comparison and Review.
+
+The checks of TLA+ need `tla2tools.jar` of the release 1.7.4 with the hash
+`936a2620…` from `formal/README.md`. My first run failed, because the script
+looks for `/tmp/wal-tlc.jar` and that file was gone. A copy with the same
+hash was in `/tmp/tmp.nJUb1pFUM7`. I compared the hash and used that copy.
+No download was necessary.
+
+Three checks failed, and one stale expectation caused each. Since
+`4932c2d`, `seed()` adds the skills `context_index` and `recover_result`
+in code. A fresh workspace holds 34 skills. The two scripts compared it with
+the 32 skills of `sql/seeds.json`. Commit `9ccc3ee` repairs the two scripts.
+On the build of `main`, `backup.py` passes 84 of 84 and `upgrade.py` passes
+241 of 241 with a clone of `main` alone. A build before `4932c2d`, such as
+`7e0528ab…`, fails the two checks of the shipped skills with the repaired
+script, because it ships 32 skills.
+
+`main` changed no file of `src`, `sql`, or `Cargo` since the merge base
+`2e15a94`. A merge of the branch into `main` gives the executable of
+`9bab467` again, if the merge keeps the files of the branch. The merge
+conflicts in `learnings.md` only.
+
+The script of the sign-in check has two limits that I did not change:
+
+- `granted()` needs exactly one grant row for a root. A second delegated
+  agent in the same chat gives a false failure.
+- `allowed()` accepts `HTTP 500` and a timeout, because each failure of a
+  call starts with `HTTP ` or `MCP `.
+
+Three statements of the branch need a correction:
+
+- `README.md` says "schema version 25". The source says 26.
+- `README.md` and `docs/index.html` say "Rust 1.98 or later".
+  `Cargo.toml` declares `rust-version = "1.97"`, and the highest
+  `rust-version` among the packages of the lockfile is 1.97.0. I did not
+  build with 1.97, so I cannot say which statement is right.
+
+I sent these items to the other session, because they concern the branch.
+
+### The draft of the release notes
+
+A draft for `v0.4.0` is in
+`~/.cache/walnut/release-draft-v0.4.0/release-notes.md`. I checked its
+statements against the source of `9bab467`, the guide, and the notes on
+2026-12-20.
+
+- The limits agree with the guide and the source: 100,000 rows and 8 MiB
+  for a statement, 4,096 statements and 32 MiB of SQL data for a script,
+  three backticks for a file block, a table of 10 lines or more, 8 file
+  blocks with 8 MB in one message, and 64 MiB and 256 MiB for the
+  extraction of CPython.
+- The commands agree with the source: `backup`, `backups`, `--fresh`,
+  `restore`, `show`, `--sha256`, `delegate` with `wait: false`, and the
+  exit codes 3 and 130. The tag `v0.3.0` has `walnut backup PATH`, and
+  its schema version is 14.
+- The numbers agree with the notes: 30.4 percent, 92 of 120 and 86 of 120
+  in 384 cases, 85.7 and 53.8 seconds, 6 requests in place of 16, 18 to
+  0, and 360 ms for 119 KB.
+- Each number comes from a run on a build before the merge, from
+  2026-12-16 to 2026-12-20. The draft names the date of each run.
+- Three items are open. The live checks of the release measure the task
+  of the list of changes again. The sign-in check must pass 9 of 9 with
+  the kit on the new executable. The upgrade check must pass on the
+  packaged commit of the release.
 

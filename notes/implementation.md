@@ -2101,6 +2101,19 @@ request without its developer messages. [The
 record](guide-checks.md#the-move-of-main-after-the-candidate) also
 holds the result of `cargo deny check advisories` for the lockfile.
 
+The preview of the branch tip `9bab467` passes 21 of the 26 rows of the
+checklist offline. Its executable is `831fff3c…`. Three checks failed in
+the scripts of the backup and of the upgrade, because a fresh workspace
+holds two skills that the code adds. Commit `9ccc3ee` repairs the two
+scripts. The worktree of the preview is `/tmp/wal-rel/preview`, and its
+executable is `/tmp/wal-release/candidate-9bab467/unpack/walnut`. The
+commands of the checks are in `/tmp/wal-rel/final-run-tip.sh`. The jar of
+the TLA+ checks is `/tmp/wal-rel/tla2tools-1.7.4.jar`, and its commands
+are in `/tmp/wal-rel/formal-tlc.sh`. The draft of the release notes is in
+`~/.cache/walnut/release-draft-v0.4.0/release-notes.md`. [The
+record](guide-checks.md#the-checks-on-the-tip-of-the-branch) holds the
+table of the results.
+
 I work on `main` in a private clone, `/tmp/wal-rel/repo`, because the
 other session owns `/home/agent/wal`. The scripts and the old builds of
 the release checks are in `/tmp/wal-release/`. The two assets of

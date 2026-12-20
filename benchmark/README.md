@@ -573,6 +573,11 @@ digests, the numbers, and the remaining limitations. The results of
 `d9221c7` and of `4a54e41` are in
 [the record of `d9221c7`](../notes/guide-checks.md#release-checks-on-d9221c7)
 and [the record of `4a54e41`](../notes/guide-checks.md#release-checks-on-4a54e41).
+That candidate is withdrawn on 2026-12-20, because its executable loads
+compiled code from a workspace file. The
+[preview of `9bab467`](../notes/guide-checks.md#the-checks-on-the-tip-of-the-branch)
+passes 21 of the 26 rows offline. The Candidate column changes when the
+commit of the release has its results.
 
 | Path | Command or procedure and expected result | Candidate |
 | --- | --- | --- |
