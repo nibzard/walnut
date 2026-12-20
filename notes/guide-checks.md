@@ -1012,20 +1012,18 @@ item 13 used 1.22 dollars, and the two web checks used 0.05 dollars.
 
 ### The check with a real provider
 
-The row Authorization still has no result from a real provider. The tag
-`v0.4.0` and the release of `a7effa8` wait for that result. Only a
-person can do the check, because a person must sign in and must approve
-a call.
+The row Authorization has no passing result from a real provider yet.
+The tag `v0.4.0` and the release wait for that result. Only a person can
+do the check, because a person must sign in and must approve a call.
 
 The kit for the person is in `~/.cache/walnut/authorization-kit/`. It
 holds `7e0528ab…` and the copies of `benchmark/authorization.py`,
 `benchmark/mcp.py`, and `smoke/fake_provider.py`. The three copies are
-identical to the files of `a7effa8`. The script `check.sh` runs
+identical to the files of `927e86f`. The script `check.sh` runs
 `authorization.py` with `--url` and that executable. The runtime of
-CPython is at `~/.cache/walnut/cpython-wasi`. I ran the kit against the
-mock provider in a pseudo-terminal, and no browser reached Walnut. A
-typed address completed the sign-in. The record shows `9/9 checks
-passed`.
+CPython is at `~/.cache/walnut/cpython-wasi`. I run the kit against the
+mock provider in a pseudo-terminal. No browser reaches Walnut. A typed
+address completes the sign-in. The record shows `9/9 checks passed`.
 
 1. Create a dedicated account at Notion `https://mcp.notion.com/mcp`,
    Linear `https://mcp.linear.app/mcp`, or Sentry
@@ -1040,20 +1038,130 @@ passed`.
    address bar.
 4. Paste the address into the terminal and press Enter. The script
    then calls one read-only tool and opens a chat. When the chat asks
-   about the agent, type `1` and press Enter. When the turn ends, type
-   `/exit` and press Enter. If no read-only tool takes no arguments,
-   the script lists the tools and asks for one name and its arguments.
+   about the agent, type `1` and press Enter. The answer `2` fails the
+   check. When the script says that the turn ended, type `/exit` and
+   press Enter. Send no other message in that chat. If no read-only tool
+   takes no arguments, the script lists the tools and asks for one name
+   and its arguments.
 5. Tell the agent when the script ends. The last line of the record
    `~/.cache/walnut/authorization/result.txt` must be
    `9/9 checks passed`.
 
 The result of the tool call goes to the model provider. That is the
-behavior that the check approves. The record holds the digest of the
-executable and no token. Step 3 of the script signs out.
+behavior that the check approves. Use a dedicated account for that
+reason. The record holds the digest of the executable and no token. Step
+3 of the script signs out. At the start, the script moves the old folder
+beside it and adds the time to its name.
 
-The two assets of the release are in
-`/home/agent/.cache/walnut/release-a7effa8/`, with the bytes of the
-checked archive. The [published guide](https://nibzard.github.io/walnut/)
-shows 0.4.0 on 2026-12-19. Its commands to download the release fail
-with 404 until the release exists.
+### The second attempt with a real provider
+
+On 2026-12-20 at about 10:26 UTC, a person ran the kit with Notion
+`https://mcp.notion.com/mcp`. The terminal was on this computer. The
+browser was on another computer. The executable was `7e0528ab…`. The
+record ended with `8/9 checks passed`. A copy of the record is in
+`~/.cache/walnut/authorization-20261220-103006/result.txt`.
+
+| Check | Result | Cause |
+| --- | --- | --- |
+| Sign-in: `walnut mcp add --oauth` ends with exit code 0 | Pass | The pasted address completed the sign-in at a real provider. |
+| Sign-in: the workspace holds a token | Pass | |
+| Sign-in: the output of Walnut shows no token | Pass | |
+| Tools: `walnut mcp refresh` reads the tools | Pass | The server offered 64 tools, 16 resources, and 2 prompts. |
+| Call: `walnut mcp call` reaches the server with the token | Pass | The tool was `notion-calendar-list-calendars`. |
+| Approval: the answer at the question saves a grant for one agent | Pass, but wrong | The person typed `2`. The grant row held `*` in the column of the agent. |
+| Approval: the agent reads the result of the call | Fail | A grant for `*` lets the agent of the chat call the tool with no question. The script found no child session. |
+| Refresh: a call with an ended token gets a new token | Pass | The refresh works at Notion. |
+| Logout: `walnut mcp logout` clears the token | Pass | |
+
+After the question, the person sent three more messages in that chat.
+Each message led to approved calls to the account. The procedure now
+says: send no other message in that chat.
+
+The first attempt found one defect in Walnut. This attempt found two
+defects in the script `benchmark/authorization.py`:
+
+1. The check of the answer read only the count of the grants. A grant
+   for `*` passed. The next check then failed, and its detail named
+   neither the answer nor the repair.
+2. The check of the result required an output that does not start with
+   `error`. Notion answered an error to the first read-only tool with no
+   arguments, because the account has no calendar. The call reached the
+   server, and the token allowed it. The check would fail after the
+   answer `1` too.
+
+Commit `927e86f` repairs the script:
+
+- The function `granted()` reads the grant rows of the chat. One row
+  with a named agent passes. A row for `*` fails, and the record names
+  the answer and the repair. A denial fails in the same way.
+- The check of the result is skipped when the grant names no agent.
+- A result is allowed unless it holds a failure of the token: `run
+  walnut mcp auth`, `HTTP 401`, or `HTTP 403`.
+- Two new checks with the mock cover an error of the server and an
+  expired token.
+- A new check runs the procedure with the answer `2`. The record names
+  the answer and the repair, and the script exits with code 1.
+
+The repaired script passes 28 of 28 checks in three runs with
+`7e0528ab…` against the mock. The kit passes 9 of 9 in a pseudo-terminal
+with a typed address, with a result from the tool and with an error from
+the tool. The executable did not change. The person must run the kit
+again for the row Authorization.
+
+### The move of `main` after the candidate
+
+The merge `4e0f028` of 2026-12-19 brought the branch
+`context-recovery` into `main`, after the checks on `a7effa8`. The tip
+`979ee7a` is 15 commits after `a7effa8`. It changes 501 files, with
+26,337 insertions and 5,439 deletions.
+
+| Property | `a7effa8` | `979ee7a` |
+| --- | --- | --- |
+| Schema version | 18 | 25 |
+| Smoke cases | 40 | 133 |
+| Result of the checklist | 25 of 26 rows pass | Format, lint, build, and 133 of 133 smoke cases pass in the zone of this machine on 2026-12-20, with the case `paste-file` of commit `2192534`. The other rows have no result. |
+| `wasmtime` in `Cargo.lock` | 51.0.1 | 51.0.1 |
+
+The build of `979ee7a` opens a workspace that `7e0528ab…` made. It
+reports `Upgraded … from schema 18 to 25`, writes a managed backup, and
+the integrity check passes. I checked this in a private folder on
+2026-12-20.
+
+The case `paste-file` failed on `979ee7a` on 2026-12-20, a Sunday. The
+query measured the length of a request, and each request holds the local
+time in its developer messages. Commit `2192534` measures the request
+without those messages. The case passes under ten time zones.
+
+`cargo deny check advisories` reports four items for the lockfile of
+`979ee7a`, and the lockfile of `a7effa8` holds the same versions of
+these crates:
+
+- Three advisories for `wasmtime` 51.0.1, published on 2026-12-17:
+  RUSTSEC-2026-0691, RUSTSEC-2026-0692, and RUSTSEC-2026-0693. Each
+  concerns code behind the feature `async`, the feature `winch`, or the
+  feature `gc`. Walnut builds `wasmtime` with the features `cranelift`,
+  `runtime`, and `std` only. The repair is the version 51.0.2.
+- `bincode` 1.3.3 is unmaintained, RUSTSEC-2025-0141. It comes through
+  `syntect` 5.3.0, and no release of `syntect` removes it.
+
+The branch `context-recovery` received three more commits at 11:52 CET
+on 2026-12-20, and its schema version is 26. The other session prepares
+the upgrade to `wasmtime` 51.0.2 on that branch. None of this is in
+`main` at the time of this record.
+
+The [published guide](https://nibzard.github.io/walnut/) says "Checked
+against Walnut 0.4.0 on 2026-12-19". The site builds from `main`.
+Between `a7effa8` and `979ee7a`, 109 lines of `docs/index.html` changed.
+So the guide describes the tip of `main` more than the candidate. Its
+commands to download the release fail with 404 until the release exists.
+
+### Two ways to `v0.4.0`
+
+The choice of the commit is open. The table shows the state of each way
+on 2026-12-20.
+
+| Way | Done | Open |
+| --- | --- | --- |
+| Tag `a7effa8` as `v0.4.0` | 25 of 26 rows pass. The live checks cost 2.23 dollars. The assets are in `/home/agent/.cache/walnut/release-a7effa8/`. | One run of the repaired kit by the person. The executable has schema 18, and the published guide describes the newer source. The release notes must say so. |
+| Tag the tip of `main` as `v0.4.0` | The four basic checks pass. | A new candidate. The 26 rows again, with live checks near 2.23 dollars. New release notes. One run of the kit by the person on the new executable. The branch `context-recovery` adds commits on this day, so the tip moves. |
 

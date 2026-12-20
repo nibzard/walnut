@@ -1796,3 +1796,35 @@ day. The repair of the query is in the commit that adds this section.
 - The runner skips a case with `"python": true` when it finds no runtime
   of CPython. CI passed 98 of 133 cases and skipped 35 on `979ee7a`. CI
   was green, and the case failed on this machine only.
+- Two sessions found the same defect on the same day. The session that
+  owns the branch repaired the weekday, and the case still depended on
+  the zone. Send the other session the evidence and the repair before
+  you push to the same file. We agreed on one version in two messages.
+
+## 2026-12-20 — The second check with a real provider
+
+A person ran the kit at Notion and got 8 of 9 checks. Commit `927e86f`
+repairs two defects in the script. See
+[the record](notes/guide-checks.md#the-second-attempt-with-a-real-provider).
+
+- A person can type another answer at a question. A check must read what
+  Walnut stored, and not only the count of the rows. When the answer is
+  wrong, the record must name the answer and the repair. The checks that
+  depend on it must stop.
+- A read-only tool with no arguments can answer an error from the
+  server. Walnut writes that result as `error: …`, and the token allowed
+  the call. A check of "the agent reads the result" must accept that
+  error. It must refuse only a failure of the token.
+- A mock that always succeeds hides the errors of a real server. Give
+  the mock a mode that returns an error, and run the check in each mode.
+- A chat continues the latest chat of its folder. A check that needs a
+  new chat needs a new work folder. My first helper reused the folder,
+  and an old grant let the call pass with no question.
+- Run a check for a person with each answer that a person can type. The
+  answer `2` has its own check now.
+- The text of a procedure must state what a person must not do. The
+  person sent three more messages in the chat of the check. The text now
+  says: send no other message in that chat.
+- A session that works on another branch can move `main` after a
+  candidate is checked. Read the log of `main` before you record a
+  result, and name the commit of each result.

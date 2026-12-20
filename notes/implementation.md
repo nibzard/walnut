@@ -1628,6 +1628,10 @@ session.
 - **Defects in the check scripts**: `benchmark/skills.py` and
   `benchmark/authorization.py` needed a change. See
   [the record](guide-checks.md#two-defects-in-check-scripts).
+- **The sign-in check at a real provider** (2026-12-20): the run at
+  Notion found two defects in `benchmark/authorization.py`. Commit
+  `927e86f` repairs them. See
+  [the record](guide-checks.md#the-second-attempt-with-a-real-provider).
 
 ## State on this machine
 
@@ -2072,3 +2076,31 @@ brings `context-recovery` into `main`. The 21 run folders of
 `benchmark/.runs/` that the records above cite moved to
 `benchmark/.runs/` of `/home/agent/wal`. They keep their names. The
 `target` folder and the other ignored files of the worktree are gone.
+
+## The release checks after the merge (2026-12-20)
+
+The second run of the kit at Notion gave 8 of 9 checks. The sign-in
+with a pasted address, the refresh, and the sign-out pass at a real
+provider. The two failures come from the script, and commit `927e86f`
+repairs them. The kit in `~/.cache/walnut/authorization-kit/` holds the
+executable `7e0528ab…` and the repaired scripts. The row Authorization
+needs one more run by the person. [The
+record](guide-checks.md#the-second-attempt-with-a-real-provider) holds
+the nine results and the repair.
+
+A second session works on `context-recovery` in `/home/agent/wal`. Its
+merge `4e0f028` moved `main` 15 commits after the candidate `a7effa8`.
+The choice of the commit for `v0.4.0` is open:
+[the two ways](guide-checks.md#two-ways-to-v040).
+
+The smoke case `paste-file` measured the length of a request, and that
+length changes with the day and the zone. Commit `2192534` measures the
+request without its developer messages. [The
+record](guide-checks.md#the-move-of-main-after-the-candidate) also
+holds the result of `cargo deny check advisories` for the lockfile.
+
+I work on `main` in a private clone, `/tmp/wal-rel/repo`, because the
+other session owns `/home/agent/wal`. The scripts and the old builds of
+the release checks are in `/tmp/wal-release/`. The two assets of
+`a7effa8` are in `/home/agent/.cache/walnut/release-a7effa8/`. Both
+folders under `/tmp` are gone after a restart of the machine.
