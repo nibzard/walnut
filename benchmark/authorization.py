@@ -33,6 +33,8 @@ DELEGATE = ("Delegate one task to an agent. The agent calls the MCP tool {tool} 
             "{arguments}, then reports the result of the call. The agent calls the tool one time. You do not call the tool.")
 QUESTION = "1. Allow this agent and this call"
 EXPIRED = "Walnut · MCP provider OAuth token expired; run walnut mcp auth provider"
+SERVER_ERROR = '{"code":"validation_error","message":"No calendar is connected for this account"}'
+REFUSED = ("run walnut mcp auth", "HTTP 401", "HTTP 403")
 STOPPED = (Failure, OSError, ValueError, IndexError, KeyError, sqlite3.Error, subprocess.TimeoutExpired)
 
 
@@ -69,6 +71,7 @@ class Mock:
         self.lock = threading.Lock()
         self.clients, self.codes, self.access, self.refresh, self.events = {}, {}, {}, {}, []
         self.answer = "allow"
+        self.fails = False
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.mock, self.server.daemon_threads = self, True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -147,7 +150,9 @@ class Mock:
         elif method == "tools/call":
             with self.lock:
                 self.events.append(("call", message["params"]["name"], message["params"].get("arguments")))
-            result = {"content": [{"type": "text", "text": "user " + user}], "isError": False}
+                fails = self.fails
+            result = ({"content": [{"type": "text", "text": SERVER_ERROR}], "isError": True} if fails
+                      else {"content": [{"type": "text", "text": "user " + user}], "isError": False})
         else:
             result = {}
         reply(handler, 200, {"jsonrpc": "2.0", "id": message["id"], "result": result})
@@ -310,6 +315,22 @@ def tokens(lab):
     return [row[0] for row in lab.rows("SELECT access_token FROM _mcp_oauth WHERE server=? UNION SELECT refresh_token FROM _mcp_oauth WHERE server=? AND refresh_token IS NOT NULL", [NAME, NAME])]
 
 
+def allowed(output):
+    return bool(output) and not any(mark in output for mark in REFUSED)
+
+
+def granted(grants, root):
+    rows = [row for row in grants if row[0] == root]
+    named = [row[2] for row in rows if row[2] not in (None, "*") and row[3] == 1]
+    if len(rows) == 1 and named:
+        return named[0], ""
+    if any(row[2] in (None, "*") for row in rows):
+        return None, "The answer at the question was 2, a grant for all agents in this chat."
+    if any(row[3] == 0 for row in rows):
+        return None, "The answer at the question was 3, a denial."
+    return None, f"The chat holds {len(rows)} grants for a call of an agent. The check needs one call of one agent."
+
+
 def calls_with_token(report, lab, mock, tool, arguments, label):
     done = lab.run("mcp", "call", NAME, tool, arguments)
     report.check(f"{label}: walnut mcp call reaches the server with the token", done.returncode == 0 and "user " + USER in done.stdout,
@@ -381,6 +402,52 @@ def approvals(report, lab, mock, provider):
         chat.send("/exit")
     finally:
         chat.close()
+
+
+def delegated(lab, provider, before=None):
+    hook = provider.hook
+    provider.hook = delegation()
+    work = lab.home.parent / f"delegated-{time.time_ns()}"
+    work.mkdir()
+    chat = Chat(lab.binary, lab.live, work)
+    try:
+        if not chat.read("›"):
+            raise Failure(f"no prompt in the banner: {chat.take()[-300:]!r}")
+        chat.send("/mcp provider")
+        if not chat.read(r"MCP · provider"):
+            raise Failure(f"/mcp provider did not attach the server: {chat.take()[-300:]!r}")
+        root = lab.rows("SELECT session FROM _mcp_chats WHERE server='provider' AND attached=1 ORDER BY rowid DESC")[0][0]
+        if before:
+            before()
+        chat.take()
+        chat.send("delegate one")
+        if not chat.read(QUESTION):
+            raise Failure(f"no question for the agent: {chat.take()[-400:]!r}")
+        chat.send("1")
+        limit = time.time() + 60
+        while time.time() < limit and lab.ends(root) == 0:
+            time.sleep(0.1)
+        chat.drain()
+        if lab.ends(root) == 0:
+            raise Failure(f"the turn did not end: {chat.take()[-400:]!r}")
+        chat.send("/exit")
+        return granted(lab.grants(), root)[0]
+    finally:
+        provider.hook = hook
+        chat.close()
+
+
+def server_errors(report, lab, mock, provider):
+    mock.fails = True
+    child = delegated(lab, provider)
+    mock.fails = False
+    same(report, "agent approval: the error of a server is a result that the token allowed",
+         [[mark[0] for mark in lab.marks(child)][:2], lab.outputs(child), [allowed(output) for output in lab.outputs(child)]],
+         [["approved", "result"], ["error: " + SERVER_ERROR], [True]])
+    child = delegated(lab, provider, lambda: lab.edit("UPDATE _mcp_oauth SET refresh_token=NULL,expires_at=unixepoch()-10 WHERE server=?", [NAME]))
+    outputs = lab.outputs(child)
+    same(report, "agent approval: a failure of the token is not a result that the token allowed",
+         [[allowed(output) for output in outputs], ["run walnut mcp auth" in output for output in outputs]], [[False], [True]])
 
 
 def converse(chat, lab, root):
@@ -476,8 +543,8 @@ def procedure(binary, url, tool, arguments, folder):
                      f"rc={done.returncode} err={done.stderr[:300]!r}")
         print(f"\nStep 2 of 3. Approve the call of an agent. A chat opens.\n"
               f"  Walnut sends /mcp provider and this request for you:\n    {DELEGATE.format(tool=tool, arguments=arguments)}\n"
-              f"  When the chat asks about the agent, type 1 and press Enter.\n"
-              f"  When the turn ends, type /exit and press Enter.\n"
+              f"  When the chat asks about the agent, type 1 and press Enter. The answer 2 does not pass this check.\n"
+              f"  When the turn ends, type /exit and press Enter. Send no other message in that chat.\n"
               f"  To stop, press Ctrl-C, then type /exit.", flush=True)
         chat = Screen(binary, lab.live, lab.work)
         try:
@@ -492,15 +559,16 @@ def procedure(binary, url, tool, arguments, folder):
             converse(chat, lab, root)
         finally:
             chat.close()
-        grants = lab.grants()
-        report.check("approval: the answer at the question saves a grant for one agent",
-                     len(grants) == 1 and grants[0][:2] == (root, NAME) and grants[0][3] == 1, f"grants={grants}")
-        child = grants[0][2] if grants else None
-        marks = lab.marks(child) if child else []
-        outputs = lab.outputs(child) if child else []
-        report.check("approval: the agent reads the result of the call that the token allowed",
-                     [mark[0] for mark in marks][:2] == ["approved", "result"] and any(output and not output.startswith("error") for output in outputs),
-                     f"marks={[mark[0] for mark in marks]} outputs={len(outputs)}")
+        child, why = granted(lab.grants(), root)
+        report.check("approval: the answer at the question saves a grant for one agent", not why,
+                     f"grants={lab.grants()}. {why} Run the check again and type 1 at the question." if why else "")
+        if child:
+            marks, outputs = lab.marks(child), lab.outputs(child)
+            report.check("approval: the agent reads the result of the call that the token allowed",
+                         [mark[0] for mark in marks][:2] == ["approved", "result"] and any(allowed(output) for output in outputs),
+                         f"marks={[mark[0] for mark in marks]} outputs={len(outputs)}")
+        else:
+            report.skip("approval: the agent reads the result of the call that the token allowed", "the grant names no agent")
         print("\nStep 3 of 3. Refresh and sign out.", flush=True)
         if state[0][3]:
             before = tokens(lab)
@@ -533,61 +601,69 @@ def procedure(binary, url, tool, arguments, folder):
 
 
 def person(report, mock, provider, binary, tmp):
-    folder = Path(tmp) / "person"
-    runner = Path(tmp) / "person.sh"
-    command = [sys.executable, str(Path(__file__).resolve()), binary, "--url", mock.resource, "--tool", "whoami", "--folder", str(folder)]
-    runner.write_text("#!/bin/sh\nexec " + " ".join(shlex.quote(part) for part in command) + "\n")
-    runner.chmod(0o755)
-    before, hook = dict(os.environ), provider.hook
-    os.environ.update(provider.env)
-    provider.hook = delegation()
-    chat = Chat(str(runner), os.environ, Path(tmp))
-    try:
-        if not chat.read("Open to authorize provider"):
-            raise Failure(f"no link in the output of the procedure: {chat.take()[-300:]!r}")
-        chat.drain()
-        shown = chat.take()
-        report.check("procedure: at a terminal, the sign-in names the way for a browser on another computer",
-                     "paste it here, and press Enter" in shown, f"screen: {shown[-300:]!r}")
-        link = re.search(r"(https?://\S+)", shown.split("Open to authorize provider", 1)[1]).group(1)
+    for answer in ("1", "2"):
+        folder, runner = Path(tmp) / f"person-{answer}", Path(tmp) / f"person-{answer}.sh"
+        command = [sys.executable, str(Path(__file__).resolve()), binary, "--url", mock.resource, "--tool", "whoami", "--folder", str(folder)]
+        runner.write_text("#!/bin/sh\nexec " + " ".join(shlex.quote(part) for part in command) + "\n")
+        runner.chmod(0o755)
+        before, hook = dict(os.environ), provider.hook
+        os.environ.update(provider.env)
+        provider.hook = delegation()
+        chat = Chat(str(runner), os.environ, Path(tmp))
         try:
-            open_link(link)
-        except OSError as error:
-            raise Failure(f"the link did not open: {error}; link: {link[:60]}…; screen: {shown[-300:]!r}")
-        if not chat.read(QUESTION, timeout=90):
-            raise Failure(f"no question in the chat of the procedure: {chat.take()[-400:]!r}")
-        chat.send("1")
-        limit, root = time.time() + 60, None
-        while time.time() < limit:
+            if not chat.read("Open to authorize provider"):
+                raise Failure(f"no link in the output of the procedure: {chat.take()[-300:]!r}")
+            chat.drain()
+            shown = chat.take()
+            if answer == "1":
+                report.check("procedure: at a terminal, the sign-in names the way for a browser on another computer",
+                             "paste it here, and press Enter" in shown, f"screen: {shown[-300:]!r}")
+            link = re.search(r"(https?://\S+)", shown.split("Open to authorize provider", 1)[1]).group(1)
             try:
-                con = sqlite3.connect(f"file:{folder / 'state.db'}?mode=ro", uri=True)
-                root = con.execute("SELECT session FROM _mcp_chats WHERE server='provider' AND attached=1").fetchone()
-                ended = con.execute("SELECT count(*) FROM _log WHERE session=? AND kind='end'", [root[0] if root else ""]).fetchone()[0]
-                con.close()
-            except sqlite3.Error:
-                ended = 0
-            if ended:
-                break
-            time.sleep(0.2)
-        if not ended:
-            raise Failure(f"the turn in the procedure did not end: {chat.take()[-400:]!r}")
-        chat.send("/exit")
-        if not chat.read("checks passed", timeout=60):
-            raise Failure(f"no result line from the procedure: {chat.take()[-300:]!r}")
-    finally:
-        os.environ.clear()
-        os.environ.update(before)
-        provider.hook = hook
-        chat.close()
-    record = (folder / "result.txt").read_text()
-    lines = [line for line in record.splitlines() if line.startswith(("PASS", "FAIL"))]
-    same(report, "procedure: the one-command run for a person ends with exit code 0", chat.proc.returncode, 0)
-    same(report, "procedure: the record shows each check and holds no token",
-         [len(lines), all(line.startswith("PASS") for line in lines), not any(secret in record for secret in mock.secrets())], [9, True, True])
-    con = sqlite3.connect(f"file:{folder / 'state.db'}?mode=ro", uri=True)
-    left = con.execute("SELECT count(*) FROM _mcp_oauth").fetchone()[0]
-    con.close()
-    same(report, "procedure: the private workspace holds no token after the run", left, 0)
+                open_link(link)
+            except OSError as error:
+                raise Failure(f"the link did not open: {error}; link: {link[:60]}…; screen: {shown[-300:]!r}")
+            if not chat.read(QUESTION, timeout=90):
+                raise Failure(f"no question in the chat of the procedure: {chat.take()[-400:]!r}")
+            chat.send(answer)
+            limit, ended = time.time() + 60, 0
+            while time.time() < limit:
+                try:
+                    con = sqlite3.connect(f"file:{folder / 'state.db'}?mode=ro", uri=True)
+                    root = con.execute("SELECT session FROM _mcp_chats WHERE server='provider' AND attached=1").fetchone()
+                    ended = con.execute("SELECT count(*) FROM _log WHERE session=? AND kind='end'", [root[0] if root else ""]).fetchone()[0]
+                    con.close()
+                except sqlite3.Error:
+                    ended = 0
+                if ended:
+                    break
+                time.sleep(0.2)
+            if not ended:
+                raise Failure(f"the turn in the procedure did not end: {chat.take()[-400:]!r}")
+            chat.send("/exit")
+            if not chat.read("checks passed", timeout=60):
+                raise Failure(f"no result line from the procedure: {chat.take()[-300:]!r}")
+        finally:
+            os.environ.clear()
+            os.environ.update(before)
+            provider.hook = hook
+            chat.close()
+        record = (folder / "result.txt").read_text()
+        lines = [line for line in record.splitlines() if line.startswith(("PASS", "FAIL"))]
+        con = sqlite3.connect(f"file:{folder / 'state.db'}?mode=ro", uri=True)
+        left = con.execute("SELECT count(*) FROM _mcp_oauth").fetchone()[0]
+        con.close()
+        if answer == "1":
+            same(report, "procedure: the one-command run for a person ends with exit code 0", chat.proc.returncode, 0)
+            same(report, "procedure: the record shows each check and holds no token",
+                 [len(lines), all(line.startswith("PASS") for line in lines), not any(secret in record for secret in mock.secrets())], [9, True, True])
+            same(report, "procedure: the private workspace holds no token after the run", left, 0)
+        else:
+            same(report, "procedure: the answer of 2 fails the check, names the answer and the repair, and exits with code 1",
+                 [chat.proc.returncode, len(lines), [line.split(" :: ")[0] for line in lines if line.startswith("FAIL")], all(line.startswith("PASS") for line in lines if not line.startswith("FAIL")),
+                  "'*'" in record, "The answer at the question was 2, a grant for all agents in this chat. Run the check again and type 1 at the question." in record,
+                  "SKIP approval: the agent reads the result of the call that the token allowed" in record, record.split()[-3], left],
+                 [1, 8, ["FAIL approval: the answer at the question saves a grant for one agent"], True, True, True, True, "7/8", 0])
 
 
 def main():
@@ -654,6 +730,7 @@ def main():
             rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
             same(report, "sign-in: walnut mcp auth signs in to a registered server", [rc, len(stored(lab))], [0, 1])
             approvals(report, lab, mock, provider)
+            server_errors(report, lab, mock, provider)
             person(report, mock, provider, binary, tmp)
         except (STOPPED + (KeyboardInterrupt,)) as error:
             report.check("the scenario ran to the end", False, f"{type(error).__name__}: {error}"[:400])
