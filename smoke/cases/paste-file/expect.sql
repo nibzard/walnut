@@ -3,7 +3,7 @@ SELECT turn, kind, count(*), sum(length(request)), sum(length(coalesce(response,
 SELECT count(*) FROM _wasm_effects WHERE kind IN ('sql_read','sql_exec','sql_query');
 SELECT count(*) FROM json_each(walnut_requests()) r WHERE r.value->>'$.body' LIKE '%2026-10-01,breakfast,380%';
 SELECT count(*) FROM json_each(walnut_requests()) r WHERE r.value->>'$.body' LIKE '%Pasted files in /workspace%';
-SELECT r.key, length(r.value->>'$.body') FROM json_each(walnut_requests()) r;
+SELECT r.key, length(replace(replace(replace(replace(replace(replace(replace(r.value->>'$.body', 'Local time Monday ', 'Local time '), 'Local time Tuesday ', 'Local time '), 'Local time Wednesday ', 'Local time '), 'Local time Thursday ', 'Local time '), 'Local time Friday ', 'Local time '), 'Local time Saturday ', 'Local time '), 'Local time Sunday ', 'Local time ')) FROM json_each(walnut_requests()) r;
 SELECT a.id, a.session, a.turn_id, a.name, a.format, length(a.content), walnut_sha256(b.data) = a.digest,
        (SELECT path FROM fs_entries e WHERE e.blob_sha256 = a.digest ORDER BY path LIMIT 1)
 FROM _artifacts a JOIN fs_blobs b ON b.sha256 = a.digest ORDER BY a.id;
