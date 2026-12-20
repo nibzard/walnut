@@ -1753,13 +1753,18 @@ compares the two typed paths.
 The [dependency report](/notes/2026-12-17-walnut-dependency-research.md)
 listed risks on 2026-12-17. This session closed two of them.
 
-- RustSec published three `wasmtime` 51.0.1 advisories on 2026-12-19,
-  two days after a clean audit. The fixed release was not on crates.io
-  on 2026-12-20. `deny.toml` ignores them with a reason each, because
-  none matches the configuration: no async support, Cranelift and not
-  Winch, and no `gc` feature. A feature that a dependency turns on
-  (`async` through `wasmtime-wasi`) is not the same as a feature that
-  Walnut uses. Search `src/` for the call before you rate an advisory.
+- RustSec published three `wasmtime` 51.0.1 advisories after a clean
+  audit on 2026-12-17. None matched the configuration: no async
+  support, Cranelift and not Winch, and no `gc` feature. A feature that
+  a dependency turns on (`async` through `wasmtime-wasi`) is not the
+  same as a feature that Walnut uses. Search `src/` for the call before
+  you rate an advisory.
+- `cargo update -p wasmtime` reported "Locking 0 packages", and two
+  sessions read that as "51.0.2 is not published". It was published on
+  2026-12-17. The `wasmtime` crates pin each other with `=`, so one
+  crate cannot move while `wasmtime-wasi` stays locked. Run
+  `cargo update -p wasmtime -p wasmtime-wasi`, and check the versions
+  on crates.io before you conclude that a release is missing.
 - The default CPython download now has a stored SHA-256 hash.
   `install-cpython --sha256 HEX` checks a `--path` zip or a `--url`
   download. Each archive entry has a cap of 64 MiB and the archive a cap
@@ -1769,6 +1774,9 @@ listed risks on 2026-12-17. This session closed two of them.
 - A smoke case cannot test the default download, because `tls::download`
   accepts only HTTPS and the fake provider serves HTTP. The case
   `install-cpython-digest` tests the check through `--path`.
-- A smoke case that measures request lengths breaks when the day name
-  changes. The model request holds "Local time Sunday ...". Remove the
-  day name in `expect.sql` before you measure, as `paste-file` does.
+- A smoke case that measures request lengths breaks with the clock.
+  The developer messages hold the day name, the time zone, and its
+  abbreviation (`CET` or `CEST`). A repair that removed only the day
+  name still failed with `TZ=UTC`. Subtract the length of each
+  developer message before you compare, as the release session did on
+  `main` for `paste-file`. Run such a case with two values of `TZ`.

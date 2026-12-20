@@ -1,7 +1,4 @@
 [advisories]
 ignore = [
     { id = "RUSTSEC-2025-0141", reason = "bincode is unmaintained. It comes through syntect, which reads only its own bundled dumps. No syntect release drops it." },
-    { id = "RUSTSEC-2026-0691", reason = "Walnut does not enable async support and makes no async calls. Remove after wasmtime 51.0.2 or 52.0.0." },
-    { id = "RUSTSEC-2026-0692", reason = "Walnut compiles with Cranelift, not Winch. Remove after wasmtime 51.0.2 or 52.0.0." },
-    { id = "RUSTSEC-2026-0693", reason = "The wasmtime gc feature is off. Remove after wasmtime 51.0.2 or 52.0.0." },
 ]
