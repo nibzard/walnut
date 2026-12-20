@@ -33,7 +33,7 @@ access to it.
 
 ## Build Walnut
 
-On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the
+On Linux, install Rust 1.97 or later with Cargo and a C compiler. Build the
 executable from the repository root. It bundles SQLite and [Wasmtime](https://wasmtime.dev/),
 a WebAssembly runtime. Walnut runs Python snippets without a system Python
 installation. It uses CPython 3.15 in a WebAssembly sandbox and downloads the
@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 25 in one transaction.
+Walnut upgrades existing workspaces to schema version 26 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
