@@ -1769,3 +1769,30 @@ merge adds no change to the tree.
   notes for its path. The worktree `wal-wt/request-cache` held 21 run
   folders of 2026-12-16 that `notes/implementation.md` cites. They are
   now under `benchmark/.runs/` of `/home/agent/wal`.
+
+## 2026-12-20 — The length of a request in a smoke case
+
+The case `paste-file` compares the length of each request to the model.
+It came into `main` with the merge `4e0f028`, and it failed on the next
+day. The repair of the query is in the commit that adds this section.
+
+- Each request holds the clock in three developer messages: the system
+  prompt (`Session … started 2026-12-20 11:57 CET`), the message
+  `Request received …`, and the message `Local time …`. The name of the
+  day, the name of the zone, and the abbreviation of the zone change the
+  length. The expected rows held the day and the zone of the author.
+- A length of a request must leave out the developer messages, or the
+  case must hold a clock that does not change. The query subtracts the
+  length of each item with the role `developer`.
+- Do not select the other items with `role <> 'developer'`. A function
+  call has no role, and SQLite drops a row when that comparison is
+  `NULL`.
+- Read the rows after `--update`. A query that returns `NULL` passes
+  the case, because the runner compares text. I saw six rows `NULL`
+  after a wrong path in the query.
+- Run a case that measures a request under `TZ=UTC` and
+  `TZ=Australia/Sydney` before you commit it. The zone of this machine
+  is `Europe/Zagreb`, and the case passed there only.
+- The runner skips a case with `"python": true` when it finds no runtime
+  of CPython. CI passed 98 of 133 cases and skipped 35 on `979ee7a`. CI
+  was green, and the case failed on this machine only.
