@@ -566,47 +566,43 @@ digest with each result. A dash means no verified candidate result yet.
 Check the [backlog](../notes/improvement-plan.md#15-close-the-check-backlog-and-add-a-release-checklist)
 for the original evidence. Never tag a candidate with a missing required result.
 
-The Candidate column holds the results of 2026-12-19 on revision
-`a7effa8` and its packaged executable `7e0528abbfc21dc7`. The
-[record](../notes/guide-checks.md#release-checks-on-a7effa8) holds the
-digests, the numbers, and the remaining limitations. The results of
-`d9221c7` and of `4a54e41` are in
-[the record of `d9221c7`](../notes/guide-checks.md#release-checks-on-d9221c7)
+The Candidate column holds the results of 2026-12-20 on revision
+`20d4460` and its packaged executable `831fff3cc6510e7f`. The
+[record](../notes/guide-checks.md#the-merge-and-the-candidate-20d4460)
+holds the digests, the numbers, and the missing results. The results of
+`a7effa8`, `d9221c7`, and `4a54e41` are in
+[the record of `a7effa8`](../notes/guide-checks.md#release-checks-on-a7effa8),
+[the record of `d9221c7`](../notes/guide-checks.md#release-checks-on-d9221c7),
 and [the record of `4a54e41`](../notes/guide-checks.md#release-checks-on-4a54e41).
-That candidate is withdrawn on 2026-12-20, because its executable loads
-compiled code from a workspace file. The
-[preview of `9bab467`](../notes/guide-checks.md#the-checks-on-the-tip-of-the-branch)
-passes 21 of the 26 rows offline. The Candidate column changes when the
-commit of the release has its results.
 
 | Path | Command or procedure and expected result | Candidate |
 | --- | --- | --- |
-| Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked` and a remap of the build folder, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. On one machine, a rebuild of the same revision has the same digest. Publish the archive that you check. | Pass. The archive is `87a9d8acecfa5109` and the executable is `7e0528abbfc21dc7`. A rebuild in another folder gave the same archive. |
-| Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | Pass: 229 of 229 checks with six old builds and a copy of a real workspace, in a clone of `main` alone. A checkout with each branch reports 229 of 231, because of a commit of the unmerged branch `context-recovery`. |
+| Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked` and a remap of the build folder, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. On one machine, a rebuild of the same revision has the same digest. Publish the archive that you check. | Pass. The archive is `dbc93d39e3009ba4` and the executable is `831fff3cc6510e7f`. Three builds of the same sources gave one digest of the executable. |
+| Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. | Pass: 242 of 242 checks with six old builds and a copy of a real workspace. The history has 28 commits of `sql/seeds.json`. |
 | Invalid old data | `upgrade.py` upgrades an outbox and a `_wasm_effects` table with bad rows. Check the notice and the unchanged rows. | Pass: the upgrade succeeds, each bad table gives one notice, and no bad row changes. |
 | Backup and recovery | Run `python3 benchmark/backup.py PATH`. It exercises `backup`, `restore`, and `--fresh`, with cancellation, concurrent access, pending work, and invalid input. | Pass: 84 of 84 checks. |
 | Folder, permission, and lease recovery | Run `python3 benchmark/recovery.py PATH`. Check journal results and contention. | Pass in the modes `folder`, `same`, `other`, `none`, and `old`. |
-| Parent and child completion | Run `python3 benchmark/team.py PATH`. Fail, cancel, and exhaust child budgets. Check one parent end and terminal records. | Pass: 32 of 32 checks. Two live restarts between the last child result and the parent draft also wrote one parent end each. |
-| Team lease and retries | `team.py` stops a branch worker and retries. Check one task owner and one result. | Pass: `lease-one-owner`, `lease-result`, `retry-owner`, `retry-result`, and `crash-retry`. |
+| Parent and child completion | Run `python3 benchmark/team.py PATH`. Fail, cancel, and exhaust child budgets. Check one parent end and terminal records. | Pass: 32 of 32 checks. |
+| Team lease and retries | `team.py` stops a branch worker and retries. Check one task owner and one result. | Pass: `lease-one-owner`, `lease-result`, `retry-owner`, `retry-result`, `crash-retry`, and `crash-child`. |
 | Merge cancellation | `team.py` cancels before merge. Check no partial write or delivery. | Pass: the five `merge-cancel` checks. |
 | Model errors | Run `python3 benchmark/faults.py PATH`. Return an incomplete response. Interrupt a retry. Check error reporting and prompt cancellation. | Pass: 16 of 16 checks. |
-| Messages to the model | Run `python3 benchmark/messages.py PATH` from the repository root. Each denied, stopped and failed call must show its repair. | Pass: 31 of 31 cases. |
-| Request layout | Run `python3 benchmark/prefix.py PATH` from the repository root. All checks must pass for steps, a compaction inside a turn and a compaction that opens a turn. | Pass: 54 of 54 checks. |
+| Messages to the model | Run `python3 benchmark/messages.py PATH` from the repository root. Each denied, stopped and failed call must show its repair. | Pass: 34 of 34 cases. |
+| Request layout | Run `python3 benchmark/prefix.py PATH` from the repository root. All checks must pass for steps, a compaction inside a turn and a compaction that opens a turn. | Pass: 67 of 67 checks. |
 | Compaction | `faults.py` runs the smoke cases `compact-mid-turn` and `compact-next-turn`, then forces compaction with unread mail. Verify delivery once and retained history limits. | Pass: 10 of 10 checks. |
 | WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. | Pass: four suites, replay and race match, parity 6 of 6, the CPython turn reverts cleanly. |
 | Merge by primary key | Run `python3 benchmark/branch_keys.py --binary PATH` from the repository root. All six races must pass: a composite key, a binary key and a key of an unsupported type. | Pass: 6 of 6 checks. |
 | Tool servers | Run `python3 benchmark/mcp.py PATH`. Check ordered replay, error results, interrupted calls and grant changes after detach. | Pass: 33 of 33 checks. |
-| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account. Sign in in a browser on any computer. Paste the address of the last page of the sign-in. Type `1` at the question. The answer `2` fails the check. When the turn ends, type `/exit` and send no other message in that chat. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/guide-checks.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. | Mock provider: 28 of 28 checks in three runs with the repaired script. The kit passes 9 of 9 in a pseudo-terminal with a typed address, also when the tool returns an error. Real provider: Notion passed 8 of 9 checks on 2026-12-20, before the repair of the script. The sign-in, the tools, the call, the refresh, and the sign-out pass. The person must run the repaired kit again. |
+| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account. Sign in in a browser on any computer. Paste the address of the last page of the sign-in. Type `1` at the question. The answer `2` fails the check. When the turn ends, type `/exit` and send no other message in that chat. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/guide-checks.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. | Mock provider: 28 of 28 checks with the script of commit `927e86f`. The kit passes 9 of 9 against a mock provider in a pseudo-terminal with a typed address, also when the tool returns an error. Real provider: no result on this executable. The person must run the kit once. The last run at Notion gave 8 of 9 on `7e0528ab…` on 2026-12-20, with the script before commit `927e86f`. |
 | Skills | Run `python3 benchmark/skills.py PATH`. Run a learned tool call with new inputs. Check routing, verification, and review thresholds. | Pass: 34 of 34 checks. |
 | SQL limits | `faults.py` triggers a query timeout. Check rollback and the next query. | Pass: 5 of 5 checks. |
-| Search and imports | Run `python3 benchmark/sources.py PATH`. Verify a web result with a live model and compare it with an independent source. Import an invalid workbook and inspect the error. | Pass: 45 checks pass and one is skipped offline. Live, the report names Rust `1.100.1`, and the GitHub API agrees. |
-| Permissions | Run `python3 benchmark/permissions.py PATH`. Check delivery refusal under `--yolo`, local delegation approval, and Git in Bubblewrap. | Pass: 49 of 49 checks. |
+| Search and imports | Run `python3 benchmark/sources.py PATH`. Verify a web result with a live model and compare it with an independent source. Import an invalid workbook and inspect the error. | Offline: 45 checks pass and one is skipped. Live: no result on this executable. |
+| Permissions | Run `python3 benchmark/permissions.py PATH`. Check delivery refusal under `--yolo`, local delegation approval, and Git in Bubblewrap. | Pass: 50 of 50 checks. |
 | Schedules | Run `python3 benchmark/schedules.py PATH`. Force a retry and suspension. Check job state and wake time. | Pass: 91 of 91 checks. |
-| Redirects and artifacts | `sources.py` resolves a redirect with a live model and compares exported bytes with the saved file. | Pass: five byte comparisons. Live, the final address is `releases/tag/1.100.1`. |
+| Redirects and artifacts | `sources.py` resolves a redirect with a live model and compares exported bytes with the saved file. | Offline: the check of a redirect is skipped, because Walnut refuses a private address. Live: no result on this executable. |
 | Command input | Run `python3 benchmark/input.py PATH`. Redirect input to fresh, continued, paused, and nested calls. Check exit status and structured output. | Pass: 56 of 56 checks. |
-| Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | Pass: eight TLC models and four Lean models. The two expected counterexamples reproduce. The four Anneal receipts of 2026-12-13 hold the digests of the unchanged modules. |
-| Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | Pass: 33 trials on `7e0528ab…`, all `ok`, all facts correct on both arms. The candidate cost less: 0.21 dollars against 0.45 for 15 trials with one agent. |
-| Review | Verify each finding against the candidate. Record remaining limitations. | Done. Commit `fd730fa` repairs ten defects from the review of `4a54e41`. Each repair has a check. The first check with a real provider found one defect, the sign-in from another computer. Commit `a7effa8` repairs it. The second check with a real provider found two defects in the check script and none in Walnut. Commit `927e86f` repairs the script. The other checks on `7e0528ab…` found no defect. |
+| Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. | Pass: eight TLC models and five Lean files. The two expected counterexamples reproduce: `RuntimeWaste` violates `NoWaste`, and `McpCallRetry` violates `AtMostOnce`. |
+| Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. | No result on this executable. On `7e0528ab…`, 33 trials were `ok`, with all facts correct on both arms. |
+| Review | Verify each finding against the candidate. Record remaining limitations. | In progress. The preview found three failures in two check scripts, and commit `9ccc3ee` repairs them. It found no defect in Walnut on this executable. One defect of earlier builds stays open: row 20 of the plan. |
 
 ## Context and recovery
 

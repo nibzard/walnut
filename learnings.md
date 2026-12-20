@@ -1958,3 +1958,24 @@ settled both on 2026-12-20.
   Wasmtime patches the two newest major versions, so 51 gets fixes
   until 53 comes out. Upgrade to 52 after the release, in a separate
   change with the full suite.
+
+## 2026-12-20 — The package of the merge commit
+
+The other session merged `context-recovery` on the word of the user.
+The commit for `v0.4.0` is `20d4460`, and its executable is `831fff3c…`.
+See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
+
+- Two sessions can work on one release. One holds the records and the
+  checks, and the other owns the branch. Say who merges and who pushes
+  to `main`. Send the facts that the merge needs: the tip of `main`,
+  the conflicts, and the digest to expect.
+- A dry run of a merge in a private clone shows the conflict before the
+  real merge. It costs nothing, and it gives a package to compare.
+- Run the checklist on the packaged executable of the exact commit. The
+  bytes were the same as in the preview, and the run took 17 minutes. A
+  record that names the commit and its digest needs no argument.
+- Replace the executable in the kit before the person runs it. Keep the
+  old kit under a new name. Run the new kit against a mock provider in a
+  pseudo-terminal in both modes first.
+- The archive holds the time of the commit, so a build of another commit
+  gives another archive. The executable depends on the sources only.
