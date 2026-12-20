@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db"
+CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 CHECKS = {"outbox": "CHECK (status IN", "_wasm_effects": "CHECK ((response IS NULL)"}
 PROBLEMS = {"outbox": "have an unknown status or a partial claim",
             "_wasm_effects": "have a response without a result flag, or the reverse"}
@@ -187,6 +188,12 @@ def version_of(binary, work):
     return (int(found[1]), int(found[2])) if found else (None, None)
 
 
+def shipped(seeds):
+    skills = {name: [section, body] for name, section, body in seeds["skills"]}
+    skills.update({name: ["reads", (ROOT / "sql" / path).read_text()] for name, path in CODE_SKILLS})
+    return skills
+
+
 def check_fresh(report, binary, root, seeds):
     work = root / "fresh"
     work.mkdir()
@@ -204,9 +211,8 @@ def check_fresh(report, binary, root, seeds):
                  f"schema {version}, supported {supported}, file {first.version}")
     report.check("a fresh workspace passes the SQLite checks", first.integrity == "ok" and first.fk == 0,
                  f"integrity {first.integrity}, {first.fk} foreign key errors")
-    report.check("a fresh workspace holds the soul and the skills of sql/seeds.json",
-                 first.souls == [seeds["soul"]]
-                 and first.skills == {name: [section, body] for name, section, body in seeds["skills"]},
+    report.check("a fresh workspace holds the soul of sql/seeds.json and each shipped skill",
+                 first.souls == [seeds["soul"]] and first.skills == shipped(seeds),
                  f"{len(first.skills)} skills, {len(first.souls)} souls")
     report.check("outbox and _wasm_effects have their checks", checked(first), str(first.checks))
     again = call(binary, work, "sql", "select 1")

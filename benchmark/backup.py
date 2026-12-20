@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "smoke"))
 from fake_provider import serve
 
 FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db"
+CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 ASK = b"[y/N] "
 USAGE = "Walnut · usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh"
 FRESH = "Start from defaults without previous chats, memory, custom skills, files or schedules."
@@ -528,6 +529,12 @@ def check_invalid(report, binary, work, extra, first, supported):
                      done.returncode == 1 and done.stderr.strip() == USAGE, f"{done.returncode} {done.stderr.strip()[:160]}")
 
 
+def shipped():
+    skills = {name: [section, body] for name, section, body in json.loads((ROOT / "sql/seeds.json").read_text())["skills"]}
+    skills.update({name: ["reads", (ROOT / "sql" / path).read_text()] for name, path in CODE_SKILLS})
+    return skills
+
+
 def defaults(report, binary, work, extra, supported, skills, label):
     db = work / "state.db"
     _, fields = info(binary, work, extra)
@@ -575,7 +582,7 @@ def main():
     parser.add_argument("binary")
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve(strict=True))
-    skills = {name: [section, body] for name, section, body in json.loads((ROOT / "sql/seeds.json").read_text())["skills"]}
+    skills = shipped()
     report = Report()
     with tempfile.TemporaryDirectory(prefix="walnut-backup-") as tmp, serve() as provider, \
             ThreadingHTTPServer(("127.0.0.1", 0), Sink) as sink:
