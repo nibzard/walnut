@@ -1780,3 +1780,38 @@ listed risks on 2026-12-17. This session closed two of them.
   name still failed with `TZ=UTC`. Subtract the length of each
   developer message before you compare, as the release session did on
   `main` for `paste-file`. Run such a case with two values of `TZ`.
+
+## 2026-12-20 — Workspace WASM compiles from source
+
+The dependency report of 2026-12-17 left two decisions open. The owner
+settled both on 2026-12-20.
+
+- Walnut uses `deser` and `deser-json` by the owner's choice. No
+  technical requirement drove it. A move to `serde` needs no other
+  reason than a defect or the loss of its maintainer.
+- `_wasm_artifacts.precompiled` held native code that
+  `Module::deserialize` ran with no validation. A workspace file from
+  another person could carry native code that runs outside the
+  sandbox. The test on 2026-12-20: after the compiled bytes of `r42`
+  were copied into the row of `rev`, `walnut wasm run rev` printed 42.
+  Walnut now compiles each workspace module from its WASM, writes no
+  compiled bytes, and ignores the old ones. The case
+  `wasm-precompiled-ignored` repeats the test. Old rows keep their
+  bytes, because the runtime preserves existing data.
+- The cost of a compile from source is small for model-written
+  modules. A 242-byte module took 5.9 ms with a compile and 6.2 ms
+  with the compiled bytes. A 119 KB module with 5,000 functions took
+  360 ms against 12 ms. The module cache of the process keeps each
+  compiled module, so the cost comes once in each process. The
+  compiled bytes were 7 to 60 times larger than the WASM.
+- `host_precompile_key` held the literal `wasmtime-51.0.1` after the
+  upgrade to 51.0.2. The key now comes from
+  `Engine::precompile_compatibility_hash`, so an upgrade changes it.
+  Only the CPython cache under `~/.cache/walnut` uses it now.
+- Two `wasm load` calls with the same module share one row, because
+  the digest of the WASM is the key. The second name replaces the
+  first.
+- The plan for `wasmtime` 52: Walnut 0.4.0 stays on 51.0.2.
+  Wasmtime patches the two newest major versions, so 51 gets fixes
+  until 53 comes out. Upgrade to 52 after the release, in a separate
+  change with the full suite.

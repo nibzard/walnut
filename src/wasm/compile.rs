@@ -1,7 +1,6 @@
 use crate::Result;
 use crate::wasm::{
-    Cursor, DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, precompile_wasm,
-    run_pure_json_cached, sync_registry,
+    Cursor, DEFAULT_FUEL, DEFAULT_MEMORY, compile_wat_or_wasm, run_pure_json, sync_registry,
 };
 use regex::Regex;
 use rusqlite::{Connection, params};
@@ -586,10 +585,9 @@ pub fn save_entry(
     wasm: &[u8],
 ) -> Result<String> {
     let digest = crate::sha256(wasm);
-    let pre = precompile_wasm(wasm);
     db.execute(
-        "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,precompiled,precompiled_key,fuel_limit,memory_bytes,schema_hash)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,fuel_limit,memory_bytes,schema_hash)
+         VALUES(?,?,?,?,?,?,?,?,?,?)",
         params![
             digest,
             skill,
@@ -598,8 +596,6 @@ pub fn save_entry(
             source_sha256,
             source,
             wasm,
-            pre.as_ref().map(|p| p.1.as_slice()),
-            pre.as_ref().map(|p| p.0.as_str()),
             DEFAULT_FUEL as i64,
             DEFAULT_MEMORY as i64,
             schema_hash
@@ -645,7 +641,6 @@ pub fn try_promote(
 
 pub fn execute_artifact_cached(
     wasm: &[u8],
-    precompiled: Option<&(String, Vec<u8>)>,
     sql: Option<&str>,
     has_filter: bool,
     rows_output: Option<&str>,
@@ -655,5 +650,5 @@ pub fn execute_artifact_cached(
         (Some(_), Some(rows)) => build_rows_array_input(input_json, rows, has_filter)?,
         _ => input_json.to_string(),
     };
-    run_pure_json_cached(wasm, precompiled, "run", &payload)
+    run_pure_json(wasm, "run", &payload)
 }

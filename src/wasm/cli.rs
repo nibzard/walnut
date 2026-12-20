@@ -2,7 +2,7 @@ use crate::Result;
 use crate::store::Query;
 use crate::terminal::Output;
 use crate::undo;
-use crate::wasm::{compile_wat_or_wasm, read_or_inline, run_pure_json_cached, vfs};
+use crate::wasm::{compile_wat_or_wasm, read_or_inline, run_pure_json, vfs};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     io::{self, Read},
@@ -156,24 +156,17 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             let target = &rest[0];
             let func = &rest[1];
             let input = rest.get(2).map(String::as_str).unwrap_or("null");
-            let (wasm, pre) = if Path::new(target).exists() {
-                (std::fs::read(target)?, None)
+            let wasm = if Path::new(target).exists() {
+                std::fs::read(target)?
             } else {
-                let saved: Option<(Vec<u8>, Option<String>, Option<Vec<u8>>)> = db
-                    .tuple(
-                        "SELECT wasm, precompiled_key, precompiled FROM _wasm_artifacts WHERE name=?",
-                        [target],
-                    )
+                let saved: Option<Vec<u8>> = db
+                    .scalar("SELECT wasm FROM _wasm_artifacts WHERE name=?", [target])
                     .optional()?;
-                let (w, k, p) = saved.ok_or_else(|| {
+                saved.ok_or_else(|| {
                     format!("no saved module named {target}. Load it with walnut wasm load NAME FILE, or pass a module file")
-                })?;
-                (w, k.zip(p))
+                })?
             };
-            println!(
-                "{}",
-                run_pure_json_cached(&wasm, pre.as_ref(), func, input)?
-            );
+            println!("{}", run_pure_json(&wasm, func, input)?);
         }
         "exec" if rest.len() == 2 => {
             let lang = &rest[0];

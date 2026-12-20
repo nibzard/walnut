@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::wasm::{Registry, compile_wat_or_wasm, entry, run_pure_json, run_pure_json_cached};
+use crate::wasm::{Registry, compile_wat_or_wasm, entry, run_pure_json};
 use rusqlite::{
     Connection, Result as SqlResult,
     functions::FunctionFlags,
@@ -122,8 +122,7 @@ pub fn register(db: &Connection, registry: Registry) -> Result<()> {
         let input = scalar_input_json(ctx.get_raw(2))?;
         let found =
             entry(&scalar, &name).ok_or_else(|| user_err(format!("unknown WASM module {name}")))?;
-        run_pure_json_cached(&found.wasm, found.precompiled.as_ref(), &func, &input)
-            .map_err(user_err)
+        run_pure_json(&found.wasm, &func, &input).map_err(user_err)
     })?;
     const VTAB: Module<WasmTab> = Module::eponymous_only_module();
     db.create_module("wasm_vtab", &VTAB, Some(registry))?;
@@ -230,11 +229,11 @@ unsafe impl VTabCursor for WasmTabCursor {
     fn filter(&mut self, idx_num: c_int, _: Option<&CStr>, args: &Filters<'_>) -> SqlResult<()> {
         self.rows.clear();
         self.pos = 0;
-        let (module_bytes, precompiled) = match args.get::<Value>(0)? {
-            Value::Blob(b) => (b, None),
+        let module_bytes = match args.get::<Value>(0)? {
+            Value::Blob(b) => b,
             Value::Text(name_or_wat) => match entry(&self.registry, &name_or_wat) {
-                Some(found) => (found.wasm, found.precompiled),
-                None => (name_or_wat.into_bytes(), None),
+                Some(found) => found.wasm,
+                None => name_or_wat.into_bytes(),
             },
             _ => return Err(user_err("wasm_vtab requires module BLOB/name/WAT")),
         };
@@ -243,13 +242,8 @@ unsafe impl VTabCursor for WasmTabCursor {
         } else {
             "null".to_string()
         };
-        let out = run_pure_json_cached(
-            &module_bytes,
-            precompiled.as_ref(),
-            &args.get::<String>(1)?,
-            &input,
-        )
-        .map_err(user_err)?;
+        let out =
+            run_pure_json(&module_bytes, &args.get::<String>(1)?, &input).map_err(user_err)?;
         self.rows = json_elements(&out);
         Ok(())
     }

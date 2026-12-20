@@ -363,7 +363,6 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
                 if !matches!(
                     execute_artifact_cached(
                         &artifact.wasm,
-                        None,
                         artifact.sql.as_deref(),
                         artifact.has_filter,
                         rows_out.as_deref(),
@@ -552,17 +551,16 @@ pub fn execute(
         }
         let deadline = Cell::new(Instant::now() + Duration::from_secs(10));
         let source_sha = crate::sha256(&code);
-        let compiled: Option<(Vec<u8>, String, Option<String>, Option<String>, Option<Vec<u8>>)> = db
+        let compiled: Option<(Vec<u8>, String, Option<String>)> = db
             .tuple(
-                "SELECT wasm, source_lang, source, precompiled_key, precompiled FROM _wasm_artifacts
+                "SELECT wasm, source_lang, source FROM _wasm_artifacts
                  WHERE name=? AND schema_hash=? AND source_sha256=?",
                 params![skill, hash, source_sha],
             )
             .optional()?;
-        if let Some((wasm, source_lang, stored_source, pre_key, pre_bytes)) =
+        if let Some((wasm, source_lang, stored_source)) =
             compiled.filter(|_| !crate::mcp::calls(&code))
         {
-            let pre = pre_key.zip(pre_bytes);
             if source_lang.starts_with("accel-") {
                 let sql_opt = stored_source
                     .as_deref()
@@ -575,8 +573,7 @@ pub fn execute(
                     None => Some(input.clone()),
                 };
                 if let Some(p) = payload
-                    && let Ok(out) =
-                        crate::wasm::run_pure_json_cached(&wasm, pre.as_ref(), "run", &p)
+                    && let Ok(out) = crate::wasm::run_pure_json(&wasm, "run", &p)
                 {
                     return Ok(out);
                 }
@@ -596,7 +593,6 @@ pub fn execute(
                 };
                 if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
                     &wasm,
-                    pre.as_ref(),
                     sql,
                     has_filter,
                     rows_out.as_deref(),
