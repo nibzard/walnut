@@ -1,8 +1,10 @@
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import pty
+import re
 import signal
 import sqlite3
 import struct
@@ -40,6 +42,11 @@ LIST = (
     "Other values stay as they are"
 )
 READ = "request('read_local',{'path':'Cargo.toml','offset':0})"
+PASTE = "Meals, pasted.\n\ndate\tcalories\n" + "".join(
+    "2026-10-%02d\t%d\n" % (n % 4 + 1, 300 + n) for n in range(1, 13)) + "Thanks."
+NOTE = re.compile(
+    r"^Meals, pasted\.\n\nPasted file: /workspace/table-1(?:-\d+)?\.csv \(artifact \d+; "
+    r"CSV table input_\d+_1 with 12 rows; columns c1 date, c2 calories\)\nThanks\.$")
 CASES = [
     ("drop column denied", [], "sql", "alter table public add column extra; alter table public drop column k", None,
      "error: batch rolled back: cannot drop a column from public. The column data has no undo. Copy the other columns into a new table, or start a new turn with --allow-destructive", "a"),
@@ -133,7 +140,8 @@ def last_output(path):
     return json.loads(rows[0][0]).get("output") if rows else None
 
 
-def chat_interrupt(binary, env, workspace, home):
+@contextlib.contextmanager
+def opened_chat(binary, env, home):
     master, slave = pty.openpty()
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
     child = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, env=env,
@@ -141,43 +149,68 @@ def chat_interrupt(binary, env, workspace, home):
     os.close(slave)
     os.set_blocking(master, False)
     shown = bytearray()
-
-    def read_for(seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            try:
-                data = os.read(master, 65536)
-            except BlockingIOError:
-                time.sleep(0.1)
-                continue
-            except OSError:
-                break
-            if not data:
-                break
-            shown.extend(data)
-
-    def answers():
-        return query(workspace, "select count(*) from _log where kind='model'")[0][0]
-
     try:
-        read_for(2)
-        seen = answers()
-        os.write(master, b"exercise\r\n")
-        deadline = time.time() + 90
-        while time.time() < deadline and answers() == seen:
-            time.sleep(0.5)
-        time.sleep(3)
-        os.kill(child.pid, signal.SIGINT)
-        read_for(6)
-        output = last_output(workspace)
-        os.write(master, b"/exit\r\n")
-        child.wait(timeout=60)
+        yield child, master, shown
     finally:
         if child.poll() is None:
             child.kill()
             child.wait()
         os.close(master)
+
+
+def read_for(master, shown, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            data = os.read(master, 65536)
+        except BlockingIOError:
+            time.sleep(0.1)
+            continue
+        except OSError:
+            break
+        if not data:
+            break
+        shown.extend(data)
+
+
+def answers(workspace):
+    return query(workspace, "select count(*) from _log where kind='model'")[0][0]
+
+
+def wait_turn(master, shown, workspace, seen, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline and answers(workspace) == seen:
+        read_for(master, shown, 0.5)
+
+
+def chat_interrupt(binary, env, workspace, home):
+    with opened_chat(binary, env, home) as (child, master, shown):
+        read_for(master, shown, 2)
+        seen = answers(workspace)
+        os.write(master, b"exercise\r\n")
+        wait_turn(master, shown, workspace, seen, 90)
+        time.sleep(3)
+        os.kill(child.pid, signal.SIGINT)
+        read_for(master, shown, 6)
+        output = last_output(workspace)
+        os.write(master, b"/exit\r\n")
+        child.wait(timeout=60)
     return output, b"Interrupted" in shown
+
+
+def chat_paste(binary, env, workspace, home):
+    with opened_chat(binary, env, home) as (child, master, shown):
+        read_for(master, shown, 2)
+        seen = answers(workspace)
+        os.write(master, b"\x1b[200~" + PASTE.encode() + b"\x1b[201~\r")
+        wait_turn(master, shown, workspace, seen, 60)
+        os.write(master, b"/exit\r\n")
+        child.wait(timeout=60)
+    user = query(workspace, "select json_extract(body,'$') from _log where kind='user' order by id desc limit 1")[0][0]
+    inputs = query(workspace, "select i.table_name from _inputs i join _artifacts a on a.id = i.artifact_id "
+                              "where a.name = 'table-1.csv'")
+    rows = query(workspace, f'select count(*) from "{inputs[0][0]}"')[0][0] if len(inputs) == 1 else 0
+    return user, bool(NOTE.match(user)) and rows == 12, bytes(shown[-300:])
 
 
 def main():
@@ -189,7 +222,8 @@ def main():
     wanted = set(filter(None, args.only.split(",")))
     cases = [case for case in CASES if not wanted or case[0] in wanted]
     interrupt = not wanted or "chat interrupt" in wanted
-    if not cases and not interrupt:
+    paste = not wanted or "chat paste" in wanted
+    if not cases and not interrupt and not paste:
         sys.exit("no case matches --only")
     if not {"README.md", "Cargo.toml"} <= {p.name for p in Path.cwd().iterdir()}:
         sys.exit("run from the repository root")
@@ -232,6 +266,15 @@ def main():
                 output, shown = chat_interrupt(binary, env, workspace, home)
                 results.append(("chat interrupt", output == "error: interrupted" and shown,
                                 time.perf_counter() - started, output, None if shown else "no notice"))
+            if paste:
+                fresh = dict(env, WALNUT_DB=f"{home}/paste")
+                for words in (("sql", "select 1"), ("config", "route", "0"), ("config", "luna_review", "0")):
+                    subprocess.run([binary, *words], env=fresh, cwd=home, check=True, capture_output=True, timeout=120)
+                server.replies.append(dict(text="ok"))
+                started = time.perf_counter()
+                user, same, hint = chat_paste(binary, fresh, fresh["WALNUT_DB"], home)
+                results.append(("chat paste", same, time.perf_counter() - started, user,
+                                None if same else f"the pasted table is not a file: {hint!r}"))
     for name, same, seconds, output, kept in results:
         print(f"{'pass' if same else 'FAIL'}  {name:26} {seconds:5.1f} s  {output!r}"
               + (f"  public={kept!r}" if kept else ""))

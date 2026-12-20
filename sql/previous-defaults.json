@@ -34,5 +34,6 @@
   ["sql", "Inspect tables and run atomic batches", "f696a18b9ed0c08985312fe70d989a0e5172b0bb59b9d37b89edb550c184d35e"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "393238e3550822dcda549ed380fbae10935851f1b5ed9bf9c92074c0cd951cce"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "0003345319cf6334daf747db2cae66c1f78b41f0c8ccb65254b4b5e62ad4370a"],
-  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "37da0f0b0dbc1593a716a0423be3922cebf1e1535e77de824a2b3cb04adf4a45"]
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "37da0f0b0dbc1593a716a0423be3922cebf1e1535e77de824a2b3cb04adf4a45"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "491dada4dead6744fbb238e904aa311bb6302bfc16250a7da8bda9c351e7896b"]
 ]

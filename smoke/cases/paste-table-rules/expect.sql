@@ -1,0 +1,10 @@
+SELECT id, kind, length(body), walnut_sha256(json_extract(body, '$')) FROM _log WHERE kind IN ('user','paste','paste_files') AND session = 'agent-s' ORDER BY id;
+SELECT turn, length(body) FROM _log WHERE kind = 'context' ORDER BY id;
+SELECT count(*) FROM _artifacts;
+SELECT count(*) FROM fs_entries;
+SELECT count(*) FROM _inputs;
+SELECT count(*) FROM _undo;
+SELECT kind, count(*) FROM _log WHERE kind IN ('paste','paste_files') GROUP BY kind;
+SELECT count(*) FROM _log WHERE kind = 'user' AND instr(json_extract(body, '$'), 's1' || char(9) || '11') > 0;
+SELECT count(*) FROM _log WHERE kind = 'user' AND instr(json_extract(body, '$'), 'h1' || char(9) || '13') > 0;
+SELECT count(*) FROM json_each(walnut_requests()) r WHERE instr(r.value, 's1' || char(92) || 't11') > 0;
