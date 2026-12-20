@@ -80,7 +80,6 @@ impl<'a> Cursor<'a> {
 #[derive(Clone)]
 pub struct ArtifactEntry {
     pub wasm: Vec<u8>,
-    pub precompiled: Option<(String, Vec<u8>)>,
 }
 
 pub type Registry = Arc<RwLock<HashMap<String, ArtifactEntry>>>;
@@ -138,20 +137,14 @@ pub fn sync_registry(db: &Connection) -> Result<()> {
     if !db.table_exists(None, "_wasm_artifacts")? {
         return Ok(());
     }
-    let rows = db.tuples::<(String, Vec<u8>, Option<String>, Option<Vec<u8>>)>(
-        "SELECT name, wasm, precompiled_key, precompiled FROM _wasm_artifacts WHERE name IS NOT NULL",
+    let rows = db.tuples::<(String, Vec<u8>)>(
+        "SELECT name, wasm FROM _wasm_artifacts WHERE name IS NOT NULL",
         [],
     )?;
     let mut guard = registry.write().unwrap_or_else(|e| e.into_inner());
     guard.clear();
-    for (name, wasm, key, bytes) in rows {
-        guard.insert(
-            name,
-            ArtifactEntry {
-                wasm,
-                precompiled: key.zip(bytes),
-            },
-        );
+    for (name, wasm) in rows {
+        guard.insert(name, ArtifactEntry { wasm });
     }
     Ok(())
 }
@@ -161,18 +154,15 @@ pub fn lookup(db: &Connection, name: &str) -> Option<ArtifactEntry> {
 }
 
 pub fn host_precompile_key() -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    engine().precompile_compatibility_hash().hash(&mut hasher);
     format!(
-        "wasmtime-51.0.1-{}-{}",
+        "wasmtime-{:016x}-{}-{}",
+        hasher.finish(),
         std::env::consts::ARCH,
         std::env::consts::OS
     )
-}
-
-pub fn precompile_wasm(wasm: &[u8]) -> Option<(String, Vec<u8>)> {
-    engine()
-        .precompile_module(wasm)
-        .ok()
-        .map(|bytes| (host_precompile_key(), bytes))
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
@@ -195,10 +185,7 @@ pub(crate) fn read_or_inline(arg: &str) -> Result<String> {
     }
 }
 
-pub fn compile_module_with_cache(
-    wasm: &[u8],
-    precompiled: Option<&(String, Vec<u8>)>,
-) -> Result<Module> {
+pub fn compile_module_with_cache(wasm: &[u8]) -> Result<Module> {
     let digest = sha256_bytes(wasm);
     {
         let mut cache = store::lock(&MODULE_CACHE);
@@ -208,14 +195,7 @@ pub fn compile_module_with_cache(
             return Ok(item.1);
         }
     }
-    let module = if let Some((key, bytes)) = precompiled
-        && *key == host_precompile_key()
-        && let Ok(m) = unsafe { Module::deserialize(engine(), bytes) }
-    {
-        m
-    } else {
-        Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e:#}"))?
-    };
+    let module = Module::new(engine(), wasm).map_err(|e| format!("WASM compile failed: {e:#}"))?;
     let mut cache = store::lock(&MODULE_CACHE);
     if cache.len() >= MODULE_CACHE_CAP {
         cache.pop_front();
@@ -275,20 +255,11 @@ pub(crate) fn call_json_abi<T>(
 }
 
 pub fn run_pure_json(wasm_or_wat: &[u8], func: &str, input_json: &str) -> Result<String> {
-    run_pure_json_cached(wasm_or_wat, None, func, input_json)
-}
-
-pub fn run_pure_json_cached(
-    wasm_or_wat: &[u8],
-    precompiled: Option<&(String, Vec<u8>)>,
-    func: &str,
-    input_json: &str,
-) -> Result<String> {
     if input_json.len() > MAX_OUTPUT {
         return Err("WASM input exceeds 256000 bytes".into());
     }
     let wasm = compile_wat_or_wasm(wasm_or_wat)?;
-    let module = compile_module_with_cache(&wasm, precompiled)?;
+    let module = compile_module_with_cache(&wasm)?;
     let mut store = Store::new(
         engine(),
         PureState {

@@ -5,6 +5,7 @@ use calamine::{DataRef, Reader, Xlsx};
 use deser::Serialize;
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use std::{
+    borrow::Cow,
     fs::File,
     io::{Cursor, Read, Write},
     path::Path,
@@ -17,6 +18,9 @@ const FORMATS: &[&str] = &[
 ];
 const MAX_BLOCKS: usize = 8;
 const RECENT: usize = 10;
+const MIN_ROWS: usize = 10;
+const MAX_ROWS: usize = 20_001;
+const DELIMITERS: &[u8] = b"\t;|,";
 pub const LIST: &str = "SELECT id AS ID,name AS Name,format AS Format,source_url AS Source FROM _artifacts ORDER BY id DESC LIMIT 50";
 
 pub struct Artifact<'a> {
@@ -402,7 +406,8 @@ struct Open {
 
 pub struct Paste<'a> {
     parts: Vec<(&'a str, Option<usize>)>,
-    blocks: Vec<(String, &'static str, &'a str)>,
+    blocks: Vec<(String, &'static str, Cow<'a, str>)>,
+    tables: usize,
     pub open: Option<(String, usize)>,
 }
 
@@ -410,15 +415,19 @@ pub fn split(text: &str) -> Paste<'_> {
     let mut paste = Paste {
         parts: Vec::new(),
         blocks: Vec::new(),
+        tables: 0,
         open: None,
     };
     let mut code = 0;
     let mut open: Option<Open> = None;
-    let (mut plain, mut at) = (0, 0);
+    let (mut plain, mut at, mut lines) = (0, 0, Vec::new());
     for line in text.split_inclusive('\n') {
         let start = at;
         at += line.len();
         let Some((count, rest)) = fence(line) else {
+            if code == 0 && open.is_none() {
+                lines.push((start, at));
+            }
             continue;
         };
         if let Some(block) = &open
@@ -431,7 +440,7 @@ pub fn split(text: &str) -> Paste<'_> {
             paste.blocks.push((
                 std::mem::take(&mut open.as_mut().unwrap().name),
                 format,
-                &text[content..start],
+                Cow::Borrowed(&text[content..start]),
             ));
             open = None;
             plain = at;
@@ -440,24 +449,316 @@ pub fn split(text: &str) -> Paste<'_> {
                 if rest.is_empty() && count >= code {
                     code = 0;
                 }
-            } else if let Some(format) = pasted_name(rest) {
-                open = Some(Open {
-                    name: rest.to_owned(),
-                    format,
-                    count,
-                    line: start,
-                    content: at,
-                });
             } else {
-                code = count;
+                flush(&mut paste, text, &mut lines, &mut plain);
+                if let Some(format) = pasted_name(rest) {
+                    open = Some(Open {
+                        name: rest.to_owned(),
+                        format,
+                        count,
+                        line: start,
+                        content: at,
+                    });
+                } else {
+                    code = count;
+                }
             }
         }
     }
+    flush(&mut paste, text, &mut lines, &mut plain);
     paste.open = open.map(|block| (block.name, block.count));
     if !paste.blocks.is_empty() || paste.open.is_some() {
         paste.parts.push((&text[plain..], None));
     }
     paste
+}
+
+fn flush<'a>(
+    paste: &mut Paste<'a>,
+    text: &'a str,
+    lines: &mut Vec<(usize, usize)>,
+    plain: &mut usize,
+) {
+    let (mut buf, mut ends) = (Vec::new(), [0; 101]);
+    while paste.blocks.len() < MAX_BLOCKS {
+        let Some((first, last, delimiter, rule)) = tabular(lines, text, &mut buf, &mut ends) else {
+            break;
+        };
+        let csv = csv_text(
+            text,
+            &lines[first..last],
+            delimiter,
+            rule.map(|index| index - first),
+            &mut buf,
+            &mut ends,
+        );
+        let used: usize = paste
+            .blocks
+            .iter()
+            .map(|(_, _, content)| content.len())
+            .sum();
+        if used + csv.len() > LIMIT {
+            break;
+        }
+        paste.parts.push((&text[*plain..lines[first].0], None));
+        paste.parts.push(("", Some(paste.blocks.len())));
+        paste.tables += 1;
+        paste.blocks.push((
+            format!("table-{}.csv", paste.tables),
+            "csv",
+            Cow::Owned(csv),
+        ));
+        *plain = lines[last - 1].1;
+        lines.drain(..last);
+    }
+    lines.clear();
+}
+
+fn tabular(
+    lines: &[(usize, usize)],
+    text: &str,
+    buf: &mut Vec<u8>,
+    ends: &mut [usize; 101],
+) -> Option<(usize, usize, u8, Option<usize>)> {
+    let mut first = 0;
+    while first < lines.len() {
+        let head = &text[lines[first].0..lines[first].1];
+        if head.trim_start().starts_with(['{', '[']) {
+            first += 1;
+            continue;
+        }
+        let found = DELIMITERS.iter().copied().find_map(|delimiter| {
+            run(lines, text, first, delimiter, buf, ends).map(|run| (delimiter, run))
+        });
+        let Some((delimiter, run)) = found else {
+            first += 1;
+            continue;
+        };
+        let rows = run.last - first - usize::from(run.rule.is_some());
+        if run.refused || !run.solid || rows > MAX_ROWS {
+            first = run.last;
+        } else if rows >= MIN_ROWS {
+            return Some((first, run.last, delimiter, run.rule));
+        } else {
+            first += 1;
+        }
+    }
+    None
+}
+
+struct Run {
+    last: usize,
+    rule: Option<usize>,
+    rows: usize,
+    solid: bool,
+    spaced: usize,
+    refused: bool,
+}
+
+fn run(
+    lines: &[(usize, usize)],
+    text: &str,
+    first: usize,
+    delimiter: u8,
+    buf: &mut Vec<u8>,
+    ends: &mut [usize; 101],
+) -> Option<Run> {
+    let head = &text[lines[first].0..lines[first].1];
+    if delimiter == b'|' && !head.trim_start().starts_with('|') {
+        return None;
+    }
+    let Cells::Row(columns) = width(head, delimiter, buf, ends) else {
+        return None;
+    };
+    let mut run = Run {
+        last: first + 1,
+        rule: None,
+        rows: 1,
+        solid: ends[0] != 0,
+        spaced: usize::from(delimiter == b';' && spaced(head, ';')),
+        refused: false,
+    };
+    while run.last < lines.len() {
+        let line = &text[lines[run.last].0..lines[run.last].1];
+        if delimiter == b'|' && run.last == first + 1 && alignment(line) {
+            run.rule = Some(run.last);
+            run.last += 1;
+            continue;
+        }
+        match width(line, delimiter, buf, ends) {
+            Cells::Row(count) if count == columns => {
+                run.solid |= ends[0] != 0;
+                run.rows += 1;
+                run.spaced += usize::from(delimiter == b';' && spaced(line, ';'));
+                run.last += 1;
+                continue;
+            }
+            Cells::Other => run.refused = raw(line, delimiter) == Some(columns),
+            Cells::Refused => run.refused = true,
+            Cells::Row(_) => {}
+        }
+        break;
+    }
+    run.refused |= delimiter == b';' && run.spaced == run.rows;
+    Some(run)
+}
+
+enum Cells {
+    Row(usize),
+    Other,
+    Refused,
+}
+
+fn width(line: &str, delimiter: u8, buf: &mut Vec<u8>, ends: &mut [usize; 101]) -> Cells {
+    use csv_core::ReadRecordResult::*;
+    if !line.contains(delimiter as char) {
+        return Cells::Other;
+    }
+    if delimiter == b',' {
+        let plain = unquoted(line);
+        if spaced(&plain, ',') {
+            return Cells::Other;
+        }
+        if grouped(&plain) {
+            return Cells::Refused;
+        }
+    }
+    let Some(body) = body(line, delimiter) else {
+        return Cells::Other;
+    };
+    let mut reader = csv_core::ReaderBuilder::new().delimiter(delimiter).build();
+    buf.clear();
+    buf.resize(body.len() + 1, 0);
+    let (mut state, mut written, mut count) = (InputEmpty, 0, 0);
+    for input in [body.as_bytes(), b"\n"] {
+        let (next, _, more, cells) =
+            reader.read_record(input, &mut buf[written..], &mut ends[count..]);
+        (state, written, count) = (next, written + more, count + cells);
+        if state != InputEmpty {
+            break;
+        }
+    }
+    match state {
+        Record if (2..=100).contains(&count) => Cells::Row(count),
+        InputEmpty => Cells::Refused,
+        _ => Cells::Other,
+    }
+}
+
+fn body(line: &str, delimiter: u8) -> Option<&str> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let body = if delimiter == b'\t' {
+        line.trim_end()
+    } else {
+        line.trim()
+    };
+    let body = match delimiter {
+        b'\t' => body,
+        b'|' => body.trim_matches('|').trim(),
+        _ => body
+            .strip_suffix(delimiter as char)
+            .unwrap_or(body)
+            .trim_end(),
+    };
+    (!body.is_empty()).then_some(body)
+}
+
+fn raw(line: &str, delimiter: u8) -> Option<usize> {
+    Some(body(line, delimiter)?.split(delimiter as char).count())
+}
+
+fn unquoted(line: &str) -> String {
+    let mut quoted = false;
+    line.chars()
+        .filter(|c| match c {
+            '"' => {
+                quoted = !quoted;
+                false
+            }
+            _ => !quoted,
+        })
+        .collect()
+}
+
+fn spaced(plain: &str, delimiter: char) -> bool {
+    plain
+        .match_indices(delimiter)
+        .any(|(at, _)| plain[at + 1..].starts_with([' ', '\t']))
+}
+
+fn grouped(plain: &str) -> bool {
+    let plain = plain.as_bytes();
+    (1..plain.len()).any(|at| {
+        let before = plain[..at]
+            .iter()
+            .rev()
+            .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
+            .count();
+        let after = plain[at + 1..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        plain[at] == b','
+            && before > 0
+            && plain
+                .get(at - before - 1)
+                .is_none_or(u8::is_ascii_whitespace)
+            && (2..=3).contains(&after)
+    })
+}
+
+fn alignment(line: &str) -> bool {
+    let cells: Vec<&str> = line
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    line.contains('|')
+        && cells
+            .iter()
+            .all(|cell| cell.contains('-') && cell.chars().all(|c| c == '-' || c == ':'))
+}
+
+fn csv_text(
+    text: &str,
+    lines: &[(usize, usize)],
+    delimiter: u8,
+    rule: Option<usize>,
+    buf: &mut Vec<u8>,
+    ends: &mut [usize; 101],
+) -> String {
+    let mut out = String::new();
+    for (index, (start, end)) in lines.iter().enumerate() {
+        if Some(index) == rule {
+            continue;
+        }
+        let Cells::Row(cells) = width(&text[*start..*end], delimiter, buf, ends) else {
+            continue;
+        };
+        let mut from = 0;
+        for (position, stop) in ends[..cells].iter().enumerate() {
+            if position > 0 {
+                out.push(',');
+            }
+            let value = std::str::from_utf8(&buf[from..*stop]).unwrap_or_default();
+            let value = if delimiter == b'\t' {
+                value
+            } else {
+                value.trim()
+            };
+            if value.contains([',', '"', '\r', '\n']) {
+                out.push('"');
+                out.push_str(&value.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(value);
+            }
+            from = *stop;
+        }
+        out.push('\n');
+    }
+    out
 }
 
 impl Paste<'_> {

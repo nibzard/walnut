@@ -33,7 +33,7 @@ access to it.
 
 ## Build Walnut
 
-On Linux, install Rust 1.98 or later with Cargo and a C compiler. Build the
+On Linux, install Rust 1.97 or later with Cargo and a C compiler. Build the
 executable from the repository root. It bundles SQLite and [Wasmtime](https://wasmtime.dev/),
 a WebAssembly runtime. Walnut runs Python snippets without a system Python
 installation. It uses CPython 3.15 in a WebAssembly sandbox and downloads the
@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 25 in one transaction.
+Walnut upgrades existing workspaces to schema version 26 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -174,6 +174,8 @@ Chat tips:
 - Paste a file in a block with its name. See [Paste a file](#paste-a-file).
   While the block is open, Enter starts a new line. A hint shows the line
   that closes the block.
+- Paste a table of 10 lines or more without a block. Walnut saves it as a
+  file.
 - Press Ctrl+C to interrupt work. Press it again within two seconds to exit. Ctrl+D also exits.
 - Set `NO_COLOR=1` to disable color. Piped output stays plain.
 
@@ -345,10 +347,11 @@ Rules of a file block:
   or ```` ```json ````.
 - A block in four spaces or in a tab stays text. A block in a code block
   stays text.
-- One message holds at most 8 file blocks with 8 MB in total.
+- One message holds at most 8 file blocks and tables with 8 MB in total. A
+  ninth file block stops the message. A table above the limits stays text.
 - Walnut imports the blocks of a prompt that you type or pipe. It does not
   import the blocks of a schedule prompt or of a worker assignment.
-- Text without a file block does not change.
+- Text without a file block or a table does not change.
 
 Walnut stops the message when a block has no closing line. It shows the
 name of the block and the number of backticks. It imports nothing. The
@@ -362,8 +365,47 @@ To paste a file from the shell, put the block in the input of the command:
 ```
 
 The journal keeps your complete message in a `paste` row and the list of
-files in a `paste_files` row. The files count toward the limit of 64 MiB
-for `/workspace` when a script starts.
+files in a `paste_files` row. A pasted table is in the same rows. The
+files count toward the limit of 64 MiB for `/workspace` when a script
+starts.
+
+**A table without a block.** Walnut also finds a table in the plain text
+of your message. You do not type a block. A table has 10 lines or more
+with the same number of cells. The first line has the column names.
+Walnut saves it as `/workspace/table-N.csv` and as a table `input_T_1`.
+The model gets one line about the file, the same as for a file block.
+
+```text
+Sum the calories of these meals.
+
+date	calories
+2026-10-01	380
+2026-10-02	410
+```
+
+The example shows two rows. A table needs 10 lines or more.
+
+Rules of a table without a block:
+
+- All the lines use one delimiter: a tab, a semicolon, a comma, or a
+  pipe.
+- Each line has 2 to 100 cells.
+- A table has at most 20,000 rows.
+- A pipe table is a Markdown table. Its first line starts with a pipe.
+  The second line can be the alignment row.
+- A table in a code block or in a file block does not change. Put text in
+  a code block when you want the model to read it as text.
+- A schedule prompt and a worker assignment do not import a table.
+- Text that can be prose stays text. Walnut does not make a table from:
+  - a line with a comma and a space after it;
+  - a number with a separator, for example `12,345`;
+  - a line with a quote that has no end on the same line;
+  - a comma table with a line after it that has the same number of
+    commas.
+- A semicolon with a space after it separates cells only when one line or
+  more of the table has a semicolon with no space after it.
+- Walnut does not stop a message because of a table. A table above a
+  limit stays text.
 
 ### Undo and back up
 
@@ -937,10 +979,20 @@ simple totals and counts, Walnut recommends a direct SQL query.
 
 Python runs on CPython 3.15 inside a WebAssembly sandbox. Walnut downloads
 the interpreter on first use and stores it in `~/.cache/walnut/cpython-wasi`.
-If the download fails, Walnut reports `invalid Zip archive`. In that case,
-download `python-3.15.2-wasi_sdk-33.zip` from the
+Walnut compares the SHA-256 hash of the download with the hash of the
+release and refuses a different file. If the download fails, Walnut
+reports `invalid Zip archive`. In that case, download
+`python-3.15.2-wasi_sdk-33.zip` from the
 [release page](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2).
-Then install the file with `walnut wasm install-cpython --path PATH`.
+Then install the file with this command:
+
+```sh
+walnut wasm install-cpython --path PATH \
+  --sha256 b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888
+```
+
+`--sha256` also checks a file from `--url`. Without `--sha256`, Walnut
+checks only the default download.
 
 The interpreter has no direct access to your files or to the network. It
 reads and writes `/workspace`, a file store inside the workspace database.
@@ -1127,8 +1179,8 @@ cannot open your local files.
 
 - `walnut import PATH` also saves a copy of each imported file as
   `/workspace/NAME`.
-- A [file block](#paste-a-file) in your message adds a file under a name
-  that is free.
+- A [file block or a table](#paste-a-file) in your message adds a file
+  under a name that is free.
 - Python scripts and WebAssembly modules read and write `/workspace`.
 - The model can use the operations `fs_list`, `fs_read`, `fs_write`, and
   `fs_delete`.

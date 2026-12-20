@@ -2,6 +2,7 @@
 name = "walnut"
 version = "0.4.0"
 edition = "2024"
+rust-version = "1.97"
 
 [features]
 benchmark = []
@@ -20,8 +21,8 @@ regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions", "vtab"] }
 rustix = { version = "1.1.6", features = ["fs", "termios"] }
 rustyline = { version = "19", features = ["derive"] }
-sha2 = "0.11.3"
-signal-hook = "0.3"
+sha2 = "0.10.9"
+signal-hook = "0.4.6"
 syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tempfile = "3.27.0"
 unicode-width = "0.2"
@@ -29,10 +30,10 @@ url = "2.5.9"
 ureq = "3.6.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 wait-timeout = "0.2.1"
-wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "runtime", "std"] }
-wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2"] }
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1", "p2"] }
 wat = "1.264.0"
-zip = { version = "9.9.0", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [profile.release]
 strip = true

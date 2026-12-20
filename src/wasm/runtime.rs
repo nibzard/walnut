@@ -623,22 +623,12 @@ fn artifact(db: &Connection, name: &str) -> Result<Option<ArtifactEntry>> {
         return Ok(Some(found));
     }
     Ok(db
-        .tuple::<(Vec<u8>, Option<String>, Option<Vec<u8>>)>(
-            "SELECT wasm, precompiled_key, precompiled FROM _wasm_artifacts WHERE name=?",
-            [name],
-        )
+        .scalar::<Vec<u8>>("SELECT wasm FROM _wasm_artifacts WHERE name=?", [name])
         .optional()?
-        .map(|(wasm, key, bytes)| ArtifactEntry {
-            wasm,
-            precompiled: key.zip(bytes),
-        }))
+        .map(|wasm| ArtifactEntry { wasm }))
 }
 
-fn load_module(
-    db: &Connection,
-    language: &str,
-    code: &str,
-) -> Result<(Vec<u8>, Option<(String, Vec<u8>)>)> {
+fn load_module(db: &Connection, language: &str, code: &str) -> Result<Vec<u8>> {
     let trimmed = code.trim();
     let found = if let Some(name) = trimmed.strip_prefix('@') {
         Some(artifact(db, name)?.ok_or_else(|| format!("unknown WASM artifact {name}"))?)
@@ -648,8 +638,8 @@ fn load_module(
         None
     };
     match found {
-        Some(ArtifactEntry { wasm, precompiled }) => Ok((wasm, precompiled)),
-        None => Ok((compile_wat_or_wasm(code.as_bytes())?, None)),
+        Some(ArtifactEntry { wasm }) => Ok(wasm),
+        None => compile_wat_or_wasm(code.as_bytes()),
     }
 }
 
@@ -669,10 +659,9 @@ fn run_guest(
     owner: &str,
     call_id: &str,
     wasm: &[u8],
-    precompiled: Option<&(String, Vec<u8>)>,
     replay_only: bool,
 ) -> Result<String> {
-    let module = compile_module_with_cache(wasm, precompiled)?;
+    let module = compile_module_with_cache(wasm)?;
     let kernel = Kernel::new(db, session, turn, owner, call_id, replay_only, DEFAULT_FUEL)?;
     let ws = vfs::WasiWorkspace::materialize(db)?;
     let perms = if replay_only {
@@ -807,8 +796,8 @@ pub fn execute(
     }
     let started = Instant::now();
     let result = (|| -> Result<String> {
-        let (wasm, pre) = load_module(db, language, code)?;
-        run_guest(db, session, turn, owner, id, &wasm, pre.as_ref(), false)
+        let wasm = load_module(db, language, code)?;
+        run_guest(db, session, turn, owner, id, &wasm, false)
     })();
     if runtime::interrupted() {
         return Err("interrupted".into());
@@ -878,17 +867,8 @@ pub fn run_in_branch(
             )?;
             crate::wasm::cpython::format_outcome(db, outcome)
         } else {
-            let (wasm, pre) = load_module(db, language, code)?;
-            run_guest(
-                db,
-                session,
-                turn,
-                "branch",
-                call_id,
-                &wasm,
-                pre.as_ref(),
-                false,
-            )
+            let wasm = load_module(db, language, code)?;
+            run_guest(db, session, turn, "branch", call_id, &wasm, false)
         }
     })
 }
@@ -948,16 +928,7 @@ pub fn replay_logged(
         let replayed = crate::wasm::cpython::replay_logged_call(db, &session, turn, call_id, &code);
         return Ok((replayed.map_err(|e| e.to_string()), recorded));
     }
-    let (wasm, pre) = load_module(db, &language, &code)?;
-    let replayed = run_guest(
-        db,
-        &session,
-        turn,
-        "replay",
-        call_id,
-        &wasm,
-        pre.as_ref(),
-        true,
-    );
+    let wasm = load_module(db, &language, &code)?;
+    let replayed = run_guest(db, &session, turn, "replay", call_id, &wasm, true);
     Ok((replayed.map_err(|e| e.to_string()), recorded))
 }

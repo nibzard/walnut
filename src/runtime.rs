@@ -187,10 +187,7 @@ pub fn start_in(
             params![turn, path, device, inode, interactive],
         )?;
     }
-    let pasted = if !crate::team::delegated(session)
-        && !session.starts_with("scheduled-")
-        && text.contains("```")
-    {
+    let pasted = if !crate::team::delegated(session) && !session.starts_with("scheduled-") {
         crate::artifact::paste(tx, session, turn, text)?
     } else {
         None

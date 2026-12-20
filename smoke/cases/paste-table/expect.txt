@@ -1,0 +1,169 @@
+2	2	user	179
+3	2	paste	386
+4	2	paste_files	109
+11	11	user	251
+12	11	paste	364
+13	11	paste_files	219
+20	20	user	150
+21	20	paste	235
+22	20	paste_files	111
+29	29	user	301
+30	29	paste	353
+31	29	paste_files	220
+39	39	user	36
+46	46	user	285
+47	46	paste	251
+48	46	paste_files	213
+55	55	user	1122
+56	55	paste	1135
+57	55	paste_files	876
+64	64	user	151
+65	64	paste	249
+66	64	paste_files	114
+"Here are my meals. Give the daily totals.\n\nPasted file: /workspace/table-1.csv (artifact 1; CSV table input_1_1 with 12 rows; columns c1 date, c2 meal, c3 calories)\n\nThanks."
+"Two more lists.\n\nPasted file: /workspace/table-1-2.csv (artifact 2; CSV table input_2_1 with 10 rows; columns c1 day, c2 steps)\n\nPasted file: /workspace/table-2.csv (artifact 3; CSV table input_3_1 with 10 rows; columns c1 id, c2 name, c3 price)"
+"Names and notes, from a sheet.\r\n\r\nPasted file: /workspace/table-1-4.csv (artifact 4; CSV table input_4_1 with 10 rows; columns c1 name, c2 note)"
+"The shop, with ten lines. Then a sheet with an empty corner.\n\nPasted file: /workspace/table-1-5.csv (artifact 5; CSV table input_5_1 with 9 rows; columns c1 name, c2 price)\n\nPasted file: /workspace/table-2-6.csv (artifact 6; CSV table input_6_1 with 10 rows; columns c1 , c2 Jan, c3 Feb, c4 Mar)"
+"What is in /workspace/table-1.csv?"
+"The first list is a file block. The second list is plain text.\n\nPasted file: /workspace/notes.csv (artifact 7; CSV table input_7_1 with 2 rows; columns c1 day, c2 note)\n\nPasted file: /workspace/table-1-8.csv (artifact 8; CSV table input_8_1 with 12 rows; columns c1 item, c2 qty)"
+"Ten lists.\n\nPasted file: /workspace/table-1-9.csv (artifact 9; CSV table input_9_1 with 12 rows; columns c1 t1, c2 v1)\n\nPasted file: /workspace/table-2-10.csv (artifact 10; CSV table input_10_1 with 12 rows; columns c1 t2, c2 v2)\n\nPasted file: /workspace/table-3.csv (artifact 11; CSV table input_11_1 with 12 rows; columns c1 t3, c2 v3)\n\nPasted file: /workspace/table-4.csv (artifact 12; CSV table input_12_1 with 12 rows; columns c1 t4, c2 v4)\n\nPasted file: /workspace/table-5.csv (artifact 13; CSV table input_13_1 with 12 rows; columns c1 t5, c2 v5)\n\nPasted file: /workspace/table-6.csv (artifact 14; CSV table input_14_1 with 12 rows; columns c1 t6, c2 v6)\n\nPasted file: /workspace/table-7.csv (artifact 15; CSV table input_15_1 with 12 rows; columns c1 t7, c2 v7)\n\nPasted file: /workspace/table-8.csv (artifact 16; CSV table input_16_1 with 12 rows; columns c1 t8, c2 v8)\n\nt9\tv9\nr1\t19\nr2\t29\nr3\t39\nr4\t49\nr5\t59\nr6\t69\nr7\t79\nr8\t89\nr9\t99\nr10\t109\nr11\t119\nr12\t129\n\nt10\tv10\nr1\t20\nr2\t30\nr3\t40\nr4\t50\nr5\t60\nr6\t70\nr7\t80\nr8\t90\nr9\t100\nr10\t110\nr11\t120\nr12\t130"
+"The players, with quoted names.\n\nPasted file: /workspace/table-1-17.csv (artifact 17; CSV table input_17_1 with 11 rows; columns c1 name, c2 score)"
+[{"name":"table-1.csv","path":"/table-1.csv","artifact":1,"format":"csv","tables":["input_1_1"],"bytes":291}]
+[{"name":"table-1.csv","path":"/table-1-2.csv","artifact":2,"format":"csv","tables":["input_2_1"],"bytes":100},{"name":"table-2.csv","path":"/table-2.csv","artifact":3,"format":"csv","tables":["input_3_1"],"bytes":136}]
+[{"name":"table-1.csv","path":"/table-1-4.csv","artifact":4,"format":"csv","tables":["input_4_1"],"bytes":145}]
+[{"name":"table-1.csv","path":"/table-1-5.csv","artifact":5,"format":"csv","tables":["input_5_1"],"bytes":85},{"name":"table-2.csv","path":"/table-2-6.csv","artifact":6,"format":"csv","tables":["input_6_1"],"bytes":140}]
+[{"name":"notes.csv","path":"/notes.csv","artifact":7,"format":"csv","tables":["input_7_1"],"bytes":40},{"name":"table-1.csv","path":"/table-1-8.csv","artifact":8,"format":"csv","tables":["input_8_1"],"bytes":95}]
+[{"name":"table-1.csv","path":"/table-1-9.csv","artifact":9,"format":"csv","tables":["input_9_1"],"bytes":84},{"name":"table-2.csv","path":"/table-2-10.csv","artifact":10,"format":"csv","tables":["input_10_1"],"bytes":84},{"name":"table-3.csv","path":"/table-3.csv","artifact":11,"format":"csv","tables":["input_11_1"],"bytes":84},{"name":"table-4.csv","path":"/table-4.csv","artifact":12,"format":"csv","tables":["input_12_1"],"bytes":84},{"name":"table-5.csv","path":"/table-5.csv","artifact":13,"format":"csv","tables":["input_13_1"],"bytes":84},{"name":"table-6.csv","path":"/table-6.csv","artifact":14,"format":"csv","tables":["input_14_1"],"bytes":84},{"name":"table-7.csv","path":"/table-7.csv","artifact":15,"format":"csv","tables":["input_15_1"],"bytes":84},{"name":"table-8.csv","path":"/table-8.csv","artifact":16,"format":"csv","tables":["input_16_1"],"bytes":84}]
+[{"name":"table-1.csv","path":"/table-1-17.csv","artifact":17,"format":"csv","tables":["input_17_1"],"bytes":180}]
+tsv	(12, 6226)
+[('2026-10-01', 1510), ('2026-10-02', 1541), ('2026-10-03', 1572), ('2026-10-04', 1603)]
+[('2026-10-01', 'breakfast', '380'), ('2026-10-01', 'lunch', '520')]
+/workspace/table-1.csv 13 ['date', 'meal', 'calories'] ['2026-10-01', 'breakfast', '380'] ['2026-10-04', 'dinner', '643']
+more	[('input_1_1', 1, '["date","meal","calories"]'), ('input_2_1', 2, '["day","steps"]'), ('input_3_1', 3, '["id","name","price"]')]
+/workspace/table-1-2.csv 11 ['day', 'steps'] ['Mon', '5000'] ['Wed', '4900']
+/workspace/table-1.csv 13 ['date', 'meal', 'calories'] ['2026-10-01', 'breakfast', '380'] ['2026-10-04', 'dinner', '643']
+/workspace/table-2.csv 11 ['id', 'name', 'price'] ['1', 'apple', '1.20'] ['10', 'apple', '1.15']
+[('9100', 'Sun'), ('8200', 'Fri'), ('7000', 'Thu')]
+[('1', '1.20'), ('3', '3.00'), ('9', '2.95'), ('10', '1.15')]
+quoted	/workspace/table-1-4.csv 145 0 11
+['name', 'note'] ['Smith, John', 'said "hi"'] ['Lee', 'a, b'] ['Stone', 'two  spaces']
+[('Smith, John', 'said "hi"'), ('Jones', 'plain'), ("O'Brien", "it's")]
+(2,)
+nails	/workspace/table-1-5.csv ['apple,"5"" nail"', 'pear,2']
+[('apple', '5" nail'), ('pear', '2')]
+[('Revenue', '10', '20', '30'), ('Cost', '5', '6', '7'), ('Margin', '5', '14', '23')]
+['["date","meal","calories"]', '["day","steps"]', '["id","name","price"]', '["name","note"]', '["name","price"]', '["","Jan","Feb","Mar"]']
+again	rows 13 first ['2026-10-01', 'breakfast', '380'] last ['2026-10-04', 'dinner', '643'] sum 6226
+mixed	/workspace/notes.csv ['day,note', 'Monday,stand-up']
+/workspace/table-1-2.csv ['day,steps', 'Mon,5000']
+/workspace/table-1-4.csv ['name,note', '"Smith, John","said ""hi"""']
+/workspace/table-1-5.csv ['name,price', 'apple,"5"" nail"']
+/workspace/table-1-8.csv ['item,qty', 'bolt,4']
+/workspace/table-1.csv ['date,meal,calories', '2026-10-01,breakfast,380']
+/workspace/table-2-6.csv [',Jan,Feb,Mar', 'Revenue,10,20,30']
+/workspace/table-2.csv ['id,name,price', '1,apple,1.20']
+limit	15 ['table-1-2.csv', 'table-1-4.csv', 'table-1-5.csv', 'table-1-8.csv', 'table-1-9.csv', 'table-1.csv', 'table-2-10.csv', 'table-2-6.csv', 'table-2.csv', 'table-3.csv', 'table-4.csv', 'table-5.csv', 'table-6.csv', 'table-7.csv', 'table-8.csv']
+[(16, 1, 16)]
+['["t1","v1"]', '["t2","v2"]', '["t3","v3"]', '["t4","v4"]', '["t5","v5"]', '["t6","v6"]', '["t7","v7"]', '["t8","v8"]']
+players	12 ['name', 'score'] ['Smith, John', '40'] ['Lee, Ann', '35'] ['Doe, Jane', '28']
+input_17_1 (11, 384)
+[('Smith, John',), ('Lee, Ann',), ("O'Neil, Pat",)]
+0
+0
+0
+3
+16
+4
+4
+4
+1	agent-s	2	table-1.csv	csv	291	1	/table-1.csv
+2	agent-s	11	table-1.csv	csv	100	1	/table-1-2.csv
+3	agent-s	11	table-2.csv	csv	136	1	/table-2.csv
+4	agent-s	20	table-1.csv	csv	145	1	/table-1-4.csv
+5	agent-s	29	table-1.csv	csv	85	1	/table-1-5.csv
+6	agent-s	29	table-2.csv	csv	140	1	/table-2-6.csv
+7	agent-t	46	notes.csv	csv	40	1	/notes.csv
+8	agent-t	46	table-1.csv	csv	95	1	/table-1-8.csv
+9	agent-t	55	table-1.csv	csv	84	1	/table-1-9.csv
+10	agent-t	55	table-2.csv	csv	84	1	/table-2-10.csv
+11	agent-t	55	table-3.csv	csv	84	1	/table-3.csv
+12	agent-t	55	table-4.csv	csv	84	1	/table-4.csv
+13	agent-t	55	table-5.csv	csv	84	1	/table-5.csv
+14	agent-t	55	table-6.csv	csv	84	1	/table-6.csv
+15	agent-t	55	table-7.csv	csv	84	1	/table-7.csv
+16	agent-t	55	table-8.csv	csv	84	1	/table-8.csv
+/	0
+/notes.csv	40
+/table-1-2.csv	100
+/table-1-4.csv	145
+/table-1-5.csv	85
+/table-1-8.csv	95
+/table-1-9.csv	84
+/table-1.csv	291
+/table-2-10.csv	84
+/table-2-6.csv	140
+/table-2.csv	136
+/table-3.csv	84
+/table-4.csv	84
+/table-5.csv	84
+/table-6.csv	84
+/table-7.csv	84
+/table-8.csv	84
+input_1_1	1	["date","meal","calories"]
+input_2_1	2	["day","steps"]
+input_3_1	3	["id","name","price"]
+input_4_1	4	["name","note"]
+input_5_1	5	["name","price"]
+input_6_1	6	["","Jan","Feb","Mar"]
+input_7_1	7	["day","note"]
+input_8_1	8	["item","qty"]
+input_9_1	9	["t1","v1"]
+input_10_1	10	["t2","v2"]
+input_11_1	11	["t3","v3"]
+input_12_1	12	["t4","v4"]
+input_13_1	13	["t5","v5"]
+input_14_1	14	["t6","v6"]
+input_15_1	15	["t7","v7"]
+input_16_1	16	["t8","v8"]
+2026-10-01	1510
+2026-10-02	1541
+2026-10-03	1572
+2026-10-04	1603
+3	3.00
+9	2.95
+pin	1
+screw	2
+washer	2
+Revenue	30
+Cost	7
+Margin	23
+2	6
+11	10
+20	5
+29	10
+46	10
+55	40
+context	1
+end	1
+model	2
+paste	1
+paste_files	1
+result	1
+route	1
+user	1
+input_10_1
+input_11_1
+input_12_1
+input_13_1
+input_14_1
+input_15_1
+input_16_1
+input_1_1
+0
+2eff94392c3f20f0294088a27715520cabc6d9ccfd2f0acf0f63f2dbd2ca96cb
+e327abee6c9ce764c33875242c6f9259e6e74b51af2dbe579bea5732f7a3ab3b
+322881bd914be532bcf393888bceee49046b317d4e3c8439abb2e3b0dc5c6c58
+ab6e7a0a8f864a8ae904f9a7d2dcd8588e8e28c349af2642e724be0442fc8164
+74a0ff46d47cb4faa273ef1604a37766edbfe95c5eafd6f42999618852def7a9
+f09b820bfdf43532e48dc6d2d8a3ec98d81920a369c125362216d20792e98a12
+cd2f255dd4ca6cf1ceb03a96a37bbf7ece550c21c98c96f43dc161d6f8f13c1f

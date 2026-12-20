@@ -232,7 +232,7 @@ export OPENAI_API_KEY="your-key"
 <p>Walnut runs on Linux. The release v0.4.0 on GitHub has a prebuilt program for computers with an x86-64 processor. You can also build Walnut from the source code of the repository.</p>
 <ul>
 <li>For the prebuilt program: glibc 2.39 or later. glibc is the C library of Linux. Run <code>ldd --version</code> to see its version.</li>
-<li>To build Walnut: Rust 1.98 or later, with Cargo. Cargo is the build tool of Rust.</li>
+<li>To build Walnut: Rust 1.97 or later, with Cargo. Cargo is the build tool of Rust.</li>
 <li>To build Walnut: a C compiler. It builds the SQLite library that comes with Walnut. You do not need to install Python.</li>
 <li>An OpenAI API key. API means application programming interface. The key lets Walnut call the models.</li>
 <li>Network access to the model provider.</li>
@@ -375,6 +375,7 @@ walnut import data/expenses.csv</code></pre>
 <li>Type a command without the slash, for example <code>usage</code>. Walnut suggests <code>/usage</code>. Press <kbd>Enter</kbd> to run it. Delete the slash to send the word to the model.</li>
 <li>End a line with <code>\</code> to continue your message on the next line.</li>
 <li>Paste a file in a block with its name. See <a href="#paste-a-file">Paste a file in a message</a>. While the block is open, <kbd>Enter</kbd> starts a new line. A hint shows the line that closes the block.</li>
+<li>Paste a table of 10 lines or more without a block. Walnut saves it as a file.</li>
 <li>Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to interrupt Walnut. Press it again within two seconds to leave.</li>
 <li>Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to leave.</li>
 <li>Set <code>NO_COLOR=1</code> to disable color.</li>
@@ -576,19 +577,45 @@ date,meal,calories
 <li>The name has a known extension and at most 200 bytes. It can have letters, digits, and <code>. - _ + ( ) # @</code>. A name with a space, a path, or <code>?</code> stays text.</li>
 <li>A block with another label stays a code block, for example <code>```python</code> or <code>```json</code>.</li>
 <li>A block in four spaces or in a tab stays text. A block in a code block stays text.</li>
-<li>One message holds at most 8 file blocks with 8 MB in total.</li>
+<li>One message holds at most 8 file blocks and tables with 8 MB in total. A ninth file block stops the message. A table above the limits stays text.</li>
 <li>Walnut imports the blocks of a prompt that you type or pipe. It does not import the blocks of a schedule prompt or of a worker assignment.</li>
-<li>Text without a file block does not change.</li>
+<li>Text without a file block or a table does not change.</li>
 </ul>
 <p>The closing line must be its own line. If the last row of the paste has no line break, press <kbd>Enter</kbd> before you type the closing line.</p>
 <p>To paste a file from the shell, put the block in the input of the command:</p>
 <pre data-lang="sh"><code>{ printf '```meals.csv\n'; cat meals.csv; printf '```\n'; } | walnut "Give the daily totals."</code></pre>
 <p>Pasted files count toward the limit of 64 MiB for <code>/workspace</code> when a script starts.</p>
+<p><strong>A table without a block.</strong> Walnut also finds a table in the plain text of your message. You do not type a block. A table has 10 lines or more with the same number of cells. The first line has the column names. Walnut saves it as <code>/workspace/table-N.csv</code> and as a table <code>input_T_1</code>. The model gets one line about the file, the same as for a file block.</p>
+<pre class="plain" data-lang="Message"><code>Sum the calories of these meals.
+
+date	calories
+2026-10-01	380
+2026-10-02	410</code></pre>
+<p>The example shows two rows. A table needs 10 lines or more.</p>
+<p>Rules of a table without a block:</p>
+<ul>
+<li>All the lines use one delimiter: a tab, a semicolon, a comma, or a pipe.</li>
+<li>Each line has 2 to 100 cells.</li>
+<li>A table has at most 20,000 rows.</li>
+<li>A pipe table is a Markdown table. Its first line starts with a pipe. The second line can be the alignment row.</li>
+<li>A table in a code block or in a file block does not change. Put text in a code block when you want the model to read it as text.</li>
+<li>A schedule prompt and a worker assignment do not import a table.</li>
+<li>Text that can be prose stays text. Walnut does not make a table from:
+<ul>
+<li>a line with a comma and a space after it;</li>
+<li>a number with a separator, for example <code>12,345</code>;</li>
+<li>a line with a quote that has no end on the same line;</li>
+<li>a comma table with a line after it that has the same number of commas.</li>
+</ul>
+</li>
+<li>A semicolon with a space after it separates cells only when one line or more of the table has a semicolon with no space after it.</li>
+<li>Walnut does not stop a message because of a table. A table above a limit stays text.</li>
+</ul>
 </section>
 
 <section class="chapter" aria-labelledby="artifacts">
 <h3 id="artifacts">Saved files</h3>
-<p>Walnut keeps files in the workspace. Each saved file is an <dfn>artifact</dfn>. Imports, file blocks in your messages, files that the model writes, and fetched web pages are artifacts.</p>
+<p>Walnut keeps files in the workspace. Each saved file is an <dfn>artifact</dfn>. Imports, file blocks and tables in your messages, files that the model writes, and fetched web pages are artifacts.</p>
 <pre data-lang="sh"><code>walnut artifacts
 walnut artifacts 1
 walnut export 1 expenses-copy.csv</code></pre>
@@ -622,7 +649,7 @@ walnut export 1 expenses-copy.csv</code></pre>
 <p>A file gets into the store in four ways:</p>
 <ul>
 <li>An import adds a copy of each file as <code>/workspace/NAME</code>.</li>
-<li>A file block in your message adds a copy under a name that is free. See <a href="#paste-a-file">Paste a file in a message</a>.</li>
+<li>A file block or a table in your message adds a copy under a name that is free. See <a href="#paste-a-file">Paste a file in a message</a>.</li>
 <li>The model writes the file in a turn.</li>
 <li>You add the file with <code>walnut fs write</code> or <code>walnut fs import</code>.</li>
 </ul>
@@ -908,7 +935,7 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 <li>Run <code>walnut restore ID</code> with that identifier and confirm. Walnut saves the current workspace first. The next normal command upgrades an older schema again.</li>
 </ol>
 <p>Walnut keeps managed backups beside the workspace, for example in <code>alpha.db.backups/</code>. Protect these copies. They can contain secrets. Review restored schedules and pending work before restarting workers. External actions can run again.</p>
-<p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. Your own commands <code>walnut fs write</code>, <code>walnut fs rm</code>, <code>walnut fs import</code>, and <code>walnut import</code> record their changes in the same way. Each command gets its own turn number. <code>walnut undo</code> without a turn number uses the latest turn with changes. This can be the turn of one of these commands. Undo also removes a <a href="#paste-a-file">pasted file</a> of the turn with its table and its artifact.</p>
+<p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. Your own commands <code>walnut fs write</code>, <code>walnut fs rm</code>, <code>walnut fs import</code>, and <code>walnut import</code> record their changes in the same way. Each command gets its own turn number. <code>walnut undo</code> without a turn number uses the latest turn with changes. This can be the turn of one of these commands. Undo also removes a <a href="#paste-a-file">pasted file</a> of the turn with its table and its artifact. A pasted table is a pasted file.</p>
 <p>Undo does not reverse these:</p>
 <ul>
 <li>Commands, and edits of your local files.</li>
@@ -1661,7 +1688,7 @@ walnut team publish report.ready "The expense report is available."</code></pre>
  [5] Luna reviews the draft ──► [6] Walnut saves the answer
 </pre>
 <ol class="steps">
-<li>Walnut saves your request in the journal. A file block in your message becomes a file in <code>/workspace</code>. It adds related preferences, skills, and earlier turns.</li>
+<li>Walnut saves your request in the journal. A file block or a table in your message becomes a file in <code>/workspace</code>. It adds related preferences, skills, and earlier turns.</li>
 <li>Luna answers the routing questions in one call: how much effort, which context to keep, and whether to delegate.</li>
 <li>The main model plans the work. It calls <code>exec</code> with SQL, Python, a WebAssembly module, or a skill name.</li>
 <li>The runtime checks the permissions, runs the call, and writes the result to the journal. The result goes back to the model. Steps 3 and 4 repeat until the model writes a draft.</li>
@@ -1679,9 +1706,9 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <thead><tr><th scope="col">Kind</th><th scope="col">Content</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>system</code></th><td>The instructions of Walnut. Walnut writes them one time for each session.</td></tr>
-<tr><th scope="row"><code>user</code></th><td>Your request. Its row ID is the number of the turn. A file block of the message is one reference line here.</td></tr>
-<tr><th scope="row"><code>paste</code></th><td>Your complete message, when it has file blocks. The content of the blocks is only in this row.</td></tr>
-<tr><th scope="row"><code>paste_files</code></th><td>A list of the file blocks of the message: name, path in <code>/workspace</code>, artifact ID, format, tables, and bytes.</td></tr>
+<tr><th scope="row"><code>user</code></th><td>Your request. Its row ID is the number of the turn. A file block or a table of the message is one reference line here.</td></tr>
+<tr><th scope="row"><code>paste</code></th><td>Your complete message, when it has file blocks or tables. The content of the blocks and the raw text of the tables are only in this row.</td></tr>
+<tr><th scope="row"><code>paste_files</code></th><td>A list of the file blocks and tables of the message: name, path in <code>/workspace</code>, artifact ID, format, tables, and bytes.</td></tr>
 <tr><th scope="row"><code>context</code></th><td>The preferences, earlier turns, skills, and table headings that Walnut found.</td></tr>
 <tr><th scope="row"><code>permissions</code></th><td>The grants that apply to this turn.</td></tr>
 <tr><th scope="row"><code>route</code></th><td>The answers of Luna, and the context that Walnut kept.</td></tr>
@@ -2260,7 +2287,8 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <thead><tr><th scope="col">Area</th><th scope="col">Limit</th></tr></thead>
 <tbody>
 <tr><th scope="row">Import</th><td>8 MB for a file. For a workbook: 20 sheets, 20,000 rows, 100 columns, 32 MB of expanded content.</td></tr>
-<tr><th scope="row">File block</th><td>8 blocks in one message. 8 MB of content in all blocks of one message.</td></tr>
+<tr><th scope="row">File block</th><td>8 blocks and tables in one message. 8 MB of content in all blocks and tables of one message.</td></tr>
+<tr><th scope="row">Table in a message</th><td>10 lines or more. 20,000 rows. 100 columns. A table above a limit stays text.</td></tr>
 <tr><th scope="row">Saved file</th><td>8 MB of content.</td></tr>
 <tr><th scope="row">SQL result</th><td>50 rows and 8,000 characters.</td></tr>
 <tr><th scope="row">SQL time</th><td>10 seconds for each batch.</td></tr>
@@ -2297,7 +2325,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>unknown option "--NAME". Run walnut --help-all</code></th><td>You used a flag that Walnut does not know.</td><td>Run <code>walnut --help-all</code>. Check the flag.</td></tr>
 <tr><th scope="row"><code>cannot read PATH: No such file or directory</code></th><td>You imported a file that does not exist.</td><td>Check the path in <code>walnut import PATH</code>.</td></tr>
 <tr><th scope="row"><code>the file block NAME has no closing line with N backticks</code></th><td>A file block in your message has no closing line. The closing line must be a line with backticks only. Walnut sends nothing and imports nothing.</td><td>Add a line with <code>N</code> backticks after the content. If the last row of the paste has no line break, press <kbd>Enter</kbd> first.</td></tr>
-<tr><th scope="row"><code>one message can hold at most 8 file blocks</code>, <code>the file blocks of one message need at most 8 MB in total</code></th><td>Your message has too many file blocks, or too much content in them.</td><td>Send fewer blocks in one message. Or run <code>walnut import PATH</code>.</td></tr>
+<tr><th scope="row"><code>one message can hold at most 8 file blocks</code>, <code>the file blocks of one message need at most 8 MB in total</code></th><td>Your message has too many file blocks, or too much content in them. A table does not cause this error. A table above a limit stays text.</td><td>Send fewer blocks in one message. Or run <code>walnut import PATH</code>.</td></tr>
 <tr><th scope="row"><code>file block NAME: a pasted block holds text only; attach the workbook as a file</code></th><td>A file block has a name that ends in <code>.xlsx</code>. Walnut sends nothing and imports nothing.</td><td>Remove the block from the message. Then run <code>walnut import PATH</code> for the workbook.</td></tr>
 <tr><th scope="row"><code>session busy</code></th><td>Another process holds the session, a stopped process left an active lease, or the session has a turn that is not complete.</td><td>Stop the other process, or wait for the lease to expire. The default is 120 seconds. Run <code>walnut run --session ID --resume</code> for the unfinished turn. A new prompt does not start while the turn is open.</td></tr>
 <tr><th scope="row"><code>interrupted · use walnut run --session ID --resume</code></th><td>You pressed <kbd>Ctrl</kbd>+<kbd>C</kbd> during <code>walnut run</code>.</td><td>Run <code>walnut run --session ID --resume</code> to continue the open turn. A second <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the process at once.</td></tr>
@@ -2337,6 +2365,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>--review requires interactive chat without a prompt</code></th><td>You combined <code>--review</code> with a prompt.</td><td>Run <code>walnut --review</code> and type in the conversation.</td></tr>
 <tr><th scope="row"><code>--yolo applies only to new requests</code></th><td>You used <code>--yolo</code> with <code>--resume</code>, <code>worker</code>, <code>tick</code>, or <code>resume</code>.</td><td>Remove the flag.</td></tr>
 <tr><th scope="row"><code>invalid Zip archive</code></th><td>The download of the Python interpreter failed, or the file is not a zip file.</td><td>Download <code>python-3.15.2-wasi_sdk-33.zip</code> from the <a href="https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2">release page</a>. Then run <code>walnut wasm install-cpython --path PATH</code>.</td></tr>
+<tr><th scope="row"><code>CPython archive sha256 ... does not match the expected ...</code></th><td>The downloaded or given zip file is not the expected release file.</td><td>Download the file again from the <a href="https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2">release page</a>. Compare its hash with the hash on that page. Then run <code>walnut wasm install-cpython --path PATH --sha256 HASH</code>.</td></tr>
 <tr><th scope="row"><code>CPython-WASI is not installed</code></th><td>The interpreter is missing, and <code>cpython_auto_install</code> is <code>0</code>.</td><td>Run <code>walnut wasm install-cpython</code>. If the download fails, follow the row for <code>invalid Zip archive</code>. Or set <code>WALNUT_CPYTHON_WASM</code> to a folder with the interpreter.</td></tr>
 <tr><th scope="row"><code>Walnut · File exists</code>, <code>failed to persist temporary file: File exists</code></th><td>A backup or an export does not replace a file.</td><td>Use a new path.</td></tr>
 <tr><th scope="row"><code>MCP server NAME is not attached to this chat. Ask the user to run /mcp NAME</code></th><td>The model called a server that is not attached to this conversation.</td><td>Type <code>/mcp NAME</code>. Or run <code>walnut mcp auto NAME on</code> for each new conversation.</td></tr>

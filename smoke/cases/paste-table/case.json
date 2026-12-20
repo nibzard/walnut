@@ -1,0 +1,177 @@
+{
+ "python": true,
+ "turns": [
+  {
+   "session": "s",
+   "prompt": "Here are my meals. Give the daily totals.\n\ndate\tmeal\tcalories\n2026-10-01\tbreakfast\t380\n2026-10-01\tlunch\t520\n2026-10-01\tdinner\t610\n2026-10-02\tbreakfast\t387\n2026-10-02\tlunch\t533\n2026-10-02\tdinner\t621\n2026-10-03\tbreakfast\t394\n2026-10-03\tlunch\t546\n2026-10-03\tdinner\t632\n2026-10-04\tbreakfast\t401\n2026-10-04\tlunch\t559\n2026-10-04\tdinner\t643\n\nThanks."
+  },
+  {
+   "session": "s",
+   "prompt": "Two more lists.\n\n| day | steps |\n| --- | ---: |\n| Mon | 5000 |\n| Tue | 6100 |\n| Wed | 4800 |\n| Thu | 7000 |\n| Fri | 8200 |\n| Sat | 3000 |\n| Sun | 9100 |\n| Mon | 5100 |\n| Tue | 6200 |\n| Wed | 4900 |\n\nid; name; price\n1;apple;1.20\n2;pear;1.50\n3;fig;3.00\n4;kiwi;0.90\n5;plum;1.10\n6;date;2.40\n7;mango;1.80\n8;plum;1.05\n9;fig;2.95\n10;apple;1.15;"
+  },
+  {
+   "session": "s",
+   "prompt": "Names and notes, from a sheet.\r\n\r\nname\tnote\r\n\"Smith, John\"\t\"said \"\"hi\"\"\"\r\nJones\tplain\r\nO'Brien\tit's\r\nLee\ta, b\r\nKim\t(555) 0100\r\nPark\tx\r\nRiver\t\"quoted\"\r\nStone\ttwo  spaces\r\nHill\t#1\r\nWest\tlast"
+  },
+  {
+   "session": "s",
+   "prompt": "The shop, with ten lines. Then a sheet with an empty corner.\n\nname\tprice\napple\t5\" nail\npear\t2\nfig\t7\nkiwi\t9\nplum\t1\ndate\t3\nmango\t4\nlime\t6\npeach\t8\n\n\tJan\tFeb\tMar\nRevenue\t10\t20\t30\nCost\t5\t6\t7\nMargin\t5\t14\t23\nNorth\t1\t2\t3\nSouth\t2\t3\t4\nEast\t3\t4\t5\nWest\t4\t5\t6\nTotal\t15\t26\t37\nAvg\t2\t4\t5\nMax\t10\t20\t30"
+  },
+  {
+   "session": "t",
+   "prompt": "What is in /workspace/table-1.csv?"
+  },
+  {
+   "session": "t",
+   "prompt": "The first list is a file block. The second list is plain text.\n\n```notes.csv\nday,note\nMonday,stand-up\nTuesday,review\n```\n\nitem\tqty\nbolt\t4\nnut\t9\nwasher\t2\nscrew\t7\npin\t1\nclip\t5\nbolt\t6\nnut\t3\nwasher\t8\nscrew\t2\npin\t9\nclip\t4"
+  },
+  {
+   "session": "t",
+   "prompt": "Ten lists.\n\nt1\tv1\nr1\t11\nr2\t21\nr3\t31\nr4\t41\nr5\t51\nr6\t61\nr7\t71\nr8\t81\nr9\t91\nr10\t101\nr11\t111\nr12\t121\n\nt2\tv2\nr1\t12\nr2\t22\nr3\t32\nr4\t42\nr5\t52\nr6\t62\nr7\t72\nr8\t82\nr9\t92\nr10\t102\nr11\t112\nr12\t122\n\nt3\tv3\nr1\t13\nr2\t23\nr3\t33\nr4\t43\nr5\t53\nr6\t63\nr7\t73\nr8\t83\nr9\t93\nr10\t103\nr11\t113\nr12\t123\n\nt4\tv4\nr1\t14\nr2\t24\nr3\t34\nr4\t44\nr5\t54\nr6\t64\nr7\t74\nr8\t84\nr9\t94\nr10\t104\nr11\t114\nr12\t124\n\nt5\tv5\nr1\t15\nr2\t25\nr3\t35\nr4\t45\nr5\t55\nr6\t65\nr7\t75\nr8\t85\nr9\t95\nr10\t105\nr11\t115\nr12\t125\n\nt6\tv6\nr1\t16\nr2\t26\nr3\t36\nr4\t46\nr5\t56\nr6\t66\nr7\t76\nr8\t86\nr9\t96\nr10\t106\nr11\t116\nr12\t126\n\nt7\tv7\nr1\t17\nr2\t27\nr3\t37\nr4\t47\nr5\t57\nr6\t67\nr7\t77\nr8\t87\nr9\t97\nr10\t107\nr11\t117\nr12\t127\n\nt8\tv8\nr1\t18\nr2\t28\nr3\t38\nr4\t48\nr5\t58\nr6\t68\nr7\t78\nr8\t88\nr9\t98\nr10\t108\nr11\t118\nr12\t128\n\nt9\tv9\nr1\t19\nr2\t29\nr3\t39\nr4\t49\nr5\t59\nr6\t69\nr7\t79\nr8\t89\nr9\t99\nr10\t109\nr11\t119\nr12\t129\n\nt10\tv10\nr1\t20\nr2\t30\nr3\t40\nr4\t50\nr5\t60\nr6\t70\nr7\t80\nr8\t90\nr9\t100\nr10\t110\nr11\t120\nr12\t130"
+  },
+  {
+   "session": "t",
+   "prompt": "The players, with quoted names.\n\nname,score\n\"Smith, John\",40\n\"Lee, Ann\",35\n\"O'Neil, Pat\",50\n\"Doe, Jane\",28\n\"Kim, Min\",33\n\"Park, Jin\",41\n\"River, Jo\",19\n\"Stone, Max\",37\n\"Hill, Eva\",26\n\"West, Ali\",44\n\"North, Ida\",31"
+  }
+ ],
+ "replies": [
+  {
+   "id": "tsv",
+   "exec": {
+    "language": "python",
+    "code": "import csv, glob, sqlite3\ndb = sqlite3.connect()\nprint(db.execute('SELECT count(*), sum(cast(c3 AS INTEGER)) FROM input_1_1').fetchone())\nprint(db.execute(\"SELECT c1, sum(cast(c3 AS INTEGER)) FROM input_1_1 WHERE c1 <> 'date' GROUP BY c1 ORDER BY c1\").fetchall())\nprint(db.execute('SELECT * FROM input_1_1 ORDER BY rowid LIMIT 2').fetchall())\nfor path in sorted(glob.glob('/workspace/*.csv')):\n    rows = list(csv.reader(open(path, newline='')))\n    print(path, len(rows), rows[0], rows[1], rows[-1])\n"
+   }
+  },
+  {
+   "text": "The daily totals are ready."
+  },
+  {
+   "id": "more",
+   "exec": {
+    "language": "python",
+    "code": "import csv, glob, sqlite3\ndb = sqlite3.connect()\nprint(db.execute('SELECT table_name, artifact_id, headings FROM _inputs ORDER BY artifact_id').fetchall())\nfor path in sorted(glob.glob('/workspace/*.csv')):\n    rows = list(csv.reader(open(path, newline='')))\n    print(path, len(rows), rows[0], rows[1], rows[-1])\nprint(db.execute('SELECT c2, c1 FROM input_2_1 ORDER BY cast(c2 AS INTEGER) DESC LIMIT 3').fetchall())\nprint(db.execute(\"SELECT c1, c3 FROM input_3_1 WHERE c2 IN ('fig', 'apple') ORDER BY cast(c1 AS INTEGER)\").fetchall())\n"
+   }
+  },
+  {
+   "text": "Both lists are files."
+  },
+  {
+   "id": "quoted",
+   "exec": {
+    "language": "python",
+    "code": "import csv, glob, sqlite3\ndb = sqlite3.connect()\npath = sorted(glob.glob('/workspace/table-1-*.csv'))[-1]\nraw = open(path, 'rb').read()\nprint(path, len(raw), raw.count(b'\\r'), raw.count(b'\\n'))\nrows = list(csv.reader(open(path, newline='')))\nprint(rows[0], rows[1], rows[4], rows[8])\nprint(db.execute('SELECT * FROM input_4_1 ORDER BY rowid LIMIT 3').fetchall())\nprint(db.execute(\"SELECT count(*) FROM input_4_1 WHERE instr(c2, ',') > 0 OR instr(c2, char(34)) > 0\").fetchone())\n"
+   }
+  },
+  {
+   "text": "The names are in a table."
+  },
+  {
+   "id": "nails",
+   "exec": {
+    "language": "python",
+    "code": "import glob, sqlite3\ndb = sqlite3.connect()\npath = sorted(glob.glob('/workspace/table-1-*.csv'))[-1]\nprint(path, open(path, newline='').read().splitlines()[1:3])\nprint(db.execute('SELECT c1, c2 FROM input_5_1 ORDER BY rowid LIMIT 2').fetchall())\nprint(db.execute('SELECT c1, c2, c3, c4 FROM input_6_1 ORDER BY rowid LIMIT 3').fetchall())\nprint([row[0] for row in db.execute('SELECT headings FROM _inputs ORDER BY artifact_id')])\n"
+   }
+  },
+  {
+   "text": "The shop list is a file."
+  },
+  {
+   "id": "again",
+   "exec": {
+    "language": "python",
+    "code": "import csv\nrows = list(csv.reader(open('/workspace/table-1.csv', newline='')))\nprint('rows', len(rows), 'first', rows[1], 'last', rows[-1], 'sum', sum(int(row[2]) for row in rows[1:]))\n"
+   }
+  },
+  {
+   "text": "The first file has the meals."
+  },
+  {
+   "id": "mixed",
+   "exec": {
+    "language": "python",
+    "code": "import glob\nfor path in sorted(glob.glob('/workspace/*.csv')):\n    print(path, open(path, newline='').read().splitlines()[:2])\n"
+   }
+  },
+  {
+   "text": "Both lists are files now."
+  },
+  {
+   "id": "limit",
+   "exec": {
+    "language": "python",
+    "code": "import glob, sqlite3\ndb = sqlite3.connect()\npaths = sorted(path.rsplit('/', 1)[1] for path in glob.glob('/workspace/table-*.csv'))\nprint(len(paths), paths)\nprint(db.execute('SELECT count(*), min(artifact_id), max(artifact_id) FROM _inputs').fetchall())\nprint([row[0] for row in db.execute('SELECT headings FROM _inputs WHERE artifact_id >= 9 ORDER BY artifact_id')])\n"
+   }
+  },
+  {
+   "text": "Eight lists are files. Two stay in the message."
+  },
+  {
+   "id": "players",
+   "exec": {
+    "language": "python",
+    "code": "import csv, glob, sqlite3\ndb = sqlite3.connect()\nrows = list(csv.reader(open('/workspace/table-1-17.csv', newline='')))\nprint(len(rows), rows[0], rows[1], rows[2], rows[4])\nname = db.execute('SELECT table_name FROM _inputs ORDER BY artifact_id DESC LIMIT 1').fetchone()[0]\nprint(name, db.execute(f'SELECT count(*), sum(cast(c2 AS INTEGER)) FROM {name}').fetchone())\nprint(db.execute(f'SELECT c1 FROM {name} ORDER BY rowid LIMIT 3').fetchall())\n"
+   }
+  },
+  {
+   "text": "The players are in a table."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "artifacts"
+   ],
+   "contains": [
+    "table-1.csv"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "select c1, c2 from input_17_1 order by rowid limit 3"
+   ],
+   "contains": [
+    "Smith, John\t40\nLee, Ann\t35\nO'Neil, Pat\t50\n"
+   ]
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "reply": "undid turn 64: 5 changes"
+  },
+  {
+   "args": [
+    "artifacts"
+   ],
+   "excludes": [
+    "table-1-17.csv"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "select max(id) from _artifacts"
+   ],
+   "reply": "16"
+  },
+  {
+   "args": [
+    "sql",
+    "select name from sqlite_schema where name like 'input_17%'"
+   ],
+   "excludes": [
+    "input_17_1"
+   ]
+  },
+  {
+   "args": [
+    "sql",
+    "select path from fs_entries where path like '%17%'"
+   ],
+   "excludes": [
+    "table-1-17.csv"
+   ]
+  }
+ ]
+}

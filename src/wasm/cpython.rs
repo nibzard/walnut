@@ -29,6 +29,10 @@ use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 use zip::ZipArchive;
 
 const DEFAULT_CPYTHON_URL: &str = "https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.15.2/python-3.15.2-wasi_sdk-33.zip";
+const DEFAULT_CPYTHON_SHA256: &str =
+    "b8a63559c56760bbdc310dedb74fd69d10bcbafae26b705bea0ad353ad256888";
+const MAX_BUNDLE_ENTRY: u64 = 64 << 20;
+const MAX_BUNDLE_TOTAL: u64 = 256 << 20;
 const DEFAULT_CPYTHON_FUEL: u64 = 5_000_000_000;
 const WORKER_BOOT_FUEL: u64 = u64::MAX / 4;
 const COMPILEALL_FUEL: u64 = 50_000_000_000;
@@ -811,12 +815,13 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 
 fn extract_zip_bundle(reader: impl Read + Seek, dst: &Path) -> Result<()> {
     let mut archive = ZipArchive::new(reader)?;
+    let mut total = 0u64;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
-        let out_path = dst.join(rel);
+        let out_path = dst.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&out_path)?;
         } else {
@@ -824,7 +829,14 @@ fn extract_zip_bundle(reader: impl Read + Seek, dst: &Path) -> Result<()> {
                 fs::create_dir_all(parent)?;
             }
             let mut out = fs::File::create(&out_path)?;
-            std::io::copy(&mut entry, &mut out)?;
+            let copied = std::io::copy(&mut entry.by_ref().take(MAX_BUNDLE_ENTRY + 1), &mut out)?;
+            if copied > MAX_BUNDLE_ENTRY {
+                return Err(format!("archive entry {} exceeds 64 MiB", rel.display()).into());
+            }
+            total += copied;
+            if total > MAX_BUNDLE_TOTAL {
+                return Err("extracted archive exceeds 256 MiB".into());
+            }
         }
     }
     if !bundle_valid(dst) {
@@ -979,8 +991,23 @@ fn install_bundle(fill: impl FnOnce(&Path) -> Result<()>) -> Result<(PathBuf, St
     Ok((target, sha))
 }
 
-fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
+fn check_digest(bytes: &[u8], expected: Option<&str>) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let actual = crate::sha256(bytes);
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(format!(
+            "CPython archive sha256 {actual} does not match the expected {expected}"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn install_from_url(url: Option<&str>, sha256: Option<&str>) -> Result<(PathBuf, String)> {
     let dl_url = url.unwrap_or(DEFAULT_CPYTHON_URL);
+    let expected = sha256.or(url.is_none().then_some(DEFAULT_CPYTHON_SHA256));
     let mut response = crate::tls::download(120)?
         .get(dl_url)
         .call()
@@ -998,6 +1025,7 @@ fn install_from_url(url: Option<&str>) -> Result<(PathBuf, String)> {
         .as_reader()
         .take(128 << 20)
         .read_to_end(&mut bytes)?;
+    check_digest(&bytes, expected)?;
     install_bundle(|stage| extract_zip_bundle(std::io::Cursor::new(&bytes), stage))
 }
 
@@ -1012,13 +1040,14 @@ fn ensure_bundle(db: &Connection, session: &str) -> Result<PathBuf> {
         );
     }
     runtime::say(session, "  installing CPython-WASI runtime (one-time)...");
-    let (dir, _) = install_from_url(None)?;
+    let (dir, _) = install_from_url(None, None)?;
     Ok(dir)
 }
 
 pub fn install_cli(args: &[String]) -> Result<()> {
     let mut src_path: Option<String> = None;
     let mut url: Option<String> = None;
+    let mut sha256: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1030,13 +1059,25 @@ pub fn install_cli(args: &[String]) -> Result<()> {
                 url = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--sha256"
+                if i + 1 < args.len()
+                    && args[i + 1].len() == 64
+                    && args[i + 1].bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                sha256 = Some(args[i + 1].clone());
+                i += 2;
+            }
             _ => return Err(INSTALL_CPYTHON_USAGE.into()),
         }
     }
     let (target, sha) = if let Some(path_str) = src_path {
         let p = Path::new(&path_str);
         if p.is_file() {
-            install_bundle(|stage| extract_zip_bundle(fs::File::open(p)?, stage))?
+            let bytes = fs::read(p)?;
+            check_digest(&bytes, sha256.as_deref())?;
+            install_bundle(|stage| extract_zip_bundle(std::io::Cursor::new(&bytes), stage))?
+        } else if sha256.is_some() {
+            return Err("--sha256 needs a .zip file or a URL".into());
         } else if bundle_valid(p) {
             install_bundle(|stage| {
                 fs::copy(p.join("python.wasm"), stage.join("python.wasm"))?;
@@ -1046,7 +1087,7 @@ pub fn install_cli(args: &[String]) -> Result<()> {
             return Err("expected a .zip file or directory with python.wasm and lib/".into());
         }
     } else {
-        install_from_url(url.as_deref())?
+        install_from_url(url.as_deref(), sha256.as_deref())?
     };
     println!(
         "installed CPython-WASI at {} (sha256 {sha:.12})",
@@ -2046,7 +2087,7 @@ pub fn daemon_cli(db: &Connection, args: &[String]) -> Result<()> {
 
 pub const DAEMON_USAGE: &str = "usage: walnut wasm daemon <start|stop|status>";
 pub const INSTALL_CPYTHON_USAGE: &str =
-    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL]";
+    "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]";
 pub const INSTALL_PKG_USAGE: &str = "usage: walnut wasm install-pkg <wheel_or_zip> ...";
 
 fn run_with_pool(
