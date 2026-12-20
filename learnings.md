@@ -1828,3 +1828,30 @@ repairs two defects in the script. See
 - A session that works on another branch can move `main` after a
   candidate is checked. Read the log of `main` before you record a
   result, and name the commit of each result.
+
+## 2026-12-20 — Compiled code in a workspace file
+
+The executable of `a7effa8` loads compiled native code from the table
+`_wasm_artifacts` of a workspace. `Module::deserialize` does not validate
+that code, and nothing binds it to the WASM source of the row. A
+workspace file from another person can thus run native code outside the
+sandbox. The other session found the defect and repaired it in `9bab467`
+on `context-recovery`. I withdrew `a7effa8` as the commit for `v0.4.0`.
+See [the record](notes/guide-checks.md#a-sandbox-defect-in-the-candidate).
+
+- A file that a person can copy is input of another person. Compiled
+  code in that file runs with the rights of the user. Compile from the
+  source in the workspace, and keep the compiled code in the cache of
+  the process or of the user.
+- Read the trust boundary of each file that Walnut opens before you
+  recommend a release: the workspace, a backup, a fixture, and the
+  archives that Walnut downloads. The checklist had no row for that
+  boundary, and the review of the candidate did not find the defect.
+- When another session reports a defect, repeat the test on the release
+  binary before you change a recommendation. The test took two minutes:
+  load two modules, copy the compiled bytes of one row into the other,
+  and run.
+- A check that passes proves only the behavior that it covers. The
+  candidate `a7effa8` passed 25 of 26 rows and had this defect.
+- Two sessions that append a section at the end of `learnings.md` on two
+  branches get a conflict at the merge. Keep both sections.

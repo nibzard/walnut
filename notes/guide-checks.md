@@ -1155,13 +1155,44 @@ Between `a7effa8` and `979ee7a`, 109 lines of `docs/index.html` changed.
 So the guide describes the tip of `main` more than the candidate. Its
 commands to download the release fail with 404 until the release exists.
 
+### A sandbox defect in the candidate
+
+The other session found a defect in the runtime on 2026-12-20 and
+repaired it in `9bab467` on `context-recovery`. The defect is in
+`a7effa8` and in `main`.
+
+- The table `_wasm_artifacts` holds compiled native code for each module
+  of a workspace. Walnut loads that code with `Module::deserialize`. That
+  function does not validate its input, and nothing binds the code to the
+  WASM source of the row.
+- A workspace file from another person can therefore hold native code
+  that runs outside the sandbox when Walnut opens the file.
+- I repeated the test with `7e0528ab…` in a private workspace. The module
+  `r42` returns 42, and the module `r7` returns 7. After I copied the
+  compiled bytes of `r42` into the row of `r7`, `walnut wasm run r7 run`
+  printed `42`.
+- The repair compiles each module from its WASM. Walnut writes no
+  compiled bytes and ignores old bytes. The case
+  `wasm-precompiled-ignored` holds the test.
+
+The branch also holds the repair `f481aa0` of the installer of CPython.
+In `a7effa8`, the installer computes a hash of `python.wasm` and compares
+it with nothing. A changed archive installs without a notice.
+
+For these two reasons, `a7effa8` is not a commit for a release. The run
+of the kit on `7e0528ab…` still gives a result for the row Authorization,
+and a new executable needs its own run.
+
 ### Two ways to `v0.4.0`
 
-The choice of the commit is open. The table shows the state of each way
-on 2026-12-20.
+The table shows the state of each way on 2026-12-20 at 12:40 CET.
 
-| Way | Done | Open |
-| --- | --- | --- |
-| Tag `a7effa8` as `v0.4.0` | 25 of 26 rows pass. The live checks cost 2.23 dollars. The assets are in `/home/agent/.cache/walnut/release-a7effa8/`. | One run of the repaired kit by the person. The executable has schema 18, and the published guide describes the newer source. The release notes must say so. |
-| Tag the tip of `main` as `v0.4.0` | The four basic checks pass. | A new candidate. The 26 rows again, with live checks near 2.23 dollars. New release notes. One run of the kit by the person on the new executable. The branch `context-recovery` adds commits on this day, so the tip moves. |
+| Way | State |
+| --- | --- |
+| Tag `a7effa8` as `v0.4.0` | Withdrawn. The executable has the two defects above. |
+| Tag the tip of `main` as `v0.4.0` | The branch `context-recovery` must be in `main` first. The other session merges only on the word of the user. A merge conflicts in `learnings.md` only. Then: a new candidate, the 26 rows again with live checks near 2.23 dollars, new release notes, and one run of the kit by the person on the new executable. |
+
+I build a preview candidate of `9bab467` on 2026-12-20 and run the checks
+that cost no money. The code of the merge commit must equal the code of
+`9bab467` for the results to carry over.
 

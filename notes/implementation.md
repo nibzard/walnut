@@ -2090,8 +2090,10 @@ the nine results and the repair.
 
 A second session works on `context-recovery` in `/home/agent/wal`. Its
 merge `4e0f028` moved `main` 15 commits after the candidate `a7effa8`.
-The choice of the commit for `v0.4.0` is open:
-[the two ways](guide-checks.md#two-ways-to-v040).
+The executable of that candidate loads compiled code from a workspace
+file, so `a7effa8` is withdrawn for the release. The new candidate is
+the tip of `main` after the merge of the branch:
+[the record](guide-checks.md#two-ways-to-v040).
 
 The smoke case `paste-file` measured the length of a request, and that
 length changes with the day and the zone. Commit `2192534` measures the
