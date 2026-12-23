@@ -1,0 +1,35 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "dag",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'count', 'task': 'Count items'}, {'key': 'sum', 'task': 'Sum items'}, {'key': 'check', 'task': 'Compare count and sum', 'depends_on': ['count', 'sum']}]})"
+   }
+  },
+  {"for": "agent-team-1", "text": "47 rows"},
+  {"for": "agent-team-2", "text": "100 total"},
+  {"for": "agent-team-3", "text": "both match"},
+  {
+   "for": "agent-parent",
+   "id": "bad-forward",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'first', 'task': 'First', 'depends_on': ['second']}, {'key': 'second', 'task': 'Second'}]})"
+   }
+  },
+  {
+   "for": "agent-parent",
+   "id": "bad-empty",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'task': 'Empty dep', 'depends_on': ['']}]})"
+   }
+  },
+  {"for": "agent-parent", "text": "All done."}
+ ],
+ "turns": [
+  {"session": "parent", "prompt": "Run a single-call DAG."}
+ ]
+}

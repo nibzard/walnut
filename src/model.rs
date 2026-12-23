@@ -183,7 +183,14 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         include_str!("../sql/history.sql"),
         params![session, active_turn],
     )?;
-    let model = configured(db)?;
+    let model: String = db
+        .scalar::<Option<String>>(
+            "SELECT model FROM _team_tasks WHERE turn=? AND model IS NOT NULL",
+            [turn],
+        )
+        .optional()?
+        .flatten()
+        .map_or_else(|| configured(db), Ok)?;
     let base = prompt(db, session)?;
     let instructions = format!(
         "{base}\nUse supplied workspace metadata directly. Run relevant executable skills with the supplied language and code. Check permissions. When saving a reusable executable skill, add a short purpose in a separate description section. Skip one-off calculations. Retrieve omitted evidence from _log by ID before relying on it. Never repeat a write to recover its output. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."

@@ -1,0 +1,7 @@
+walnut-1	board:1	board	shared finding from worker 1
+agent-team-2	1
+[[1,"walnut-1","shared finding from worker 1"]]
+NULL
+1	post	walnut-1	shared finding from worker 1
+1	task.done	walnut-1	posted
+1	task.done	walnut-2	saw shared finding

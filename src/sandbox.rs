@@ -247,6 +247,7 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_team_budgets"
                         | "_team_dependencies"
                         | "_team_messages"
+                        | "_team_board"
                         | "_team_events"
                         | "_team_subscriptions"
                         | "_team_facts"

@@ -52,11 +52,12 @@ CREATE TABLE IF NOT EXISTS _team_rates (
 CREATE TABLE IF NOT EXISTS _team_tasks (
  id INTEGER PRIMARY KEY, budget INTEGER NOT NULL REFERENCES _team_budgets, parent INTEGER REFERENCES _team_tasks,
  depth INTEGER NOT NULL, owner TEXT NOT NULL, agent TEXT NOT NULL, task TEXT NOT NULL, state TEXT DEFAULT 'queued',
- session TEXT UNIQUE, turn INTEGER UNIQUE, result TEXT, error TEXT, attempts INTEGER DEFAULT 0,
- created INTEGER DEFAULT(unixepoch()), finished INTEGER, request_key TEXT, UNIQUE(budget,owner,request_key)
+ session TEXT, turn INTEGER UNIQUE, result TEXT, error TEXT, attempts INTEGER DEFAULT 0,
+ created INTEGER DEFAULT(unixepoch()), finished INTEGER, request_key TEXT, model TEXT, UNIQUE(budget,owner,request_key)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _team_queue ON _team_tasks(state,budget,id);
 CREATE INDEX IF NOT EXISTS _team_children ON _team_tasks(parent);
+CREATE INDEX IF NOT EXISTS _team_session ON _team_tasks(session,id);
 CREATE TABLE IF NOT EXISTS _team_dependencies (
  task INTEGER REFERENCES _team_tasks, needs INTEGER REFERENCES _team_tasks, PRIMARY KEY(task,needs)
 ) STRICT;
@@ -68,6 +69,21 @@ CREATE TABLE IF NOT EXISTS _team_messages (
  origin TEXT UNIQUE, created INTEGER DEFAULT(unixepoch()), seen INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS _team_mail ON _team_messages(recipient,seen,id);
+CREATE TABLE IF NOT EXISTS _team_board_reads (
+ session TEXT PRIMARY KEY, last_id INTEGER NOT NULL
+) STRICT;
+CREATE VIEW IF NOT EXISTS _team_board AS
+SELECT CAST(substr(m.recipient,7) AS INTEGER) AS budget, m.created, 'post' AS kind, m.sender AS author, m.body AS text, m.id AS ref
+FROM _team_messages m WHERE m.kind='board' AND m.recipient LIKE 'board:%'
+UNION ALL
+SELECT t.budget, coalesce(t.finished,t.created), 'task.'||t.state, t.agent, coalesce(t.result,t.error,t.task), t.id
+FROM _team_tasks t
+UNION ALL
+SELECT coalesce(t.budget, b.id), coalesce(t.finished,t.created,0), 'evidence', coalesce(t.agent, b.owner), e.source||': '||substr(e.excerpt,1,200), e.id
+FROM _team_evidence e
+LEFT JOIN _team_tasks t ON t.turn=e.turn
+LEFT JOIN _team_budgets b ON t.id IS NULL AND b.scope='turn:'||e.turn
+WHERE coalesce(t.budget, b.id) IS NOT NULL;
 CREATE TABLE IF NOT EXISTS _team_events (
  id INTEGER PRIMARY KEY, topic TEXT, sender TEXT, body TEXT, created INTEGER DEFAULT(unixepoch())
 ) STRICT;

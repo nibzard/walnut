@@ -1,0 +1,30 @@
+{
+ "python": true,
+ "config": {
+  "team_models": "fast-model,strong-model"
+ },
+ "replies": [
+  {
+   "id": "d1",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'explore', 'task': 'Explore fast', 'model': 'fast-model'}, {'key': 'default', 'task': 'Use default model'}, {'key': 'verify', 'task': 'Verify strong', 'model': 'strong-model', 'depends_on': ['explore', 'default']}]})"
+   }
+  },
+  {"for": "agent-team-1", "text": "fast answer"},
+  {"for": "agent-team-2", "text": "default answer"},
+  {"for": "agent-team-3", "text": "strong verification"},
+  {
+   "for": "agent-parent",
+   "id": "denied",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'task': 'Bad model', 'model': 'unlisted-model'}]})"
+   }
+  },
+  {"for": "agent-parent", "text": "Done."}
+ ],
+ "turns": [
+  {"session": "parent", "prompt": "Delegate with model overrides."}
+ ]
+}

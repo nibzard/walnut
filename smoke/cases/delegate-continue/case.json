@@ -1,0 +1,27 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "d1",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'draft', 'task': 'Write initial draft'}, {'key': 'review', 'task': 'Critique the draft', 'depends_on': ['draft']}, {'key': 'fix', 'task': 'Apply critique to draft', 'continue': 'draft', 'depends_on': ['review']}]})"
+   }
+  },
+  {"for": "agent-team-1", "text": "draft v1"},
+  {"for": "agent-team-2", "text": "fix typo in v1"},
+  {"for": "agent-team-1", "text": "draft v2 fixed"},
+  {
+   "for": "agent-parent",
+   "id": "bad",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'task': 'Missing target', 'continue': 'nope'}]})"
+   }
+  },
+  {"for": "agent-parent", "text": "Continued worker finished."}
+ ],
+ "turns": [
+  {"session": "parent", "prompt": "Draft, review, and continue the same worker."}
+ ]
+}

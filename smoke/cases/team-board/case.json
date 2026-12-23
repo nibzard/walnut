@@ -1,0 +1,26 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "d1",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'first', 'task': 'Post a finding to the board'}, {'key': 'second', 'task': 'Read the board finding', 'depends_on': ['first']}]})"
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "id": "b1",
+   "exec": {
+    "language": "python",
+    "code": "request('send', {'recipient': 'all', 'body': 'shared finding from worker 1'})"
+   }
+  },
+  {"for": "agent-team-1", "text": "posted"},
+  {"for": "agent-team-2", "text": "saw shared finding"},
+  {"for": "agent-parent", "text": "Board worked."}
+ ],
+ "turns": [
+  {"session": "parent", "prompt": "Use the team board."}
+ ]
+}

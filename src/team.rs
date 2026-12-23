@@ -147,7 +147,7 @@ fn register(db: &Connection, name: &str, role: &str) -> Result<()> {
 pub fn parent_task(db: &Connection, session: &str) -> Result<Option<Parent>> {
     Ok(db
         .tuple::<(i64, i64, i64, String)>(
-            "SELECT id,budget,depth,agent FROM _team_tasks WHERE session=?",
+            "SELECT id,budget,depth,agent FROM _team_tasks WHERE session=? ORDER BY state='running' DESC, id DESC LIMIT 1",
             [session],
         )
         .optional()?
@@ -298,6 +298,62 @@ pub fn spawn(
             (None, budget, 1)
         }
     };
+    let model: Option<String> = match kind(db, args, "model")?.as_deref() {
+        None | Some("null") => None,
+        Some("text") => {
+            let m = arg_text(db, args, "model", 120)?;
+            let allow: Option<String> = db
+                .scalar::<Option<String>>("SELECT v FROM _config WHERE k='team_models'", [])
+                .optional()?
+                .flatten();
+            if let Some(list) = allow.filter(|s| !s.trim().is_empty())
+                && !list.split(',').map(str::trim).any(|a| a == m)
+            {
+                return Err("model not allowed by team_models".into());
+            }
+            Some(m)
+        }
+        _ => return Err("model must be a model name".into()),
+    };
+    let resumed: Option<(i64, String, String)> = match kind(db, args, "continue")?.as_deref() {
+        None | Some("null") => None,
+        Some("integer") => {
+            let id: i64 = value(db, args, "continue")?;
+            let row = db
+                .tuple::<(i64, String, String, String)>(
+                    "SELECT id,agent,session,state FROM _team_tasks WHERE id=? AND owner=? AND parent IS ? AND budget=?",
+                    params![id, owner, parent_id, budget],
+                )
+                .optional()?;
+            let Some((id, agent, session, _)) =
+                row.filter(|r| !matches!(r.3.as_str(), "failed" | "cancelled"))
+            else {
+                return Err("continue requires an earlier sibling assignment".into());
+            };
+            Some((id, agent, session))
+        }
+        Some("text") => {
+            let target = arg_text(db, args, "continue", 12000)?;
+            let row = db
+                .tuple::<(i64, String, String, String)>(
+                    "SELECT id,agent,session,state FROM _team_tasks WHERE request_key=? AND owner=? AND parent IS ? AND budget=?",
+                    params![target, owner, parent_id, budget],
+                )
+                .optional()?;
+            let Some((id, agent, session, _)) =
+                row.filter(|r| !matches!(r.3.as_str(), "failed" | "cancelled"))
+            else {
+                return Err("continue requires an earlier sibling assignment".into());
+            };
+            Some((id, agent, session))
+        }
+        _ => return Err("continue requires an earlier sibling assignment".into()),
+    };
+    if let (Some(n), Some((_, agent, _))) = (&name, &resumed)
+        && n != agent
+    {
+        return Err("continue keeps the original agent".into());
+    }
     let key = match kind(db, args, "key")?.as_deref() {
         None => prompt.clone(),
         _ => arg_text(db, args, "key", 12000)?,
@@ -325,29 +381,42 @@ pub fn spawn(
         return Err("team budget exhausted or depth exceeded".into());
     }
     db.execute(
-        "INSERT INTO _team_tasks(budget,parent,depth,owner,agent,task,request_key) VALUES (?,?,?,?,?,?,?)",
-        params![budget, parent_id, depth, owner, name.as_deref().unwrap_or_default(), prompt, key],
+        "INSERT INTO _team_tasks(budget,parent,depth,owner,agent,task,request_key,model) VALUES (?,?,?,?,?,?,?,?)",
+        params![budget, parent_id, depth, owner, name.as_deref().unwrap_or_default(), prompt, key, model],
     )?;
     let task = db.last_insert_rowid();
-    let name = match name {
-        Some(n) => n,
-        None => {
-            let n = format!("walnut-{task}");
+    let (name, session) = match resumed {
+        Some((earlier, agent, session)) => {
+            db.execute("UPDATE _team_agents SET active=1 WHERE name=?", [&agent])?;
             db.execute(
-                "INSERT INTO _team_agents(name,role,kind) VALUES (?,?,'temporary')",
-                params![n, local::clip(&prompt, 200)],
+                "INSERT OR IGNORE INTO _team_dependencies VALUES (?,?)",
+                [task, earlier],
             )?;
-            n
+            (agent, session)
+        }
+        None => {
+            let name = match name {
+                Some(n) => n,
+                None => {
+                    let n = format!("walnut-{task}");
+                    db.execute(
+                        "INSERT INTO _team_agents(name,role,kind) VALUES (?,?,'temporary')",
+                        params![n, local::clip(&prompt, 200)],
+                    )?;
+                    n
+                }
+            };
+            let mut session = format!("{PREFIX}{task}");
+            if db.scalar::<bool>(
+                "SELECT EXISTS(SELECT 1 FROM _log WHERE session=?)",
+                [&session],
+            )? {
+                session += "-";
+                session += &store::token(db)?;
+            }
+            (name, session)
         }
     };
-    let mut session = format!("{PREFIX}{task}");
-    if db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _log WHERE session=?)",
-        [&session],
-    )? {
-        session += "-";
-        session += &store::token(db)?;
-    }
     db.execute(
         "UPDATE _team_tasks SET agent=?,session=? WHERE id=?",
         params![name, session, task],
@@ -359,14 +428,38 @@ pub fn spawn(
         let empty: bool =
             db.scalar("SELECT ?1->'$.depends_on' IN ('[]','{}','false',0)", [args])?;
         if !empty {
-            for earlier in ids(db, raw(db, args, "depends_on")?)? {
-                let sibling: bool = db.scalar("SELECT EXISTS(SELECT 1 FROM _team_tasks WHERE id=? AND owner=? AND parent IS ? AND budget=?)",
-                    params![earlier, owner, parent_id, budget])?;
-                if earlier >= task || !sibling {
+            let list = raw(db, args, "depends_on")?.unwrap_or_default();
+            let valid: bool = db.scalar(
+                "SELECT json_valid(?1) AND json_type(?1)='array' AND json_array_length(?1)>0
+                AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE NOT ((type='integer' AND value>=1) OR (type='text' AND trim(value)!='')))",
+                [&list],
+            )?;
+            if !valid {
+                return Err("use a nonempty list of task IDs or keys".into());
+            }
+            for (kind, item) in db.tuples::<(String, String)>(
+                "SELECT type,CAST(value AS TEXT) FROM json_each(?)",
+                [&list],
+            )? {
+                let earlier: Option<i64> = if kind == "integer" {
+                    let id: i64 = item.parse()?;
+                    db.scalar(
+                        "SELECT id FROM _team_tasks WHERE id=? AND owner=? AND parent IS ? AND budget=? AND id<?",
+                        params![id, owner, parent_id, budget, task],
+                    )
+                    .optional()?
+                } else {
+                    db.scalar(
+                        "SELECT id FROM _team_tasks WHERE request_key=? AND owner=? AND parent IS ? AND budget=? AND id<?",
+                        params![item, owner, parent_id, budget, task],
+                    )
+                    .optional()?
+                };
+                let Some(earlier) = earlier else {
                     return Err("dependencies must be your earlier sibling assignments".into());
-                }
+                };
                 db.execute(
-                    "INSERT INTO _team_dependencies VALUES (?,?)",
+                    "INSERT OR IGNORE INTO _team_dependencies VALUES (?,?)",
                     [task, earlier],
                 )?;
             }
@@ -443,6 +536,28 @@ pub fn send(
     scope: Option<&str>,
 ) -> Result<Option<i64>> {
     let body = text(Some(body.into()), 12000)?;
+    if recipient == "all" {
+        let budget = match parent {
+            Some(p) => Some(p.budget),
+            None => match scope {
+                Some(s) => db
+                    .scalar::<i64>("SELECT id FROM _team_budgets WHERE scope=?", [s])
+                    .optional()?,
+                None => None,
+            },
+        };
+        let Some(budget) = budget else {
+            return Err("delegate tasks before posting to the team board".into());
+        };
+        if db.execute(
+            "INSERT INTO _team_messages(sender,recipient,kind,body,origin) VALUES (?,?,'board',?,?) ON CONFLICT(origin) DO NOTHING",
+            params![sender, format!("board:{budget}"), body, origin],
+        )? == 0
+        {
+            return Ok(None);
+        }
+        return Ok(Some(db.last_insert_rowid()));
+    }
     let known: bool = db.scalar("SELECT ?1='owner' OR EXISTS(SELECT 1 FROM _team_agents WHERE name=?1 AND active) OR EXISTS(SELECT 1 FROM _log WHERE session=?1)",
         [recipient])?;
     if !known {
@@ -749,19 +864,25 @@ pub fn progress(db: &mut Connection, session: &str, turn: i64, owner: &str) -> R
     Ok(())
 }
 
+enum Step {
+    Done,
+    Retry,
+    Skip,
+}
+
 fn abandoned(
     db: &mut Connection,
     task: i64,
     message: &str,
     live: &impl Fn(&Connection) -> Result<bool>,
-) -> Result<bool> {
+) -> Result<Step> {
     let tx = db.immediate()?;
     if !live(&tx)? {
-        return Ok(false);
+        return Ok(Step::Skip);
     }
     terminal(&tx, task, "failed", message)?;
     tx.commit()?;
-    Ok(false)
+    Ok(Step::Skip)
 }
 
 fn fail(
@@ -772,9 +893,9 @@ fn fail(
     e: Box<dyn std::error::Error>,
     draft: Option<String>,
     live: &impl Fn(&Connection) -> Result<bool>,
-) -> Result<bool> {
+) -> Result<Step> {
     if e.to_string() == "session busy" {
-        return Ok(false);
+        return Ok(Step::Skip);
     }
     if e.to_string() == "interrupted" {
         return Err(e);
@@ -782,7 +903,7 @@ fn fail(
     let message = local::clip(&e.to_string(), 500).to_string();
     let tx = db.immediate()?;
     if !live(&tx)? {
-        return Ok(false);
+        return Ok(Step::Skip);
     }
     let attempts: Option<i64> = tx
         .scalar(
@@ -790,14 +911,19 @@ fn fail(
             params![message, task],
         )
         .optional()?;
-    if attempts.is_some_and(|n| e.is::<Stop>() || n >= 3) {
+    let stop = attempts.is_some_and(|n| e.is::<Stop>() || n >= 3);
+    if stop {
         if let Some((session, draft)) = session.zip(draft) {
             runtime::log(&tx, session, turn, "model", &draft)?;
         }
         terminal(&tx, task, "failed", &message)?;
     }
     tx.commit()?;
-    Ok(false)
+    Ok(if attempts.is_some() && !stop {
+        Step::Retry
+    } else {
+        Step::Skip
+    })
 }
 
 fn isolated(
@@ -807,7 +933,7 @@ fn isolated(
     turn: i64,
     verify_sql: Option<&str>,
     owner: &str,
-) -> Result<bool> {
+) -> Result<Step> {
     let label = format!("task-{task}");
     let prepared = crate::wasm::branch::prepare(db)?;
     let branch_id = prepared.id.clone();
@@ -843,7 +969,7 @@ fn isolated(
         Ok(Some(_)) => (),
         Ok(None) => {
             crate::wasm::branch::abandon(prepared);
-            return Ok(false);
+            return Ok(Step::Skip);
         }
         Err(e) => {
             crate::wasm::branch::abandon(prepared);
@@ -894,7 +1020,7 @@ fn isolated(
         if !live {
             drop(branch_db);
             let _ = crate::wasm::branch::tidy(db, &branch_id);
-            return Ok(false);
+            return Ok(Step::Skip);
         }
     }
     match drive_res {
@@ -945,17 +1071,17 @@ fn isolated(
                 destructive,
                 &finish,
             ) {
-                Ok(_) => Ok(true),
+                Ok(_) => Ok(Step::Done),
                 Err(me) => {
                     let tx = db.immediate()?;
                     if !current(&tx)? {
                         drop(tx);
                         let _ = crate::wasm::branch::discard(db, &branch_id);
-                        return Ok(false);
+                        return Ok(Step::Skip);
                     }
                     terminal(&tx, task, "failed", local::clip(&me.to_string(), 500))?;
                     tx.commit()?;
-                    Ok(false)
+                    Ok(Step::Skip)
                 }
             }
         }
@@ -977,7 +1103,7 @@ fn isolated(
     }
 }
 
-fn execute(path: &str, task: i64) -> Result<bool> {
+fn execute(path: &str, task: i64) -> Result<Step> {
     let mut db = store::connect(path)?;
     let tx = db.immediate()?;
     let Some((session, turn, prompt, name, role)) = tx
@@ -985,7 +1111,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
             [task])
         .optional()?
     else {
-        return Ok(false);
+        return Ok(Step::Skip);
     };
     let grant = tx
         .tuple::<(String, i64, i64)>(
@@ -998,7 +1124,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
     {
         terminal(&tx, task, "failed", "approved workspace root changed")?;
         tx.commit()?;
-        return Ok(false);
+        return Ok(Step::Skip);
     }
     let free = |db: &Connection| -> Result<bool> {
         Ok(!db.scalar::<bool>(
@@ -1007,7 +1133,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         )?)
     };
     if !free(&tx)? {
-        return Ok(false);
+        return Ok(Step::Skip);
     }
     let turn = match turn {
         Some(turn) => turn,
@@ -1087,7 +1213,7 @@ fn execute(path: &str, task: i64) -> Result<bool> {
         return outcome;
     }
     match runtime::drive(&mut db, &session, turn) {
-        Ok(_) => Ok(true),
+        Ok(_) => Ok(Step::Done),
         Err(e) => fail(&mut db, task, None, turn, e, None, &free),
     }
 }
@@ -1106,7 +1232,7 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
     let mut waits = 0usize;
     let mut interrupted = false;
     std::thread::scope(|s| -> Result<()> {
-        let (tx, rx) = mpsc::channel::<(i64, std::result::Result<bool, String>)>();
+        let (tx, rx) = mpsc::channel::<(i64, std::result::Result<Step, String>)>();
         let mut in_flight: HashSet<i64> = HashSet::new();
         let mut stalled: HashSet<i64> = HashSet::new();
         loop {
@@ -1133,21 +1259,24 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
                 if interrupted {
                     return Err("interrupted".into());
                 }
-                if !stalled.is_empty() {
-                    ready(db, budget)?;
-                    break;
-                }
                 let busy = match budget {
-                    Some(b) if waits < 256 => db.scalar::<bool>(
+                    Some(b) => db.scalar::<bool>(
                         "SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _runs r ON r.session=t.session WHERE t.budget=? AND t.state='running' AND r.until>unixepoch('subsec'))",
                         [b],
                     )?,
-                    _ => false,
+                    None => false,
                 };
                 if busy {
-                    waits += 1;
-                    std::thread::sleep(Duration::from_millis(25));
+                    if runtime::interrupted() {
+                        return Err("interrupted".into());
+                    }
+                    waits = waits.saturating_add(1);
+                    stalled.clear();
+                    std::thread::sleep(Duration::from_millis((25 * waits.min(10)) as u64));
                     continue;
+                }
+                if !stalled.is_empty() {
+                    ready(db, budget)?;
                 }
                 break;
             }
@@ -1155,15 +1284,20 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
                 Ok(item) => item,
                 Err(_) => break,
             };
-            let mut handle = |(task, outcome): (i64, std::result::Result<bool, String>)| {
+            let mut retry = false;
+            let mut handle = |(task, outcome): (i64, std::result::Result<Step, String>)| {
                 in_flight.remove(&task);
                 match outcome {
-                    Ok(true) => {
+                    Ok(Step::Done) => {
                         count += 1;
                         stalled.clear();
                         waits = 0;
                     }
-                    Ok(false) => {
+                    Ok(Step::Retry) => {
+                        retry = true;
+                        waits = 0;
+                    }
+                    Ok(Step::Skip) => {
                         stalled.insert(task);
                     }
                     Err(e) => {
@@ -1182,6 +1316,9 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
             }
             if runtime::interrupted() {
                 interrupted = true;
+            }
+            if retry && !interrupted {
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
         Ok(())
@@ -1205,10 +1342,14 @@ pub fn run_due(db: &mut Connection) -> Result<usize> {
 }
 
 pub fn has_updates(db: &Connection, session: &str, turn: i64) -> Result<bool> {
-    let name = address(db, session)?;
+    let parent = parent_task(db, session)?;
+    let name = parent.as_ref().map_or(session, |p| p.agent.as_str());
+    let board = parent.as_ref().map(|p| format!("board:{}", p.budget));
     if db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _team_messages WHERE recipient=? AND seen IS NULL AND kind='message')",
-        [name],
+        "SELECT EXISTS(SELECT 1 FROM _team_messages WHERE recipient=?1 AND seen IS NULL AND kind='message')
+         OR (?2 IS NOT NULL AND EXISTS(SELECT 1 FROM _team_messages WHERE recipient=?2 AND kind='board' AND sender<>?1
+             AND id>coalesce((SELECT last_id FROM _team_board_reads WHERE session=?3),0)))",
+        params![name, board, session],
     )? {
         return Ok(true);
     }
@@ -1216,16 +1357,38 @@ pub fn has_updates(db: &Connection, session: &str, turn: i64) -> Result<bool> {
 }
 
 pub fn inbox(db: &Connection, session: &str, direct: bool) -> Result<Option<String>> {
-    let name = address(db, session)?;
-    let (ids, rows): (String, String) = db.tuple("SELECT json_group_array(id),json_group_array(json_array(id,sender,b)) FROM (SELECT id,sender,substr(body,1,1500) b FROM _team_messages WHERE recipient=?1 AND seen IS NULL AND (?2=0 OR kind='message') ORDER BY id LIMIT 8)",
-        params![name, direct])?;
-    if ids == "[]" {
+    let parent = parent_task(db, session)?;
+    let name = parent.as_ref().map_or(session, |p| p.agent.as_str());
+    let board = parent.as_ref().map(|p| format!("board:{}", p.budget));
+    let (direct_ids, max_board, rows): (String, Option<i64>, String) = db.tuple(
+        "WITH picked AS (
+           SELECT id,sender,substr(body,1,1500) b,kind FROM _team_messages
+           WHERE (recipient=?1 AND seen IS NULL AND (?2=0 OR kind='message'))
+              OR (?3 IS NOT NULL AND recipient=?3 AND kind='board' AND sender<>?1
+                  AND id>coalesce((SELECT last_id FROM _team_board_reads WHERE session=?4),0))
+           ORDER BY id LIMIT 8
+         )
+         SELECT coalesce((SELECT json_group_array(id) FROM picked WHERE kind!='board'),'[]'),
+                (SELECT max(id) FROM picked WHERE kind='board'),
+                coalesce((SELECT json_group_array(json_array(id,sender,b)) FROM picked),'[]')",
+        params![name, direct, board, session],
+    )?;
+    if rows == "[]" {
         return Ok(None);
     }
-    db.execute(
-        "UPDATE _team_messages SET seen=unixepoch() WHERE id IN (SELECT value FROM json_each(?))",
-        [ids],
-    )?;
+    if direct_ids != "[]" {
+        db.execute(
+            "UPDATE _team_messages SET seen=unixepoch() WHERE id IN (SELECT value FROM json_each(?))",
+            [direct_ids],
+        )?;
+    }
+    if let Some(last_id) = max_board {
+        db.execute(
+            "INSERT INTO _team_board_reads(session,last_id) VALUES (?,?)
+             ON CONFLICT(session) DO UPDATE SET last_id=max(last_id,excluded.last_id)",
+            params![session, last_id],
+        )?;
+    }
     Ok(Some(rows))
 }
 
@@ -1285,7 +1448,11 @@ const DRAFTS: &str = concat!(
     " ORDER BY e.id DESC"
 );
 
-const REPORTS: [(&str, &str); 14] = [
+const REPORTS: [(&str, &str); 15] = [
+    (
+        "board",
+        "SELECT budget,created,kind,author,substr(text,1,300) text,ref FROM _team_board ORDER BY created DESC, ref DESC",
+    ),
     (
         "evidence",
         "SELECT id,turn,source,substr(excerpt,1,160) preview FROM _team_evidence ORDER BY id DESC",
@@ -1338,7 +1505,8 @@ const REPORTS: [(&str, &str); 14] = [
     ("subscriptions", "SELECT * FROM _team_subscriptions"),
 ];
 
-const HELP: &str = "walnut team agents | tree | results [ID] | budget | messages | events | facts
+const HELP: &str =
+    "walnut team agents | tree | results [ID] | budget | board | messages | events | facts
 walnut team evidence | lessons | rate BUDGET good|bad LESSON | drafts | learn ID NAME
 walnut team add NAME ROLE | retire NAME | subscribe NAME TOPIC | unsubscribe NAME TOPIC
 walnut team schedule NAME SECONDS PROMPT

@@ -135,7 +135,7 @@ pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
 }
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
-pub const SCHEMA_VERSION: i64 = 29;
+pub const SCHEMA_VERSION: i64 = 30;
 
 #[derive(Deserialize)]
 struct Seeds {
@@ -329,73 +329,95 @@ pub fn open() -> Result<Connection> {
 pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<Connection> {
     if needs_upgrade(&db)? {
         let data = seeds()?;
-        let tx = db.immediate()?;
-        let mut notice = None;
-        if needs_upgrade(&tx)? {
-            if let Some(path) = file.filter(|p| *p != std::path::Path::new(":memory:")) {
-                let version = tx.scalar::<i64>("PRAGMA user_version", [])?;
-                notice = Some(
-                    if version == 0
-                        && !tx.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [])?
-                    {
-                        format!("Created workspace {}", path.display())
-                    } else {
-                        let backup = crate::workspace::managed_backup(path)?;
-                        format!(
-                            "Upgraded {} from schema {version} to {SCHEMA_VERSION} · backup {}",
-                            path.display(),
-                            backup.display()
-                        )
-                    },
-                );
+        db.execute_batch("PRAGMA foreign_keys=OFF;")?;
+        let migrated = (|| -> Result<Option<String>> {
+            let tx = db.immediate()?;
+            let mut notice = None;
+            if needs_upgrade(&tx)? {
+                if let Some(path) = file.filter(|p| *p != std::path::Path::new(":memory:")) {
+                    let version = tx.scalar::<i64>("PRAGMA user_version", [])?;
+                    notice = Some(
+                        if version == 0
+                            && !tx
+                                .scalar::<bool>("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [])?
+                        {
+                            format!("Created workspace {}", path.display())
+                        } else {
+                            let backup = crate::workspace::managed_backup(path)?;
+                            format!(
+                                "Upgraded {} from schema {version} to {SCHEMA_VERSION} · backup {}",
+                                path.display(),
+                                backup.display()
+                            )
+                        },
+                    );
+                }
+                let had_recall = tx.table_exists(None, "_recall")?;
+                tx.execute_batch(
+                    "DROP VIEW IF EXISTS _executions; DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;
+                    DROP VIEW IF EXISTS _team_board; DROP INDEX IF EXISTS _team_sources;",
+                )?;
+                if tx.scalar::<bool>(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_team_tasks' AND instr(sql,'session TEXT UNIQUE')>0)",
+                    [],
+                )? {
+                    add_column(&tx, "_team_tasks", "model TEXT")?;
+                    let head = "CREATE TABLE IF NOT EXISTS _team_tasks ";
+                    let start = SCHEMA.find(head).ok_or("missing _team_tasks schema")?;
+                    let end = start + SCHEMA[start..].find(';').ok_or("missing _team_tasks schema")?;
+                    let ddl = SCHEMA[start..end].replacen("_team_tasks (", "_new_team_tasks (", 1);
+                    let cols = "id,budget,parent,depth,owner,agent,task,state,session,turn,result,error,attempts,created,finished,request_key,model";
+                    tx.execute_batch(&format!(
+                        "{ddl}; INSERT INTO _new_team_tasks({cols}) SELECT {cols} FROM _team_tasks; DROP TABLE _team_tasks; ALTER TABLE _new_team_tasks RENAME TO _team_tasks;"
+                    ))?;
+                }
+                tx.execute_batch(SCHEMA)?;
+                if !had_recall {
+                    tx.execute_batch(&format!(
+                        "INSERT INTO _recall(rowid,question,answer)
+                    SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
+                    FROM _log e JOIN _log u ON u.id=e.turn
+                    WHERE e.kind='end' AND u.id IN (SELECT id FROM _log WHERE {CHAT_USER})"
+                    ))?;
+                }
+                for (table, column) in [
+                    ("outbox", "claim TEXT"),
+                    ("outbox", "claimed_until REAL"),
+                    ("_wasm_artifacts", "precompiled BLOB"),
+                    ("_wasm_artifacts", "precompiled_key TEXT"),
+                    ("_wasm_branches", "diff_summary TEXT"),
+                    ("_wasm_branches", "path TEXT"),
+                    ("_usage", "cache_write_tokens INT"),
+                    ("_team_tasks", "model TEXT"),
+                ] {
+                    add_column(&tx, table, column)?;
+                }
+                constrain(
+                    &tx,
+                    "outbox",
+                    "CHECK (status IN",
+                    "status NOT IN ('pending','sent','failed','unknown') OR attempts<0 OR (claim IS NULL)<>(claimed_until IS NULL)",
+                    "id,kind,payload,key,status,attempts,error,at,claim,claimed_until",
+                    "id",
+                    "have an unknown status or a partial claim",
+                )?;
+                constrain(
+                    &tx,
+                    "_wasm_effects",
+                    "CHECK ((response IS NULL)",
+                    "(response IS NULL)<>(ok IS NULL) OR ok NOT IN (0,1)",
+                    "turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used",
+                    "turn||'/'||call_id||'/'||seq",
+                    "have a response without a result flag, or the reverse",
+                )?;
+                seed(&tx, data)?;
+                tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
             }
-            let had_recall = tx.table_exists(None, "_recall")?;
-            tx.execute_batch(
-                "DROP VIEW IF EXISTS _executions; DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;
-                DROP INDEX IF EXISTS _team_sources;",
-            )?;
-            tx.execute_batch(SCHEMA)?;
-            if !had_recall {
-                tx.execute_batch(&format!(
-                    "INSERT INTO _recall(rowid,question,answer)
-                SELECT u.id,json_extract(u.body,'$'),json_extract(e.body,'$.answer')
-                FROM _log e JOIN _log u ON u.id=e.turn
-                WHERE e.kind='end' AND u.id IN (SELECT id FROM _log WHERE {CHAT_USER})"
-                ))?;
-            }
-            for (table, column) in [
-                ("outbox", "claim TEXT"),
-                ("outbox", "claimed_until REAL"),
-                ("_wasm_artifacts", "precompiled BLOB"),
-                ("_wasm_artifacts", "precompiled_key TEXT"),
-                ("_wasm_branches", "diff_summary TEXT"),
-                ("_wasm_branches", "path TEXT"),
-                ("_usage", "cache_write_tokens INT"),
-            ] {
-                add_column(&tx, table, column)?;
-            }
-            constrain(
-                &tx,
-                "outbox",
-                "CHECK (status IN",
-                "status NOT IN ('pending','sent','failed','unknown') OR attempts<0 OR (claim IS NULL)<>(claimed_until IS NULL)",
-                "id,kind,payload,key,status,attempts,error,at,claim,claimed_until",
-                "id",
-                "have an unknown status or a partial claim",
-            )?;
-            constrain(
-                &tx,
-                "_wasm_effects",
-                "CHECK ((response IS NULL)",
-                "(response IS NULL)<>(ok IS NULL) OR ok NOT IN (0,1)",
-                "turn,call_id,seq,kind,request_hash,request,response,ok,fuel_used",
-                "turn||'/'||call_id||'/'||seq",
-                "have a response without a result flag, or the reverse",
-            )?;
-            seed(&tx, data)?;
-            tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
-        }
-        tx.commit()?;
+            tx.commit()?;
+            Ok(notice)
+        })();
+        let _ = db.execute_batch("PRAGMA foreign_keys=ON;");
+        let notice = migrated?;
         if let Some(message) = notice {
             eprintln!("{message}");
         }

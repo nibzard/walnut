@@ -1,0 +1,8 @@
+1	explore	fast-model	done	fast answer
+2	default	NULL	done	default answer
+3	verify	strong-model	done	strong verification
+agent-team-1	fast-model
+agent-team-2	gpt-6.2-sol
+agent-team-3	strong-model
+[[1, "done", "fast answer"], [2, "done", "default answer"], [3, "done", "strong verification"]]
+error: model not allowed by team_models
