@@ -10,7 +10,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from premise import FAMILIES, RUNTIME, Bench, connect, serve
+from premise import FAMILIES, RUNTIME, Bench, connect, serve, values
 
 ROUNDS = 6
 VALUES = 3
@@ -97,10 +97,10 @@ class Judge:
             usage = body.get("usage", {})
             self.tokens["input"] += usage.get("input_tokens", 0)
             self.tokens["output"] += usage.get("output_tokens", 0)
-            if self.kind == "live":
-                return dict(raw=body)
             given = {a["name"]: a for a in body["answers"]}
             seen.append(given)
+            if self.kind == "live":
+                return dict(raw=body)
             if "skill" in given:
                 ranked = sorted((p for p in given["skill"]["probabilities"] if p["value"] != "none"), key=lambda p: -p["probability"])
                 skill = ranked[0]["value"]
@@ -123,14 +123,14 @@ def train(binary, folder):
         return bench, {family.name: bench.known(family) for family in bench.families}
 
 
-def tasks(bench, limit):
+def tasks(bench, limit, wordings, count):
     out = []
     for family in bench.families:
-        for kind, prompts in (("lookalike", LOOKALIKES[family.name]), ("reworded", SAME[family.name]),
+        for kind, prompts in (("lookalike", wordings["lookalike"][family.name]), ("reworded", wordings["reworded"][family.name]),
                               ("repeated", [family.spec["ask"]] * 2)):
             for index, prompt in enumerate(prompts):
-                for n in range(VALUES if "{0}" in prompt else 1):
-                    args = family.args(ROUNDS + 1 + (index * VALUES + n) % (len(family.inputs) - ROUNDS))
+                for n in range(count if "{0}" in prompt else 1):
+                    args = family.args(ROUNDS + 1 + (index * count + n) % (len(family.inputs) - ROUNDS))
                     out.append((family.name, kind, prompt, prompt.format(*args), args))
     return out[:: max(1, len(out) // limit)] if limit else out
 
@@ -152,7 +152,8 @@ def shard(bench, skills, judge, items, folder):
             row = db.execute("SELECT i.value->>'state',i.value->>'skill',i.value->>'reason' FROM _log l,json_each(l.body) i "
                              "WHERE l.turn=? AND l.kind='direct' AND i.value->>'type'='dispatch'", [reply["turn"]]).fetchone()
             db.close()
-            found.append(dict(family=family, kind=kind, prompt=prompt, form=form, luna=luna, state=row[0] if row else "vetoed",
+            expected = [str(v) for v in FAMILIES[family]["answer"](bench.claims, *args)]
+            found.append(dict(correct=kind != "lookalike" and values(reply["answer"]) == expected, family=family, kind=kind, prompt=prompt, form=form, luna=luna, state=row[0] if row else "vetoed",
                               skill=row and row[1], reason=row and row[2], right=skills[family], args=args, luna_answers=seen))
     return found
 
@@ -164,12 +165,15 @@ def main():
                         help="yes: a scripted Luna that always accepts, live: the provider, which has a cost, measure: record each probability of the provider")
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--limit", type=int, default=0, help="use about this many requests")
+    parser.add_argument("--wordings", type=Path, help="read the lookalike and reworded requests from this file")
+    parser.add_argument("--values", type=int, default=VALUES, help="requests for each wording")
     parser.add_argument("--json", type=Path, help="write each result to this file")
     args = parser.parse_args()
     if not RUNTIME:
         parser.error("install the CPython runtime first")
     if args.luna != "yes" and not os.environ.get("OPENAI_API_KEY"):
         parser.error("set OPENAI_API_KEY")
+    wordings = json.loads(args.wordings.read_text()) if args.wordings else dict(lookalike=LOOKALIKES, reworded=SAME)
     start = time.monotonic()
     judge = Judge(args.luna)
     with tempfile.TemporaryDirectory(prefix="walnut-lookalikes-") as folder:
@@ -178,7 +182,7 @@ def main():
         missing = [name for name, skill in skills.items() if not skill]
         if missing:
             raise RuntimeError(f"no skill for {missing}")
-        items = tasks(bench, args.limit)
+        items = tasks(bench, args.limit, wordings, args.values)
         with ThreadPoolExecutor(args.jobs) as pool:
             parts = pool.map(lambda n: shard(bench, skills, judge, items[n::args.jobs], folder / str(n)), range(args.jobs))
             results = [r for part in parts for r in part]
@@ -187,8 +191,11 @@ def main():
         states = Counter(r["state"] for r in rows)
         print(f"{label}: {len(rows)} requests, {sum(r['luna'] > 0 for r in rows)} reached Luna, "
               f"{states['answered']} answered directly, {states['escalated']} escalated, {states['vetoed']} vetoed without Luna")
-    wrong = [r for r in results if r["kind"] == "lookalike" and r["state"] == "answered"]
+    wrong = [r for r in results if r["state"] == "answered" and not r["correct"]]
+    print(f"{len(wrong)} wrong direct answers")
     if args.luna == "live":
+        lost = sum(r["luna"] > len(r["luna_answers"]) for r in results)
+        print(f"{lost} requests had a call without a reply")
         for row in wrong:
             print(f"WRONG {row['family']}: {row['prompt']}")
     print("tokens: " + ", ".join(f"{k} {v}" for k, v in sorted(judge.tokens.items())))

@@ -591,6 +591,18 @@ limits of Walnut and fails if one lookalike gets a direct answer. These
 two modes send synthetic requests to the provider. On 2026-12-23, one
 `measure` run used 760 calls and 684,296 input tokens.
 
+The [second set of wordings](lookalikes-2.json) has 310 lookalikes and 50
+reworded requests. Each wording is different, and each one runs once. The
+limits of Walnut were fixed before this set was written.
+
+```sh
+python3 benchmark/lookalikes.py --luna live --jobs 8 \
+  --wordings benchmark/lookalikes-2.json --values 1
+```
+
+The test fails if a direct answer is wrong. This includes a correct
+request that gets the wrong skill or the wrong values.
+
 ## Measure the WebAssembly runtime
 
 Run the [WebAssembly benchmark](wasm_os.py) from the repository root. It
