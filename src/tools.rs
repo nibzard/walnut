@@ -99,8 +99,8 @@ pub fn program(
     let version = crate::sha256(format!("{language}\0{code}"));
     if db.execute(
         "INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id)
-         VALUES(?,?,?,?,?,?,(SELECT max(id) FROM _usage WHERE session=? AND kind='model'))",
-        params![turn, id, name, language, code, version, session],
+         VALUES(?1,?2,?3,?4,?5,?6,(SELECT max(id) FROM _usage WHERE session=?7 AND kind='model' AND ?2<>?8))",
+        params![turn, id, name, language, code, version, session, crate::direct::CALL],
     )? != 1
     {
         return Err("missing skill snapshot".into());

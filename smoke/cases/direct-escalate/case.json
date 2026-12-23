@@ -1,0 +1,328 @@
+{
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "config": {
+  "direct": 2
+ },
+ "replies": [
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 150"
+   }
+  },
+  {
+   "text": "2"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 250"
+   }
+  },
+  {
+   "text": "1"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "none",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.94
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "other-skill",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {}
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.51,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "184",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.6,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "192",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.6,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "185",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.9,
+    "argument_0": {
+     "choice": "186",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "187",
+     "probability": 0.49
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "none",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "999",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "argument_0": {
+     "choice": "190",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Count the claims above 150 cents."
+  },
+  {
+   "prompt": "Count the claims above 250 cents."
+  },
+  {
+   "prompt": "Count the claims above 180 cents."
+  },
+  {
+   "prompt": "Count the claims above 181 cents."
+  },
+  {
+   "prompt": "Count the claims above 182 cents."
+  },
+  {
+   "prompt": "Count the claims above 183 cents."
+  },
+  {
+   "prompt": "Count the claims above 184 cents."
+  },
+  {
+   "prompt": "Count the claims above 192 cents."
+  },
+  {
+   "prompt": "Count the claims above 185 cents."
+  },
+  {
+   "prompt": "Count the claims above 186 cents."
+  },
+  {
+   "prompt": "Count the claims above 187 cents."
+  },
+  {
+   "prompt": "Count the claims above 188 cents."
+  },
+  {
+   "prompt": "Count the claims above 189 cents."
+  },
+  {
+   "prompt": "Count the claims above 190 cents."
+  },
+  {
+   "prompt": "Count the claims above 191 cents and below 250 cents."
+  },
+  {
+   "prompt": "Count the claims above 1.5 cents."
+  },
+  {
+   "prompt": "Count the claims above 1,500 cents."
+  },
+  {
+   "prompt": "Count the claims above 2k cents."
+  },
+  {
+   "prompt": "Count the claims above two hundred cents."
+  },
+  {
+   "prompt": "Count the claims above 200 cents, not 200 exactly."
+  }
+ ]
+}

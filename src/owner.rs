@@ -321,12 +321,12 @@ fn transcript(db: &Connection, session: Option<&String>) -> Result<()> {
     for (turn, kind, body) in db.tuples::<(i64, String, String)>(
         &format!("SELECT turn,kind,body FROM _log
         WHERE session=coalesce(?,(SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1))
-        AND kind IN ('user','model','result','route','summary') ORDER BY id"),
+        AND kind IN ('user','model','direct','result','route','summary') ORDER BY id"),
         [session],
     )? {
         match kind.as_str() {
             "user" => println!("\n[{turn}] › {}", deser_json::from_str::<String>(&body)?),
-            "model" => {
+            "model" | "direct" => {
                 for line in db
                     .column::<Option<String>>(
                         "SELECT CASE item.value->>'type'

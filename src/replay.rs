@@ -624,6 +624,12 @@ pub fn execute(
     result
 }
 
+pub fn query(db: &mut Connection, sql: &str, value: Option<i64>) -> Result<String> {
+    let p = policy(db)?;
+    let deadline = Instant::now() + p.timeout;
+    read(db, sql, value.map(Binding::Integer), p, deadline)
+}
+
 pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<()> {
     let sql = query.trim();
     let sql = sql.strip_suffix(';').unwrap_or(sql);
@@ -765,5 +771,6 @@ pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
             db.execute("UPDATE _team_drafts SET promoted=? WHERE id=?",params![name,id])?;
         }
     }
+    db.execute(include_str!("../sql/query-checks.sql"), [turn])?;
     Ok(())
 }

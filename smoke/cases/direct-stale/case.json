@@ -1,0 +1,113 @@
+{
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "config": {
+  "direct": 2
+ },
+ "replies": [
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 150"
+   }
+  },
+  {
+   "text": "2"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 250"
+   }
+  },
+  {
+   "text": "1"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
+   }
+  },
+  {
+   "text": "r"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
+   }
+  },
+  {
+   "text": "r"
+  },
+  {
+   "exec": {
+    "language": "sql",
+    "code": "ALTER TABLE claims ADD COLUMN note TEXT"
+   }
+  },
+  {
+   "text": "altered"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
+   }
+  },
+  {
+   "text": "r"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-query-ebb216b73500",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01
+   }
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Count the claims above 150 cents."
+  },
+  {
+   "prompt": "Count the claims above 250 cents."
+  },
+  {
+   "prompt": "Total the claims for each region."
+  },
+  {
+   "prompt": "Total the claims for each region."
+  },
+  {
+   "prompt": "Change the table."
+  },
+  {
+   "prompt": "Count the claims above 180 cents."
+  },
+  {
+   "prompt": "Total the claims for each region."
+  },
+  {
+   "prompt": "Total the claims for each region."
+  },
+  {
+   "prompt": "Total the claims for each region."
+  }
+ ]
+}

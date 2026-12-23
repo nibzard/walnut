@@ -12,6 +12,7 @@ enum Next {
     Continue,
     Respond,
     Route,
+    Dispatch,
     Review(String),
     Finish(String),
     Script(String, String),
@@ -337,6 +338,9 @@ fn step(
             [turn],
         )?;
         if !routed {
+            if crate::direct::due(db, session, turn)? {
+                return Ok(Next::Dispatch);
+            }
             return Ok(Next::Route);
         }
         return Ok(Next::Respond);
@@ -520,6 +524,12 @@ pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
 fn finish(db: &mut Connection, session: &str, owner: &str, turn: i64, answer: &str) -> Result<()> {
     db.execute_batch("BEGIN IMMEDIATE")?;
     renew(db, session, owner)?;
+    finish_in(db, session, turn, answer)?;
+    db.execute_batch("COMMIT")?;
+    Ok(())
+}
+
+pub fn finish_in(db: &mut Connection, session: &str, turn: i64, answer: &str) -> Result<()> {
     db.execute("DELETE FROM _wakeups WHERE turn_id=?", [turn])?;
     if is_chat(session) {
         db.execute("INSERT INTO _recall(rowid,question,answer) SELECT id,json_extract(body,'$'),? FROM _log WHERE id=? AND kind='user'",params![answer,turn])?;
@@ -535,7 +545,6 @@ fn finish(db: &mut Connection, session: &str, owner: &str, turn: i64, answer: &s
     if crate::store::cfg(db, "auto_skills", 1)? == 1 {
         crate::replay::learn(db, turn)?;
     }
-    db.execute_batch("COMMIT")?;
     Ok(())
 }
 
@@ -645,6 +654,11 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
             match action {
                 Next::Continue => (),
                 Next::Route => crate::decisions::route(db, session, turn, &owner)?,
+                Next::Dispatch => {
+                    if let Some(answer) = crate::direct::run(db, session, turn, &owner)? {
+                        return Ok(Some(answer));
+                    }
+                }
                 Next::Review(answer) => {
                     if !crate::decisions::review(db, session, turn, &owner, &answer)? {
                         finish(db, session, &owner, turn, &answer)?;

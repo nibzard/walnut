@@ -4,6 +4,7 @@ mod artifact;
 mod benchmark;
 mod chat;
 mod decisions;
+mod direct;
 mod local;
 mod mcp;
 mod model;

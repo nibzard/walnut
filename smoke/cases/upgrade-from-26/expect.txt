@@ -1,0 +1,28 @@
+27
+Count the claims above 150 cents.	["route","model","result","model","end"]	ok
+Count the claims above 250 cents.	["route","model","result","model","end"]	ok
+Total the claims for each region.	["route","model","result","model","end"]	ok
+Total the claims for each region.	["route","model","result","model","end"]	ok
+Count the claims above 180 cents.	["decision","decision","direct","result","end"]	[1] n
+2
+Total the claims for each region.	["route","model","result","model","end"]	r
+Total the claims for each region.	["decision","decision","direct","result","end"]	[1] region	total
+east	400
+west	200
+32	answered	claims-filter-6f9de00851b9	180	NULL	NULL
+48	answered	claims-query-ebb216b73500	NULL	NULL	NULL
+2	["model","model"]
+9	["model","model"]
+16	["model","model"]
+24	["model","model"]
+32	["luna:direct-match","luna:direct-fit"]
+40	["model","model"]
+48	["luna:direct-match","luna:direct-fit"]
+32	internal:direct	claims-filter-6f9de00851b9	NULL	1	1
+48	internal:direct	claims-query-ebb216b73500	NULL	1	1
+32	skill	claims-filter-6f9de00851b9 180	claims-filter-6f9de00851b9	180	[1] n
+2	1
+48	skill	claims-query-ebb216b73500	claims-query-ebb216b73500	NULL	[1] region	total
+east	400
+west	200	1
+6
