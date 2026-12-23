@@ -51,7 +51,7 @@ See the [formal checks](formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 26 in one transaction.
+Walnut upgrades existing workspaces to schema version 27 in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
 It preserves edited skills and custom instructions. If a newer version created
 the workspace, use a Walnut release that supports that version.
@@ -608,6 +608,37 @@ Set `auto_skills` to `2` to use only model proposals for new learning.
 The default `1` also keeps the built-in learner for simple reads.
 Setting it to `0` stops new proposals and verification. Existing skills
 and individual replays remain available.
+
+### Answer with a verified skill directly
+
+Walnut can answer a repeated request with a verified skill and no call of
+the main model. The setting `direct` controls this step.
+
+| Value | Effect |
+| ---: | --- |
+| `0` | Off |
+| `1` | Record the answer that the skill gives. The main model still answers |
+| `2` | Answer with the output of the skill |
+
+Luna checks that one skill fits the request and selects each value from
+the request. Walnut then checks the schema, the types, and the result. If
+one check fails, the main model answers as usual. Only `reads` and Python
+skills that Walnut verified are eligible. Delegated and scheduled tasks
+always use the main model.
+
+Values `1` and `2` add up to two Luna calls to a request that has an
+eligible skill. These calls contain the request, the code of the skill,
+and up to eight earlier requests with their inputs. They do not depend on
+`route`. Set `direct` to `0` to stop them.
+
+Luna can accept a wrong match. Before you use `2`, read
+[the measurements](notes/2026-12-23-direct-dispatch.md#live-test).
+This query compares each recorded answer with the results of the main
+model in the same turn. Ignore the turns in which `fresh` is `0`.
+
+```sh
+walnut sql "SELECT d.turn, d.body->>'$[0].skill' AS skill, count(e.id) AS fresh, coalesce(max(e.output=d.body->>'$[0].output'),0) AS same FROM _log d LEFT JOIN _executions e ON e.turn=d.turn AND e.skill IS NULL AND e.ok WHERE d.kind='direct' AND d.body->>'$[0].state'='shadow' GROUP BY d.id"
+```
 
 ### Adjust learning in one workspace
 
@@ -1497,6 +1528,7 @@ with the list of settings.
 | `model` | `gpt-6.2-sol` | Main model |
 | `luna` | `gpt-6-luna` | Decision model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
+| `direct` | `1` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
 | `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
 | `effort_mode` | `auto` | Use routing settings or select `fixed` to override Luna for main replies |
 | `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |

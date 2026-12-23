@@ -281,6 +281,18 @@ class Bench:
         request = yield dict(exec=dict(language="reads" if trap else family.language, code=code))
         yield dict(text=output(request))
 
+    def judge(self, family, number, trap, request):
+        questions = {q["name"]: q for q in request["questions"]}
+        sure = lambda choice: dict(choice=choice, probability=0.99)
+        if "skill" in questions:
+            offered = [c["value"] for c in questions["skill"]["choices"]]
+            skill = None if trap else self.known(family)
+            return dict(answers=dict(skill=sure(skill if skill in offered else "none")))
+        answers = {name: 0.99 if trap else 0.01 for name, q in questions.items() if q["type"] == "predicate"}
+        for name, value in zip([n for n in questions if n.startswith("argument_")], family.args(number)):
+            answers[name] = sure(str(value))
+        return dict(answers=answers)
+
     def ask(self, family, number, provider, path=None, prefix=()):
         trap = number in TRAPS
         script = self.model(family, number, trap)
@@ -295,6 +307,7 @@ class Bench:
                 return dict(text="failed")
 
         provider.hook = hook
+        provider.decide = lambda request: self.judge(family, number, trap, request)
         prompt = family.spec["trap" if trap else "ask"].format(*family.args(number))
         reply = json.loads(self.walnut(["run", prompt], path or self.path, provider, prefix))
         if failures:
@@ -304,13 +317,13 @@ class Bench:
     def step(self, family, number, provider):
         pending = family.proposal
         reply, trap = self.ask(family, number, provider)
-        turn, calls = reply["turn"], reply["usage"]["calls"]
+        turn, calls, luna = reply["turn"], reply["usage"]["calls"], reply["usage"]["luna_calls"]
         coded = calls == 0 or bool(self.query("SELECT 1 FROM _skill_runs WHERE turn=? AND ok", turn))
         expected = [str(v) for v in family.spec["trap_answer" if trap else "answer"](self.claims, *family.args(number))]
         correct = values(reply["answer"]) == expected
         if not correct and not coded:
             raise RuntimeError(f"{family.name} round {number}: fresh code gave {reply['answer']!r}, expected {expected}")
-        self.tasks.append(dict(family=family.name, round=number, trap=trap, calls=calls, coded=coded, correct=correct))
+        self.tasks.append(dict(family=family.name, round=number, trap=trap, calls=calls, luna=luna, coded=coded, correct=correct))
         if not trap and not coded and "auto" not in family.spec:
             result = self.query("SELECT max(id) FROM _log WHERE turn=? AND kind='result'", turn)[0][0]
             case = [result, family.inputs[number - 1]]
@@ -350,15 +363,23 @@ class Bench:
         self.missed = missed
         return {f.name: n for f, n in zip(ready, counts) if n is not None}
 
+    def prepare(self, provider):
+        self.walnut(["sql", "select 1"], self.path, provider)
+        for key in ("route", "luna_review"):
+            self.walnut(["config", key, "0"], self.path, provider)
+        try:
+            self.walnut(["config", "direct", "2"], self.path, provider)
+        except RuntimeError as error:
+            if "unknown setting direct" not in str(error):
+                raise
+        self.change("CREATE TABLE customers(id INTEGER PRIMARY KEY, tier INTEGER);"
+                    "CREATE TABLE claims(id INTEGER PRIMARY KEY, customer INTEGER, region TEXT, day INTEGER, cents INTEGER);")
+        self.change("INSERT INTO customers VALUES(?,?)", [(i, i % 4 + 1) for i in range(1, 21)])
+        self.grow(400)
+
     def run(self, jobs):
         with serve() as provider:
-            self.walnut(["sql", "select 1"], self.path, provider)
-            for key in ("route", "luna_review"):
-                self.walnut(["config", key, "0"], self.path, provider)
-            self.change("CREATE TABLE customers(id INTEGER PRIMARY KEY, tier INTEGER);"
-                        "CREATE TABLE claims(id INTEGER PRIMARY KEY, customer INTEGER, region TEXT, day INTEGER, cents INTEGER);")
-            self.change("INSERT INTO customers VALUES(?,?)", [(i, i % 4 + 1) for i in range(1, 21)])
-            self.grow(400)
+            self.prepare(provider)
             counts = {}
             for number in range(1, ROUNDS + 1):
                 for family in self.families:
@@ -381,6 +402,7 @@ class Bench:
         share = lambda test: round(100 * sum(map(test, repeats)) / len(repeats), 1)
         return dict(
             avoided=share(lambda t: t["calls"] == 0 and t["correct"]),
+            direct=share(lambda t: t["calls"] == t["luna"] and t["correct"]),
             coded=share(lambda t: t["coded"] and t["correct"]),
             wrong=sum(t["coded"] and not t["correct"] for t in self.tasks),
             learn=None if middle_learn == inf else middle_learn,
@@ -388,6 +410,9 @@ class Bench:
             instructions=round(median(counts.values())) if counts else None,
             instructions_by_family=counts,
             calls_per_repeat=round(sum(t["calls"] for t in repeats) / len(repeats), 2),
+            luna_per_repeat=round(sum(t["luna"] for t in repeats) / len(repeats), 2),
+            direct_traps=sum(t["trap"] and t["calls"] == t["luna"] for t in self.tasks),
+            luna_on_traps=sum(t["trap"] and t["luna"] > 0 for t in self.tasks),
             missed_discovery=self.missed,
             tasks=len(self.tasks),
             repeats=len(repeats),
@@ -403,7 +428,7 @@ def compare(now, old):
         return problems, None
     if now["suite_sha256"] != old["suite_sha256"]:
         problems.append("the suite changed after the baseline, run --update on the base commit")
-    for key in ("avoided", "coded"):
+    for key in ("avoided", "direct", "coded"):
         if now[key] < old[key]:
             problems.append(f"{key} fell from {old[key]}% to {now[key]}%")
     if (now["learn"] or inf) > (old["learn"] or inf):
@@ -422,6 +447,7 @@ def line(now, old, ratio):
     count = now["instructions"]
     return "   ".join([
         f"avoided {now['avoided']}%{delta('avoided')}",
+        f"direct {now['direct']}%{delta('direct')}",
         f"coded {now['coded']}%{delta('coded')}",
         f"wrong {now['wrong']}",
         f"learn {'never' if now['learn'] is None else format(now['learn'], 'g')}{delta('learn')}",

@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS _specializations (
  retired TEXT
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS _query_checks (skill TEXT PRIMARY KEY, schema_hash TEXT NOT NULL) STRICT;
+
 CREATE TABLE IF NOT EXISTS _proposals (
  id INTEGER PRIMARY KEY, skill TEXT NOT NULL, spec TEXT NOT NULL, schema_hash TEXT NOT NULL,
  turn INTEGER NOT NULL, frozen INTEGER NOT NULL, seconds REAL NOT NULL,
@@ -173,7 +175,7 @@ SELECT r.id,r.turn,u.body->>'$' AS request,item.value->>'arguments'->>'language'
         WHERE t.turn=r.turn) AS turn_tokens
 FROM _log r JOIN _log u ON u.id=r.turn
 JOIN _log m ON m.id=(SELECT id FROM _log WHERE session=r.session AND turn=r.turn
-    AND kind='model' AND id<r.id ORDER BY id DESC LIMIT 1)
+    AND kind IN ('model','direct') AND id<r.id ORDER BY id DESC LIMIT 1)
 JOIN json_each(m.body) item ON item.value->>'call_id'=r.body->>'call_id'
 LEFT JOIN _skill_runs s ON s.result_id=r.id AND s.turn=r.turn
 LEFT JOIN _bindings b ON b.turn=s.turn AND b.call_id=s.call_id

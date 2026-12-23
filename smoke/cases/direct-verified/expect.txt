@@ -1,0 +1,39 @@
+Find the top claims value in east below 150 cents.	["route","model","result","model","end"]	100
+Find the top claims value in west below 250 cents.	["route","model","result","model","end"]	200
+Propose it.	["route","model","result","model","end"]	proposed
+Find the top claims value in east below 350 cents.	["route","model","result","model","end"]	300
+Verify it.	["route","model","result","model","end"]	verified
+Find the top claims value in west below 260 cents.	["decision","decision","direct","result","end"]	[1] top
+200
+Find the top claims value in West below 260 cents.	["route","model","end"]	model
+Find the top claims value in north below 260 cents.	["route","model","end"]	model
+Find the top claims value in east or west below 260 cents.	["route","model","end"]	model
+Find the top claims value in west below 5 cents.	["decision","decision","direct","route","model","end"]	model
+39	answered	top-claims	["west",260]	NULL	NULL
+65	escalated	top-claims	["west",5]	[1] top
+NULL	empty result
+2	["model","model"]
+9	["model","model"]
+16	["model","model"]
+23	["model","model"]
+31	["model","model"]
+39	["luna:direct-match","luna:direct-fit"]
+47	["model"]
+53	["model"]
+59	["model"]
+65	["luna:direct-match","luna:direct-fit","model"]
+39	internal:direct	top-claims	NULL	1	1
+65	internal:direct	top-claims	NULL	0	NULL
+39	skill	top-claims ["west",260]	top-claims	["west",260]	[1] top
+200	1
+18
+5	result	[1] top
+100
+12	result	[1] top
+200
+19	result	Proposal 1 saved. Verify on a later completed turn.
+27	result	[1] top
+300
+35	result	Verified skill top-claims
+44	result	[1] top
+200

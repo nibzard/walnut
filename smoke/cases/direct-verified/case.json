@@ -1,0 +1,146 @@
+{
+ "python": true,
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "config": {
+  "direct": 2
+ },
+ "replies": [
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT max(cents) AS top FROM claims WHERE region='east' AND cents<150"
+   }
+  },
+  {
+   "text": "100"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT max(cents) AS top FROM claims WHERE region='west' AND cents<250"
+   }
+  },
+  {
+   "text": "200"
+  },
+  {
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {'skill': 'top-claims', 'language': 'reads', 'code': \"SELECT max(cents) AS top FROM claims WHERE region=json_extract(:input,'$[0]') AND cents<json_extract(:input,'$[1]')\", 'description': 'Find the top claims value of a region below some cents. Append [region, cents].', 'cases': [[5, ['east', 150]], [12, ['west', 250]]]})"
+   }
+  },
+  {
+   "text": "proposed"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT max(cents) AS top FROM claims WHERE region='east' AND cents<350"
+   }
+  },
+  {
+   "text": "300"
+  },
+  {
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {'proposal': 1, 'cases': [[27, ['east', 350]]]})"
+   }
+  },
+  {
+   "text": "verified"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "top-claims",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "west",
+     "probability": 0.99
+    },
+    "argument_1": {
+     "choice": "260",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "text": "model"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "top-claims",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "west",
+     "probability": 0.99
+    },
+    "argument_1": {
+     "choice": "5",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "text": "model"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Find the top claims value in east below 150 cents."
+  },
+  {
+   "prompt": "Find the top claims value in west below 250 cents."
+  },
+  {
+   "prompt": "Propose it."
+  },
+  {
+   "prompt": "Find the top claims value in east below 350 cents."
+  },
+  {
+   "prompt": "Verify it."
+  },
+  {
+   "prompt": "Find the top claims value in west below 260 cents."
+  },
+  {
+   "prompt": "Find the top claims value in West below 260 cents."
+  },
+  {
+   "prompt": "Find the top claims value in north below 260 cents."
+  },
+  {
+   "prompt": "Find the top claims value in east or west below 260 cents."
+  },
+  {
+   "prompt": "Find the top claims value in west below 5 cents."
+  }
+ ]
+}

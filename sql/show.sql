@@ -6,7 +6,7 @@ WITH journal AS (
 ), calls AS (
   SELECT j.id, i.key AS position, i.value->>'call_id' AS call_id,
     CASE WHEN json_valid(i.value->>'arguments') THEN json_extract(i.value->>'arguments','$.language') END AS language
-  FROM journal j, json_each(j.body) i WHERE j.kind='model' AND i.value->>'type'='function_call'
+  FROM journal j, json_each(j.body) i WHERE j.kind IN ('model','direct') AND i.value->>'type'='function_call'
 ), report AS (
   SELECT id, -1 AS position, 'turn' AS action,
     CASE WHEN EXISTS(SELECT 1 FROM journal WHERE kind='end' AND json_type(body,'$.answer')='text')
@@ -20,7 +20,10 @@ WITH journal AS (
     CASE WHEN r.id IS NULL THEN 'pending' WHEN r.body->>'output' LIKE 'error:%' THEN 'error' ELSE 'returned' END,
     CASE WHEN r.id IS NOT NULL THEN printf('result %d, %d characters',r.id,length(r.body->>'output')) END
   FROM calls c LEFT JOIN journal r ON r.kind='result' AND r.body->>'call_id'=c.call_id
-    AND r.id>c.id AND NOT EXISTS(SELECT 1 FROM journal m WHERE m.kind='model' AND m.id BETWEEN c.id+1 AND r.id)
+    AND r.id>c.id AND NOT EXISTS(SELECT 1 FROM journal m WHERE m.kind IN ('model','direct') AND m.id BETWEEN c.id+1 AND r.id)
+  UNION ALL
+  SELECT d.id,i.key,'direct',i.value->>'state',coalesce((i.value->>'skill')||coalesce(': '||(i.value->>'reason'),''),i.value->>'reason')
+  FROM journal d,json_each(d.body) i WHERE d.kind='direct' AND i.value->>'type'='dispatch'
   UNION ALL
   SELECT id,0,'summary','saved',NULL FROM journal WHERE kind='summary'
 )

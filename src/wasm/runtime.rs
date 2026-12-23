@@ -954,7 +954,7 @@ pub fn replay_logged(
              JOIN json_each(m.body) item ON item.value->>'call_id'=?2
              LEFT JOIN _skill_runs s ON s.turn=m.turn AND s.call_id=?2
              LEFT JOIN _log r ON r.session=m.session AND r.turn=m.turn AND r.kind='result' AND r.body->>'call_id'=?2
-             WHERE m.turn=?1 AND m.kind='model' AND item.value->>'type'='function_call'
+             WHERE m.turn=?1 AND m.kind IN ('model','direct') AND item.value->>'type'='function_call'
              ORDER BY m.id DESC LIMIT 1",
             params![turn, call_id],
         )

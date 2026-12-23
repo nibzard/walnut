@@ -549,6 +549,7 @@ expected answer independently.
 | Field | Meaning | The run fails if |
 | --- | --- | --- |
 | `avoided` | Repeats that finish with zero model calls | It falls |
+| `direct` | Repeats that finish with no call of the main model | It falls |
 | `coded` | Repeats that a learned program answers | It falls |
 | `wrong` | Incorrect answers from learned programs | It is not zero |
 | `learn` | Median tasks before a learned program answers | It rises |
@@ -557,6 +558,10 @@ expected answer independently.
 The scripted model uses a skill only if Walnut offers it in the request.
 `missed_discovery` counts the valid skills that Walnut did not offer.
 The targets are 90% for `avoided` and 2 for `learn`.
+
+The suite sets `direct` to `2`. Its scripted Luna is always correct, so
+`direct` tests the runtime and not the judgment of Luna.
+`luna_on_traps` counts the lookalike requests that used a Luna call.
 
 `instructions` covers the full `walnut run` process for the eight SQL
 families. It excludes the two Python families, because CPython does not
@@ -567,6 +572,24 @@ It is a substitute for energy, not a measurement in joules.
 The result compares with [premise.json](premise.json). After an intended
 change, run the benchmark with `--update` and review the new values. If
 you edit the suite, run `--update` on the base commit first.
+
+### Test Luna on lookalike requests
+
+The [lookalike test](lookalikes.py) trains ten skills and then sends 392
+requests: 280 lookalikes, 56 reworded requests, and 56 repeated requests.
+
+```sh
+python3 benchmark/lookalikes.py
+python3 benchmark/lookalikes.py --luna measure --jobs 8 --json measure.json
+python3 benchmark/lookalikes.py --luna live --jobs 8
+```
+
+The first command uses a scripted Luna that accepts each match. It shows
+which requests only Luna can reject. It needs no key and has no cost.
+`measure` records each probability of the provider. `live` applies the
+limits of Walnut and fails if one lookalike gets a direct answer. These
+two modes send synthetic requests to the provider. On 2026-12-23, one
+`measure` run used 760 calls and 684,296 input tokens.
 
 ## Measure the WebAssembly runtime
 

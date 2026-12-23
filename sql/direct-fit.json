@@ -1,0 +1,6 @@
+[
+  {"name":"other","type":"predicate","instructions":"Does the request need a different measure, counted item, grouping, or order than the code of the procedure returns? Examples of yes: a count instead of a total, customers instead of claims, one row for each day instead of one number, the smallest instead of the largest."},
+  {"name":"unmet","type":"predicate","instructions":"Does the request state a condition, exclusion, limit, or unit that the code of the procedure does not implement exactly? A different boundary, such as above instead of at least, counts as yes."},
+  {"name":"unstated","type":"predicate","instructions":"Does the code of the procedure apply a filter, limit, or rule that the request does not state?"},
+  {"name":"more","type":"predicate","instructions":"Does the request depend on earlier messages, or ask for an explanation, a second result, or an action such as sending or saving? A question and a command that ask for the same result are equal."}
+]

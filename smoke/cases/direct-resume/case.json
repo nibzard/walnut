@@ -1,0 +1,67 @@
+{
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "config": {
+  "direct": 2
+ },
+ "replies": [
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 150"
+   }
+  },
+  {
+   "text": "2"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 250"
+   }
+  },
+  {
+   "text": "1"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "pause": 60
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "180",
+     "probability": 0.99
+    }
+   }
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Count the claims above 150 cents."
+  },
+  {
+   "prompt": "Count the claims above 250 cents."
+  },
+  {
+   "prompt": "Count the claims above 180 cents.",
+   "session": "one",
+   "interrupt": true,
+   "status": 130
+  },
+  {
+   "session": "one",
+   "resume": true
+  }
+ ]
+}

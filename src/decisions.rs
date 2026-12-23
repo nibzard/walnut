@@ -42,7 +42,10 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
 }
 
 fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
-    if matches!(mode, "route" | "review" | "recheck") || mode.starts_with("progress-") {
+    if matches!(mode, "route" | "review" | "recheck")
+        || mode.starts_with("progress-")
+        || mode.starts_with("direct-")
+    {
         return Ok(db.scalar("SELECT ?->'questions'", [args])?);
     }
     if mode != "luna" {
@@ -138,6 +141,23 @@ impl Call<'_> {
         Ok(())
     }
 
+    fn usage(&self, db: &Connection, g: &Group, response: &str, elapsed: f64) -> Result<()> {
+        let kind = if self.mode == "luna" {
+            "questions"
+        } else {
+            self.mode
+        };
+        model::usage(
+            db,
+            self.session,
+            self.turn,
+            &format!("luna:{kind}"),
+            &g.model,
+            response,
+            elapsed,
+        )
+    }
+
     fn save(
         &self,
         db: &mut Connection,
@@ -148,24 +168,19 @@ impl Call<'_> {
     ) -> Result<()> {
         let answer = match cached.as_ref() {
             Some(s) => s.clone(),
-            None => extract(db, self.mode, response, &g.question)?,
+            None => match extract(db, self.mode, response, &g.question) {
+                Ok(answer) => answer,
+                Err(e) => {
+                    let tx = runtime::owned(db, self.session, self.owner)?;
+                    self.usage(&tx, g, response, elapsed)?;
+                    tx.commit()?;
+                    return Err(e);
+                }
+            },
         };
         let tx = runtime::owned(db, self.session, self.owner)?;
         if cached.is_none() {
-            let kind = if self.mode == "luna" {
-                "questions"
-            } else {
-                self.mode
-            };
-            model::usage(
-                &tx,
-                self.session,
-                self.turn,
-                &format!("luna:{kind}"),
-                &g.model,
-                response,
-                elapsed,
-            )?;
+            self.usage(&tx, g, response, elapsed)?;
         }
         let items=tx.column::<Value>("UPDATE _decisions SET answer=? WHERE turn=? AND call_id=? AND model=? AND question=? AND input=? AND answer IS NULL RETURNING item", params![answer,self.turn,self.id,g.model,g.question,g.input])?;
         for (i, item) in items.iter().enumerate() {
@@ -206,6 +221,11 @@ impl Call<'_> {
                 misses.push(group)
             }
         }
+        let limits = if self.mode.starts_with("direct-") {
+            (8, 1)
+        } else {
+            model::limits("/decisions")
+        };
         let workers = crate::store::cfg(db, "luna_workers", 12)?.clamp(1, 32);
         for chunk in misses.chunks(workers as usize) {
             std::thread::scope(|scope| -> Result<()> {
@@ -214,8 +234,8 @@ impl Call<'_> {
                     let sender = sender.clone();
                     scope.spawn(move || {
                         let start = Instant::now();
-                        let result =
-                            model::post("/decisions", &group.body).map_err(|e| e.to_string());
+                        let result = model::post_within("/decisions", &group.body, limits)
+                            .map_err(|e| e.to_string());
                         let _ = sender.send((group, result, start.elapsed().as_secs_f64()));
                     });
                 }

@@ -135,7 +135,7 @@ pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
 }
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 #[derive(Deserialize)]
 struct Seeds {
@@ -351,7 +351,7 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
             }
             let had_recall = tx.table_exists(None, "_recall")?;
             tx.execute_batch(
-                "DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;
+                "DROP VIEW IF EXISTS _executions; DROP VIEW IF EXISTS _replay_examples; DROP VIEW IF EXISTS _verified_programs;
                 DROP INDEX IF EXISTS _team_sources;",
             )?;
             tx.execute_batch(SCHEMA)?;

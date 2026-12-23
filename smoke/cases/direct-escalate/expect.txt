@@ -1,0 +1,53 @@
+Count the claims above 150 cents.	["route","model","result","model","end"]	2
+Count the claims above 250 cents.	["route","model","result","model","end"]	1
+Count the claims above 180 cents.	["decision","direct","route","model","end"]	model
+Count the claims above 181 cents.	["decision","direct","route","model","end"]	model
+Count the claims above 182 cents.	["decision","direct","route","model","end"]	model
+Count the claims above 183 cents.	["direct","route","model","end"]	model
+Count the claims above 184 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 192 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 185 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 186 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 187 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 188 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 189 cents.	["decision","decision","direct","route","model","end"]	model
+Count the claims above 190 cents.	["decision","direct","route","model","end"]	model
+Count the claims above 191 cents and below 250 cents.	["route","model","end"]	model
+Count the claims above 1.5 cents.	["route","model","end"]	model
+Count the claims above 1,500 cents.	["route","model","end"]	model
+Count the claims above 2k cents.	["route","model","end"]	model
+Count the claims above two hundred cents.	["route","model","end"]	model
+Count the claims above 200 cents, not 200 exactly.	["route","model","end"]	model
+16	escalated	NULL	NULL	NULL	no match
+24	escalated	NULL	NULL	NULL	match uncertain
+32	escalated	NULL	NULL	NULL	no match
+40	escalated	NULL	NULL	NULL	match unavailable
+47	escalated	NULL	NULL	NULL	does not fit
+56	escalated	NULL	NULL	NULL	does not fit
+65	escalated	NULL	NULL	NULL	does not fit
+74	escalated	NULL	NULL	NULL	does not fit
+83	escalated	NULL	NULL	NULL	argument uncertain
+92	escalated	NULL	NULL	NULL	argument uncertain
+101	escalated	NULL	NULL	NULL	argument uncertain
+110	escalated	NULL	NULL	NULL	fit unavailable
+2	["model","model"]
+9	["model","model"]
+16	["luna:direct-match","model"]
+24	["luna:direct-match","model"]
+32	["luna:direct-match","model"]
+40	["luna:direct-match","model"]
+47	["luna:direct-match","luna:direct-fit","model"]
+56	["luna:direct-match","luna:direct-fit","model"]
+65	["luna:direct-match","luna:direct-fit","model"]
+74	["luna:direct-match","luna:direct-fit","model"]
+83	["luna:direct-match","luna:direct-fit","model"]
+92	["luna:direct-match","luna:direct-fit","model"]
+101	["luna:direct-match","luna:direct-fit","model"]
+110	["luna:direct-match","luna:direct-fit","model"]
+118	["model"]
+124	["model"]
+130	["model"]
+136	["model"]
+142	["model"]
+148	["model"]
+42

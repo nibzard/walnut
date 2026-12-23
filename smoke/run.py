@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from fake_provider import serve
 
-DEFAULT_CONFIG = {"route": "0", "luna_review": "0"}
+DEFAULT_CONFIG = {"route": "0", "luna_review": "0", "direct": "0"}
 
 
 def runtime():

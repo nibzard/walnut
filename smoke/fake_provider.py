@@ -95,10 +95,15 @@ class Handler(BaseHTTPRequestHandler):
             with server.lock:
                 server.request_bytes += len(data)
                 server.requests.append(dict(path=self.path, body=request))
-                reply = server.replies.pop(0) if server.replies else dict(answers={})
+                reply = server.decide(request) if server.decide else None
+                if reply is None:
+                    reply = server.replies.pop(0) if server.replies else dict(answers={})
             if reply.get("pause"):
                 server.paused.set()
                 server.release.wait(reply["pause"])
+            if "raw" in reply:
+                self.send(reply["raw"])
+                return
             self.send(dict(answers=[decision(name, answer) for name, answer in reply.get("answers", {}).items()],
                            usage=dict(input_tokens=10, output_tokens=1)))
             return
@@ -154,6 +159,7 @@ def serve(replies=(), final="done", hook=None, gets=None, routes=None, mask=()):
         server.mask = set(mask)
         server.visits = []
         server.hook = hook
+        server.decide = None
         server.requests = []
         server.request_bytes = 0
         server.lock = threading.Lock()

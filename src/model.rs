@@ -53,7 +53,19 @@ pub fn models() -> Result<Vec<String>> {
     Ok(names.into_iter().collect())
 }
 
+pub fn limits(path: &str) -> (u64, u32) {
+    if path == "/decisions" {
+        (60, 3)
+    } else {
+        (600, 6)
+    }
+}
+
 pub fn post(path: &str, body: &str) -> Result<String> {
+    post_within(path, body, limits(path))
+}
+
+pub fn post_within(path: &str, body: &str, limits: (u64, u32)) -> Result<String> {
     #[cfg(feature = "benchmark")]
     if let Some(broker) = crate::benchmark::BROKER.get() {
         return broker.post(path, body);
@@ -63,7 +75,7 @@ pub fn post(path: &str, body: &str) -> Result<String> {
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop = cancel.clone();
     std::thread::spawn(move || {
-        let _ = send.send(request(&path, &body, &stop).map_err(|e| e.to_string()));
+        let _ = send.send(request(&path, &body, limits, &stop).map_err(|e| e.to_string()));
     });
     loop {
         match receive.recv_timeout(Duration::from_millis(100)) {
@@ -80,14 +92,14 @@ pub fn post(path: &str, body: &str) -> Result<String> {
     }
 }
 
-fn request(path: &str, body: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<String> {
+fn request(
+    path: &str,
+    body: &str,
+    (timeout, tries): (u64, u32),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String> {
     let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let (url, key) = endpoint(path)?;
-    let (timeout, tries) = if path == "/decisions" {
-        (60, 3)
-    } else {
-        (600, 6)
-    };
     let agent = crate::tls::agent(timeout)?;
     for attempt in 0..tries {
         if cancelled() {

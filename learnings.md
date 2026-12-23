@@ -1999,3 +1999,26 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
     cause.
   - CPython did not finish in 120 seconds under `valgrind`, so the
     count covers only SQL skills.
+
+## 2026-12-23 — Direct dispatch of verified skills
+
+- Walnut can answer with a verified skill and no call of the main model.
+  The default only records the answer (`direct` is `1`). The
+  [design and the measurements](notes/2026-12-23-direct-dispatch.md) are
+  in one note.
+- With `direct` set to `2` and a scripted Luna, the premise suite gives
+  `direct` 60%, `avoided` 5.3%, and `wrong` 0. Before, `direct` and
+  `avoided` were 0%.
+- The runtime checks do not find a lookalike whose values fit. A Luna that
+  accepts everything gave 279 wrong answers in 279 lookalikes.
+- `gpt-6-luna` gives low confidence when a choice has many options. With
+  nine options, a correct skill got 0.78. Earlier requests in each option
+  increased the median for reworded requests from 0.53 to 0.92.
+- SQLite 3.55 does not keep the JSON type of a scalar subquery. Put
+  `json()` around the subquery, or the array becomes a string. A scripted
+  provider did not find this. The case `direct-answer` now prints the
+  questions.
+- `walnut run` uses sessions with the prefix `agent-`. `is_chat` is false
+  for them. Use `team::delegated` to find delegated work.
+- Luna replies with a missing answer lost their usage row. They now keep
+  it.
