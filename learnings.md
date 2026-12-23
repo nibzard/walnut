@@ -1958,3 +1958,23 @@ settled both on 2026-12-20.
   Wasmtime patches the two newest major versions, so 51 gets fixes
   until 53 comes out. Upgrade to 52 after the release, in a separate
   change with the full suite.
+
+## 2026-12-23 — The first baseline of the premise
+
+- The [premise benchmark](benchmark/premise.py) gives the
+  first baseline for repeated work, at commit `20d4460` with the `ci`
+  profile. Of 170 repeats, 0% finished with zero model calls and 68.2%
+  ran as learned programs. No learned answer was wrong.
+  - `avoided` is 0% by design. `runtime::run` returns to the model after
+    `Next::Verified`, so each reuse needs two model calls. The scripted
+    repeats used 2.14 calls on average.
+  - The automatic learner needs 2 tasks. A proposal needs 4: two
+    examples, one turn that saves the proposal, and one later turn as
+    the unseen input. The median is 4.
+  - A learned answer takes 43.5 million instructions. `walnut sql
+    "select 1"` takes 5.2 million. Two runs differed by 0.1% in the
+    median.
+  - Walnut did not offer a valid skill in 3 requests. Open: find the
+    cause.
+  - CPython did not finish in 120 seconds under `valgrind`, so the
+    count covers only SQL skills.
