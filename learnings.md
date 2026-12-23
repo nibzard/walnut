@@ -2086,3 +2086,18 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
 - `_replay_examples`, `_verified_programs`, and `direct.sql` now include `'lua'`
   (schema version `29`), enabling end-to-end Lua skill proposal, holdout
   verification, promotion, and verified execution without CPython-WASI.
+
+## 2026-12-23 — Shaded chat input
+
+- The `rustyline` highlighter in `src/chat.rs` paints the chat input gray.
+  The prompt turns the shade on, and the chat loop turns it off after Enter.
+  Typed characters then inherit the shade without a full redraw.
+- Do not return `true` from `highlight_char`. Each key then redraws the full
+  input. A message taller than the screen leaves a copy in the scrollback for
+  each key.
+- Each line starts with `ESC[K` after the background color. This fills the row
+  without trailing spaces. The last row of a wrapped line is shaded only up to
+  the end of its text. An `ESC[K` at the end can erase the last character when
+  the text fills the row exactly.
+- A chat turn in `smoke/cases` accepts `contains`. It checks the raw terminal
+  output, with escape sequences.

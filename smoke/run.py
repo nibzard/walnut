@@ -167,6 +167,7 @@ def run_case(binary, case_dir, out_dir):
             selected = ["--db", str(db)] if case.get("db_flag") else []
             env = dict(os.environ, HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
             env.pop("WALNUT_DB", None)
+            env.pop("NO_COLOR", None)
             if not case.get("db_flag"):
                 env["WALNUT_DB"] = str(db)
             if case.get("python"):
@@ -244,6 +245,8 @@ def run_case(binary, case_dir, out_dir):
                     log.append(dict(args=turn.get("flags", []), status=done.returncode, stdout=done.stdout, stderr=""))
                     if done.returncode:
                         raise RuntimeError(f"chat exited {done.returncode}: {done.stdout[-500:]!r}")
+                    if any(text not in done.stdout for text in turn.get("contains", [])):
+                        raise RuntimeError(f"unexpected chat output: {done.stdout[-500:]!r}")
                     continue
                 same = ["--session", turn["session"]] if turn.get("session") else []
                 resume = ["--resume"] if turn.get("resume") else []

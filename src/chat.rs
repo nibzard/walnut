@@ -1,6 +1,6 @@
 mod recall;
 use crate::store::{CHAT_USER, Query};
-use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, paint, rows, say};
+use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, SHADE, paint, rows, say};
 use crate::{Result, local, runtime, store};
 pub use recall::recall;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
@@ -179,8 +179,24 @@ impl rustyline::hint::Hinter for Slash {
 }
 
 impl rustyline::highlight::Highlighter for Slash {
+    fn highlight<'l>(&self, line: &'l str, _: usize) -> std::borrow::Cow<'l, str> {
+        line.replace('\n', "\n\x1b[K").into()
+    }
+
+    fn highlight_prompt<'b, 's: 'b, 'p: 'b>(
+        &'s self,
+        prompt: &'p str,
+        _: bool,
+    ) -> std::borrow::Cow<'b, str> {
+        if terminal::color() {
+            format!("\x1b[0m\x1b[J\x1b[{SHADE}m\x1b[K{prompt}").into()
+        } else {
+            prompt.into()
+        }
+    }
+
     fn highlight_hint<'h>(&self, hint: &'h str) -> std::borrow::Cow<'h, str> {
-        paint(MUTED, hint).into()
+        paint(&format!("{SHADE};{MUTED}"), hint).into()
     }
 }
 
@@ -1119,6 +1135,7 @@ impl Chat<'_> {
                 "  Use /resume for unfinished work or /new for a fresh chat.",
             ),
             _ => {
+                println!();
                 self.work(Some(line))?;
             }
         }
@@ -1170,11 +1187,14 @@ impl Chat<'_> {
                     let mut line = first.trim().to_string();
                     while line.ends_with('\\') {
                         line.pop();
-                        let more = reader.readline(&paint(MUTED, "  · "))?;
+                        let more = reader.readline("  · ")?;
                         line = format!("{line}\n{}", more.trim_end());
                     }
                     Ok(line)
                 });
+            if terminal::color() {
+                terminal::emit(b"\x1b[0m\x1b[J");
+            }
             let outcome = match read {
                 Ok(line) if line.is_empty() => {
                     hinted.clear();

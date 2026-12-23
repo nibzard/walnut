@@ -13,6 +13,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub const GOLD: &str = "1;38;2;215;166;90";
 pub const GREEN: &str = "1;38;2;121;185;156";
 pub const MUTED: &str = "2";
+pub const SHADE: &str = "38;5;252;48;5;236";
 pub const RED: &str = "1;31";
 const CODE: &str = "1;36;40";
 
@@ -1248,7 +1249,7 @@ impl Drop for Progress {
 static REPORTED: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
 static TITLE: Mutex<(bool, Option<String>)> = Mutex::new((false, None));
 
-fn emit(bytes: &[u8]) {
+pub fn emit(bytes: &[u8]) {
     let mut out = io::stdout().lock();
     let _ = out.write_all(bytes);
     let _ = out.flush();
