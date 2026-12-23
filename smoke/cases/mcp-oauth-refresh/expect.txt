@@ -1,32 +1,32 @@
-0	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer at-1
+0	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer at-1
 1	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-1
 2	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-1
 3	DELETE	/mcp		Bearer at-1
 4	POST	/token	grant_type=refresh_token&refresh_token=rt-1&client_id=cid-1&resource=$URL%2Fmcp&client_secret=csec-1	NULL
-5	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer at-refresh_token
+5	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer at-refresh_token
 6	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-refresh_token
 7	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-refresh_token
 8	DELETE	/mcp		Bearer at-refresh_token
 9	POST	/token	grant_type=refresh_token&refresh_token=rt-2&client_id=cid-1&resource=$URL%2Fmcp&client_secret=csec-1	NULL
 10	POST	/token	grant_type=refresh_token&refresh_token=rt-2&client_id=cid-1&resource=$URL%2Fmcp&client_secret=csec-1	NULL
-11	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer at-kept
+11	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer at-kept
 12	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-kept
 13	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-kept
 14	DELETE	/mcp		Bearer at-kept
 15	POST	/token	grant_type=refresh_token&refresh_token=rt-9&client_id=cid-1&resource=$URL%2Fmcp&client_secret=csec-1	NULL
-16	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer at-9
+16	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer at-9
 17	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-9
 18	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-9
 19	DELETE	/mcp		Bearer at-9
-20	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer custom
+20	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer custom
 21	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer custom
 22	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer custom
 23	DELETE	/mcp		Bearer custom
-24	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	Bearer at-9
+24	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	Bearer at-9
 25	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-9
 26	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-9
 27	DELETE	/mcp		Bearer at-9
-28	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.1"}}}	NULL
+28	POST	/mcp	{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.2"}}}	NULL
 29	POST	/mcp	{"jsonrpc":"2.0","method":"notifications/initialized"}	NULL
 30	POST	/mcp	{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	NULL
 31	DELETE	/mcp		NULL
