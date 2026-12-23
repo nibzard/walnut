@@ -2039,3 +2039,11 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   turn. Walnut therefore adds a `permissions` row to the open turn.
 - A smoke case can drive a chat in a terminal. Give `chat` a list of pairs:
   the text to wait for and the line to send. See `approve-yolo`.
+
+## 2026-12-23 — Release v0.5.0
+
+- A new version number changes four smoke cases: `version-flag`, `mcp-http`,
+  `mcp-oauth`, and `mcp-oauth-refresh`. Run all smoke cases before you build
+  the package.
+- Four checks at a time finish all offline checks in under five minutes. Ten
+  at a time made one terminal check fail.

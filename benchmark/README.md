@@ -641,7 +641,9 @@ digest with each result. A dash means no verified candidate result yet.
 Check the [backlog](../notes/improvement-plan.md#15-close-the-check-backlog-and-add-a-release-checklist)
 for the original evidence. Never tag a candidate with a missing required result.
 
-The Candidate column holds the results of 2026-12-20 on revision
+The results of the release `v0.5.0` are in
+[its record](../notes/guide-checks.md#the-release-v050). The release has three
+missing live results. The Candidate column holds the results of 2026-12-20 on revision
 `20d4460` and its packaged executable `831fff3cc6510e7f`. The
 [record](../notes/guide-checks.md#the-merge-and-the-candidate-20d4460)
 holds the digests, the numbers, and the missing results. The results of

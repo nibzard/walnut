@@ -1369,3 +1369,36 @@ Three results are missing on `831fff3c…`, and the tag waits for them:
 I found no defect in Walnut on this executable. One defect of earlier
 builds stays open, and it does not block the release. See row 20 of the
 plan.
+
+## The release v0.5.0
+
+Date: 2026-12-23. The tag `v0.5.0` is commit `a59c21a`. The version 0.4.0
+has no tag and no release. The archive is `287be5e2ab23be2b` and the executable
+is `eb5ab724308ffed8`. The
+[release](https://github.com/nibzard/walnut/releases/tag/v0.5.0) has the
+archive and its checksum. A copy is in `~/.cache/walnut/release-v0.5.0/`.
+
+The checks ran on the package of `3226880`. That commit differs from
+`a59c21a` only in three expected files of smoke cases, which had the old
+version number. The two packages have the same executable.
+
+| Check | Result |
+| --- | --- |
+| Upgrade | 243 of 243 checks, once with an old copy and once with a current copy of the real workspace. |
+| Guide | 240 of 240 checks. |
+| Smoke cases | 151 of 151 cases. Three MCP cases passed after the change of the expected files. |
+| Backup, team, faults | 84 of 84, 32 of 32, and 31 of 31 checks. |
+| Permissions, schedules, input | 50 of 50, 91 of 91, and 56 of 56 checks. |
+| Tool servers, skills | 33 of 33 and 34 of 34 checks. |
+| Messages, request layout, merge by key | 34 of 34, 67 of 67, and 6 of 6. |
+| Search and imports | 45 of 45 checks offline. |
+| Authorization | 28 of 28 checks against the mock provider. |
+| Recovery, WebAssembly, `cargo deny check advisories` | Pass. |
+| Formal models | Not run again. The folder `formal/` did not change after `20d4460`. |
+
+The user asked for the release on 2026-12-23. These required results are
+missing, so the release is an exception to the rule of the checklist:
+
+1. Authorization at a real provider.
+2. The live parts of Search and imports and of Redirects and artifacts.
+3. The live comparison.
