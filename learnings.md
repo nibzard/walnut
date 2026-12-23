@@ -2011,6 +2011,10 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   `avoided` were 0%.
 - The runtime checks do not find a lookalike whose values fit. A Luna that
   accepts everything gave 279 wrong answers in 279 lookalikes.
+- A second live test used new wordings and limits that were fixed first.
+  It failed: 2 of 300 lookalikes got a wrong direct answer. The first set
+  gave zero errors, but it had also chosen the limits. Commit the test set
+  and the limits before the run.
 - `gpt-6-luna` gives low confidence when a choice has many options. With
   nine options, a correct skill got 0.78. Earlier requests in each option
   increased the median for reworded requests from 0.53 to 0.92.

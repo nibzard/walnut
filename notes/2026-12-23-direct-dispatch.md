@@ -192,7 +192,33 @@ wordings, 56 reworded requests, and 56 repeats with new values.
   [reported price](https://www.eesel.ai/blog/gpt-6-luna-pricing) of $0.10
   for one million, the cost is about $0.12.
 
-**Decision:** keep the default at `1`. Do not change it to `2` yet.
+### Second live test, with the limits fixed first
+
+Commit `f765fc2` holds the wordings. It came before the run, and the
+limits did not change. Each wording is different and runs once.
+
+| Requests | Reached Luna | Direct answers | Wrong |
+| --- | ---: | ---: | ---: |
+| Lookalikes | 300 | 2 | 2 |
+| Reworded | 47 | 3 | 0 |
+| Repeated, new values | 18 | 7 | 0 |
+
+**The test failed.** The two wrong answers used a similar skill:
+
+- "Total the large claims of tier 4 customers before day 296." The word
+  "large" has no definition. Luna gave 0.99 for the match and 0.06 for a
+  condition that the skill does not have.
+- "Give the running total of the claims in cents for customer 19." Luna
+  gave 0.96 for the match, and at most 0.49 for each doubt.
+
+The error rate is 0.7%, and the 95% upper bound is 2.1%. Of 12 direct
+answers in this test, 2 were wrong. The limits had zero errors on the
+first set because that set chose them. The first failure has a match of
+0.99, so a higher match limit is not a safe correction. The run used 400
+calls and 315,140 input tokens, about $0.03.
+
+**Decision:** keep the default at `1`. Do not change it to `2`. Do not
+choose limits from this set, because it can then no longer test them.
 
 ## Alternatives
 
@@ -206,8 +232,13 @@ wordings, 56 reworded requests, and 56 repeats with new values.
 ## Next steps
 
 1. Collect shadow rows from real use and compare them with fresh results.
-2. Write new lookalikes that this test did not use. Run `--luna live`.
-3. Change the default to `2` only after zero false matches in both.
+2. Decide if a direct answer must also have the same words as an earlier
+   request of the skill, with only the values changed. Both wrong answers
+   fail this check. It gives up reworded requests: 3 of the 10 correct
+   direct answers. Luna then stays as a second check.
+3. Write new lookalikes for the changed design. Run `--luna live`.
+4. Change the default to `2` only after zero false matches in the live
+   test and in the shadow rows.
 
 ## Open questions
 

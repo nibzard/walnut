@@ -601,7 +601,8 @@ python3 benchmark/lookalikes.py --luna live --jobs 8 \
 ```
 
 The test fails if a direct answer is wrong. This includes a correct
-request that gets the wrong skill or the wrong values.
+request that gets the wrong skill or the wrong values. On 2026-12-23, it
+failed with 2 wrong answers in 300 lookalikes that reached Luna.
 
 ## Measure the WebAssembly runtime
 
