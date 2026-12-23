@@ -60,7 +60,9 @@ fn numbers(text: &str) -> Option<Vec<(&'static str, String)>> {
         if !word.chars().any(char::is_numeric) {
             continue;
         }
-        let word = word.trim_matches(|c| ".,;:!?()[]\"'`".contains(c));
+        let word = word
+            .trim_matches(|c| ",;:!?()[]\"'`".contains(c))
+            .trim_end_matches('.');
         let digits = word.strip_prefix('-').unwrap_or(word);
         let (whole, part) = match digits.split_once('.') {
             Some((whole, part)) => (whole, Some(part)),
@@ -161,7 +163,9 @@ pub fn due(db: &Connection, session: &str, turn: i64) -> Result<bool> {
 
 fn chosen(db: &Connection, answers: &str, name: &str, least: f64) -> Result<Option<String>> {
     Ok(db.scalar(
-        "SELECT CASE WHEN json_extract(?1,'$.'||?2||'.confidence')>=?3 THEN json_extract(?1,'$.'||?2||'.choice') END",
+        "SELECT CASE WHEN json_type(?1,'$.'||?2||'.confidence') IN ('integer','real')
+                      AND json_extract(?1,'$.'||?2||'.confidence') BETWEEN ?3 AND 1.0
+                     THEN json_extract(?1,'$.'||?2||'.choice') END",
         params![answers, name, least],
     )?)
 }
@@ -245,7 +249,9 @@ fn pick(
         return Ok(Err("fit unavailable"));
     }
     let fits: bool = db.scalar(
-        "SELECT count(*)=4 AND min(coalesce(json_extract(?1,'$.'||(value->>'name')||'.probability')<=?2,0)) FROM json_each(?3)",
+        "SELECT count(*)=4 AND min(CASE WHEN json_type(?1,'$.'||(value->>'name')||'.probability') IN ('integer','real')
+          AND json_extract(?1,'$.'||(value->>'name')||'.probability') BETWEEN 0.0 AND ?2 THEN 1 ELSE 0 END)
+         FROM json_each(?3)",
         params![answer, DOUBT, include_str!("../sql/direct-fit.json")],
     )?;
     if !fits {

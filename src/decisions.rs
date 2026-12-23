@@ -95,8 +95,28 @@ fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<St
         } else {
             &kind
         };
-        let clean:String=db.scalar("SELECT CASE WHEN ?1->>'type'='refusal' THEN json_object('type','refusal') WHEN json_type(?1,'$.'||?2) IS NOT NULL THEN
-        json_patch(json_object(?2,json(?1->?2)),CASE WHEN ?2='probability' THEN '{}' ELSE json_patch('{}',json_object('confidence',json(?1->'confidence'),'probabilities',json(?1->'probabilities'))) END) END",params![answer,field])?;
+        let clean: Option<String> = db.scalar(
+            "SELECT CASE
+               WHEN ?1->>'type'='refusal' THEN json_object('type','refusal')
+               WHEN ?2='probability' THEN CASE
+                 WHEN json_type(?1,'$.probability') IN ('integer','real')
+                  AND json_extract(?1,'$.probability') BETWEEN 0.0 AND 1.0
+                 THEN json_object('probability',json(?1->'probability'))
+               END
+               WHEN json_type(?1,'$.'||?2) IS NOT NULL
+                AND (json_type(?1,'$.confidence') IS NULL
+                  OR (json_type(?1,'$.confidence') IN ('integer','real')
+                    AND json_extract(?1,'$.confidence') BETWEEN 0.0 AND 1.0))
+               THEN json_patch(
+                 json_object(?2,json(?1->?2)),
+                 json_patch('{}',json_object('confidence',json(?1->'confidence'),'probabilities',json(?1->'probabilities')))
+               )
+             END",
+            params![answer, field],
+        )?;
+        let Some(clean) = clean else {
+            return Err(format!("invalid Luna answer for {name}").into());
+        };
         if !multi {
             return Ok(clean);
         }
@@ -280,12 +300,19 @@ pub fn judge(
     text: &str,
     questions: &str,
 ) -> Result<String> {
+    if mode.starts_with("direct-") && text.chars().count() > 50000 {
+        runtime::say(
+            session,
+            &format!("  luna {mode} skipped (evidence too large)"),
+        );
+        return Ok("{}".into());
+    }
     let text = crate::local::clip(text, 50000);
     let args: String = db.scalar(
         "SELECT json_object('text',?,'questions',json(?))",
         [text, questions],
     )?;
-    let id = if matches!(mode, "review" | "recheck") {
+    let id = if matches!(mode, "review" | "recheck") || mode.starts_with("direct-") {
         let model: String = db.scalar(
             "SELECT coalesce((SELECT v FROM _config WHERE k='luna'),'gpt-6-luna')",
             [],

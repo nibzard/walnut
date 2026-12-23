@@ -1,0 +1,216 @@
+{
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "config": {
+  "direct": 2
+ },
+ "replies": [
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 150"
+   }
+  },
+  {
+   "text": "2"
+  },
+  {
+   "exec": {
+    "language": "reads",
+    "code": "SELECT count(*) AS n FROM claims WHERE cents > 250"
+   }
+  },
+  {
+   "text": "1"
+  },
+  {
+   "text": "model-decimal"
+  },
+  {
+   "raw": {
+    "answers": [
+     {
+      "name": "skill",
+      "choice": "claims-filter-6f9de00851b9",
+      "confidence": "0.01"
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 1
+    }
+   }
+  },
+  {
+   "text": "model-str-conf"
+  },
+  {
+   "raw": {
+    "answers": [
+     {
+      "name": "skill",
+      "choice": "claims-filter-6f9de00851b9",
+      "confidence": true
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 1
+    }
+   }
+  },
+  {
+   "text": "model-bool-conf"
+  },
+  {
+   "raw": {
+    "answers": [
+     {
+      "name": "skill",
+      "choice": "claims-filter-6f9de00851b9",
+      "confidence": 1.2
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 1
+    }
+   }
+  },
+  {
+   "text": "model-over-conf"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "raw": {
+    "answers": [
+     {
+      "name": "other",
+      "probability": false
+     },
+     {
+      "name": "unmet",
+      "probability": 0.01
+     },
+     {
+      "name": "unstated",
+      "probability": 0.01
+     },
+     {
+      "name": "more",
+      "probability": 0.01
+     },
+     {
+      "name": "argument_0",
+      "choice": "183",
+      "confidence": 0.99
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 1
+    }
+   }
+  },
+  {
+   "text": "model-bool-prob"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "raw": {
+    "answers": [
+     {
+      "name": "other",
+      "probability": -0.1
+     },
+     {
+      "name": "unmet",
+      "probability": 0.01
+     },
+     {
+      "name": "unstated",
+      "probability": 0.01
+     },
+     {
+      "name": "more",
+      "probability": 0.01
+     },
+     {
+      "name": "argument_0",
+      "choice": "184",
+      "confidence": 0.99
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 1
+    }
+   }
+  },
+  {
+   "text": "model-neg-prob"
+  },
+  {
+   "answers": {
+    "skill": {
+     "choice": "claims-filter-6f9de00851b9",
+     "probability": 0.99
+    }
+   }
+  },
+  {
+   "answers": {
+    "other": 0.01,
+    "unmet": 0.01,
+    "unstated": 0.01,
+    "more": 0.01,
+    "argument_0": {
+     "choice": "185",
+     "probability": 0.99
+    }
+   }
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Count the claims above 150 cents."
+  },
+  {
+   "prompt": "Count the claims above 250 cents."
+  },
+  {
+   "prompt": "Count the claims above .50 cents."
+  },
+  {
+   "prompt": "Count the claims above 180 cents."
+  },
+  {
+   "prompt": "Count the claims above 181 cents."
+  },
+  {
+   "prompt": "Count the claims above 182 cents."
+  },
+  {
+   "prompt": "Count the claims above 183 cents."
+  },
+  {
+   "prompt": "Count the claims above 184 cents."
+  },
+  {
+   "prompt": "Count the claims above 185 cents."
+  }
+ ]
+}

@@ -940,17 +940,18 @@ fn precompile_stdlib(dir: &Path, module: &Module) -> Result<()> {
 fn load_cpython_module(dir: &Path) -> Result<Module> {
     let wasm_path = dir.join("python.wasm");
     let fp = meta_fingerprint(&wasm_path)?;
+    let cache_key = format!("{}\0{fp}", wasm_path.display());
     {
         let guard = store::lock(&CPYTHON_CACHE);
-        if let Some((cached_fp, module)) = guard.as_ref()
-            && *cached_fp == fp
+        if let Some((cached_key, module)) = guard.as_ref()
+            && *cached_key == cache_key
         {
             return Ok(module.clone());
         }
     }
-    let (fp, module) = precompile_bundle(dir)?;
+    let (_, module) = precompile_bundle(dir)?;
     let _ = precompile_stdlib(dir, &module);
-    *store::lock(&CPYTHON_CACHE) = Some((fp, module.clone()));
+    *store::lock(&CPYTHON_CACHE) = Some((cache_key, module.clone()));
     Ok(module)
 }
 

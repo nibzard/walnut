@@ -242,8 +242,11 @@ pub fn menu(title: &str, labels: &[&str], start: usize) -> Result<Option<usize>>
             },
             Some(digit @ b'0'..=b'9') => {
                 let digit = usize::from(digit - b'0');
-                let wide = number * 10 + digit;
-                let n = if wide <= count { wide } else { digit };
+                let n = if number > 0 {
+                    number * 10 + digit
+                } else {
+                    digit
+                };
                 if (1..=count).contains(&n) {
                     at = n - 1;
                     typed = n;
