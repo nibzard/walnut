@@ -1299,3 +1299,73 @@ statements against the source of `9bab467`, the guide, and the notes on
   the kit on the new executable. The upgrade check must pass on the
   packaged commit of the release.
 
+
+### The merge and the candidate `20d4460`
+
+On the word of the user, the other session merged `context-recovery`
+into `main` on 2026-12-20 at 12:16 UTC. The merge `20d4460` has the
+parents `085f047` and `ae40bcc`. The commit `ae40bcc` changes
+`README.md` and `docs/index.html` only. It corrects the three statements
+above. The other session built the tree with Rust 1.97.0 and ran 139 of
+139 smoke cases. CI passed on `20d4460`, and the pages built.
+
+I built the package of `20d4460` with
+`bash benchmark/package.sh 20d4460 /tmp/wal-release/candidate-20d4460`,
+from 12:17:29 to 12:23:09 UTC. A copy of the assets is in
+`~/.cache/walnut/release-20d4460/`.
+
+| File | SHA-256 |
+| --- | --- |
+| `walnut-20d4460-x86_64-unknown-linux-gnu.tar.gz` | `dbc93d39e3009ba4` |
+| `walnut` | `831fff3cc6510e7f` |
+| `LICENSE` | `e7445800c6a2f47f` |
+| `README.md` | `34f0da4a10cc0d82` |
+
+Three builds gave the same executable: the preview of `9bab467`, a dry
+run of the merge in my clone, and the package of `20d4460`. The archive
+differs in each build, because it holds the time of the commit.
+
+I ran the checklist with the scripted provider on the packaged
+executable, with the scripts of `20d4460`. Each script passes.
+
+| Row of the checklist | Result on the packaged executable of `20d4460` |
+| --- | --- |
+| Source and archive | Pass. The unpacked files agree with `inside.sha256`. |
+| Upgrade, invalid old data | 242 of 242 checks with six old builds and a copy of a real workspace. The history has 28 commits of `sql/seeds.json`. |
+| Backup and recovery | 84 of 84 checks. |
+| Folder, permission, and lease recovery | Pass in the modes `folder`, `same`, `other`, `none`, and `old`. |
+| Parent and child completion, team lease and retries, merge cancellation | 32 of 32 checks. |
+| Model errors, compaction, SQL limits | 31 of 31 checks: 16, 10, and 5. |
+| Messages to the model | 34 of 34 cases. |
+| Request layout | 67 of 67 checks. |
+| WebAssembly | Pass. The replay and the race match, parity is 6 of 6, and the turn of CPython reverts cleanly. |
+| Merge by primary key | 6 of 6 checks. |
+| Tool servers | 33 of 33 checks. |
+| Authorization against the mock provider | 28 of 28 checks on the executable of the preview, which has the same digest, with the script of `927e86f`. |
+| Skills | 34 of 34 checks. |
+| Search and imports | 45 checks pass offline, and one is skipped. The check of a redirect needs a public host. |
+| Permissions | 50 of 50 checks. |
+| Schedules | 91 of 91 checks. |
+| Command input | 56 of 56 checks. |
+| Guide | 240 of 240 checks. |
+| Smoke cases | 139 of 139 cases. |
+| Formal models | Pass on `9bab467`. The folder `formal/` did not change up to `20d4460`. |
+
+The kit in `~/.cache/walnut/authorization-kit/` now holds `831fff3c…`
+and the same three scripts as before. The old kit is in
+`~/.cache/walnut/authorization-kit-7e0528ab/`. The new kit passes 9 of
+9 against the mock provider in a pseudo-terminal with a typed address,
+with a result from the tool and with an error from the tool. The test is
+`/tmp/wal-rel/kit-test.py`.
+
+Three results are missing on `831fff3c…`, and the tag waits for them:
+
+1. Authorization at a real provider. The person must run the kit once.
+   The record must end with `9/9 checks passed`.
+2. The live parts of Search and imports and of Redirects and artifacts.
+3. Live comparison: the everyday comparison, and the task of the list of
+   changes with the live model. The cost is near 2.23 dollars.
+
+I found no defect in Walnut on this executable. One defect of earlier
+builds stays open, and it does not block the release. See row 20 of the
+plan.

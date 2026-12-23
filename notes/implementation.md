@@ -2114,6 +2114,13 @@ are in `/tmp/wal-rel/formal-tlc.sh`. The draft of the release notes is in
 record](guide-checks.md#the-checks-on-the-tip-of-the-branch) holds the
 table of the results.
 
+The other session merged the branch on 2026-12-20. The commit for
+`v0.4.0` is `20d4460`, and its executable is `831fff3c…`. The assets are
+in `~/.cache/walnut/release-20d4460/`, and the kit holds that
+executable. Each script of the checklist passes on the packaged
+executable. [The record](guide-checks.md#the-merge-and-the-candidate-20d4460)
+holds the table of the results and the three missing results.
+
 I work on `main` in a private clone, `/tmp/wal-rel/repo`, because the
 other session owns `/home/agent/wal`. The scripts and the old builds of
 the release checks are in `/tmp/wal-release/`. The two assets of
