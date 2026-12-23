@@ -1185,6 +1185,10 @@ struct WorkerCtrl {
     start_fuel: AtomicU64,
     last_spent: AtomicU64,
     stop: AtomicBool,
+    #[cfg(feature = "benchmark")]
+    bench_mem_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(feature = "benchmark")]
+    bench_fuel_end: AtomicU64,
 }
 
 struct WarmWorker {
@@ -1260,6 +1264,10 @@ impl WarmWorker {
             start_fuel: AtomicU64::new(WORKER_BOOT_FUEL),
             last_spent: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            #[cfg(feature = "benchmark")]
+            bench_mem_bytes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(feature = "benchmark")]
+            bench_fuel_end: AtomicU64::new(WORKER_BOOT_FUEL),
         });
         let ctrl_cb = Arc::clone(&ctrl);
         store.epoch_deadline_callback(move |cx| {
@@ -1299,10 +1307,24 @@ impl WarmWorker {
         });
 
         let module_owned = module.clone();
+        #[cfg(feature = "benchmark")]
+        let ctrl_thread = Arc::clone(&ctrl);
         let handle = std::thread::spawn(move || -> wasmtime::Result<()> {
             let instance = linker.instantiate(&mut store, &module_owned)?;
             let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
-            start.call(&mut store, ())
+            let res = start.call(&mut store, ());
+            #[cfg(feature = "benchmark")]
+            {
+                if let Some(mem) = instance.get_memory(&mut store, "memory") {
+                    ctrl_thread
+                        .bench_mem_bytes
+                        .store(mem.data_size(&store), Ordering::Release);
+                }
+                if let Ok(rem) = store.get_fuel() {
+                    ctrl_thread.bench_fuel_end.store(rem, Ordering::Release);
+                }
+            }
+            res
         });
 
         let mut reader = BufReader::new(host_read);
@@ -2223,6 +2245,102 @@ pub fn replay_logged_call(
     }
     let (outcome, _, _, _) = run_kernel_python(db, session, turn, "replay", call_id, code, true)?;
     format_outcome(db, outcome)
+}
+
+#[cfg(feature = "benchmark")]
+pub struct CpythonBenchMetrics {
+    pub output: String,
+    pub fuel_used: u64,
+    pub peak_memory_bytes: usize,
+    pub elapsed_ns: u64,
+}
+
+#[cfg(feature = "benchmark")]
+pub fn bench_run_python_fresh(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    call_id: &str,
+    code: &str,
+) -> Result<CpythonBenchMetrics> {
+    let _ = bench_drain_pool();
+    let t0 = Instant::now();
+    let (outcome, diff, _fuel_used, seq) =
+        run_kernel_python(db, session, turn, owner, call_id, code, false)?;
+    let (fuel_used, peak_memory_bytes) = bench_drain_pool();
+    let elapsed_ns = t0.elapsed().as_nanos() as u64;
+    if let Some(diff) = diff {
+        vfs::commit_diff(
+            db,
+            session,
+            owner,
+            turn,
+            call_id,
+            seq + 1,
+            &diff,
+            fuel_used as i64,
+        )?;
+    }
+    let output = format_outcome(db, outcome)?;
+    Ok(CpythonBenchMetrics {
+        output,
+        fuel_used,
+        peak_memory_bytes,
+        elapsed_ns,
+    })
+}
+
+#[cfg(feature = "benchmark")]
+pub fn bench_warm_cpython_metrics(
+    db: &mut Connection,
+    session: &str,
+    turn: i64,
+    owner: &str,
+    call_id: &str,
+    code: &str,
+) -> Result<CpythonBenchMetrics> {
+    let t0 = Instant::now();
+    let (outcome, diff, fuel_used, seq) =
+        run_kernel_python(db, session, turn, owner, call_id, code, false)?;
+    if let Some(diff) = diff {
+        vfs::commit_diff(
+            db,
+            session,
+            owner,
+            turn,
+            call_id,
+            seq + 1,
+            &diff,
+            fuel_used as i64,
+        )?;
+    }
+    let elapsed_ns = t0.elapsed().as_nanos() as u64;
+    let output = format_outcome(db, outcome)?;
+    let peak_memory_bytes = store::lock(&WORKSPACE_POOL)
+        .as_ref()
+        .map(|w| w.ctrl.bench_mem_bytes.load(Ordering::Acquire))
+        .unwrap_or(0);
+    Ok(CpythonBenchMetrics {
+        output,
+        fuel_used,
+        peak_memory_bytes,
+        elapsed_ns,
+    })
+}
+
+#[cfg(feature = "benchmark")]
+pub fn bench_drain_pool() -> (u64, usize) {
+    let w = store::lock(&WORKSPACE_POOL).take();
+    if let Some(worker) = w {
+        let ctrl = Arc::clone(&worker.ctrl);
+        drop(worker);
+        let fuel = WORKER_BOOT_FUEL.saturating_sub(ctrl.bench_fuel_end.load(Ordering::Acquire));
+        let mem = ctrl.bench_mem_bytes.load(Ordering::Acquire);
+        (fuel, mem)
+    } else {
+        (0, 0)
+    }
 }
 
 pub fn run_replay(
