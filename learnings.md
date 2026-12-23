@@ -2071,3 +2071,18 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
 - `PROMPT.md` and `TOOLS` now default lightweight SQL/JSON/text/SVG compute to
   embedded Lua while keeping CPython-WASI for Python stdlib/wheels, `read(path)`,
   and `request(...)` host calls.
+
+## 2026-12-23 — Lua skill crystallization and replay guardrails
+
+- `lua::run_replay` runs embedded Lua 5.4.7 in an isolated replay store with a
+  dedicated `walnut::effect` handler (max 16 reads, dynamic buffer resize, fuel
+  and deadline limits, `max_chars` cap) and `sandbox::typed_query_replay`
+  (`reads: true, replay: true`).
+- Read-only public SQL via `walnut.sql_query(sql, params)` is allowed during
+  proposal/holdout verification and verified execution; writes (`sql_exec` or
+  mutating SQL), journal/private table reads (`_log`, `_secrets`, etc.), VFS
+  calls (`fs_read`/`fs_write`), and non-deterministic effects (`clock_now`,
+  `rand_u64`) trap immediately so `pcall` cannot bypass replay guardrails.
+- `_replay_examples`, `_verified_programs`, and `direct.sql` now include `'lua'`
+  (schema version `29`), enabling end-to-end Lua skill proposal, holdout
+  verification, promotion, and verified execution without CPython-WASI.

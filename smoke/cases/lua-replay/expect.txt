@@ -1,0 +1,19 @@
+5	agent-first	2	s1	3
+12	agent-second	9	s2	1
+20	agent-propose	16	s_propose	Proposal 1 saved. Verify on a later completed turn.
+22	agent-propose	16	s_write	error: only walnut.sql_query() and read-only SQL run in Lua replay
+24	agent-propose	16	s_journal	error: cannot read _log. in this SQL scope. Use a permitted table
+26	agent-propose	16	s_clock	error: only walnut.sql_query() and read-only SQL run in Lua replay
+28	agent-propose	16	s_fs	error: only walnut.sql_query() and read-only SQL run in Lua replay
+36	agent-later	32	s3	2
+44	agent-verify	40	s_verify	Verified skill count-from
+52	agent-use	48	s_use_a	3
+54	agent-use	48	s_use_b	2
+56	agent-use	48	s_use_c	1
+1	count-from	16	19	40	{"proposal":1,"cases":[[36,{"k":"b"}]]}
+count-from	description	count items from a key in Lua
+count-from	lua	return walnut.sql_query('SELECT count(*) AS n FROM items WHERE k >= ?', {INPUT.k})[1].n
+count-from	lua	1
+count-from	lua	1
+count-from	lua	1
+3

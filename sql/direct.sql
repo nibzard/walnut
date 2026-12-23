@@ -7,7 +7,7 @@ WITH offered AS (
      FROM (SELECT value FROM json_each(q.spec,'$.cases') UNION ALL SELECT value FROM json_each(q.holdout,'$.cases')) c
      JOIN _log r ON r.id=c.value->>0 JOIN _log u ON u.id=r.turn) AS examples
   FROM offered JOIN _verified_programs p USING(skill) JOIN _proposals q ON q.id=p.id
-  WHERE p.current AND p.language IN ('reads','python') AND p.schema_hash=(SELECT digest FROM _replay_schema)
+  WHERE p.current AND p.language IN ('reads','python','lua') AND p.schema_hash=(SELECT digest FROM _replay_schema)
   UNION ALL
   SELECT x.skill,0,'reads',x.template,
     (SELECT json_group_array(json_object('request',substr(u.body->>'$',1,400),'input',e.value))

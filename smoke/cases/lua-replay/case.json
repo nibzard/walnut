@@ -1,0 +1,139 @@
+{
+ "setup": "CREATE TABLE items(k TEXT); INSERT INTO items VALUES('a'),('b'),('c');",
+ "replies": [
+  {
+   "id": "s1",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.sql_query(\"SELECT count(*) AS n FROM items WHERE k >= 'a'\")[1].n"
+   }
+  },
+  {
+   "id": "t1",
+   "text": "First count."
+  },
+  {
+   "id": "s2",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.sql_query(\"SELECT count(*) AS n FROM items WHERE k >= 'c'\")[1].n"
+   }
+  },
+  {
+   "id": "t2",
+   "text": "Second count."
+  },
+  {
+   "id": "s_propose",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"count-from\", \"language\": \"lua\", \"code\": \"return walnut.sql_query('SELECT count(*) AS n FROM items WHERE k >= ?', {INPUT.k})[1].n\", \"description\": \"count items from a key in Lua\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "s_write",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"bad-write\", \"language\": \"lua\", \"code\": \"walnut.sql_exec(\\\"INSERT INTO items VALUES ('z')\\\"); return 3\", \"description\": \"write during replay\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "s_journal",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"bad-journal\", \"language\": \"lua\", \"code\": \"return walnut.sql_query('SELECT count(*) AS n FROM _log')[1].n\", \"description\": \"read journal during replay\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "s_clock",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"bad-clock\", \"language\": \"lua\", \"code\": \"local ok = pcall(function() return walnut.clock_now() end); return 3\", \"description\": \"call clock during replay\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "s_fs",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"skill\": \"bad-fs\", \"language\": \"lua\", \"code\": \"walnut.fs_write('/x.txt', 'hi'); return 3\", \"description\": \"write fs during replay\", \"cases\": [[5, {\"k\": \"a\"}], [12, {\"k\": \"c\"}]]})"
+   }
+  },
+  {
+   "id": "t3",
+   "text": "Proposed."
+  },
+  {
+   "id": "s3",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.sql_query(\"SELECT count(*) AS n FROM items WHERE k >= 'b'\")[1].n"
+   }
+  },
+  {
+   "id": "t4",
+   "text": "Holdout count."
+  },
+  {
+   "id": "s_verify",
+   "exec": {
+    "language": "python",
+    "code": "request('replay', {\"proposal\": 1, \"cases\": [[36, {\"k\": \"b\"}]]})"
+   }
+  },
+  {
+   "id": "t5",
+   "text": "Verified."
+  },
+  {
+   "id": "s_use_a",
+   "exec": {
+    "language": "skill",
+    "code": "count-from {\"k\": \"a\"}"
+   }
+  },
+  {
+   "id": "s_use_b",
+   "exec": {
+    "language": "skill",
+    "code": "count-from {\"k\": \"b\"}"
+   }
+  },
+  {
+   "id": "s_use_c",
+   "exec": {
+    "language": "skill",
+    "code": "count-from {\"k\": \"c\"}"
+   }
+  },
+  {
+   "id": "t6",
+   "text": "Used."
+  }
+ ],
+ "turns": [
+  {
+   "session": "first",
+   "prompt": "Count items first."
+  },
+  {
+   "session": "second",
+   "prompt": "Count items second."
+  },
+  {
+   "session": "propose",
+   "prompt": "Propose a skill."
+  },
+  {
+   "session": "later",
+   "prompt": "Count items later."
+  },
+  {
+   "session": "verify",
+   "prompt": "Verify the proposal."
+  },
+  {
+   "session": "use",
+   "prompt": "Call the skill."
+  }
+ ]
+}

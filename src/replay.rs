@@ -158,8 +158,48 @@ fn compute(
         }
         return Ok(out);
     }
+    if lang == "lua" {
+        let remaining = deadline.get().saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("replay timeout".into());
+        }
+        let budget = crate::store::cfg(db, "query_max_bytes", 33_554_432)?
+            .clamp(65_536, 1_073_741_824) as usize;
+        return crate::wasm::lua::run_replay(
+            db,
+            code,
+            input,
+            p.max_chars,
+            remaining,
+            |conn, request| {
+                let kind: Option<String> = conn.scalar("SELECT ?1->>'kind'", [request])?;
+                match kind.as_deref() {
+                    Some("sql_query") => {
+                        let sql =
+                            store::json_text(conn, request, "$.query")?.ok_or("missing query")?;
+                        let params: String =
+                            conn.scalar("SELECT coalesce(?1->'params','[]')", [request])?;
+                        sandbox::typed_query_replay(conn, &sql, &params, budget, p, deadline.get())
+                    }
+                    Some("sql_read") => {
+                        let sql = store::json_text(conn, request, "$.query")?
+                            .or(store::json_text(conn, request, "$.code")?)
+                            .ok_or("missing query")?;
+                        Ok(deser_json::to_string(&read(
+                            conn,
+                            &sql,
+                            None,
+                            p,
+                            deadline.get(),
+                        )?)?)
+                    }
+                    _ => Err("only walnut.sql_query() and read-only SQL run in Lua replay".into()),
+                }
+            },
+        );
+    }
     if lang != "python" {
-        return Err("replay accepts only reads, python, wat and wasm".into());
+        return Err("replay accepts only reads, python, lua, wat and wasm".into());
     }
     let remaining = deadline.get().saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -457,7 +497,7 @@ pub fn accelerate_skill(
     let hash = schema(source)?;
     let (skill_lang, skill_code): (String, String) = source
         .tuple(
-            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','wat','wasm') LIMIT 1",
+            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','lua','wat','wasm') LIMIT 1",
             [skill],
         )
         .optional()?

@@ -1,4 +1,4 @@
-28
+29
 Count the claims above 150 cents.	["route","model","result","model","end"]	ok
 Count the claims above 250 cents.	["route","model","result","model","end"]	ok
 Total the claims for each region.	["route","model","result","model","end"]	ok

@@ -1524,125 +1524,163 @@ fn over_budget(budget: usize) -> Box<dyn std::error::Error> {
 }
 
 pub fn typed_query(db: &mut Connection, sql: &str, params: &str, budget: usize) -> Result<String> {
-    use rusqlite::fallible_iterator::FallibleIterator;
-    let params = parameters(db, params)?;
     let timeout = sql_timeout(db)?;
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or("invalid timeout")?;
-    let (result, a) = guarded(
+    typed_query_with(
         db,
+        sql,
+        params,
+        budget,
         Policy::read_only(1, 1, timeout),
-        "\0",
         deadline,
-        |db, _| -> Result<String> {
-            let mut batch = rusqlite::Batch::new(db, sql);
-            let Some(first) = batch.next()? else {
-                return Err("walnut.query needs one SELECT statement".into());
-            };
-            if !first.readonly() {
-                return Err(
+    )
+}
+
+pub fn typed_query_replay(
+    db: &mut Connection,
+    sql: &str,
+    params: &str,
+    budget: usize,
+    p: Policy,
+    deadline: Instant,
+) -> Result<String> {
+    let timeout = p
+        .timeout
+        .min(deadline.saturating_duration_since(Instant::now()));
+    typed_query_with(
+        db,
+        sql,
+        params,
+        budget,
+        Policy {
+            reads: true,
+            replay: true,
+            timeout,
+            ..p
+        },
+        deadline,
+    )
+}
+
+fn typed_query_with(
+    db: &mut Connection,
+    sql: &str,
+    params: &str,
+    budget: usize,
+    policy: Policy,
+    deadline: Instant,
+) -> Result<String> {
+    use rusqlite::fallible_iterator::FallibleIterator;
+    let params = parameters(db, params)?;
+    let (result, a) = guarded(db, policy, "\0", deadline, |db, _| -> Result<String> {
+        let mut batch = rusqlite::Batch::new(db, sql);
+        let Some(first) = batch.next()? else {
+            return Err("walnut.query needs one SELECT statement".into());
+        };
+        if !first.readonly() {
+            return Err(
                     "walnut.query reads only. Change the workspace with sqlite3.connect() in Python, or host('sql', {'code': SQL})"
                         .into(),
                 );
+        }
+        drop(first);
+        if batch.next()?.is_some() {
+            return Err("use one statement in each walnut.query call".into());
+        }
+        let mut stmt = rusqlite::Batch::new(db, sql)
+            .next()?
+            .ok_or("walnut.query needs one SELECT statement")?;
+        bind(&mut stmt, &params)?;
+        let names: Vec<String> = stmt
+            .column_names()
+            .enumerate()
+            .map(|(i, name)| match name.strip_prefix(&[':', '@', '$'][..]) {
+                Some(name) => name.to_string(),
+                None if name.starts_with('?') => format!("column{}", i + 1),
+                None => name.to_string(),
+            })
+            .collect();
+        for (i, name) in names.iter().enumerate() {
+            if names[..i].contains(name) {
+                return Err(format!(
+                    "two columns are named {name}. Use AS to give each column a distinct name"
+                )
+                .into());
             }
-            drop(first);
-            if batch.next()?.is_some() {
-                return Err("use one statement in each walnut.query call".into());
+        }
+        let width = names.len();
+        let mut out = String::from("{\"columns\":[");
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
             }
-            let mut stmt = rusqlite::Batch::new(db, sql)
-                .next()?
-                .ok_or("walnut.query needs one SELECT statement")?;
-            bind(&mut stmt, &params)?;
-            let names: Vec<String> = stmt
-                .column_names()
-                .enumerate()
-                .map(|(i, name)| match name.strip_prefix(&[':', '@', '$'][..]) {
-                    Some(name) => name.to_string(),
-                    None if name.starts_with('?') => format!("column{}", i + 1),
-                    None => name.to_string(),
-                })
-                .collect();
-            for (i, name) in names.iter().enumerate() {
-                if names[..i].contains(name) {
-                    return Err(format!(
-                        "two columns are named {name}. Use AS to give each column a distinct name"
-                    )
-                    .into());
-                }
-            }
-            let width = names.len();
-            let mut out = String::from("{\"columns\":[");
+            out.push_str(&deser_json::to_string(name)?);
+        }
+        out.push_str("],\"rows\":[");
+        let mut used = 400 + 32 * width + names.iter().map(|n| n.len()).sum::<usize>();
+        let mut rows = stmt.raw_query();
+        let mut first = true;
+        while let Some(row) = rows.next()? {
+            out.push_str(if first { "[" } else { ",[" });
+            first = false;
+            used += 280 + 24 * width;
             for (i, name) in names.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                out.push_str(&deser_json::to_string(name)?);
-            }
-            out.push_str("],\"rows\":[");
-            let mut used = 400 + 32 * width + names.iter().map(|n| n.len()).sum::<usize>();
-            let mut rows = stmt.raw_query();
-            let mut first = true;
-            while let Some(row) = rows.next()? {
-                out.push_str(if first { "[" } else { ",[" });
-                first = false;
-                used += 280 + 24 * width;
-                for (i, name) in names.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
+                let start = out.len();
+                let cell = row.get_ref(i)?;
+                let heap = match cell {
+                    ValueRef::Null => {
+                        out.push_str("null");
+                        8
                     }
-                    let start = out.len();
-                    let cell = row.get_ref(i)?;
-                    let heap = match cell {
-                        ValueRef::Null => {
-                            out.push_str("null");
-                            8
-                        }
-                        ValueRef::Integer(value) => {
-                            out.push_str(&value.to_string());
-                            32
-                        }
-                        ValueRef::Real(value) => {
-                            if !value.is_finite() {
-                                return Err(format!("column {} holds an infinite or undefined number, and JSON cannot carry it. Use CAST({} AS TEXT) or filter the row", name, name).into());
-                            }
-                            out.push_str(&format!("{value:?}"));
-                            24
-                        }
-                        ValueRef::Text(bytes) => {
-                            if used + 4 * bytes.len() > budget {
-                                return Err(over_budget(budget));
-                            }
-                            let text = std::str::from_utf8(bytes).map_err(|_| format!("column {} holds text that is not UTF-8. Select hex({}) or CAST({} AS BLOB)", name, name, name))?;
-                            out.push_str(&deser_json::to_string(text)?);
-                            72 + if bytes.is_ascii() {
-                                bytes.len()
-                            } else {
-                                4 * text.chars().count()
-                            }
-                        }
-                        ValueRef::Blob(bytes) => {
-                            let size = bytes.len();
-                            if used + 5 * size > budget {
-                                return Err(over_budget(budget));
-                            }
-                            out.push_str("{\"b\":\"");
-                            out.push_str(&STANDARD.encode(bytes));
-                            out.push_str("\"}");
-                            48 + size
-                        }
-                    };
-                    used += 3 * (out.len() - start) + heap;
-                    if used > budget {
-                        return Err(over_budget(budget));
+                    ValueRef::Integer(value) => {
+                        out.push_str(&value.to_string());
+                        32
                     }
+                    ValueRef::Real(value) => {
+                        if !value.is_finite() {
+                            return Err(format!("column {} holds an infinite or undefined number, and JSON cannot carry it. Use CAST({} AS TEXT) or filter the row", name, name).into());
+                        }
+                        out.push_str(&format!("{value:?}"));
+                        24
+                    }
+                    ValueRef::Text(bytes) => {
+                        if used + 4 * bytes.len() > budget {
+                            return Err(over_budget(budget));
+                        }
+                        let text = std::str::from_utf8(bytes).map_err(|_| format!("column {} holds text that is not UTF-8. Select hex({}) or CAST({} AS BLOB)", name, name, name))?;
+                        out.push_str(&deser_json::to_string(text)?);
+                        72 + if bytes.is_ascii() {
+                            bytes.len()
+                        } else {
+                            4 * text.chars().count()
+                        }
+                    }
+                    ValueRef::Blob(bytes) => {
+                        let size = bytes.len();
+                        if used + 5 * size > budget {
+                            return Err(over_budget(budget));
+                        }
+                        out.push_str("{\"b\":\"");
+                        out.push_str(&STANDARD.encode(bytes));
+                        out.push_str("\"}");
+                        48 + size
+                    }
+                };
+                used += 3 * (out.len() - start) + heap;
+                if used > budget {
+                    return Err(over_budget(budget));
                 }
-                out.push(']');
             }
-            out.push_str("]}");
-            Ok(out)
-        },
-    )?;
+            out.push(']');
+        }
+        out.push_str("]}");
+        Ok(out)
+    })?;
     if let Some(message) = a.denied {
         return Err(message.into());
     }

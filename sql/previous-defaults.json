@@ -24,6 +24,7 @@
   ["research", "Search the web, fetch sources and cite evidence", "f6643ca7bf2ef17aed0ebdbdef11c7a5458111317f89fa972955f638ab738e90"],
   ["scheduling", "Pause a turn or explain recurring jobs", "4fdf2f168c1baee1adfd6dd72f8196cda993968b102bcd2390a154cc57b3c92d"],
   ["specialize", "Learn a reusable skill from repeated work", "b6a5492e77c6388c6797937bf7a347af386a2d8e770b65bb754e5873640b4d32"],
+  ["specialize", "Learn a reusable skill from repeated work", "859f034f8f7ec5cd8dd09af95c63d61d739ab8108f6d955da88d90e6b52dedf2"],
   ["speculate", "Test competing approaches in parallel SQLite branches", "8b07d60c7d2fbf5491bedd4d9efc1e5dc486e64e1082de98421bf57a275620f8"],
   ["team", "Delegate parallel tasks, collaborate and verify", "4b7a8d796d2b55f16b42d790c5fcbcb1661683ec806a54d5ac2137abf13115b3"],
   ["team", "Delegate parallel tasks, collaborate and verify", "9d00b86606ef6a04f1ee72f4c969f6392d90db352374fb4491ef10fcdbe2720a"],

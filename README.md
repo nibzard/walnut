@@ -599,10 +599,12 @@ request("replay", {"proposal": 1, "cases": [[88, ["west", 40]]]})
 
 Call the verified procedure with language `skill` and code
 `regional-total ["east", 25]`. SQL receives one JSON text parameter
-named `:input`. Python receives the decoded argument as `value`.
-Inside replayed Python, reads with `sqlite3` and `host("reads", {"code": sql})`
-run, and a write fails. `walnut.query` is not available inside replayed
-Python.
+named `:input`. Lua receives the decoded argument as `INPUT` and can call
+`walnut.sql_query(sql, params)` for read-only public SQL; writes, filesystem,
+clock, random, and journal access fail. Python receives the decoded argument as
+`value`. Inside replayed Python, reads with `sqlite3` and
+`host("reads", {"code": sql})` run, and a write fails. `walnut.query` is not
+available inside replayed Python.
 To rerun one old computation without proposing a skill, use
 `request("replay", {"result": 35})`.
 
@@ -631,7 +633,7 @@ the main model. The setting `direct` controls this step.
 
 Luna checks that one skill fits the request and selects each value from
 the request. Walnut then checks the schema, the types, and the result. If
-one check fails, the main model answers as usual. Only `reads` and Python
+one check fails, the main model answers as usual. Only `reads`, Lua, and Python
 skills that Walnut verified are eligible. Delegated and scheduled tasks
 always use the main model.
 

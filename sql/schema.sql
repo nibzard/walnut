@@ -187,7 +187,7 @@ WHERE r.kind='result' AND item.value->>'type'='function_call' AND item.value->>'
 
 CREATE VIEW IF NOT EXISTS _replay_examples AS
 SELECT id,turn,request,language,code FROM _executions
-WHERE ok AND language IN ('reads','python','wasm','wat');
+WHERE ok AND language IN ('reads','python','lua','wasm','wat');
 
 CREATE VIEW IF NOT EXISTS _proposal_states AS
 SELECT p.id,p.skill,p.turn,p.frozen,p.schema_hash,p.verified,
@@ -203,7 +203,7 @@ CREATE VIEW IF NOT EXISTS _verified_programs AS
 SELECT p.id,p.skill,p.spec->>'language' AS language,p.spec->>'code' AS code,
        p.schema_hash,
        (SELECT count(*)=1 AND max(section=p.spec->>'language' AND body=p.spec->>'code')
-        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','wasm','wat')) AS current
+        FROM skills WHERE skill=p.skill AND section IN ('reads','sql','python','lua','wasm','wat')) AS current
 FROM _proposals p WHERE p.verified IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS fs_blobs (
