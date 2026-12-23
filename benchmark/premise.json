@@ -1,0 +1,34 @@
+{
+  "avoided": 0.0,
+  "coded": 68.2,
+  "wrong": 0,
+  "learn": 4.0,
+  "learn_by_family": {
+    "over": 2,
+    "customer": 2,
+    "before": 2,
+    "regions": 2,
+    "regional": 4,
+    "window": 4,
+    "top": 4,
+    "tier": 4,
+    "median": 4,
+    "gap": 4
+  },
+  "instructions": 43524637,
+  "instructions_by_family": {
+    "over": 42878912,
+    "customer": 42453366,
+    "before": 43504860,
+    "regions": 43544414,
+    "regional": 43919621,
+    "window": 43256654,
+    "top": 43612324,
+    "tier": 43964172
+  },
+  "calls_per_repeat": 2.14,
+  "missed_discovery": 3,
+  "tasks": 200,
+  "repeats": 170,
+  "suite_sha256": "03fd2b00de3dd8f52b621c4a550461088897ca814b2e0ae0b513b4cfe5ce835b"
+}

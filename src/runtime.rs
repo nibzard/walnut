@@ -386,7 +386,7 @@ fn step(
     }
     match language.as_str() {
         "python" => return Ok(Next::Script(id, code)),
-        "wasm" | "wat" | "wasi" => return Ok(Next::Wasm(id, language, code)),
+        "wasm" | "wat" | "wasi" | "lua" => return Ok(Next::Wasm(id, language, code)),
         "sql" | "reads" => (),
         _ => return fail(db, "unknown language".into()),
     }

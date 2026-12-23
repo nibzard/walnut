@@ -1273,7 +1273,7 @@ fn exec_on_branch(
     code: &str,
     destructive: bool,
 ) -> Result<Option<String>> {
-    if matches!(lang, "wat" | "wasm" | "wasi" | "python") {
+    if matches!(lang, "wat" | "wasm" | "wasi" | "python" | "lua") {
         return crate::wasm::runtime::run_in_branch(bdb, session, turn, call_id, lang, code)
             .map(Some);
     }

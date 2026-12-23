@@ -1,0 +1,102 @@
+{
+ "setup": "CREATE TABLE expenses(category TEXT, amount REAL); INSERT INTO expenses VALUES ('Travel', 100.5), ('Meals', 42.0), ('Travel', 50.25); CREATE TABLE big(id INT, pad TEXT); WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<200) INSERT INTO big SELECT n, printf('%02000d', n) FROM c;",
+ "replies": [
+  {
+   "id": "lua1",
+   "exec": {
+    "language": "lua",
+    "code": "local rows = walnut.sql_query('SELECT category, sum(amount) AS total FROM expenses GROUP BY category ORDER BY category'); return rows"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "2",
+    "lua1"
+   ],
+   "contains": [
+    "replayed: [{\"category\":\"Meals\",\"total\":42},{\"category\":\"Travel\",\"total\":150.75}]\nrecorded: [{\"category\":\"Meals\",\"total\":42},{\"category\":\"Travel\",\"total\":150.75}]\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "lua",
+    "return 12 * 12"
+   ],
+   "reply": "144"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "lua",
+    "walnut.sql_exec(\"INSERT INTO expenses VALUES ('Office', 15.0)\"); local rows = walnut.sql_query('SELECT count(*) AS n FROM expenses'); walnut.fs_write('/note.txt', 'n=' .. rows[1].n); local s = walnut.fs_read('/note.txt'); local t = walnut.clock_now(); local r = walnut.rand_u64(); return { n = rows[1].n, note = s, has_clock = t > 0, has_rand = r > 0 }"
+   ],
+   "reply": "{\"has_clock\":true,\"has_rand\":true,\"n\":4,\"note\":\"n=4\"}"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "15",
+    "cli-15"
+   ],
+   "contains": [
+    "replayed: {\"has_clock\":true,\"has_rand\":true,\"n\":4,\"note\":\"n=4\"}\nrecorded: {\"has_clock\":true,\"has_rand\":true,\"n\":4,\"note\":\"n=4\"}\n"
+   ]
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "lua",
+    "local ok1, e1 = pcall(function() error('boom') end); local ok2, e2 = pcall(function() return walnut.sql_query('SELECT * FROM missing_tbl') end); local ok3, e3 = xpcall(function() error('inner') end, function(m) return 'x:' .. m end); return { ok1 = ok1, e1 = e1, fallback = not ok2, has_sql_err = string.find(e2, 'no such table', 1, true) ~= nil, ok3 = ok3, e3 = e3, after = 6 * 7 }"
+   ],
+   "reply": "{\"after\":42,\"e1\":\"walnut:1: boom\",\"e3\":\"x:walnut:1: inner\",\"fallback\":true,\"has_sql_err\":true,\"ok1\":false,\"ok3\":false}"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "lua",
+    "local x = 1\nerror('uncaught boom')"
+   ],
+   "status": 1,
+   "error": "Walnut \u00b7 error: walnut:2: uncaught boom"
+  },
+  {
+   "args": [
+    "wasm",
+    "exec",
+    "lua",
+    "local rows = walnut.sql_query('SELECT id, pad FROM big ORDER BY id'); local total = 0; for _, r in ipairs(rows) do total = total + #r.pad end; return { count = #rows, total_pad = total }"
+   ],
+   "reply": "{\"count\":200,\"total_pad\":400000}"
+  },
+  {
+   "args": [
+    "wasm",
+    "replay",
+    "33",
+    "cli-33"
+   ],
+   "contains": [
+    "replayed: {\"count\":200,\"total_pad\":400000}\nrecorded: {\"count\":200,\"total_pad\":400000}\n"
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "session": "lua-turn",
+   "prompt": "Summarize expenses in Lua."
+  }
+ ]
+}

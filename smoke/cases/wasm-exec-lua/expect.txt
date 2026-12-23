@@ -1,0 +1,16 @@
+agent-lua-turn	result	[{"category":"Meals","total":42},{"category":"Travel","total":150.75}]
+wasm-cli	result	144
+wasm-cli	result	{"has_clock":true,"has_rand":true,"n":4,"note":"n=4"}
+wasm-cli	result	{"after":42,"e1":"walnut:1: boom","e3":"x:walnut:1: inner","fallback":true,"has_sql_err":true,"ok1":false,"ok3":false}
+wasm-cli	result	error: walnut:2: uncaught boom
+wasm-cli	result	{"count":200,"total_pad":400000}
+2	lua1	1	sql_query	1	0
+15	cli-15	1	sql_exec	1	0
+15	cli-15	2	sql_query	1	0
+15	cli-15	3	fs_write	1	0
+15	cli-15	4	fs_read	1	0
+15	cli-15	5	clock_now	1	0
+15	cli-15	6	rand_u64	1	0
+21	cli-21	1	sql_query	0	0
+33	cli-33	1	sql_query	1	1
+/note.txt	3

@@ -529,6 +529,45 @@ under `live_proposal`. Other responses remain scripted. A failed trial
 stops the run. The benchmark measures execution and transfer under a
 fixed call plan. It cannot establish routing quality or token savings.
 
+## Track the premise on each major change
+
+The [premise benchmark](premise.py) measures if Walnut turns repeated
+inference into computation. Run it before and after a major change. It
+needs `valgrind` and the CPython runtime. It uses scripted replies and no
+provider key.
+
+```sh
+cargo build --profile ci --locked
+python3 benchmark/premise.py
+```
+
+Ten task families run 20 times each in one workspace. The data grows
+three times. The schema changes once. Two requests in each family look
+like the learned task but need a different answer. Python calculates each
+expected answer independently.
+
+| Field | Meaning | The run fails if |
+| --- | --- | --- |
+| `avoided` | Repeats that finish with zero model calls | It falls |
+| `coded` | Repeats that a learned program answers | It falls |
+| `wrong` | Incorrect answers from learned programs | It is not zero |
+| `learn` | Median tasks before a learned program answers | It rises |
+| `instructions` | Median processor instructions for a learned answer | It rises by more than 5% |
+
+The scripted model uses a skill only if Walnut offers it in the request.
+`missed_discovery` counts the valid skills that Walnut did not offer.
+The targets are 90% for `avoided` and 2 for `learn`.
+
+`instructions` covers the full `walnut run` process for the eight SQL
+families. It excludes the two Python families, because CPython does not
+finish under `valgrind`. The count depends on the build profile, the
+compiler and the processor. Compare only builds from the same setup.
+It is a substitute for energy, not a measurement in joules.
+
+The result compares with [premise.json](premise.json). After an intended
+change, run the benchmark with `--update` and review the new values. If
+you edit the suite, run `--update` on the base commit first.
+
 ## Measure the WebAssembly runtime
 
 Run the [WebAssembly benchmark](wasm_os.py) from the repository root. It
