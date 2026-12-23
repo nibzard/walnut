@@ -25,7 +25,7 @@
 <header class="topbar">
 <button class="menu-button" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open the contents"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
 <a class="brand" href="#top"><svg aria-hidden="true"><use href="#walnut-icon"/></svg>Walnut</a>
-<span class="version">v0.4.0</span>
+<span class="version">v0.5.0</span>
 <nav class="topnav" aria-label="Site">
 <a href="#get-started">Guide</a>
 <a href="#reference">Reference</a>
@@ -229,7 +229,7 @@ export OPENAI_API_KEY="your-key"
 
 <section class="chapter" aria-labelledby="requirements">
 <h3 id="requirements">What you need</h3>
-<p>Walnut runs on Linux. The release v0.4.0 on GitHub has a prebuilt program for computers with an x86-64 processor. You can also build Walnut from the source code of the repository.</p>
+<p>Walnut runs on Linux. The release v0.5.0 on GitHub has a prebuilt program for computers with an x86-64 processor. You can also build Walnut from the source code of the repository.</p>
 <ul>
 <li>For the prebuilt program: glibc 2.39 or later. glibc is the C library of Linux. Run <code>ldd --version</code> to see its version.</li>
 <li>To build Walnut: Rust 1.97 or later, with Cargo. Cargo is the build tool of Rust.</li>
@@ -242,9 +242,9 @@ export OPENAI_API_KEY="your-key"
 
 <section class="chapter" aria-labelledby="build">
 <h3 id="build">Download or build Walnut</h3>
-<p>The release v0.4.0 on GitHub has a prebuilt program. Download it, check the download, and unpack it:</p>
-<pre data-lang="sh"><code>release=https://github.com/nibzard/walnut/releases/download/v0.4.0
-archive=walnut-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
+<p>The release v0.5.0 on GitHub has a prebuilt program. Download it, check the download, and unpack it:</p>
+<pre data-lang="sh"><code>release=https://github.com/nibzard/walnut/releases/download/v0.5.0
+archive=walnut-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSLO "$release/$archive" -O "$release/$archive.sha256"
 sha256sum -c "$archive.sha256"
 tar -xzf "$archive"</code></pre>
@@ -316,7 +316,7 @@ walnut --help</code></pre>
 
 <section class="chapter" aria-labelledby="where-data-lives">
 <h3 id="where-data-lives">Where your data lives</h3>
-<p>The release v0.4.0 has the new workspace commands and the automatic backup before an upgrade. Walnut v0.3.0 upgrades a workspace without a backup. With v0.3.0, run <code>walnut backup PATH</code> with that Walnut before you install the new version.</p>
+<p>The release v0.5.0 has the new workspace commands and the automatic backup before an upgrade. Walnut v0.3.0 upgrades a workspace without a backup. With v0.3.0, run <code>walnut backup PATH</code> with that Walnut before you install the new version.</p>
 <p>Walnut stores each workspace in a SQLite file. The default is <code>~/.walnut.db</code>. Set <code>WALNUT_DB</code> to use a different file.</p>
 <pre data-lang="sh"><code>export WALNUT_DB="$HOME/projects/alpha/walnut.db"
 walnut import data/expenses.csv</code></pre>
@@ -2441,7 +2441,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 </section>
 
 <footer class="footer">
-<p>Checked against Walnut 0.4.0 on 2026-12-19. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
+<p>Checked against Walnut 0.5.0 on 2026-12-23. Walnut uses the <a href="https://github.com/nibzard/walnut/blob/main/LICENSE">MIT License</a>.</p>
 </footer>
 
 </main>
