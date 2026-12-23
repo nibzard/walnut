@@ -55,6 +55,7 @@ pub(crate) struct Kernel {
     fuel_budget: u64,
     db_bytes: usize,
     pub(crate) logged: BTreeMap<i64, LoggedEffect>,
+    pending_effect: Option<(String, Vec<u8>)>,
 }
 
 struct HostState {
@@ -126,6 +127,7 @@ impl Kernel {
             fuel_budget,
             db_bytes: 0,
             logged,
+            pending_effect: None,
         })
     }
 
@@ -652,6 +654,74 @@ fn stdout_or(pipe: &MemoryOutputPipe, fallback: &str) -> String {
     }
 }
 
+pub(crate) fn link_effect<T: 'static>(
+    linker: &mut Linker<T>,
+    kernel: fn(&T) -> &RefCell<Kernel>,
+    resizable: bool,
+) -> Result<()> {
+    linker.func_wrap(
+        "walnut",
+        "effect",
+        move |mut caller: Caller<'_, T>,
+              req_ptr: i32,
+              req_len: i32,
+              out_ptr: i32,
+              out_cap: i32|
+              -> wasmtime::Result<i32> {
+            let Some(Extern::Memory(mem)) = caller.get_export("memory") else {
+                return Err(wasmtime::Error::msg("WASM module missing exported memory"));
+            };
+            let (Ok(r_off), Ok(r_len), Ok(o_off), Ok(o_cap)) = (
+                usize::try_from(req_ptr),
+                usize::try_from(req_len),
+                usize::try_from(out_ptr),
+                usize::try_from(out_cap),
+            ) else {
+                return Err(wasmtime::Error::msg("invalid effect buffer pointer"));
+            };
+            if r_len > MAX_OUTPUT {
+                return Err(wasmtime::Error::msg("effect request exceeds 256000 bytes"));
+            }
+            let mut req_buf = vec![0u8; r_len];
+            mem.read(&caller, r_off, &mut req_buf)
+                .map_err(|_| wasmtime::Error::msg("effect request out of bounds"))?;
+            let end = req_buf.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+            let req_str = std::str::from_utf8(&req_buf[..end])
+                .map_err(|_| wasmtime::Error::msg("effect request must be UTF-8"))?;
+            let kcell = kernel(caller.data());
+            let buffered = {
+                let mut k = kcell.borrow_mut();
+                match k.pending_effect.take() {
+                    Some((prev_req, prev_bytes)) if prev_req == req_str => Some(prev_bytes),
+                    _ => None,
+                }
+            };
+            let bytes = match buffered {
+                Some(b) => b,
+                None => {
+                    let fuel_left = caller.get_fuel().unwrap_or(0);
+                    Kernel::apply_effect_ref(kcell, req_str, fuel_left)
+                        .map_err(|e| wasmtime::Error::msg(e.to_string()))?
+                        .into_bytes()
+                }
+            };
+            let needed = i32::try_from(bytes.len())
+                .map_err(|_| wasmtime::Error::msg("effect response exceeds i32::MAX"))?;
+            if bytes.len() > o_cap {
+                if resizable {
+                    kcell.borrow_mut().pending_effect = Some((req_str.to_string(), bytes));
+                    return Ok(-needed);
+                }
+                return Err(wasmtime::Error::msg("effect output buffer too small"));
+            }
+            mem.write(&mut caller, o_off, &bytes)
+                .map_err(|_| wasmtime::Error::msg("effect response write out of bounds"))?;
+            Ok(needed)
+        },
+    )?;
+    Ok(())
+}
+
 fn run_guest(
     db: &mut Connection,
     session: &str,
@@ -694,47 +764,7 @@ fn run_guest(
 
     let mut linker: Linker<HostState> = Linker::new(engine());
     p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi)?;
-    linker.func_wrap(
-        "walnut",
-        "effect",
-        |mut caller: Caller<'_, HostState>,
-         req_ptr: i32,
-         req_len: i32,
-         out_ptr: i32,
-         out_cap: i32|
-         -> wasmtime::Result<i32> {
-            let Some(Extern::Memory(mem)) = caller.get_export("memory") else {
-                return Err(wasmtime::Error::msg("WASM module missing exported memory"));
-            };
-            let (Ok(r_off), Ok(r_len), Ok(o_off), Ok(o_cap)) = (
-                usize::try_from(req_ptr),
-                usize::try_from(req_len),
-                usize::try_from(out_ptr),
-                usize::try_from(out_cap),
-            ) else {
-                return Err(wasmtime::Error::msg("invalid effect buffer pointer"));
-            };
-            if r_len > MAX_OUTPUT {
-                return Err(wasmtime::Error::msg("effect request exceeds 256000 bytes"));
-            }
-            let mut req_buf = vec![0u8; r_len];
-            mem.read(&caller, r_off, &mut req_buf)
-                .map_err(|_| wasmtime::Error::msg("effect request out of bounds"))?;
-            let end = req_buf.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
-            let req_str = std::str::from_utf8(&req_buf[..end])
-                .map_err(|_| wasmtime::Error::msg("effect request must be UTF-8"))?;
-            let fuel_left = caller.get_fuel().unwrap_or(0);
-            let resp = Kernel::apply_effect_ref(&caller.data().kernel, req_str, fuel_left)
-                .map_err(|e| wasmtime::Error::msg(e.to_string()))?;
-            let bytes = resp.as_bytes();
-            if bytes.len() > o_cap {
-                return Err(wasmtime::Error::msg("effect output buffer too small"));
-            }
-            mem.write(&mut caller, o_off, bytes)
-                .map_err(|_| wasmtime::Error::msg("effect response write out of bounds"))?;
-            Ok(bytes.len() as i32)
-        },
-    )?;
+    link_effect(&mut linker, |s| &s.kernel, false)?;
 
     let instance: Instance = linker
         .instantiate(&mut store, &module)
@@ -795,10 +825,14 @@ pub fn execute(
         return tools::execute(db, session, turn, owner, id, code);
     }
     let started = Instant::now();
-    let result = (|| -> Result<String> {
-        let wasm = load_module(db, language, code)?;
-        run_guest(db, session, turn, owner, id, &wasm, false)
-    })();
+    let result = if language == "lua" {
+        crate::wasm::lua::run_lua(db, session, turn, owner, id, code, None, false)
+    } else {
+        (|| -> Result<String> {
+            let wasm = load_module(db, language, code)?;
+            run_guest(db, session, turn, owner, id, &wasm, false)
+        })()
+    };
     if runtime::interrupted() {
         return Err("interrupted".into());
     }
@@ -866,6 +900,8 @@ pub fn run_in_branch(
                 db, session, turn, "branch", call_id, code,
             )?;
             crate::wasm::cpython::format_outcome(db, outcome)
+        } else if language == "lua" {
+            crate::wasm::lua::run_lua(db, session, turn, "branch", call_id, code, None, false)
         } else {
             let wasm = load_module(db, language, code)?;
             run_guest(db, session, turn, "branch", call_id, &wasm, false)
@@ -926,6 +962,11 @@ pub fn replay_logged(
         .ok_or("WASM call not found in journal")?;
     if language == "python" {
         let replayed = crate::wasm::cpython::replay_logged_call(db, &session, turn, call_id, &code);
+        return Ok((replayed.map_err(|e| e.to_string()), recorded));
+    }
+    if language == "lua" {
+        let replayed =
+            crate::wasm::lua::run_lua(db, &session, turn, "replay", call_id, &code, None, true);
         return Ok((replayed.map_err(|e| e.to_string()), recorded));
     }
     let wasm = load_module(db, &language, &code)?;

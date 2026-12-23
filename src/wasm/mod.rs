@@ -18,6 +18,7 @@ pub mod cli;
 pub mod compile;
 pub mod cpython;
 pub mod fast_req;
+pub mod lua;
 pub mod runtime;
 pub mod udf;
 pub mod vfs;
@@ -100,6 +101,7 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
     cfg.epoch_interruption(true);
+    cfg.wasm_exceptions(true);
     Engine::new(&cfg).expect("wasmtime engine")
 });
 

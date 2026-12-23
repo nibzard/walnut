@@ -5,6 +5,8 @@ edition = "2024"
 rust-version = "1.97"
 
 [features]
+default = ["lua"]
+lua = []
 benchmark = []
 
 [dependencies]
@@ -30,7 +32,7 @@ url = "2.5.9"
 ureq = "3.6.0"
 uuid = { version = "1.29.3", features = ["v4"] }
 wait-timeout = "0.2.1"
-wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "gc", "gc-drc", "runtime", "std"] }
 wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1", "p2"] }
 wat = "1.264.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
