@@ -16,7 +16,7 @@ WITH journal AS (
   FROM journal,totals WHERE kind='user'
   UNION ALL
   SELECT c.id,c.position,
-    CASE WHEN language IN ('reads','sql','python','skill','wasm','wat','wasi') THEN language ELSE 'tool' END,
+    CASE WHEN language IN ('reads','sql','python','lua','skill','wasm','wat','wasi') THEN language ELSE 'tool' END,
     CASE WHEN r.id IS NULL THEN 'pending' WHEN r.body->>'output' LIKE 'error:%' THEN 'error' ELSE 'returned' END,
     CASE WHEN r.id IS NOT NULL THEN printf('result %d, %d characters',r.id,length(r.body->>'output')) END
   FROM calls c LEFT JOIN journal r ON r.kind='result' AND r.body->>'call_id'=c.call_id

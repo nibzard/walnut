@@ -1,6 +1,6 @@
 WITH catalog AS (
   SELECT s.skill,s.section,
-    CASE WHEN s.section IN ('python','reads','sql','wasm','wat','wasi') THEN substr(d.body,1,160) END AS description,
+    CASE WHEN s.section IN ('python','lua','reads','sql','wasm','wat','wasi') THEN substr(d.body,1,160) END AS description,
     lower(replace(replace(s.skill,'-',' '),'_',' ')) AS name
   FROM skills s LEFT JOIN skills d ON d.skill=s.skill AND d.section='description'
   LEFT JOIN _specializations x ON x.skill=s.skill

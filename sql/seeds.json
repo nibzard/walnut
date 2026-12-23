@@ -79,8 +79,8 @@
     ],
     [
       "programs",
-      "Save and run SQL or Python skills",
-      "Use one executable section per skill. Save only verified code.\nINSERT INTO skills VALUES ('inventory','sql','SELECT count(*) FROM skills;');\nINSERT INTO skills VALUES ('square','python','12 * 12');\nCall exec with language skill and code inventory or square. Check the code before running unfamiliar skills. A program inherits this turn's permissions. Inspect _skill_runs and use the evaluation skill to assess results."
+      "Save and run SQL, Python or Lua skills",
+      "Use one executable section per skill. Save only verified code.\nINSERT INTO skills VALUES ('inventory','sql','SELECT count(*) FROM skills;');\nINSERT INTO skills VALUES ('square','python','12 * 12');\nINSERT INTO skills VALUES ('double','lua','return 21 * 2');\nCall exec with language skill and code inventory, square or double. Check the code before running unfamiliar skills. A program inherits this turn's permissions. Inspect _skill_runs and use the evaluation skill to assess results."
     ],
     [
       "evaluation",
@@ -96,6 +96,11 @@
       "sql",
       "Inspect tables and run atomic batches",
       "Find tables and views with SELECT name, sql FROM sqlite_schema WHERE type IN ('table','view') AND substr(name,1,1) <> '_'.\nSeparate statements with semicolons. Omit BEGIN and COMMIT. Only the last result returns. An error rolls back the batch. Each change gets an undo. The owner reverts a turn with walnut undo. A change that has no undo needs --allow-destructive, for example a dropped column, a row of sqlite_sequence, a shadow table, or the drop of a virtual table.\nExample: CREATE TABLE IF NOT EXISTS notes(text); INSERT INTO notes VALUES ('draft'); SELECT * FROM notes LIMIT 10;"
+    ],
+    [
+      "lua",
+      "Run embedded Lua 5.4.7 in WASM over SQLite and /workspace",
+      "Lua runs embedded PUC-Rio Lua 5.4.7 in a sandboxed WASM reactor with base, table, string, math, utf8, pcall/xpcall, and zero external runtime (no os, io, package, debug, or coroutine). Return a JSON-compatible value, or print() to emit text. Use walnut.sql_query(sql, params) for rows as tables, walnut.sql_exec(sql) for SQL writes, walnut.fs_read(path) and walnut.fs_write(path, text) for /workspace files, walnut.clock_now() for unix ms, walnut.rand_u64() for deterministic random, walnut.json_encode/json_decode, and walnut.effect(req) for raw effects. Effects are logged in _wasm_effects for deterministic walnut wasm replay. Saved Lua skills work with exec language skill, and walnut wasm exec lua CODE runs from the CLI.\nExample: local rows = walnut.sql_query('SELECT count(*) AS n FROM sqlite_schema WHERE type = ?', {'table'})\nreturn rows[1].n"
     ],
     [
       "python",

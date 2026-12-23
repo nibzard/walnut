@@ -15,6 +15,7 @@
   ["luna_report", "sql", "b4671c37532f6b1cf91cef868d882beab0bdf00919786e342814054b6a746193"],
   ["performance_audit", "Audit performance and rank optimization opportunities", "6a42132459c92fce46b1733980aad8bf932669e660e2accd9a8eb95f86e42c68"],
   ["programs", "Save and run SQL or Lua skills", "ee0e899de9dfed614f954ffae6ffa38e12107855d2a70cda52877f6a8c30bdbf"],
+  ["programs", "Save and run SQL or Python skills", "96872709244a2c9b675d6bcfccf7320200a141cbf0845e75cb0f43988d4bc31c"],
   ["python", "Calculate values and request host operations", "02b0a66346dd4f6d611157f2fcf85abeda3d0022825ecf6695e1e8882f97034d"],
   ["python", "Calculate values and request host operations", "7f5a447f84fe6282ec568f67451d76c0823e65a8215cf91dffb05398baaf403e"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "10773c5aae9871a8418bf92c6ade2d14afb227f2b4c33d69406f97a5237c56c4"],

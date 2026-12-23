@@ -46,8 +46,8 @@
    "args": [
     "wasm",
     "replay",
-    "15",
-    "cli-15"
+    "16",
+    "cli-16"
    ],
    "contains": [
     "replayed: {\"has_clock\":true,\"has_rand\":true,\"n\":4,\"note\":\"n=4\"}\nrecorded: {\"has_clock\":true,\"has_rand\":true,\"n\":4,\"note\":\"n=4\"}\n"
@@ -85,8 +85,8 @@
    "args": [
     "wasm",
     "replay",
-    "33",
-    "cli-33"
+    "34",
+    "cli-34"
    ],
    "contains": [
     "replayed: {\"count\":200,\"total_pad\":400000}\nrecorded: {\"count\":200,\"total_pad\":400000}\n"

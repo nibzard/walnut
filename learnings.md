@@ -2057,3 +2057,17 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   line. A line break or an indent from Walnut cuts the link. `wrap` keeps a
   link in one piece, and `join` marks it as a hyperlink (OSC 8).
 - A terminal can report a height of zero rows. Use a default height then.
+
+## 2026-12-23 — Lua tool exposure and default compute
+
+- Merging `exp/lua-wasm` wired `language = "lua"` into `runtime.rs` and `wasm/`,
+  but left `"lua"` out of `TOOLS` in `src/model.rs`, `sql/seeds.json`, and the
+  skill/show SQL queries (`program.sql`, `skills.sql`, `route.sql`, `show.sql`).
+  Without those, the model reported that it had no Lua tool and saved Lua skills
+  could not execute via `exec(language="skill", ...)`.
+- Exposing `"lua"` in `TOOLS` (under `cfg(feature = "lua")`), adding the `lua`
+  seed skill, updating `programs`, and bumping `SCHEMA_VERSION` to `28` makes
+  existing workspaces pick up Lua automatically on open.
+- `PROMPT.md` and `TOOLS` now default lightweight SQL/JSON/text/SVG compute to
+  embedded Lua while keeping CPython-WASI for Python stdlib/wheels, `read(path)`,
+  and `request(...)` host calls.

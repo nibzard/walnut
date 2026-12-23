@@ -4,4 +4,4 @@ mcp-stub-review	Review a change.	Imported from the MCP prompt review on server s
 Required arguments: path (The path). Replace each {name} placeholder.
 
 Review again {path} [edited]
-37
+38

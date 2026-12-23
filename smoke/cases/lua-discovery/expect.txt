@@ -1,0 +1,7 @@
+1
+1
+1
+save1	ok, 2 rows changed
+run_skill	42
+run_lua	42
+double	lua	return 21 * 2	1

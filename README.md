@@ -34,9 +34,10 @@ access to it.
 ## Build Walnut
 
 On Linux, install Rust 1.97 or later with Cargo and a C compiler. Build the
-executable from the repository root. It bundles SQLite and [Wasmtime](https://wasmtime.dev/),
-a WebAssembly runtime. Walnut runs Python snippets without a system Python
-installation. It uses CPython 3.15 in a WebAssembly sandbox and downloads the
+executable from the repository root. It bundles SQLite, [Wasmtime](https://wasmtime.dev/),
+a WebAssembly runtime, and an embedded Lua 5.4.7 runtime with zero external
+downloads. Walnut also runs Python snippets without a system Python
+installation via CPython 3.15 in a WebAssembly sandbox, downloading the
 interpreter on first use. See [Python in the sandbox](#python-in-the-sandbox)
 if the download fails.
 
@@ -745,12 +746,13 @@ views, and indexes as needed.
 
 ### Executable skills
 
-A skill with one section named `sql`, `reads`, `python`, `wasm`, `wat`, or
-`wasi` is a program:
+A skill with one section named `sql`, `reads`, `lua`, `python`, `wasm`, `wat`,
+or `wasi` is a program:
 
 ```sql
 INSERT INTO skills VALUES
   ('inventory', 'sql', 'SELECT skill, count(*) FROM skills GROUP BY skill'),
+  ('double', 'lua', 'return 21 * 2'),
   ('square', 'python', '12 ** 2');
 ```
 
@@ -964,8 +966,10 @@ for `walnut deliver` or `walnut worker --once`.
 ### The `exec` tool
 
 The model uses one tool, `exec`. It writes SQL for database work,
-Python for calculations, and WebAssembly for small modules. Set `language`
-to `sql`, `reads`, `python`, `wat`, `wasm`, `wasi`, or `skill`. End a
+embedded Lua for fast SQL/JSON/text/SVG compute, Python when it needs Python
+stdlib/wheels or `request(...)` host calls, and WebAssembly for small modules.
+Set `language` to `sql`, `reads`, `lua`, `python`, `wat`, `wasm`, `wasi`, or
+`skill`. Return a JSON-compatible value from Lua (or call `print()`), or end a
 Python script with a JSON-compatible expression such as `sum(range(10))`.
 The result holds the printed text and then the value of that expression.
 
@@ -1007,6 +1011,19 @@ also lets the model request compaction once per turn with the final
 Python expression `request("compact", {})`. Both modes retain the
 automatic limit. See the [experiment](notes/advent-of-harnesses.md)
 before enabling either mode.
+
+#### Lua in the sandbox
+
+Walnut embeds stripped PUC-Rio Lua 5.4.7 (`base`, `table`, `string`, `math`,
+`utf8`, `pcall`/`xpcall`; no `os`, `io`, `package`, `debug`, or `coroutine`)
+inside a WebAssembly reactor module with no external download or daemon.
+For fast SQL, JSON, text, and SVG compute, Walnut defaults to `lua`.
+
+Lua scripts can access the workspace through `walnut.sql_query(sql, params)`,
+`walnut.sql_exec(sql)`, `walnut.fs_read(path)`, `walnut.fs_write(path, text)`,
+`walnut.clock_now()`, `walnut.rand_u64()`, `walnut.json_encode(val)`,
+`walnut.json_decode(text)`, and `walnut.effect(req)`. Every effect is logged in
+`_wasm_effects` for deterministic `walnut wasm replay`.
 
 #### Python in the sandbox
 
@@ -1270,7 +1287,7 @@ request("branch_race", {"candidates": [
 ```
 
 - A candidate has a `label`, a `language`, `code`, and a `verify_sql`. The
-  language can be `sql`, `reads`, `python`, `wat`, `wasm`, or `wasi`.
+  language can be `sql`, `reads`, `lua`, `python`, `wat`, `wasm`, or `wasi`.
 - `verify_sql` is a read-only query. It must return one row with one
   nonzero numeric value. Use `SELECT EXISTS(...)` to check for a row.
 - Walnut merges row, file, and index changes against the saved copy.
@@ -1332,7 +1349,7 @@ recorded: 7
 ```
 
 - `walnut wasm exec LANG CODE_OR_FILE` runs one call from the shell. `LANG`
-  is `wat`, `wasm`, `wasi`, or `python`. The call has all grants. Walnut
+  is `lua`, `wat`, `wasm`, `wasi`, or `python`. The call has all grants. Walnut
   prints the turn and the call ID, then the output.
 - In chat, `/wasm effects [TURN]` shows the turn and the call ID of each
   effect.

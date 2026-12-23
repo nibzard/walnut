@@ -1,0 +1,46 @@
+{
+ "replies": [
+  {
+   "id": "save1",
+   "exec": {
+    "language": "sql",
+    "code": "INSERT INTO skills VALUES ('double','lua','return 21 * 2'), ('double','description','Double 21 in Lua');"
+   }
+  },
+  {
+   "id": "run_skill",
+   "exec": {
+    "language": "skill",
+    "code": "double"
+   }
+  },
+  {
+   "id": "run_lua",
+   "exec": {
+    "language": "lua",
+    "code": "return 6 * 7"
+   }
+  },
+  {
+   "text": "Done."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "show",
+    "2"
+   ],
+   "contains": [
+    "lua",
+    "skill"
+   ]
+  }
+ ],
+ "turns": [
+  {
+   "session": "lua-discovery",
+   "prompt": "How can I use Lua in Walnut?"
+  }
+ ]
+}
