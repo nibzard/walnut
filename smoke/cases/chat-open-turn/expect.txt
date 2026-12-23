@@ -1,0 +1,10 @@
+live	2	user
+team	4	user
+agent-team-1	5	user
+agent-team-2	6	user
+crashed	8	user
+agent-team-1	1
+agent-team-2	1
+crashed	1
+live	1
+team	1

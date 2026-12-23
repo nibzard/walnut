@@ -245,7 +245,8 @@ def run_case(binary, case_dir, out_dir):
                     log.append(dict(args=turn.get("flags", []), status=done.returncode, stdout=done.stdout, stderr=""))
                     if done.returncode:
                         raise RuntimeError(f"chat exited {done.returncode}: {done.stdout[-500:]!r}")
-                    if any(text not in done.stdout for text in turn.get("contains", [])):
+                    if any(text not in done.stdout for text in turn.get("contains", [])) or any(
+                            text in done.stdout for text in turn.get("excludes", [])):
                         raise RuntimeError(f"unexpected chat output: {done.stdout[-500:]!r}")
                     continue
                 same = ["--session", turn["session"]] if turn.get("session") else []

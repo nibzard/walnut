@@ -64,6 +64,8 @@ const MORE: &[(&str, &str)] = &[
     ("/cancel ID", "Stop a schedule"),
     ("/result JOB", "Read a job result"),
     ("/skill NAME", "Read a saved skill"),
+    ("/team", "Configure swarm models, workers and isolation"),
+    ("/board", "Show the shared team board"),
     ("/agents", "Show agent identities and roles"),
     ("/spawn PROMPT", "Queue a child assignment"),
     ("/assign NAME PROMPT", "Queue work for a registered agent"),
@@ -387,6 +389,8 @@ fn pick(description: &str, options: &[&str]) -> Option<usize> {
     })
 }
 
+const RUNNING: &str = "  Running in another process · /new for a separate chat";
+
 fn fresh(db: &Connection) -> Result<String> {
     Ok(db.scalar(
         "SELECT strftime('%Y%m%d-%H%M%S-','now','localtime')||lower(hex(randomblob(2)))",
@@ -539,7 +543,14 @@ impl Chat<'_> {
                     MUTED,
                     &format!("  Last reply   {:.90}", local::flat(&answer)),
                 ),
-                None => say(GOLD, "  Unfinished turn · /resume to continue"),
+                None => say(
+                    GOLD,
+                    if self.running()? {
+                        RUNNING
+                    } else {
+                        "  Unfinished turn · /resume to continue"
+                    },
+                ),
             }
         }
         println!(
@@ -558,6 +569,13 @@ impl Chat<'_> {
 
     fn open_turn(&self) -> Result<Option<i64>> {
         runtime::open_turn(&self.db, &self.session)
+    }
+
+    fn running(&self) -> Result<bool> {
+        match self.open_turn()? {
+            Some(turn) => runtime::running(&self.db, &self.session, turn),
+            None => Ok(false),
+        }
     }
 
     fn show_if_any(&self, sql: &str) -> Result<()> {
@@ -729,8 +747,165 @@ impl Chat<'_> {
             }
         }
         tx.commit()?;
-        say(GREEN, &format!("  {model} · effort {effort}"));
+        let worker = self.cfg("team_model")?;
+        if worker.is_empty() {
+            say(GREEN, &format!("  {model} · effort {effort}"));
+        } else {
+            say(
+                GREEN,
+                &format!("  {model} · effort {effort} · workers {worker}"),
+            );
+        }
         Ok(())
+    }
+
+    fn team_config(&mut self) -> Result<()> {
+        loop {
+            let worker = self.cfg("team_model")?;
+            let allowed = self.cfg("team_models")?;
+            let workers = crate::store::cfg(&self.db, "team_workers", 4)?;
+            let max_agents = crate::store::cfg(&self.db, "team_max_agents", 5)?;
+            let isolate = crate::store::cfg(&self.db, "team_isolate", 0)? != 0;
+            let w_label = if worker.is_empty() {
+                "same as orchestrator".to_string()
+            } else {
+                worker.clone()
+            };
+            let a_label = if allowed.is_empty() {
+                "any".to_string()
+            } else {
+                allowed.clone()
+            };
+            let items = [
+                ("worker", format!("Worker default model · {w_label}")),
+                ("allowed", format!("Allowed task models · {a_label}")),
+                (
+                    "size",
+                    format!("Concurrency & cap · {workers} workers / {max_agents} agents"),
+                ),
+                (
+                    "isolate",
+                    format!(
+                        "Default branch isolation · {}",
+                        if isolate { "on" } else { "off" }
+                    ),
+                ),
+            ];
+            let opts: Vec<(&str, &str)> = items.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let Some(choice) = choose("Swarm settings", &opts, "worker")? else {
+                return Ok(());
+            };
+            match choice {
+                "worker" => {
+                    say(MUTED, "  Loading models…");
+                    let models = recent_models(&crate::model::models()?)?;
+                    let mut opts = vec![("", "Same as orchestrator")];
+                    for m in &models {
+                        opts.push((m.as_str(), m.as_str()));
+                    }
+                    let Some(picked) = choose("Default worker model", &opts, &worker)? else {
+                        continue;
+                    };
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO _config VALUES ('team_model',?)",
+                        [picked],
+                    )?;
+                    say(
+                        GREEN,
+                        &format!(
+                            "  Worker model · {}",
+                            if picked.is_empty() {
+                                "same as orchestrator"
+                            } else {
+                                picked
+                            }
+                        ),
+                    );
+                }
+                "allowed" => {
+                    say(MUTED, "  Loading models…");
+                    let models = recent_models(&crate::model::models()?)?;
+                    let mut current: Vec<String> = allowed
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect();
+                    let mut labels: Vec<(String, String)> =
+                        vec![(String::new(), "Any model (clear allowlist)".to_string())];
+                    for m in &models {
+                        let on = current.iter().any(|c| c == m);
+                        labels.push((m.clone(), format!("{} {m}", if on { "●" } else { "○" })));
+                    }
+                    let opts: Vec<(&str, &str)> = labels
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    let Some(picked) = choose("Toggle allowed task model", &opts, "")? else {
+                        continue;
+                    };
+                    if picked.is_empty() {
+                        current.clear();
+                    } else if let Some(pos) = current.iter().position(|c| c == picked) {
+                        current.remove(pos);
+                    } else {
+                        current.push(picked.to_string());
+                    }
+                    let joined = current.join(",");
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO _config VALUES ('team_models',?)",
+                        [&joined],
+                    )?;
+                    say(
+                        GREEN,
+                        &format!(
+                            "  Allowed task models · {}",
+                            if joined.is_empty() { "any" } else { &joined }
+                        ),
+                    );
+                }
+                "size" => {
+                    let presets = [
+                        ("4:5", "4 workers · 5 agents (default)"),
+                        ("4:8", "4 workers · 8 agents"),
+                        ("6:12", "6 workers · 12 agents"),
+                        ("8:16", "8 workers · 16 agents"),
+                    ];
+                    let cur = format!("{workers}:{max_agents}");
+                    let Some(picked) = choose("Swarm concurrency & cap", &presets, &cur)? else {
+                        continue;
+                    };
+                    if let Some((w, m)) = picked.split_once(':') {
+                        let tx = self.db.immediate()?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO _config VALUES ('team_workers',?)",
+                            [w],
+                        )?;
+                        tx.execute(
+                            "INSERT OR REPLACE INTO _config VALUES ('team_max_agents',?)",
+                            [m],
+                        )?;
+                        tx.commit()?;
+                        say(GREEN, &format!("  {w} workers · {m} agents"));
+                    }
+                }
+                "isolate" => {
+                    let next = if isolate { "0" } else { "1" };
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO _config VALUES ('team_isolate',?)",
+                        [next],
+                    )?;
+                    say(
+                        GREEN,
+                        &format!(
+                            "  Default branch isolation · {}",
+                            if next == "1" { "on" } else { "off" }
+                        ),
+                    );
+                }
+                _ => return Ok(()),
+            }
+        }
     }
 
     fn mcp(&mut self, name: Option<&str>) -> Result<()> {
@@ -872,6 +1047,7 @@ impl Chat<'_> {
                 );
             }
             ("/model", _) => self.model()?,
+            ("/team", _) => self.team_config()?,
             ("/info", _) => crate::workspace::info(&self.path)?,
             ("/new", _) => self.open(None)?,
             ("/sessions", _) => Output::Table.show(&self.db, &crate::owner::SESSIONS, [])?,
@@ -1132,7 +1308,11 @@ impl Chat<'_> {
             }
             _ if self.open_turn()?.is_some() => say(
                 GOLD,
-                "  Use /resume for unfinished work or /new for a fresh chat.",
+                if self.running()? {
+                    RUNNING
+                } else {
+                    "  Use /resume for unfinished work or /new for a fresh chat."
+                },
             ),
             _ => {
                 println!();
@@ -1152,9 +1332,6 @@ impl Chat<'_> {
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],
         )?;
-        if self.open_turn()?.is_some() {
-            say(GOLD, "  Unfinished work · /resume to continue");
-        }
         let config = rustyline::Config::builder()
             .completion_type(rustyline::CompletionType::List)
             .auto_add_history(true)

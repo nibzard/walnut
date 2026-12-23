@@ -2101,3 +2101,12 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   the text fills the row exactly.
 - A chat turn in `smoke/cases` accepts `contains`. It checks the raw terminal
   output, with escape sequences.
+
+## 2026-12-23 — Open turn in another process
+
+- An open turn has no `end` record. This does not show that the turn stopped.
+  `runtime::running` also reads the leases in `_runs` and ignores an owner
+  that exited.
+- A parent turn releases its lease while it waits for delegated tasks. The
+  check follows `_team_waits` to the leases of the children at each depth.
+- Open: in that wait, `/resume` in a second process can take over the turn.

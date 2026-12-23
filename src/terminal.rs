@@ -1054,12 +1054,22 @@ pub fn answer(text: &str) {
 pub struct Stats {
     pub usage: String,
     calls: i64,
-    tasks: Vec<(i64, String, String, String)>,
+    tasks: Vec<(i64, String, String, String, String, String)>,
 }
 
 pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
     let tasks = db
-        .tuples("SELECT t.id,t.agent,t.state,t.task FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id",[format!("turn:{turn}")])?;
+        .tuples(
+            "SELECT t.id,t.agent,t.state,t.task,
+                    coalesce(nullif(t.model,''),nullif((SELECT v FROM _config WHERE k='team_model'),''),''),
+                    coalesce((SELECT group_concat(needs) FROM _team_dependencies WHERE task=t.id),'')
+             FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id",
+            [format!("turn:{turn}")],
+        )?;
+    let posts: i64 = db.scalar(
+        "SELECT count(*) FROM _team_messages m JOIN _team_budgets b ON m.recipient='board:'||b.id WHERE b.scope=? AND m.kind='board'",
+        [format!("turn:{turn}")],
+    )?;
     let (calls, tokens, cached, parent_tokens, artifacts): (i64,i64,i64,i64,i64) = db.tuple("WITH turns AS (SELECT ?1 UNION SELECT t.turn FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope='turn:'||?1 AND t.turn)
         SELECT count(*),coalesce(sum(tok_in+tok_out),0),coalesce(sum(cached),0),
         coalesce(sum(CASE WHEN m.turn=?1 THEN tok_in+tok_out ELSE 0 END),0),
@@ -1079,6 +1089,9 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
         tokens,
         format!("{} cached · {} uncached", comma(cached), comma(uncached)),
     ];
+    if posts != 0 {
+        parts.push(count(posts, "board post"));
+    }
     if artifacts != 0 {
         parts.push(count(artifacts, "artifact"))
     }
@@ -1205,11 +1218,32 @@ impl Progress {
                         )
                     )];
                     if let Some(stats) = &data {
-                        for (number, name, state, task) in stats.tasks.iter().take(8) {
+                        for (number, name, state, task, model, needs) in stats.tasks.iter().take(8)
+                        {
+                            let (glyph, color) = match state.as_str() {
+                                "done" => ("●", GREEN),
+                                "running" => ("◐", GOLD),
+                                "failed" | "cancelled" => ("✕", RED),
+                                _ => ("○", MUTED),
+                            };
+                            let tag = if model.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" [{model}]")
+                            };
+                            let wait = if state == "queued" && !needs.is_empty() {
+                                format!(" (needs {needs})")
+                            } else {
+                                String::new()
+                            };
                             let task = crate::local::flat(task);
                             lines.push(format!(
-                                "  {}",
-                                fit(&format!("{number} {state} · {name} · {task}"), room)
+                                "  {} {}",
+                                paint(color, glyph),
+                                fit(
+                                    &format!("{number} {name}{tag}{wait} · {task}"),
+                                    room.saturating_sub(2)
+                                )
                             ));
                         }
                         if stats.calls > 0 {
@@ -1383,9 +1417,9 @@ pub fn seen() {
 
 fn tasks_report(
     sent: &mut std::collections::HashMap<i64, String>,
-    tasks: &[(i64, String, String, String)],
+    tasks: &[(i64, String, String, String, String, String)],
 ) {
-    for (number, agent, state, task) in tasks {
+    for (number, agent, state, task, _, _) in tasks {
         let state = match state.as_str() {
             "done" => "done",
             "failed" | "cancelled" => "error",

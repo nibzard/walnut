@@ -1,6 +1,7 @@
 {
  "python": true,
  "config": {
+  "team_model": "worker-default",
   "team_models": "fast-model,strong-model"
  },
  "replies": [

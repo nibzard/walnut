@@ -625,6 +625,20 @@ fn acquire(db: &Connection, session: &str) -> Result<String> {
     Ok(owner)
 }
 
+pub fn running(db: &Connection, session: &str, turn: i64) -> Result<bool> {
+    let owners = db.column::<String>(
+        "WITH RECURSIVE tree(session,turn) AS (
+            SELECT ?1,?2 UNION SELECT t.session,t.turn FROM tree
+            JOIN _team_waits w ON w.turn=tree.turn JOIN _team_tasks t ON t.id=w.task
+        ) SELECT owner FROM _runs WHERE session IN (SELECT session FROM tree) AND until>unixepoch('subsec')",
+        params![session, turn],
+    )?;
+    let scope = process_scope();
+    Ok(owners
+        .iter()
+        .any(|owner| !scope.as_ref().is_some_and(|s| exited(owner, s))))
+}
+
 pub fn busy(db: &Connection, session: &str) -> String {
     let left = db
         .scalar::<f64>(

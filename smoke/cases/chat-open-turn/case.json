@@ -1,0 +1,57 @@
+{
+  "setup": "INSERT INTO _log(id,session,turn,kind,body,at) VALUES\n(1,'live',0,'system','\"\"',1),(2,'live',2,'user','\"live question\"',1),\n(3,'team',0,'system','\"\"',1),(4,'team',4,'user','\"team question\"',1),\n(5,'agent-team-1',5,'user','\"child question\"',1),\n(6,'agent-team-2',6,'user','\"grandchild question\"',1),\n(7,'crashed',0,'system','\"\"',1),(8,'crashed',8,'user','\"crashed question\"',1);\nINSERT INTO _team_budgets(id,scope,owner) VALUES (1,'turn:4','team');\nINSERT INTO _team_tasks(id,budget,parent,depth,owner,agent,task,state,session,turn) VALUES\n(1,1,NULL,1,'team','a','child','running','agent-team-1',5),\n(2,1,1,2,'agent-team-1','b','grandchild','running','agent-team-2',6);\nINSERT INTO _team_waits VALUES (4,'call',1),(5,'call',2);\nINSERT INTO _runs VALUES ('live','other',unixepoch()+3600),('team','other',0),\n('agent-team-1','other',0),('agent-team-2','other',unixepoch()+3600),('crashed','other',unixepoch()-1);",
+  "replies": [
+    {
+      "text": " \n "
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "go"
+        ],
+        [
+          "no answer or tool call",
+          "/exit"
+        ]
+      ]
+    },
+    {
+      "chat": [
+        [
+          "Unfinished turn · /resume to continue",
+          "/switch live"
+        ],
+        [
+          "Running in another process · /new for a separate chat",
+          "hello"
+        ],
+        [
+          "Running in another process · /new for a separate chat",
+          "/switch team"
+        ],
+        [
+          "Running in another process · /new for a separate chat",
+          "hello"
+        ],
+        [
+          "Running in another process · /new for a separate chat",
+          "/switch crashed"
+        ],
+        [
+          "Unfinished turn · /resume to continue",
+          "hello"
+        ],
+        [
+          "Use /resume for unfinished work",
+          "/exit"
+        ]
+      ],
+      "excludes": [
+        "Unfinished work"
+      ]
+    }
+  ]
+}

@@ -122,7 +122,8 @@ Run `walnut` to continue the latest chat in this folder. If no folder
 matches, Walnut starts a fresh chat. Use `/sessions` and `/switch ID` for
 older chats. Automatic chat recall uses the same folder. Memory, skills,
 and tables still belong to the workspace. Use `--db PATH` for separation.
-Use `--new` to start another chat in the same folder.
+Use `--new` to start another chat in the same folder. If another process
+still runs the latest chat, Walnut shows `Running in another process`.
 
 | You want to | Run |
 | --- | --- |

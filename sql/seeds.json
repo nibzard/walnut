@@ -210,6 +210,11 @@
       true
     ],
     [
+      "team_model",
+      "",
+      false
+    ],
+    [
       "team_models",
       "",
       false
