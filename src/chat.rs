@@ -33,7 +33,10 @@ const COMMON: &[(&str, &str)] = &[
     ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"),
     ("/resume", "Continue unfinished work"),
-    ("/permissions [read|ask]", "Show or change local access"),
+    (
+        "/permissions [read|ask|yolo]",
+        "Show or change local access",
+    ),
     ("/undo [TURN]", "Review and undo SQLite changes"),
     ("/usage", "Show session usage"),
     ("/exit", "Leave chat"),
@@ -209,7 +212,7 @@ impl Completer for Slash {
             ));
         };
         let sql = match command {
-            "/permissions" => "SELECT 'read' UNION ALL SELECT 'ask'",
+            "/permissions" => "SELECT 'read' UNION ALL SELECT 'ask' UNION ALL SELECT 'yolo'",
             "/wait" => "SELECT id FROM _team_tasks ORDER BY id DESC LIMIT 50",
             "/results" => {
                 "SELECT id FROM _team_tasks WHERE finished IS NOT NULL ORDER BY id DESC LIMIT 50"
@@ -265,14 +268,36 @@ fn ask(prompt: &str) -> Result<Option<String>> {
     readline(Editor::new()?, prompt)
 }
 
+fn warn_yolo() {
+    say(
+        RED,
+        "  YOLO · commands, edits, schedules and destructive SQL run without approval",
+    );
+}
+
+fn answer(prompt: &str, extra: &[&str]) -> Option<String> {
+    let _ = rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush);
+    loop {
+        let line = ask(prompt).ok().flatten()?.trim().to_lowercase();
+        match line.as_str() {
+            "" | "y" | "yes" => return Some("y".into()),
+            "n" | "no" => return None,
+            "yolo" => {
+                local::yolo();
+                warn_yolo();
+                return Some("y".into());
+            }
+            other if extra.contains(&other) => return Some(line),
+            _ => say(GOLD, "  Enter one of the choices."),
+        }
+    }
+}
+
 fn approve(description: &str) -> bool {
     terminal::pause(|| {
         terminal::wrapped(GOLD, description);
         terminal::program("blocked", Some("permission"), Some(description));
-        ask("  Type yes to approve this action > ")
-            .ok()
-            .flatten()
-            .is_some_and(|l| l.trim() == "yes")
+        answer("  Approve? [Y/n/yolo] > ", &[]).is_some()
     })
 }
 
@@ -285,44 +310,48 @@ pub fn local_prompt(action: Option<&str>) -> local::Choice {
         println!();
         say(GOLD, &description);
         terminal::program("blocked", Some("permission"), Some(&description));
+        let git = action.is_none() && local::repository_available();
         if action.is_some() {
             say(GREEN, "  y  Approve once");
+            say(GREEN, "  n  Deny");
             say(GREEN, "  r  Skip · allow folder reads only for this chat");
         } else {
-            say(GREEN, "  r  Read only · block edits and commands");
             say(GREEN, "  y  Allow reads · ask for edits and commands");
-            if local::repository_available() {
+            say(GREEN, "  n  Deny");
+            say(GREEN, "  r  Read only · block edits and commands");
+            if git {
                 say(
                     GREEN,
                     "  g  Read only with Git status, history and diffs, including hidden tracked files",
                 );
             }
         }
+        say(RED, "  yolo  Approve everything in this chat");
         terminal::wrapped(
             MUTED,
             "Reads cover this chat and its agents. Excerpts go to the model and journal.",
         );
-        match ask("  Enter a choice or press Enter to deny > ")
-            .ok()
-            .flatten()
-            .as_deref()
-            .map(str::trim)
-        {
-            Some("y" | "yes") => local::Choice::Allow,
-            Some("g") if action.is_none() && local::repository_available() => {
+        let (prompt, extra): (_, &[&str]) = if git {
+            ("  Approve? [Y/n/r/g/yolo] > ", &["r", "g"])
+        } else {
+            ("  Approve? [Y/n/r/yolo] > ", &["r"])
+        };
+        match answer(prompt, extra).as_deref() {
+            Some("y") => local::Choice::Allow,
+            Some("g") => {
                 local::with(|a| {
                     a.permissions.insert("repository".into());
                 });
                 local::Choice::ReadOnly
             }
-            Some("r") => {
+            Some(_) => {
                 say(
                     GREEN,
                     "  Local files · read only · /permissions ask to reset",
                 );
                 local::Choice::ReadOnly
             }
-            _ => local::Choice::Deny,
+            None => local::Choice::Deny,
         }
     })
 }
@@ -508,10 +537,7 @@ impl Chat<'_> {
             &format!("  {}  ·  {}", self.session, self.path.display()),
         );
         if self.grants.iter().any(|g| g == "yolo") {
-            say(
-                RED,
-                "  YOLO · commands, edits, schedules and destructive SQL run without approval",
-            );
+            warn_yolo();
         } else if !self.grants.is_empty() {
             say(
                 GOLD,
@@ -682,10 +708,7 @@ impl Chat<'_> {
             }
         );
         if granted.contains("yolo") {
-            say(
-                RED,
-                "  YOLO · commands, edits, schedules and destructive SQL run without approval",
-            );
+            warn_yolo();
         }
         if granted.contains("local")
             && !ask
@@ -908,6 +931,19 @@ impl Chat<'_> {
                 }
             }
             ("/permissions", _) => self.permissions(),
+            ("/permissions yolo", _) if self.interactive => {
+                local::yolo();
+                self.permissions();
+            }
+            ("/permissions ask", _)
+                if self.interactive
+                    && has("local")
+                    && !has("yolo")
+                    && local::with(|a| a.permissions.contains("yolo")) =>
+            {
+                local::with(|a| a.permissions = self.grants.iter().cloned().collect());
+                self.permissions();
+            }
             ("/permissions read" | "/permissions ask", _)
                 if self.interactive && !has("local") =>
             {
@@ -919,6 +955,7 @@ impl Chat<'_> {
                     );
                 } else {
                     local::with(|a| {
+                        a.permissions.remove("yolo");
                         a.permissions.remove("local");
                         a.permissions.remove("repository");
                         a.ask_local = true;
@@ -927,7 +964,7 @@ impl Chat<'_> {
                 }
                 self.permissions();
             }
-            (_, "/permissions") => say(GOLD, "Use /permissions read or /permissions ask in a chat without local access flags."),
+            (_, "/permissions") => say(GOLD, "Use /permissions yolo, or use /permissions read or ask in a chat without local access flags."),
             ("/mcp", _) => self.mcp(None)?,
             (_, "/mcp") => self.mcp(Some(value.trim()))?,
             ("/clock", _) => println!("{}", crate::model::clock()),
@@ -1040,12 +1077,15 @@ impl Chat<'_> {
                     .scalar("SELECT count(*) FROM _undo WHERE turn=?", [turn])?;
                 if changes == 0 {
                     println!("  Nothing to undo.");
-                } else if has("yolo")
-                    || ask(&format!(
-                        "  Undo {changes} SQLite and /workspace changes from turn {}? Type yes > ",
-                        turn.unwrap_or_default()
-                    ))?
-                    .is_some_and(|l| l.trim() == "yes")
+                } else if local::with(|a| a.permissions.contains("yolo"))
+                    || answer(
+                        &format!(
+                            "  Undo {changes} SQLite and /workspace changes from turn {}? [Y/n/yolo] > ",
+                            turn.unwrap_or_default()
+                        ),
+                        &[],
+                    )
+                    .is_some()
                 {
                     let (_, n, left) = crate::owner::undo(&mut self.db, turn)?;
                     if n > 0 {

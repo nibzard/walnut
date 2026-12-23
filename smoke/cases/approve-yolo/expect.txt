@@ -1,0 +1,16 @@
+2	asked	Exit 0
+asked
+
+2	same-turn	Exit 0
+same-turn
+
+13	next-turn	Exit 0
+next-turn
+
+21	asks-again	error: command declined
+28	new-chat	error: command declined
+2	permissions	["local","yolo"]
+2	approved	"asked"
+2	approved	"same-turn"
+13	permissions	["local","yolo"]
+13	approved	"next-turn"

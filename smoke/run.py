@@ -3,13 +3,16 @@ import difflib
 import hashlib
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit
 from urllib.request import urlopen
@@ -108,6 +111,39 @@ def consent_url(stream):
     return head, None
 
 
+def talk(command, env, cwd, script, limit):
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(command, env=dict(env, TERM="xterm-256color"), cwd=cwd, stdin=slave, stdout=slave,
+                            stderr=slave, start_new_session=True)
+    os.close(slave)
+    seen, text = "", ""
+    try:
+        for expected, line in script:
+            deadline = time.monotonic() + limit
+            while expected not in text:
+                if time.monotonic() > deadline or not select.select([master], [], [], limit)[0]:
+                    raise RuntimeError(f"chat did not print {expected!r}: {text[-500:]!r}")
+                try:
+                    data = os.read(master, 65536).decode("utf-8", "replace")
+                except OSError:
+                    raise RuntimeError(f"chat ended before {expected!r}: {text[-500:]!r}") from None
+                seen += data
+                text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text + data)
+            text = ""
+            time.sleep(0.3)
+            os.write(master, line.encode() + b"\r")
+        while select.select([master], [], [], limit)[0]:
+            try:
+                seen += os.read(master, 65536).decode("utf-8", "replace")
+            except OSError:
+                break
+        return subprocess.CompletedProcess(command, proc.wait(limit), seen, "")
+    finally:
+        proc.kill()
+        proc.wait()
+        os.close(master)
+
+
 def run_case(binary, case_dir, out_dir):
     case = json.loads((case_dir / "case.json").read_text())
     if case.get("python") and not RUNTIME:
@@ -203,6 +239,12 @@ def run_case(binary, case_dir, out_dir):
                     command(raw)
                     continue
                 turn = fill(raw, marks)
+                if "chat" in turn:
+                    done = talk([binary, *selected, *turn.get("flags", [])], env, work, turn["chat"], case.get("timeout", 120))
+                    log.append(dict(args=turn.get("flags", []), status=done.returncode, stdout=done.stdout, stderr=""))
+                    if done.returncode:
+                        raise RuntimeError(f"chat exited {done.returncode}: {done.stdout[-500:]!r}")
+                    continue
                 same = ["--session", turn["session"]] if turn.get("session") else []
                 resume = ["--resume"] if turn.get("resume") else []
                 walnut(*turn.get("flags", []), "run", *same, *resume, *([turn["prompt"]] if "prompt" in turn else []),

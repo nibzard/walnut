@@ -46,6 +46,7 @@ pub struct Access {
     pub pick: Option<Pick>,
     pub ask_local: bool,
     pub declined: bool,
+    pub escalated: Option<i64>,
     pub chat: Option<(i64, bool)>,
     pub children: BTreeSet<i64>,
 }
@@ -64,6 +65,7 @@ pub fn configure(permissions: &[String], approve: Option<Approve>) {
         a.approve = approve;
         a.pick = None;
         a.declined = false;
+        a.escalated = None;
         a.chat = None;
         a.children.clear();
     })
@@ -131,8 +133,14 @@ pub fn resume(db: &mut rusqlite::Connection, session: &str, turn: i64, owner: &s
         }
     } else if logged && ask {
         if approve.is_some_and(|f| f(&format!("Resume with read-only access to {path:?}?"))) {
-            read_only();
+            if !with(|a| a.permissions.contains("yolo")) {
+                read_only();
+            }
             begin(session, turn);
+            with(|a| a.escalated = a.permissions.contains("yolo").then_some(turn));
+            let tx = crate::runtime::owned(db, session, owner)?;
+            escalate(&tx, session, turn)?;
+            tx.commit()?;
         }
     } else if logged {
         eprintln!(
@@ -157,6 +165,9 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
         .into_iter()
         .collect();
     with(|a| {
+        if a.escalated == Some(turn) {
+            grants.extend(["local".into(), "yolo".into()]);
+        }
         let owned = match a.chat {
             Some((t, ask)) if t == turn => Some(ask),
             _ => a.children.contains(&turn).then_some(false),
@@ -196,8 +207,42 @@ pub enum Choice {
     Deny,
 }
 
+pub fn yolo() {
+    with(|a| {
+        a.permissions.remove("review");
+        a.permissions.extend(["local".into(), "yolo".into()]);
+        a.ask_local = false;
+        a.declined = false;
+        if let Some((turn, ask)) = &mut a.chat {
+            *ask = false;
+            a.escalated = Some(*turn);
+        }
+    });
+}
+
+pub fn escalate(tx: &rusqlite::Connection, session: &str, turn: i64) -> Result<()> {
+    if with(|a| {
+        a.escalated
+            .take_if(|t| *t == turn && a.permissions.contains("yolo"))
+    })
+    .is_none()
+    {
+        return Ok(());
+    }
+    let body: String = tx.query_row(
+        "SELECT json_group_array(value) FROM (
+           SELECT value FROM json_each((SELECT body FROM _log WHERE session=? AND turn=? AND kind='permissions' ORDER BY id DESC LIMIT 1))
+           UNION SELECT 'local' UNION SELECT 'yolo')",
+        rusqlite::params![session, turn],
+        |row| row.get(0),
+    )?;
+    crate::runtime::log(tx, session, turn, "permissions", &body)?;
+    Ok(())
+}
+
 pub fn read_only() {
     with(|a| {
+        a.permissions.remove("yolo");
         a.permissions.insert("local".into());
         a.ask_local = false;
         a.declined = false;

@@ -854,13 +854,17 @@ impl<'a> Local<'a> {
 
     fn owned(&self, db: &mut Connection, kind: &str, body: &str) -> Result<()> {
         let tx = runtime::owned(db, self.session, self.owner)?;
+        local::escalate(&tx, self.session, self.turn)?;
         runtime::log(&tx, self.session, self.turn, kind, body)?;
         tx.commit()?;
         Ok(())
     }
 
     fn save_permissions(&self, db: &mut Connection) -> Result<()> {
-        let granted: Vec<String> = local::with(|a| a.permissions.iter().cloned().collect());
+        let granted: Vec<String> = local::with(|a| {
+            a.escalated = None;
+            a.permissions.iter().cloned().collect()
+        });
         self.owned(db, "permissions", &deser_json::to_string(&granted)?)
     }
 

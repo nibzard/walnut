@@ -26,10 +26,11 @@ python3 smoke/run.py --bin target/ci/walnut
 
 Prove each behavior change with a case in `smoke/cases/<name>/`. A case
 scripts the model replies in `case.json` and queries the workspace in
-`expect.sql`. Run `python3 smoke/run.py <name> --update` to write
-`expect.txt`, then read the rows before you commit them. Copy the nearest
-existing case. A case with `"python": true` needs the CPython runtime.
-The runner skips the case where the runtime is not installed.
+`expect.sql`. Use `chat` for a turn in a terminal, as in `approve-yolo`.
+Run `python3 smoke/run.py <name> --update` to write `expect.txt`, then
+read the rows before you commit them. Copy the nearest existing case. A
+case with `"python": true` needs the CPython runtime. The runner skips
+the case where the runtime is not installed.
 
 ## Rules
 

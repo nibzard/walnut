@@ -56,10 +56,10 @@ show no cost, latency, or quality of a live model.
   does. The choice `g` appears when the folder has a Git repository and
   the computer has Bubblewrap and Git. Each command and each file edit
   shows its own question with `y  Approve once` and `r  Skip · allow
-  folder reads only for this chat`. `y` or `yes` approves it once. `r`
-  skips it and makes the conversation read only. Enter declines it. With
-  `--review`, the question ends with `Type yes to approve this action
-  >`, and only `yes` approves. After `r` at the question for a folder,
+  folder reads only for this chat`. Enter, `y`, or `yes` approves it
+  once. `n` declines it. `r` skips it and makes the conversation read
+  only. `yolo` approves it and stops the questions in the conversation.
+  With `--review`, the question ends with `Approve? [Y/n/yolo] >`. After `r` at the question for a folder,
   the model gets `Local files are read only. Use read_local and
   search_local.`
   `/permissions read` and `/permissions ask` change the level. A new

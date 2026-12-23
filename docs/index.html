@@ -279,11 +279,13 @@ walnut --help</code></pre>
 
   › What files are in examples/
   Read files in "/home/you/wal"?
-    r  Read only · block edits and commands
     y  Allow reads · ask for edits and commands
+    n  Deny
+    r  Read only · block edits and commands
     g  Read only with Git status, history and diffs, including hidden tracked files
+    yolo  Approve everything in this chat
   Reads cover this chat and its agents. Excerpts go to the model and journal.
-  Enter a choice or press Enter to deny &gt; y
+  Approve? [Y/n/r/g/yolo] &gt; y
   ⠸ Working in SQLite · 4s
   Walnut   5.2s
   examples/ contains five files: expenses.csv, expenses.xlsx, invoices.json, meeting-notes.txt, and travel-policy.md.
@@ -419,7 +421,7 @@ walnut import data/expenses.csv</code></pre>
 <tr><th scope="row"><code>/attach PATH</code></th><td>Save a file in the workspace. A spreadsheet also loads its sheets.</td></tr>
 <tr><th scope="row"><code>/skills</code></th><td>Browse saved skills.</td></tr>
 <tr><th scope="row"><code>/skill NAME</code></th><td>Read a saved skill.</td></tr>
-<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access.</td></tr>
+<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access. <code>/permissions yolo</code> stops the questions in this conversation.</td></tr>
 <tr><th scope="row"><code>/undo [TURN]</code></th><td>Review and undo changes in the tables and in <code>/workspace</code>.</td></tr>
 <tr><th scope="row"><code>/usage</code></th><td>Show session usage.</td></tr>
 <tr><th scope="row"><code>/wasm [SUBCMD]</code></th><td>Inspect WebAssembly modules, effects, replay, and branches.</td></tr>
@@ -448,21 +450,25 @@ walnut import data/expenses.csv</code></pre>
 <p>By default, Walnut asks before it reads a local file for the first time in a conversation. After your approval, it can read files in that conversation. Each file edit and each command needs a separate approval.</p>
 <pre class="plain" data-lang="Terminal"><code>  › Which receipts are missing?
   Read files in "/home/you/wal"?
-    r  Read only · block edits and commands
     y  Allow reads · ask for edits and commands
+    n  Deny
+    r  Read only · block edits and commands
+    yolo  Approve everything in this chat
   Reads cover this chat and its agents. Excerpts go to the model and journal.
-  Enter a choice or press Enter to deny &gt; y</code></pre>
-<p>Read the folder path in the question before you type <code>y</code>. With <code>r</code>, Walnut reads files, but it does not edit files or run commands in this conversation.</p>
+  Approve? [Y/n/r/yolo] &gt; y</code></pre>
+<p>Read the folder path in the question before you press <kbd>Enter</kbd> or type <code>y</code>. With <code>r</code>, Walnut reads files, but it does not edit files or run commands in this conversation.</p>
 <p>Each command and each file edit has its own question. This is the question for a command:</p>
 <pre class="plain" data-lang="Terminal"><code>  › Run git status
   Run in "/home/you/wal"
     git status
   Full account access, including other folders and the network. Output goes to the model.
     y  Approve once
+    n  Deny
     r  Skip · allow folder reads only for this chat
+    yolo  Approve everything in this chat
   Reads cover this chat and its agents. Excerpts go to the model and journal.
-  Enter a choice or press Enter to deny &gt; y</code></pre>
-<p>Type <code>y</code> or <code>yes</code> to approve the command once. Type <code>r</code> to skip the command and to make this conversation read only. Press <kbd>Enter</kbd> to deny the command. For a file edit, the question shows the file, the old text, and the new text. With <code>walnut --review</code>, the question ends with <code>Type yes to approve this action &gt;</code>, and only <code>yes</code> approves.</p>
+  Approve? [Y/n/r/yolo] &gt; y</code></pre>
+<p>Press <kbd>Enter</kbd> or type <code>y</code> to approve the command once. Type <code>n</code> to deny the command. Type <code>r</code> to skip the command and to make this conversation read only. Type <code>yolo</code> to approve the command and to stop the questions in this conversation. <code>/permissions ask</code> restores the questions. For a file edit, the question shows the file, the old text, and the new text. With <code>walnut --review</code>, the question ends with <code>Approve? [Y/n/yolo] &gt;</code>.</p>
 <div class="table-wrap wide">
 <table>
 <caption>Access for each starting flag</caption>
@@ -764,13 +770,13 @@ walnut mcp call calculator add '{"a": 2, "b": 3}'</code></pre>
   › Use the calculator to add 2 and 3.
   Walnut asks to use MCP server calculator: call add (read-only hint) with {"a":2,"b":3}?
   The server runs with your user access. The result goes to the model.
-  Type yes to approve this action &gt; yes
+  Approve? [Y/n/yolo] &gt; y
   Walnut   2.5s
   2 + 3 = 5.</code></pre>
 <p>This is an example. Your times and the text of the answer are different. Walnut writes your approval and the result of the call to the journal.</p>
 <aside class="callout caution">
 <p class="callout-title">Caution</p>
-<p>An MCP server runs with the permissions of your account. Its results go to the model provider. Register only servers that you trust. Read the question before you type <code>yes</code>.</p>
+<p>An MCP server runs with the permissions of your account. Its results go to the model provider. Register only servers that you trust. Read the question before you press <kbd>Enter</kbd>.</p>
 </aside>
 <h4>Commands</h4>
 <p>Type the commands in a shell, after <code>walnut</code>. The two commands that start with a slash are for a conversation.</p>
@@ -1888,7 +1894,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tbody>
 <tr><th scope="row"><code>local</code></th><td>Reads of local files.</td><td>Your <code>yes</code> in a conversation. Also <code>--allow-local</code>, <code>--review</code>, or <code>--yolo</code>.</td></tr>
 <tr><th scope="row"><code>review</code></th><td>Edits and commands, each with your approval.</td><td><code>--review</code>.</td></tr>
-<tr><th scope="row"><code>yolo</code></th><td>Edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td><code>--yolo</code>.</td></tr>
+<tr><th scope="row"><code>yolo</code></th><td>Edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td><code>--yolo</code>. Also <code>yolo</code> at a question or <code>/permissions yolo</code> in a conversation.</td></tr>
 <tr><th scope="row"><code>destructive</code></th><td>SQL changes that have no undo, by the model.</td><td><code>--allow-destructive</code> or <code>--yolo</code>.</td></tr>
 <tr><th scope="row"><code>delivery</code></th><td>Webhooks and messages to peers.</td><td><code>--allow-delivery</code>.</td></tr>
 </tbody>
@@ -2143,7 +2149,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>/new</code></th><td>Start a conversation in this workspace.</td></tr>
 <tr><th scope="row"><code>/info</code></th><td>Show the workspace path, schema, size, counts, and latest managed backup.</td></tr>
 <tr><th scope="row"><code>/fresh</code></th><td>Back up this workspace and start from defaults after confirmation.</td></tr>
-<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access.</td></tr>
+<tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access. <code>/permissions yolo</code> stops the questions in this conversation.</td></tr>
 <tr><th scope="row"><code>/rate ID good|bad LESSON</code></th><td>Rate a team budget.</td></tr>
 <tr><th scope="row"><code>/remember TEXT</code></th><td>Save a preference.</td></tr>
 <tr><th scope="row"><code>/result JOB</code></th><td>Read a job result.</td></tr>

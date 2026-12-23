@@ -1,0 +1,101 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'asked']})"
+      },
+      "id": "asked"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'same-turn']})"
+      },
+      "id": "same-turn"
+    },
+    {
+      "text": "first done"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'next-turn']})"
+      },
+      "id": "next-turn"
+    },
+    {
+      "text": "second done"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'asks-again']})"
+      },
+      "id": "asks-again"
+    },
+    {
+      "text": "third done"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'new-chat']})"
+      },
+      "id": "new-chat"
+    },
+    {
+      "text": "fourth done"
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "go"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "yolo"
+        ],
+        [
+          "first done",
+          "again"
+        ],
+        [
+          "second done",
+          "/permissions ask"
+        ],
+        [
+          "require approval",
+          "more"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "n"
+        ],
+        [
+          "third done",
+          "/permissions yolo"
+        ],
+        [
+          "YOLO",
+          "/new"
+        ],
+        [
+          "exit",
+          "last"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "n"
+        ],
+        [
+          "fourth done",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

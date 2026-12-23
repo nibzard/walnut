@@ -147,7 +147,7 @@ Inside the chat, these commands are available:
 | `/memory`, `/remember TEXT`, `/forget ID` | Inspect, save, or remove preferences |
 | `/clock` | Show local time, Coordinated Universal Time (UTC), and Unix time |
 | `/history` and `/skill NAME` | Review recent questions or read a skill |
-| `/permissions [read\|ask]` and `/files [PATH]` | Change local access and inspect files |
+| `/permissions [read\|ask\|yolo]` and `/files [PATH]` | Change local access and inspect files |
 | `/fs [PATH]` | List the files of `/workspace`, or read one file |
 | `/wasm [SUBCMD]` | Inspect WebAssembly modules, effects, replay, and branches |
 | `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
@@ -235,9 +235,11 @@ You can also choose at the first local prompt.
   Walnut mounts the checkout read-only and isolates the command from the network.
   Ask for one file to narrow a large diff.
 - Type `r` for the same read-only access. Walnut skips a pending command or edit.
-- Type `y` or `yes` to allow folder reads for the chat or approve the displayed
-  command or edit once.
-- Press Enter to deny the request.
+- Press Enter or type `y` to allow folder reads for the chat or approve the
+  displayed command or edit once.
+- Type `n` or press Ctrl+C to deny the request.
+- Type `yolo` to approve the request and all later requests in this chat.
+  See [Skip approvals for trusted work](#skip-approvals-for-trusted-work).
 
 Use `/permissions` to check access. Use `/permissions ask` to restore prompts
 for new requests. Starting a new chat, switching chats, or exiting clears
@@ -267,7 +269,8 @@ displayed text, including when multiple files share a response.
 
 Use `walnut --review` to enable local reads and review each proposed
 edit or command in interactive chat. Try “Show the current Git branch.”
-Read the proposed arguments or replacement text. Type `yes` to proceed.
+Read the proposed arguments or replacement text. Press Enter to proceed, or
+type `n` to deny.
 Walnut can create a text file or replace one unique passage in an existing
 file up to 1 MB. It checks for changes before replacing the file.
 
@@ -499,6 +502,11 @@ over the network. The built-in webhook queue still requires `--allow-delivery`.
 The flag applies to new turns in this process, including new chats. Restart
 without the flag to restore prompts. Resumed turns and background workers
 do not inherit automatic approval. Schedules you create remain queued.
+
+In a chat that started without the flag, type `yolo` at an approval prompt or
+run `/permissions yolo`. The grant covers the current turn and later turns of
+that chat. Use `/permissions ask` to restore prompts. A new chat, a switch to
+another chat, or an exit also clears the grant.
 
 ## Teach Walnut
 

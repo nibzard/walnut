@@ -1,0 +1,69 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'enter']})"
+      },
+      "id": "enter"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'letter']})"
+      },
+      "id": "letter"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'no']})"
+      },
+      "id": "no"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'typo']})"
+      },
+      "id": "typo"
+    },
+    {
+      "text": "first done"
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "go"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          ""
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "y"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "n"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "nope"
+        ],
+        [
+          "Enter one of the choices.",
+          "n"
+        ],
+        [
+          "first done",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

@@ -90,7 +90,7 @@ DECLINED = "error: MCP call declined. Do not retry"
 STOPPED = "interrupted · use walnut run --session stop --resume"
 ANSWER = {"content": [{"text": "5", "type": "text"}], "isError": False, "structuredContent": {"result": 5}}
 PICK = r"Choose 1-3 > "
-APPROVE = r"Type yes to approve this action > "
+APPROVE = r"Approve\? \[Y/n/yolo\] > "
 FINAL = {"text": "after the call"}
 NEWEST = "SELECT session FROM _log WHERE session LIKE 'agent-team-%' AND kind='model' ORDER BY id DESC LIMIT 1"
 

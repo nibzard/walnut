@@ -23,7 +23,7 @@ from fake_provider import serve
 RESULTS = []
 BINARY = None
 RUNTIME = Path(os.environ.get("WALNUT_CPYTHON_WASM") or Path.home() / ".cache/walnut/cpython-wasi")
-QUESTION = "Enter a choice or press Enter to deny"
+QUESTION = r"Approve\? \[Y/n/r(/g)?/yolo\] >"
 READ_ONLY = "error: Local files are read only. Use read_local and search_local. Do not retry commands or edits."
 PATH_REASON = "use a relative path without hidden names or parent traversal"
 NO_ACCESS = "error: start chat with walnut --allow-local"
@@ -319,10 +319,10 @@ def delegation():
     plans = {
         "y": readers | {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("The first researchers are done."),
                         ("parent", 3): delegate(["Read notes.txt"]), ("parent", 4): text("The second researchers are done.")},
-        "": {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("The researchers are done.")},
+        "n": {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("The researchers are done.")},
         "r": readers | {("parent", 1): delegate(["Read notes.txt"]), ("parent", 2): text("The researchers are done.")},
     }
-    for answer in ("y", "", "r"):
+    for answer in ("y", "n", "r"):
         lab = Lab()
         try:
             (lab.work / "notes.txt").write_text("alpha beta gamma\n")
@@ -348,7 +348,7 @@ def delegation():
                 chat.take()
                 check("the same chat asks once for local delegation", chat.seen.count("Read files in") == 1
                       and lab.rows("select id,state from _team_tasks order by id") == [(1, "done"), (2, "done")], chat.seen[-500:])
-            elif answer == "":
+            elif answer == "n":
                 check("a denial starts no researcher and gives a reason",
                       lab.outputs() == [NO_RESEARCHERS] and lab.rows("select id from _team_tasks") == []
                       and lab.rows("select task from _team_roots") == [] and len(model.keys) == 1, f"{lab.outputs()} {model.keys}")
@@ -562,20 +562,20 @@ def denials():
                       f'Run in "{lab.work}"' in asked and "echo hello-perm" in asked
                       and "Full account access, including other folders and the network. Output goes to the model." in asked
                       and "y  Approve once" in asked, asked[-500:])
-                chat.send("")
+                chat.send("n")
                 chat.wait(QUESTION, 30)
                 asked = chat.take()
                 check("after a grant of reads an edit asks before the file changes",
                       f'Write "notes.txt" in "{lab.work}"' in asked and 'Replace "alpha"' in asked and 'With "beta"' in asked
                       and (lab.work / "notes.txt").read_text() == "alpha\n", asked[-500:])
-                chat.send("")
+                chat.send("n")
             else:
                 chat.take()
             chat.wait(re.escape("finished"), 120, quiet=2.5)
             text_out = chat.take()
             outputs = lab.outputs()
             if answer == "y":
-                check("Enter declines the command and the edit and nothing changes",
+                check("n declines the command and the edit and nothing changes",
                       outputs == ["alpha\n", "error: command declined", "error: edit declined"]
                       and (lab.work / "notes.txt").read_text() == "alpha\n"
                       and lab.rows("select body from _log where kind='permissions'") == [('["local"]',)]
@@ -583,7 +583,7 @@ def denials():
             else:
                 check("read only refuses a command and an edit with a reason and no question",
                       outputs == ["alpha\n", READ_ONLY, READ_ONLY] and (lab.work / "notes.txt").read_text() == "alpha\n"
-                      and QUESTION not in text_out and "Local files · read only · /permissions ask to reset" in chat.seen, f"{outputs} {text_out[-300:]}")
+                      and not re.search(QUESTION, text_out) and "Local files · read only · /permissions ask to reset" in chat.seen, f"{outputs} {text_out[-300:]}")
         finally:
             lab.close()
 

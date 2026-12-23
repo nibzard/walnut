@@ -650,6 +650,11 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                 return Err("interrupted".into());
             }
             check_owner(db, session, &owner)?;
+            if crate::local::with(|a| a.escalated == Some(turn)) {
+                let tx = owned(db, session, &owner)?;
+                crate::local::escalate(&tx, session, turn)?;
+                tx.commit()?;
+            }
             let action = step(db, session, turn, &owner, assignment)?;
             match action {
                 Next::Continue => (),

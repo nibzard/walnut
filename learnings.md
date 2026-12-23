@@ -2026,3 +2026,16 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   for them. Use `team::delegated` to find delegated work.
 - Luna replies with a missing answer lost their usage row. They now keep
   it.
+
+## 2026-12-23 — Approval prompts
+
+- Enter approves at each approval prompt of a chat. `n`, Ctrl+C, and the end
+  of the input deny. An unknown answer asks again.
+- Enter approves, so Walnut discards the keys that you typed before the
+  prompt appeared. Without this, an early Enter could approve a command that
+  you did not read.
+- `yolo` at a prompt or `/permissions yolo` applies to the current turn.
+  Automatic approval needs the grant in the process and in the journal of the
+  turn. Walnut therefore adds a `permissions` row to the open turn.
+- A smoke case can drive a chat in a terminal. Give `chat` a list of pairs:
+  the text to wait for and the line to send. See `approve-yolo`.

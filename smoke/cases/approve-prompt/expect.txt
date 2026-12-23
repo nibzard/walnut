@@ -1,0 +1,10 @@
+2	enter	Exit 0
+enter
+
+2	letter	Exit 0
+letter
+
+2	no	error: command declined
+2	typo	error: command declined
+2	approved	"enter"
+2	approved	"letter"

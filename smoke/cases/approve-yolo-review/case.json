@@ -1,0 +1,64 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'asked']})"
+      },
+      "id": "asked"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'same-turn']})"
+      },
+      "id": "same-turn"
+    },
+    {
+      "text": "first done"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('command', {'argv': ['echo', 'asks-again']})"
+      },
+      "id": "asks-again"
+    },
+    {
+      "text": "second done"
+    }
+  ],
+  "turns": [
+    {
+      "flags": [
+        "--review"
+      ],
+      "chat": [
+        [
+          "exit",
+          "go"
+        ],
+        [
+          "[Y/n/yolo] > ",
+          "yolo"
+        ],
+        [
+          "first done",
+          "/permissions ask"
+        ],
+        [
+          "require approval",
+          "more"
+        ],
+        [
+          "[Y/n/yolo] > ",
+          ""
+        ],
+        [
+          "second done",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "replies": [
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('read_local', {'path': 'notes.txt'})"
+      },
+      "id": "read"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('schedule', {'prompt': 'Check the notes', 'after': 3600})"
+      },
+      "id": "schedule"
+    },
+    {
+      "exec": {
+        "language": "python",
+        "code": "request('edit_local', {'path': 'notes.txt', 'old': 'alpha', 'new': 'beta'})"
+      },
+      "id": "edit"
+    },
+    {
+      "text": "all done"
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "go"
+        ],
+        [
+          "[Y/n/r/yolo] > ",
+          "yolo"
+        ],
+        [
+          "all done",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

@@ -200,7 +200,7 @@ STATE['plan'] = [('exec', 'python', 'request("read_local", {"path": "examples/me
 first_line = (WORK / 'examples/meeting-notes.txt').read_text().splitlines()[0][:30]
 STATE['plan'] = [('exec', 'python', 'request("read_local", {"path": "examples/meeting-notes.txt"})'), ('final', 'I read the notes.')]
 send('Read examples/meeting-notes.txt and tell me the first line.')
-got_prompt = read_until(r'deny >\s*$', 40)
+got_prompt = read_until(r'yolo\] >\s*$', 40)
 out = take()
 show('the approval question', out, 700)
 check('Walnut asks before the first read of a local file', got_prompt and 'Read files in' in out and str(WORK) in out, out[-400:])
@@ -219,7 +219,7 @@ check('/permissions shows the approved folder', 'Local folder' in out and str(WO
 
 STATE['plan'] = [('final', 'The notes say hello.')]
 send('Read it again, please')
-got_prompt = read_until(r'deny >\s*$', 40)
+got_prompt = read_until(r'yolo\] >\s*$', 40)
 out = take()
 check('the second read needs no new approval', not got_prompt and 'The notes say hello.' in out, out[-400:])
 

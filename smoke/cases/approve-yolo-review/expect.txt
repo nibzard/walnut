@@ -1,0 +1,15 @@
+2	asked	Exit 0
+asked
+
+2	same-turn	Exit 0
+same-turn
+
+14	asks-again	Exit 0
+asks-again
+
+2	permissions	["local","review"]
+2	permissions	["local","review","yolo"]
+2	approved	"asked"
+2	approved	"same-turn"
+14	permissions	["local","review"]
+14	approved	"asks-again"
