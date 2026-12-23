@@ -1,0 +1,21 @@
+{
+  "setup": "CREATE TABLE nights(day TEXT PRIMARY KEY, minutes INTEGER) STRICT; INSERT INTO nights VALUES ('2026-07-01',NULL),('2026-07-02',390),('2026-07-03',420);",
+  "turns": [
+    {"session":"a", "prompt":"Count nights with less than 420 recorded minutes."},
+    {"session":"b", "prompt":"Count nights with less than 450 recorded minutes."},
+    {"args":["sql", "UPDATE nights SET minutes=400 WHERE day='2026-07-01'"]},
+    {"session":"c", "prompt":"Count nights with less than 420 recorded minutes again."},
+    {"args":["sql", "ALTER TABLE nights RENAME COLUMN minutes TO hours"]},
+    {"session":"d", "prompt":"Test whether the old 420 minute skill still applies."}
+  ],
+  "replies": [
+    {"id":"one", "exec":{"language":"reads", "code":"SELECT count(*) FROM nights WHERE minutes < 420"}},
+    {"text":"One."},
+    {"id":"two", "exec":{"language":"reads", "code":"SELECT count(*) FROM nights WHERE minutes < 450"}},
+    {"text":"Two."},
+    {"id":"reuse", "exec":{"language":"skill", "code":"nights-filter-d7764465c629 420"}},
+    {"text":"Two after correction."},
+    {"id":"changed", "exec":{"language":"skill", "code":"nights-filter-d7764465c629 420"}},
+    {"text":"Cannot reuse after the schema change."}
+  ]
+}

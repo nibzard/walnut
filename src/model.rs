@@ -121,6 +121,15 @@ fn request(
                 if (200..300).contains(&status) {
                     return Ok(text);
                 }
+                if status == 429
+                    && (text.contains("insufficient_quota")
+                        || text.contains("credit_balance_exhausted"))
+                {
+                    return Err(
+                        "API quota exhausted (credit balance empty). Add credits or switch /model, then run /resume."
+                            .into(),
+                    );
+                }
                 if attempt + 1 == tries || (status < 500 && !matches!(status, 408 | 409 | 429)) {
                     return Err(format!("{status} {}", crate::local::clip(&text, 500)).into());
                 }
@@ -506,7 +515,7 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
     text.push_str(&format!("Turn permissions: {permissions}"));
     let assignment = crate::team::assigned(db, session)?;
     if crate::store::cfg(db, "team_max_agents", 5)? > 0 && !assignment {
-        text.push_str(" You can delegate independent tasks or consult another agent (team skill). Respect requested limits and check _team_tasks before repeating work.");
+        text.push_str(" You can delegate independent tasks or consult another agent (team skill). Respect requested limits and check _team_tasks before repeating work. Delegated workers are read-only on host files inside the launch folder (no commands, no host edits, no parent traversal); use isolate=True for SQLite + /workspace branches.");
         let worker_model: Option<String> = db
             .scalar::<Option<String>>("SELECT nullif(v,'') FROM _config WHERE k='team_model'", [])
             .optional()?

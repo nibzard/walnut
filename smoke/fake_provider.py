@@ -127,6 +127,17 @@ class Handler(BaseHTTPRequestHandler):
             server.release.wait(reply["pause"])
             return
         if reply.get("status"):
+            if "body" in reply:
+                raw = json.dumps(reply["body"]).encode()
+                self.send_response(reply["status"])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                try:
+                    self.wfile.write(raw)
+                except BrokenPipeError:
+                    pass
+                return
             self.send_error(reply["status"])
             return
         self.send(dict(output=[item(reply)], usage=reply.get("usage", dict(input_tokens=100, output_tokens=10))))

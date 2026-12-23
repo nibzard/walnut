@@ -2110,3 +2110,18 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
 - A parent turn releases its lease while it waits for delegated tasks. The
   check follows `_team_waits` to the leases of the children at each depth.
 - Open: in that wait, `/resume` in a second process can take over the turn.
+
+## Personal examples — 2026-12-23
+
+- [Two missing nights](examples/health/) reduced the recorded total from
+  49 to 35 hours. The observed mean stayed at seven. Compare coverage
+  before comparing outcomes. Check headers separately from table names:
+  the same `c2` column can describe minutes or hours.
+- [A scripted threshold](smoke/cases/sleep-reuse/) reads the corrected
+  value and rejects the renamed column. Three transformation checks are
+  not proof of the user's intent. `/overview` counts executions by skill
+  and version, not lessons learned or correct answers.
+- An import canary disappears from the
+  artifact list after undo. Its filename remains in the owner log and
+  the earlier snapshot retains its contents. Test and document recovery
+  separately from deletion.

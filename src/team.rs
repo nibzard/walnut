@@ -911,7 +911,8 @@ fn fail(
             params![message, task],
         )
         .optional()?;
-    let stop = attempts.is_some_and(|n| e.is::<Stop>() || n >= 3);
+    let stop = attempts
+        .is_some_and(|n| e.is::<Stop>() || n >= 3 || message.contains("API quota exhausted"));
     if stop {
         if let Some((session, draft)) = session.zip(draft) {
             runtime::log(&tx, session, turn, "model", &draft)?;

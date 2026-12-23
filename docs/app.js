@@ -310,6 +310,25 @@
     closedBeforePrint = [];
   });
 
+  const picker = document.querySelector(".story-picker");
+  const stories = [...document.querySelectorAll(".story")];
+  const selectStory = (index) => {
+    stories.forEach((story, i) => {
+      story.hidden = i !== index;
+      picker.children[i].setAttribute("aria-pressed", String(i === index));
+    });
+  };
+  stories.forEach((story, index) => {
+    const button = document.createElement("button");
+    button.className = "button";
+    button.type = "button";
+    button.textContent = story.dataset.label;
+    button.setAttribute("aria-controls", story.id);
+    button.addEventListener("click", () => selectStory(index));
+    picker.append(button);
+  });
+  selectStory(0);
+
   buildToc();
   addPartNavigation();
   addAnchors();

@@ -1,0 +1,12 @@
+id,day,merchant,kind,eur_cents
+M1,2026-05-01,Cloud,subscription,800
+M2,2026-05-03,Radio,subscription,500
+M3,2026-05-07,Market,purchase,8000
+M4,2026-05-10,Books,purchase,2200
+J1,2026-06-01,Cloud,subscription,1100
+J2,2026-06-03,Radio,subscription,500
+J3,2026-06-07,Market,purchase,8500
+J3,2026-06-07,Market,purchase,8500
+J4,2026-06-10,Books,purchase,1800
+J5,2026-06-12,Books,refund,-1200
+J6,2026-06-15,Savings,transfer,50000

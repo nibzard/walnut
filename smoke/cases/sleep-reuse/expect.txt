@@ -1,0 +1,9 @@
+2	[1] count(*)
+1
+9	[1] count(*)
+2
+16	[1] count(*)
+2
+24	error: stale learned skill, inspect the schema and run a fresh read
+nights-filter-d7764465c629	SELECT count(*) FROM nights WHERE minutes < :value	3	schema changed
+nights-filter-d7764465c629	420	1

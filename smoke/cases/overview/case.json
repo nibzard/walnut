@@ -1,0 +1,8 @@
+{
+  "setup": "INSERT INTO _skill_runs(turn,call_id,skill,version,ok) VALUES(1,'a','monthly-review','11111111',1),(2,'b','monthly-review','11111111',0),(3,'c','monthly-review','22222222',1);",
+  "replies": [],
+  "turns": [
+    {"chat": [["exit", "/overview"], ["/show TURN", "/exit"]],
+     "contains": ["Try /attach PATH", "monthly-review", "11111111", "22222222", "failed", "completed", "Schedules"]}
+  ]
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Walnut documentation</title>
-<meta name="description" content="How to use Walnut, a durable agent that turns repeated work into code, and how its parts work together.">
+<meta name="description" content="Try Walnut with fictional health, spending and work records. Learn how to check answers, save calculations and delegate recurring tasks.">
 <link rel="icon" type="image/svg+xml" href="../icon.svg">
 <link rel="stylesheet" href="styles.css">
 <script>document.documentElement.className="js";</script>
@@ -56,14 +56,53 @@
 <main id="content">
 <header class="hero" id="top">
 <h1>Walnut</h1>
-<p class="lead">Walnut is an agent with a durable environment. It extends its own capabilities with verified skills, coordinates teams of agents, and inspects their histories. It compiles repeated work into SQL and WebAssembly, so what the model works out once runs again as code.</p>
+<p class="lead"><strong>A personal AI agent that learns how you work.</strong> Give Walnut files and a goal. Check what changed, see the evidence and reuse calculations with new data.</p>
 <div class="actions">
 <a class="button primary" href="#get-started">Get started</a>
+<a class="button" href="#stories">Try an example</a>
 <a class="button" href="#what-is-walnut">How it works</a>
 </div>
-<pre data-lang="sh"><code>cargo build --release --locked
-export OPENAI_API_KEY="your-key"
-./target/release/walnut --allow-local "What files are in examples/?"</code></pre>
+<section id="stories" aria-labelledby="stories-title">
+<h2 id="stories-title">What would you like to check?</h2>
+<p>Fictional data, checked with local SQL. These findings are not model transcripts. Run a command from the repository root with Python 3 and Walnut on your PATH.</p>
+<div class="actions story-picker" role="group" aria-label="Choose an example"></div>
+<article class="story" id="story-work" data-label="Work">
+<h3>Work</h3>
+<pre data-lang="Prompt"><code>Check the payment reminder in the meeting notes against the invoices. What should I verify before contacting anyone? Do not send anything.</code></pre>
+<p><strong>Check the recipient first.</strong> The note pairs Atlas Logistics with 2026-008. That €1,300 invoice belongs to Lumen Books. Atlas has invoice 2026-009 for €700. Confirm which reminder was intended.</p>
+<pre data-lang="sh"><code>walnut --db ./work.db run --text --attach examples/meeting-notes.txt --attach examples/invoices.json "Check the payment reminder."</code></pre>
+<a href="https://github.com/nibzard/walnut/tree/main/examples/work">Inspect the work example</a>
+</article>
+<article class="story" id="story-health" data-label="Health">
+<h3>Health</h3>
+<pre data-lang="Prompt"><code>Why did my sleep get worse in the last seven days of the activity log? Check coverage against the preceding seven days and explain what the records cannot tell us.</code></pre>
+<p><strong>Two nights are missing.</strong> Recorded sleep fell from 49 to 35 hours. Coverage fell from seven nights to five. Both averages are seven hours per recorded night. July 1 and 4 are unknown, not zero.</p>
+<pre data-lang="sh"><code>walnut --db ./health.db run --text --attach examples/health/sleep.csv "Why did my sleep get worse last week?"</code></pre>
+<a href="https://github.com/nibzard/walnut/tree/main/examples/health">Inspect the health example</a>
+</article>
+<article class="story" id="story-finance" data-label="Finance">
+<h3>Finance</h3>
+<pre data-lang="Prompt"><code>Did my spending jump in June? Use my budget and goals. Check for duplicate IDs, transfers and refunds. Which services need review?</code></pre>
+<p><strong>Spending fell by €8.</strong> Exclude a €500 transfer, count transaction J3 once and include a €12 refund. May was €115; June was €107. The Cloud subscription still went up €3 a month.</p>
+<pre data-lang="sh"><code>walnut --db ./finance.db run --text --attach examples/finance/transactions.csv "Why did spending jump in June?"</code></pre>
+<a href="https://github.com/nibzard/walnut/tree/main/examples/finance">Inspect the finance example</a>
+</article>
+<article class="story" id="story-research" data-label="Research">
+<h3>Research</h3>
+<pre data-lang="Prompt"><code>Which library branches should the newsletter list, and when? Cite the sources and distinguish a draft from an adopted decision.</code></pre>
+<p><strong>The newest document repeats an old proposal.</strong> The May 20 draft says all branches open June 7. The May 18 decision covers only North and South, from June 14. Check the draft before publication.</p>
+<pre data-lang="sh"><code>walnut --db ./research.db run --text --attach examples/research/source-a.md --attach examples/research/source-b.md --attach examples/research/source-c.md "Which opening date should we publish?"</code></pre>
+<a href="https://github.com/nibzard/walnut/tree/main/examples/research">Inspect the research example</a>
+</article>
+<article class="story" id="story-learning" data-label="Learning">
+<h3>Learning</h3>
+<pre data-lang="Prompt"><code>Which topic needs practice? Apply my study notes and show how you weighted the quizzes.</code></pre>
+<p><strong>Practice fractions first.</strong> Averaging the two quiz percentages gives 80%. But only 8 of 12 answers were correct (66.7%). The target applies to questions, not attempts.</p>
+<pre data-lang="sh"><code>walnut --db ./learning.db run --text --attach examples/learning/quiz-results.csv "Which topic needs practice?"</code></pre>
+<a href="https://github.com/nibzard/walnut/tree/main/examples/learning">Inspect the learning example</a>
+</article>
+<p><strong>Before you use your own files:</strong> A local database does not mean local inference. Questions can send data and excerpts to model providers. Use synthetic health records only. <a href="https://github.com/nibzard/walnut/blob/main/docs/privacy.md">Review data flows</a>.</p>
+</section>
 </header>
 
 <nav class="jump" aria-labelledby="jump-tasks">
@@ -257,40 +296,15 @@ walnut --help</code></pre>
 <p>The build writes <code>target/release/walnut</code>. <code>walnut --help</code> shows the commands for a conversation and for <code>walnut run</code>. <code>walnut --help-all</code> lists all the commands in three groups: conversation, workspace, and automation.</p>
 <p>Walnut downloads the Python interpreter on the first Python script. It stores the interpreter in <code>~/.cache/walnut/cpython-wasi</code>. See <a href="#troubleshooting">Troubleshooting</a> if the download fails.</p>
 <p>Put each flag before the prompt. A flag after the prompt becomes part of your message.</p>
-<pre data-lang="sh"><code>walnut --allow-local "What files are in examples/?"</code></pre>
+<pre data-lang="sh"><code>walnut run --text --attach examples/expenses.csv "Count the expenses."</code></pre>
 </section>
 
 <section class="chapter" aria-labelledby="first-five-minutes">
 <h3 id="first-five-minutes">First five minutes</h3>
-<p>This walk-through opens a conversation and asks two questions. Each turn calls the models and uses tokens.</p>
-<ol>
-<li>Run <code>walnut</code> to open a conversation.</li>
-<li>Type <code>What files are in examples/</code> and press <kbd>Enter</kbd>.</li>
-<li>Walnut asks for permission to read local files. Read the question, then type <code>y</code>.</li>
-<li>Ask: <code>Read examples/meeting-notes.txt and examples/travel-policy.md. Which receipts are missing?</code></li>
-<li>Type <code>/usage</code> to see the calls and tokens of this conversation.</li>
-<li>Type <code>/exit</code> to return to the shell.</li>
-</ol>
-<pre class="plain" data-lang="Terminal"><code>$ walnut
-  ◐  Walnut   gpt-6.2-sol · effort auto
-  20261213-203136-b4ec  ·  /home/you/.walnut.db
-  Local access · ask first · /permissions read for read-only access
-  /  commands   /new  fresh chat   Tab  complete   Ctrl+D  exit
-
-  › What files are in examples/
-  Read files in "/home/you/wal"?
-    y  Allow reads · ask for edits and commands
-    n  Deny
-    r  Read only · block edits and commands
-    g  Read only with Git status, history and diffs, including hidden tracked files
-    yolo  Approve everything in this chat
-  Reads cover this chat and its agents. Excerpts go to the model and journal.
-  Approve? [Y/n/r/g/yolo] &gt; y
-  ⠸ Working in SQLite · 4s
-  Walnut   5.2s
-  examples/ contains five files: expenses.csv, expenses.xlsx, invoices.json, meeting-notes.txt, and travel-policy.md.
-  0 agents · 3 calls · 4,062 tokens · 0 cached · 4,062 uncached</code></pre>
-<p>This is an example. Your times and token counts are different. The line with <code>g</code> appears when you start Walnut in a Git repository on a computer that has Bubblewrap and Git.</p>
+<p>Try the <a href="#stories">offline checks</a> first. No model key is needed. Add <code>--keep</code> to the demo command to get a new workspace and a command to open it later.</p>
+<p>For a live comparison, set your model key and choose an unused database path. Attach only the two sample files. This call uses tokens and can transmit file contents.</p>
+<pre data-lang="sh"><code>walnut --db ./reminders.db run --text --attach examples/meeting-notes.txt --attach examples/invoices.json "Check the payment reminder against the invoices. What should I verify before contacting anyone? Do not send anything."</code></pre>
+<p>Look for the difference between the note and the customer on invoice 2026-008. Open <code>walnut --db ./reminders.db</code>. Use <code>/overview</code> for workspace counts, recent skill runs and artifact IDs. Use <code>/sessions</code> to find the run, <code>/switch ID</code> to select it, then <code>/history</code> and <code>/show TURN</code> to inspect the work. Type <code>/exit</code> to leave.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Line at the start</th><th scope="col">Meaning</th></tr></thead>
@@ -401,6 +415,7 @@ walnut import data/expenses.csv</code></pre>
 <thead><tr><th scope="col">Command</th><th scope="col">It does</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>/new</code></th><td>Start a conversation in this workspace.</td></tr>
+<tr><th scope="row"><code>/overview</code></th><td>Review counts, recent skill versions and saved files. Completed runs are not proof of correctness.</td></tr>
 <tr><th scope="row"><code>/info</code></th><td>Show the workspace path, schema, size, counts, and latest managed backup.</td></tr>
 <tr><th scope="row"><code>/fresh</code></th><td>Back up this workspace and start from defaults after confirmation.</td></tr>
 <tr><th scope="row"><code>/sessions</code></th><td>Show recent conversations.</td></tr>

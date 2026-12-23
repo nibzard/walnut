@@ -14,6 +14,16 @@ work from the steps it already committed. SQLite is the workspace for
 that work. See the [product and architecture spec](../../../walnut-spec.html)
 for the current design.
 
+## User outcomes
+
+Help people understand their information, finish useful work and delegate
+repeated responsibilities. Challenge an assumption when records conflict
+or coverage is incomplete. Preserve the evidence, explain what remains
+unknown and keep the user in control of sharing and schedules.
+
+Demonstrate these outcomes with [tested fictional examples](../../../examples/README.md).
+Keep domain rules in inspectable procedures, not in the general runtime.
+
 ## Principles
 
 Every recurring task is an opportunity to turn inference into computation.

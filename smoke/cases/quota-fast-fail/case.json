@@ -1,0 +1,28 @@
+{
+ "replies": [
+  {
+   "status": 429,
+   "body": {
+    "error": {
+     "code": "credit_balance_exhausted",
+     "type": "insufficient_quota",
+     "message": "You have no credits remaining."
+    }
+   }
+  },
+  {
+   "text": "Resumed cleanly."
+  }
+ ],
+ "turns": [
+  {
+   "session": "quota",
+   "prompt": "Check my files.",
+   "status": 1
+  },
+  {
+   "args": ["resume"],
+   "status": 0
+  }
+ ]
+}

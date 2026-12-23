@@ -28,6 +28,7 @@ const COMMON: &[(&str, &str)] = &[
     ("/model", "Choose the workspace model and reasoning effort"),
     ("/new", "Start a conversation in this workspace"),
     ("/info", "Inspect this workspace"),
+    ("/overview", "Review workspace activity and skill runs"),
     ("/fresh", "Back up this workspace and start from defaults"),
     ("/sessions", "Show recent conversations"),
     ("/switch ID", "Open a conversation"),
@@ -530,6 +531,16 @@ impl Chat<'_> {
             .tuple("SELECT json_extract(u.body,'$'),(SELECT json_extract(e.body,'$.answer') FROM _log e WHERE e.session=u.session AND e.turn=u.id AND e.kind='end') FROM _log u WHERE u.session=? AND u.kind='user' ORDER BY u.id DESC LIMIT 1",
                 [&self.session])
             .optional()?;
+        if previous.is_none()
+            && !self
+                .db
+                .scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _log)", [])?
+        {
+            say(
+                MUTED,
+                "  Try /attach PATH with a sample file, then ask what needs checking. Use /overview to review your work.",
+            );
+        }
         if let Some((asked, answer)) = previous {
             say(
                 MUTED,
@@ -1049,6 +1060,12 @@ impl Chat<'_> {
             ("/model", _) => self.model()?,
             ("/team", _) => self.team_config()?,
             ("/info", _) => crate::workspace::info(&self.path)?,
+            ("/overview", _) => {
+                crate::workspace::info(&self.path)?;
+                self.show_if_any(include_str!("../sql/overview.sql"))?;
+                self.show_if_any("SELECT id AS Artifact,name AS File FROM _artifacts ORDER BY id DESC LIMIT 5")?;
+                say(MUTED, "  /skills · /skill NAME · /tasks · /history · /show TURN");
+            }
             ("/new", _) => self.open(None)?,
             ("/sessions", _) => Output::Table.show(&self.db, &crate::owner::SESSIONS, [])?,
             (_, "/switch") => {
