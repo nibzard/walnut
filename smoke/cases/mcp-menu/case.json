@@ -1,0 +1,72 @@
+{
+  "setup": "INSERT INTO _mcp_servers(name,argv) VALUES('alpha','[\"true\"]'),('beta','[\"true\"]'),('gamma','[\"true\"]');",
+  "replies": [],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "/mcp"
+        ],
+        [
+          "Esc close",
+          "2",
+          ""
+        ],
+        [
+          "\u203a  4. Done",
+          "\u001b[A",
+          ""
+        ],
+        [
+          "\u203a  3. [ ] gamma",
+          "\u001b[A",
+          ""
+        ],
+        [
+          "\u203a  2. [x] beta",
+          "\u001b[A",
+          ""
+        ],
+        [
+          "\u203a  1. [ ] alpha",
+          "\r",
+          ""
+        ],
+        [
+          "1. [x] alpha",
+          "\u001b[A",
+          ""
+        ],
+        [
+          "\u203a  3. [ ] gamma",
+          "\u001b[B",
+          ""
+        ],
+        [
+          "\u203a  4. Done",
+          "\u001b[B",
+          ""
+        ],
+        [
+          "\u203a  1. [x] alpha",
+          "\u001b",
+          ""
+        ],
+        [
+          "MCP \u00b7 alpha, beta",
+          "/mcp"
+        ],
+        [
+          "\u203a  1. [x] alpha",
+          "\u0003",
+          ""
+        ],
+        [
+          "MCP \u00b7 alpha, beta",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

@@ -5,8 +5,7 @@ use crate::{Result, local, runtime, store};
 pub use recall::recall;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
-    Cmd, ConditionalEventHandler, Context, Editor, Event, EventContext, EventHandler, Helper,
-    KeyCode, KeyEvent, Modifiers, Movement, RepeatCount,
+    Context, Editor, Helper,
     completion::{Completer, Pair},
     error::ReadlineError,
     history::DefaultHistory,
@@ -421,74 +420,13 @@ fn recent_models(names: &[String]) -> Result<Vec<String>> {
     Ok(latest.into_iter().flatten().map(|(_, name)| name).collect())
 }
 
-struct Choices {
-    labels: Vec<String>,
-    default: usize,
-}
-
-impl ConditionalEventHandler for Choices {
-    fn handle(&self, event: &Event, _: RepeatCount, _: bool, ctx: &EventContext) -> Option<Cmd> {
-        let current = choice_index(ctx.line(), &self.labels).unwrap_or(self.default);
-        let count = self.labels.len();
-        let next = match event.get(0)?.0 {
-            KeyCode::Up => (current + count - 1) % count,
-            KeyCode::Down => (current + 1) % count,
-            _ => return None,
-        };
-        Some(Cmd::Replace(
-            Movement::WholeLine,
-            Some(self.labels[next].clone()),
-        ))
-    }
-}
-
-fn choice_index(line: &str, labels: &[String]) -> Option<usize> {
-    labels.iter().position(|label| label == line).or_else(|| {
-        line.parse::<usize>()
-            .ok()?
-            .checked_sub(1)
-            .filter(|i| *i < labels.len())
-    })
-}
-
 fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result<Option<&'a str>> {
-    say(
-        "1",
-        &format!("  {title} · ↑↓ or number · Enter to confirm · Ctrl+C to cancel"),
-    );
-    let labels: Vec<_> = options
-        .iter()
-        .map(|&(_, label)| label.to_string())
-        .collect();
+    let labels: Vec<&str> = options.iter().map(|&(_, label)| label).collect();
     let marked = options
         .iter()
         .position(|&(value, _)| value == default)
         .unwrap_or(0);
-    for (i, label) in labels.iter().enumerate() {
-        let mark = if i == marked { "›" } else { " " };
-        println!("  {} {:>2}. {label}", paint(GOLD, mark), i + 1);
-    }
-    let mut editor = Editor::<(), DefaultHistory>::new()?;
-    for key in [KeyCode::Up, KeyCode::Down] {
-        editor.bind_sequence(
-            KeyEvent(key, Modifiers::NONE),
-            EventHandler::Conditional(Box::new(Choices {
-                labels: labels.clone(),
-                default: marked,
-            })),
-        );
-    }
-    let Some(line) = readline(editor, "  Choice › ")? else {
-        runtime::INTERRUPT.store(false, Ordering::SeqCst);
-        return Ok(None);
-    };
-    let line = line.trim();
-    let index = if line.is_empty() {
-        marked
-    } else {
-        choice_index(line, &labels).ok_or("choose a listed number")?
-    };
-    Ok(Some(options[index].0))
+    Ok(terminal::menu(title, &labels, marked)?.map(|index| options[index].0))
 }
 
 struct Chat<'a> {
@@ -802,30 +740,34 @@ impl Chat<'_> {
                 let on = !attached(self)?.iter().any(|n| n == name);
                 crate::mcp::attach(&mut self.db, &self.session, name, on)?;
             }
-            None => loop {
-                let on = attached(self)?;
-                let labels: Vec<String> = servers
-                    .iter()
-                    .map(|(n, l)| format!("[{}] {l}", if on.contains(n) { "x" } else { " " }))
-                    .collect();
-                let mut options: Vec<(&str, &str)> = servers
-                    .iter()
-                    .zip(&labels)
-                    .map(|((n, _), l)| (n.as_str(), l.as_str()))
-                    .collect();
-                options.push(("", "Done"));
-                match choose(
-                    "MCP servers for this chat · choose one to attach or detach",
-                    &options,
-                    "",
-                )? {
-                    None | Some("") => break,
-                    Some(choice) => {
-                        let flip = !on.iter().any(|n| n == choice);
-                        crate::mcp::attach(&mut self.db, &self.session, choice, flip)?;
+            None => {
+                let mut marked = servers[0].0.as_str();
+                loop {
+                    let on = attached(self)?;
+                    let labels: Vec<String> = servers
+                        .iter()
+                        .map(|(n, l)| format!("[{}] {l}", if on.contains(n) { "x" } else { " " }))
+                        .collect();
+                    let mut options: Vec<(&str, &str)> = servers
+                        .iter()
+                        .zip(&labels)
+                        .map(|((n, _), l)| (n.as_str(), l.as_str()))
+                        .collect();
+                    options.push(("", "Done"));
+                    match choose(
+                        "MCP servers for this chat · choose one to attach or detach",
+                        &options,
+                        marked,
+                    )? {
+                        None | Some("") => break,
+                        Some(choice) => {
+                            let flip = !on.iter().any(|n| n == choice);
+                            crate::mcp::attach(&mut self.db, &self.session, choice, flip)?;
+                            marked = "";
+                        }
                     }
                 }
-            },
+            }
         }
         let on = attached(self)?;
         say(

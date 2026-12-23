@@ -140,12 +140,167 @@ pub fn width() -> usize {
         .unwrap_or(80)
 }
 
+struct Keys(rustix::termios::Termios);
+
+impl Keys {
+    fn open() -> Result<Keys> {
+        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        let saved = tcgetattr(io::stdin())?;
+        let mut mode = saved.clone();
+        mode.local_modes
+            .remove(LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG);
+        tcsetattr(io::stdin(), OptionalActions::Now, &mode)?;
+        let keys = Keys(saved);
+        keys.wait(true)?;
+        Ok(keys)
+    }
+
+    fn wait(&self, forever: bool) -> Result<()> {
+        use rustix::termios::{OptionalActions, SpecialCodeIndex, tcgetattr, tcsetattr};
+        let mut mode = tcgetattr(io::stdin())?;
+        mode.special_codes[SpecialCodeIndex::VMIN] = forever.into();
+        mode.special_codes[SpecialCodeIndex::VTIME] = (!forever).into();
+        tcsetattr(io::stdin(), OptionalActions::Now, &mode)?;
+        Ok(())
+    }
+
+    fn byte(&self) -> Result<Option<u8>> {
+        let mut byte = [0u8];
+        Ok((rustix::io::read(io::stdin(), &mut byte)? > 0).then_some(byte[0]))
+    }
+
+    fn escape(&self) -> Result<Option<u8>> {
+        self.wait(false)?;
+        let mut last = self.byte()?;
+        if matches!(last, Some(b'[' | b'O')) {
+            loop {
+                last = self.byte()?;
+                if !matches!(last, Some(b'0'..=b'9' | b';')) {
+                    break;
+                }
+            }
+        }
+        self.wait(true)?;
+        Ok(last)
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        let _ =
+            rustix::termios::tcsetattr(io::stdin(), rustix::termios::OptionalActions::Now, &self.0);
+    }
+}
+
+pub fn menu(title: &str, labels: &[&str], start: usize) -> Result<Option<usize>> {
+    let keys = Keys::open()?;
+    let count = labels.len();
+    let (mut at, mut typed, mut drawn) = (start, 0, 0);
+    let mut out = io::stdout();
+    let chosen = loop {
+        let height = rustix::termios::tcgetwinsize(io::stdout()).map_or(0, |w| w.ws_row as usize);
+        let height = if height == 0 { 24 } else { height };
+        let shown = count.min(height.saturating_sub(4).max(1));
+        let first = at.saturating_sub(shown - 1);
+        let room = width().saturating_sub(1);
+        let mut lines = vec![paint("1", &fit(&format!("  {title}"), room))];
+        for (i, label) in labels.iter().enumerate().skip(first).take(shown) {
+            let mark = if i == at { "›" } else { " " };
+            let line = fit(&format!("  {mark} {:>2}. {label}", i + 1), room);
+            lines.push(if i == at { paint(GOLD, &line) } else { line });
+        }
+        lines.push(paint(
+            MUTED,
+            &fit("  ↑↓ move · Enter or number select · Esc close", room),
+        ));
+        clear(&mut out, drawn);
+        drawn = lines.len();
+        write!(out, "{}", lines.join("\n"))?;
+        out.flush()?;
+        let key = match keys.byte() {
+            Ok(key) => key,
+            Err(e)
+                if e.downcast_ref() == Some(&rustix::io::Errno::INTR)
+                    && !crate::runtime::interrupted() =>
+            {
+                continue;
+            }
+            Err(e) => break Err(e),
+        };
+        let number = typed;
+        typed = 0;
+        match key {
+            Some(b'\r' | b'\n') => break Ok(Some(at)),
+            None | Some(3 | 4 | b'q') => break Ok(None),
+            Some(b'k') => at = (at + count - 1) % count,
+            Some(b'j') => at = (at + 1) % count,
+            Some(27) => match keys.escape()? {
+                Some(b'A') => at = (at + count - 1) % count,
+                Some(b'B') => at = (at + 1) % count,
+                None => break Ok(None),
+                _ => (),
+            },
+            Some(digit @ b'0'..=b'9') => {
+                let digit = usize::from(digit - b'0');
+                let wide = number * 10 + digit;
+                let n = if wide <= count { wide } else { digit };
+                if (1..=count).contains(&n) {
+                    at = n - 1;
+                    typed = n;
+                    if n * 10 > count {
+                        break Ok(Some(at));
+                    }
+                }
+            }
+            _ => (),
+        }
+    };
+    clear(&mut out, drawn);
+    out.flush()?;
+    chosen
+}
+
 fn cols(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
+fn urls(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    static URL: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"https?://[^\s<>"`]+"#).unwrap());
+    URL.find_iter(text).map(|found| {
+        let mut url = found.as_str();
+        while let Some(c) = url.chars().last() {
+            let closes = |open: char| url.matches(c).count() > url.matches(open).count();
+            if !match c {
+                ')' => closes('('),
+                ']' => closes('['),
+                '}' => closes('{'),
+                _ => ".,;:!?'*|".contains(c),
+            } {
+                break;
+            }
+            url = &url[..url.len() - c.len_utf8()];
+        }
+        (found.start(), url)
+    })
+}
+
+fn linked(text: &str) -> String {
+    if !color() {
+        return text.into();
+    }
+    let mut out = String::new();
+    let mut end = 0;
+    for (start, url) in urls(text) {
+        out.push_str(&text[end..start]);
+        out.push_str(&format!("\x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\"));
+        end = start + url.len();
+    }
+    out + &text[end..]
+}
+
 fn join(spans: &[(String, String)]) -> String {
-    spans.iter().map(|(t, s)| paint(s, t)).collect()
+    spans.iter().map(|(t, s)| paint(s, &linked(t))).collect()
 }
 
 fn plain(spans: &[(String, String)]) -> String {
@@ -189,7 +344,8 @@ fn wrap(spans: &[(String, String)], width: usize, ellipsis: bool) -> Vec<Spans> 
                 push(&mut line, " ", "");
                 used += 1;
             }
-            if used + size <= width {
+            let link = !ellipsis && word.iter().any(|(t, _)| t.contains("://"));
+            if link || used + size <= width {
                 for (text, style) in word.drain(..) {
                     push(&mut line, text, style);
                 }
@@ -697,7 +853,10 @@ impl Markdown {
 
     fn table(&mut self, grid: Grid) {
         let n = grid.head.len();
-        if self.width >= 66.max(22 * n) {
+        let long = grid.rows.iter().flatten().any(|cell| {
+            urls(&plain(cell)).any(|(_, url)| cols(url) > (self.width / n.max(1)).saturating_sub(4))
+        });
+        if !long && self.width >= 66.max(22 * n) {
             let right: Vec<bool> = grid
                 .align
                 .iter()
@@ -835,7 +994,7 @@ impl Markdown {
             Event::Start(Tag::Strong) => self.styles.push("1"),
             Event::Start(Tag::Strikethrough) => self.styles.push("9"),
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                self.links.push(dest_url.into_string());
+                self.links.push(clean(&dest_url).into_owned());
                 self.styles.push("94");
             }
             Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {

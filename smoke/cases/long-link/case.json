@@ -1,0 +1,35 @@
+{
+  "replies": [
+    {
+      "text": "I created the page. Open [the page](https://example.com/named/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204) to read it."
+    },
+    {
+      "text": "The plain address is https://example.com/plain/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204. That is all."
+    },
+    {
+      "text": "| Page | Address |\n| --- | --- |\n| Test | https://example.com/table/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204 |\n\nThe table is done."
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "one"
+        ],
+        [
+          "(https://example.com/named/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204)",
+          "two"
+        ],
+        [
+          "https://example.com/plain/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204.",
+          "three"
+        ],
+        [
+          "https://example.com/table/43f1f87f2e4181bebb1af361c8618428/a-long-page-name-that-does-not-fit-on-one-line-of-the-terminal?pvs=204",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

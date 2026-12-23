@@ -118,7 +118,7 @@ def talk(command, env, cwd, script, limit):
     os.close(slave)
     seen, text = "", ""
     try:
-        for expected, line in script:
+        for expected, line, *end in script:
             deadline = time.monotonic() + limit
             while expected not in text:
                 if time.monotonic() > deadline or not select.select([master], [], [], limit)[0]:
@@ -128,10 +128,10 @@ def talk(command, env, cwd, script, limit):
                 except OSError:
                     raise RuntimeError(f"chat ended before {expected!r}: {text[-500:]!r}") from None
                 seen += data
-                text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text + data)
+                text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text + data)
             text = ""
             time.sleep(0.3)
-            os.write(master, line.encode() + b"\r")
+            os.write(master, (line + "".join(end or ["\r"])).encode())
         while select.select([master], [], [], limit)[0]:
             try:
                 seen += os.read(master, 65536).decode("utf-8", "replace")

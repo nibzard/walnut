@@ -2047,3 +2047,13 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   the package.
 - Four checks at a time finish all offline checks in under five minutes. Ten
   at a time made one terminal check fail.
+
+## 2026-12-23 — Menus and long links in a chat
+
+- `rustyline` edits one line. A menu on top of it puts the label in the line,
+  and a number after an arrow key then fails. `terminal::menu` reads each key
+  and draws the list again.
+- A terminal joins the parts of a long link only if the terminal wraps the
+  line. A line break or an indent from Walnut cuts the link. `wrap` keeps a
+  link in one piece, and `join` marks it as a hyperlink (OSC 8).
+- A terminal can report a height of zero rows. Use a default height then.
