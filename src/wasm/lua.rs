@@ -122,6 +122,89 @@ pub fn warm_module() {
 pub fn warm_module() {}
 
 #[cfg(feature = "lua")]
+fn instantiate_lua<T: 'static>(store: &mut Store<T>, linker: &Linker<T>) -> Result<Instance> {
+    let eh_instance = Instance::new(&mut *store, &LUA_EH_MODULE, &[])
+        .map_err(|e| format!("Lua EH instantiate failed: {e:#}"))?;
+    let eh_try = eh_instance
+        .get_export(&mut *store, "lua_try")
+        .ok_or("Lua EH missing lua_try")?;
+    let eh_throw = eh_instance
+        .get_export(&mut *store, "lua_throw")
+        .ok_or("Lua EH missing lua_throw")?;
+    let mut inst_linker = linker.clone();
+    inst_linker.define(&*store, "walnut", "lua_try", eh_try)?;
+    inst_linker.define(&*store, "walnut", "lua_throw", eh_throw)?;
+    let instance = inst_linker
+        .instantiate(&mut *store, &LUA_MODULE)
+        .map_err(|e| format!("Lua WASM instantiate failed: {e:#}"))?;
+    let call_pfunc = instance
+        .get_func(&mut *store, "call_pfunc")
+        .ok_or("Lua WASM missing call_pfunc")?;
+    let set_cb = eh_instance
+        .get_typed_func::<Option<Func>, ()>(&mut *store, "set_cb")
+        .map_err(|_| "Lua EH missing set_cb")?;
+    set_cb
+        .call(&mut *store, Some(call_pfunc))
+        .map_err(|e| format!("Lua EH set_cb failed: {e:#}"))?;
+    Ok(instance)
+}
+
+#[cfg(feature = "lua")]
+fn invoke_lua<T>(
+    store: &mut Store<T>,
+    instance: &Instance,
+    code: &str,
+    input_json: Option<&str>,
+) -> Result<(String, usize)> {
+    let memory = instance
+        .get_memory(&mut *store, "memory")
+        .ok_or("Lua WASM missing exported memory")?;
+    let alloc = instance
+        .get_typed_func::<i32, i32>(&mut *store, "alloc")
+        .map_err(|_| "Lua WASM missing alloc")?;
+    let run = instance
+        .get_typed_func::<(i32, i32), i64>(&mut *store, "run")
+        .map_err(|_| "Lua WASM missing run")?;
+    let payload = match input_json {
+        Some(inp) => format!(
+            "{{\"code\":{},\"input\":{inp}}}",
+            deser_json::to_string(code)?
+        ),
+        None => format!("{{\"code\":{}}}", deser_json::to_string(code)?),
+    };
+    let call_res = call_json_abi(
+        &mut *store,
+        instance,
+        memory,
+        alloc,
+        run,
+        payload.as_bytes(),
+    );
+    let peak_memory_bytes = memory.data_size(&*store);
+    match call_res {
+        Ok(output) => Ok((output, peak_memory_bytes)),
+        Err(err) => {
+            if let (Ok(ptr_fn), Ok(len_fn)) = (
+                instance.get_typed_func::<(), i32>(&mut *store, "last_error_ptr"),
+                instance.get_typed_func::<(), i32>(&mut *store, "last_error_len"),
+            ) && let (Ok(ptr), Ok(len)) =
+                (ptr_fn.call(&mut *store, ()), len_fn.call(&mut *store, ()))
+                && len > 0
+                && ptr >= 0
+            {
+                let mut buf = vec![0u8; len as usize];
+                if memory.read(&*store, ptr as usize, &mut buf).is_ok()
+                    && let Ok(msg) = String::from_utf8(buf)
+                {
+                    return Err(msg.into());
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+#[cfg(feature = "lua")]
 pub fn run_lua_measured(
     db: &mut Connection,
     session: &str,
@@ -132,8 +215,6 @@ pub fn run_lua_measured(
     input_json: Option<&str>,
     replay_only: bool,
 ) -> Result<LuaRunMetrics> {
-    let module = &*LUA_MODULE;
-    let linker = &*LUA_LINKER;
     let kernel = Kernel::new(db, session, turn, owner, call_id, replay_only, DEFAULT_FUEL)?;
     let wasi = WasiCtxBuilder::new().build_p1();
     let state = LuaHostState {
@@ -151,89 +232,21 @@ pub fn run_lua_measured(
     configure_deadline(&mut store, Duration::from_secs(30));
 
     let t_inst = Instant::now();
-    let eh_instance = Instance::new(&mut store, &LUA_EH_MODULE, &[])
-        .map_err(|e| format!("Lua EH instantiate failed: {e:#}"))?;
-    let eh_try = eh_instance
-        .get_export(&mut store, "lua_try")
-        .ok_or("Lua EH missing lua_try")?;
-    let eh_throw = eh_instance
-        .get_export(&mut store, "lua_throw")
-        .ok_or("Lua EH missing lua_throw")?;
-    let mut inst_linker = linker.clone();
-    inst_linker.define(&store, "walnut", "lua_try", eh_try)?;
-    inst_linker.define(&store, "walnut", "lua_throw", eh_throw)?;
-    let instance = inst_linker
-        .instantiate(&mut store, module)
-        .map_err(|e| format!("Lua WASM instantiate failed: {e:#}"))?;
-    let call_pfunc = instance
-        .get_func(&mut store, "call_pfunc")
-        .ok_or("Lua WASM missing call_pfunc")?;
-    let set_cb = eh_instance
-        .get_typed_func::<Option<Func>, ()>(&mut store, "set_cb")
-        .map_err(|_| "Lua EH missing set_cb")?;
-    set_cb
-        .call(&mut store, Some(call_pfunc))
-        .map_err(|e| format!("Lua EH set_cb failed: {e:#}"))?;
+    let instance = instantiate_lua(&mut store, &LUA_LINKER)?;
     let instantiate_ns = t_inst.elapsed().as_nanos() as u64;
 
-    let memory = instance
-        .get_memory(&mut store, "memory")
-        .ok_or("Lua WASM missing exported memory")?;
-    let alloc = instance
-        .get_typed_func::<i32, i32>(&mut store, "alloc")
-        .map_err(|_| "Lua WASM missing alloc")?;
-    let run = instance
-        .get_typed_func::<(i32, i32), i64>(&mut store, "run")
-        .map_err(|_| "Lua WASM missing run")?;
-
-    let payload = match input_json {
-        Some(inp) => format!(
-            "{{\"code\":{},\"input\":{inp}}}",
-            deser_json::to_string(code)?
-        ),
-        None => format!("{{\"code\":{}}}", deser_json::to_string(code)?),
-    };
-
     let t_exec = Instant::now();
-    let call_res = call_json_abi(
-        &mut store,
-        &instance,
-        memory,
-        alloc,
-        run,
-        payload.as_bytes(),
-    );
+    let (output, peak_memory_bytes) = invoke_lua(&mut store, &instance, code, input_json)?;
     let exec_ns = t_exec.elapsed().as_nanos() as u64;
     let fuel_used = DEFAULT_FUEL.saturating_sub(store.get_fuel().unwrap_or(0));
-    let peak_memory_bytes = memory.data_size(&store);
 
-    match call_res {
-        Ok(output) => Ok(LuaRunMetrics {
-            output,
-            fuel_used,
-            peak_memory_bytes,
-            instantiate_ns,
-            exec_ns,
-        }),
-        Err(err) => {
-            if let (Ok(ptr_fn), Ok(len_fn)) = (
-                instance.get_typed_func::<(), i32>(&mut store, "last_error_ptr"),
-                instance.get_typed_func::<(), i32>(&mut store, "last_error_len"),
-            ) && let (Ok(ptr), Ok(len)) =
-                (ptr_fn.call(&mut store, ()), len_fn.call(&mut store, ()))
-                && len > 0
-                && ptr >= 0
-            {
-                let mut buf = vec![0u8; len as usize];
-                if memory.read(&store, ptr as usize, &mut buf).is_ok()
-                    && let Ok(msg) = String::from_utf8(buf)
-                {
-                    return Err(msg.into());
-                }
-            }
-            Err(err)
-        }
-    }
+    Ok(LuaRunMetrics {
+        output,
+        fuel_used,
+        peak_memory_bytes,
+        instantiate_ns,
+        exec_ns,
+    })
 }
 
 #[cfg(not(feature = "lua"))]
@@ -273,7 +286,6 @@ pub fn run_replay(
     timeout: Duration,
     mut effect: impl FnMut(&mut Connection, &str) -> Result<String>,
 ) -> Result<String> {
-    let module = &*LUA_MODULE;
     let effect_dyn: &mut dyn FnMut(&mut Connection, &str) -> Result<String> = &mut effect;
     let effect_ptr: *mut (dyn FnMut(&mut Connection, &str) -> Result<String> + 'static) =
         unsafe { std::mem::transmute(effect_dyn) };
@@ -295,14 +307,6 @@ pub fn run_replay(
     store.set_fuel(DEFAULT_FUEL)?;
     configure_deadline(&mut store, timeout);
 
-    let eh_instance = Instance::new(&mut store, &LUA_EH_MODULE, &[])
-        .map_err(|e| format!("Lua EH instantiate failed: {e:#}"))?;
-    let eh_try = eh_instance
-        .get_export(&mut store, "lua_try")
-        .ok_or("Lua EH missing lua_try")?;
-    let eh_throw = eh_instance
-        .get_export(&mut store, "lua_throw")
-        .ok_or("Lua EH missing lua_throw")?;
     let mut linker: Linker<LuaReplayState> = Linker::new(engine());
     p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi)?;
     linker.func_wrap(
@@ -371,66 +375,12 @@ pub fn run_replay(
             Ok(needed)
         },
     )?;
-    linker.define(&store, "walnut", "lua_try", eh_try)?;
-    linker.define(&store, "walnut", "lua_throw", eh_throw)?;
-    let instance = linker
-        .instantiate(&mut store, module)
-        .map_err(|e| format!("Lua WASM instantiate failed: {e:#}"))?;
-    let call_pfunc = instance
-        .get_func(&mut store, "call_pfunc")
-        .ok_or("Lua WASM missing call_pfunc")?;
-    let set_cb = eh_instance
-        .get_typed_func::<Option<Func>, ()>(&mut store, "set_cb")
-        .map_err(|_| "Lua EH missing set_cb")?;
-    set_cb
-        .call(&mut store, Some(call_pfunc))
-        .map_err(|e| format!("Lua EH set_cb failed: {e:#}"))?;
-
-    let memory = instance
-        .get_memory(&mut store, "memory")
-        .ok_or("Lua WASM missing exported memory")?;
-    let alloc = instance
-        .get_typed_func::<i32, i32>(&mut store, "alloc")
-        .map_err(|_| "Lua WASM missing alloc")?;
-    let run = instance
-        .get_typed_func::<(i32, i32), i64>(&mut store, "run")
-        .map_err(|_| "Lua WASM missing run")?;
-
-    let payload = match input_json {
-        Some(inp) => format!(
-            "{{\"code\":{},\"input\":{inp}}}",
-            deser_json::to_string(code)?
-        ),
-        None => format!("{{\"code\":{}}}", deser_json::to_string(code)?),
-    };
-
-    let output = match call_json_abi(
-        &mut store,
-        &instance,
-        memory,
-        alloc,
-        run,
-        payload.as_bytes(),
-    ) {
+    let instance = instantiate_lua(&mut store, &linker)?;
+    let (output, _) = match invoke_lua(&mut store, &instance, code, input_json) {
         Ok(out) => out,
         Err(err) => {
             if let Some(msg) = store.data_mut().replay_error.take() {
                 return Err(msg.into());
-            }
-            if let (Ok(ptr_fn), Ok(len_fn)) = (
-                instance.get_typed_func::<(), i32>(&mut store, "last_error_ptr"),
-                instance.get_typed_func::<(), i32>(&mut store, "last_error_len"),
-            ) && let (Ok(ptr), Ok(len)) =
-                (ptr_fn.call(&mut store, ()), len_fn.call(&mut store, ()))
-                && len > 0
-                && ptr >= 0
-            {
-                let mut buf = vec![0u8; len as usize];
-                if memory.read(&store, ptr as usize, &mut buf).is_ok()
-                    && let Ok(msg) = String::from_utf8(buf)
-                {
-                    return Err(msg.into());
-                }
             }
             return Err(err);
         }

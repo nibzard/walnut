@@ -1,13 +1,13 @@
 6	over budget: the result needs more than 65536 bytes in Python memory, the limit of  | rows kept: True | narrower query: 10000 | many rows: 100
-8	fetch 1 16000 | fetch 2 16000 | fetch 3 16000 | fetch 4 16000 | fetch 5 ERR this Python call passed the limit of 65536 bytes from walnut.query. Write the rows to /workspace and continue  | fetch 6 ERR this Python call passed the limit of 65536 bytes from walnut.query. Write the rows to /workspace and continue
+8	fetch 1 16000 | fetch 2 16000 | fetch 3 16000 | fetch 4 16000 | fetch 5 ERR this call passed the limit of 65536 bytes from SQL query results. Write the rows to /workspace and continue in | fetch 6 ERR this call passed the limit of 65536 bytes from SQL query results. Write the rows to /workspace and continue in
 10	new call: 10000
 again	1	1	10031
 cap	1	1	16031
 cap	2	1	16031
 cap	3	1	16031
 cap	4	1	16031
-cap	5	0	135
-cap	6	0	135
+cap	5	0	133
+cap	6	0	133
 first	1	0	225
 first	2	1	10034
 first	3	1	518

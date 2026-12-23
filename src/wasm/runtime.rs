@@ -239,7 +239,7 @@ impl Kernel {
                                     store::json_err(
                                         db,
                                         &format!(
-                                            "this Python call passed the limit of {limit} bytes from walnut.query. Write the rows to /workspace and continue in a new call"
+                                            "this call passed the limit of {limit} bytes from SQL query results. Write the rows to /workspace and continue in a new call"
                                         ),
                                     )?,
                                 )
