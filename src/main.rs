@@ -1,4 +1,3 @@
-mod approval;
 mod artifact;
 mod chat;
 mod decisions;
@@ -9,11 +8,8 @@ mod model;
 mod outbox;
 mod owner;
 mod peers;
-mod permission;
 mod provider;
-mod recovery;
 mod replay;
-mod retry;
 mod run;
 mod runtime;
 mod sandbox;
@@ -27,7 +23,6 @@ mod tls;
 mod tools;
 mod undo;
 mod wasm;
-mod wasm_policy;
 mod workspace;
 use std::{env, error::Error};
 

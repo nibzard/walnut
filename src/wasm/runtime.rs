@@ -5,7 +5,7 @@ use crate::wasm::{
     ArtifactEntry, DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi,
     compile_module_with_cache, compile_wat_or_wasm, configure_deadline, engine, lookup, vfs,
 };
-use crate::{decisions, local, runtime, tools, undo, wasm_policy};
+use crate::{decisions, local, runtime, tools, undo};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     cell::{Cell, RefCell},
@@ -263,14 +263,7 @@ impl Kernel {
                 let sql = store::json_text(db, &args, "$.query")?
                     .or(store::json_text(db, &args, "$.code")?)
                     .ok_or("missing query or code")?;
-                if is_write
-                    && !wasm_policy::may_sql_write(
-                        false,
-                        false,
-                        sandbox::irreversible(db, &sql)?,
-                        grants.contains("destructive"),
-                    )
-                {
+                if is_write && !grants.contains("destructive") && sandbox::irreversible(db, &sql)? {
                     return Err(
                         "SQL write denied by capability policy. Start a new turn with --allow-destructive"
                             .into(),
@@ -332,12 +325,8 @@ impl Kernel {
                 let parsed = sandbox::typed(db, &args);
                 if let Ok(typed) = &parsed
                     && !typed.readonly
-                    && !wasm_policy::may_sql_write(
-                        false,
-                        false,
-                        sandbox::irreversible(db, &typed.sql)?,
-                        grants.contains("destructive"),
-                    )
+                    && !grants.contains("destructive")
+                    && sandbox::irreversible(db, &typed.sql)?
                 {
                     return Err(
                         "SQL write denied by capability policy. Start a new turn with --allow-destructive"
@@ -437,7 +426,7 @@ impl Kernel {
                 Ok((ok, resp))
             }
             "outbox_emit" => {
-                if !wasm_policy::may_outbox(false, grants.contains("delivery")) {
+                if !grants.contains("delivery") {
                     return Err("outbox emit requires --allow-delivery".into());
                 }
                 if crate::wasm::branch::is_branch(db) {
@@ -483,12 +472,7 @@ impl Kernel {
                     let declined = local::with(|a| a.declined);
                     let remote = op.as_deref().is_some_and(|op| op.starts_with("mcp_"));
                     if !remote
-                        && !wasm_policy::may_host_call(
-                            false,
-                            grants.contains("local"),
-                            grants.contains("ask"),
-                            declined,
-                        )
+                        && (declined || !(grants.contains("local") || grants.contains("ask")))
                     {
                         return Err(if declined {
                             "local access declined for this turn"

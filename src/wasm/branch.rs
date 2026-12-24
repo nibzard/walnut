@@ -849,12 +849,9 @@ fn merge_changes(
             }
         }
     }
-    if !crate::wasm_policy::may_merge_branch(table_conflict.is_some(), file_conflict.is_some()) {
+    if let Some(conflict) = table_conflict.or(file_conflict) {
         drop(tx);
-        let msg = table_conflict
-            .or(file_conflict)
-            .unwrap_or_else(|| "denied".into());
-        return Err(format!("branch merge conflict on {msg}").into());
+        return Err(format!("branch merge conflict on {conflict}").into());
     }
 
     let denied = |name: &str| -> Result<()> {

@@ -492,9 +492,6 @@ pub fn functions(db: &Connection) -> Result<()> {
     )?;
     let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
         | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
-    db.create_scalar_function("walnut_retry", 3, flags, |ctx| {
-        Ok(crate::retry::pending(ctx.get(0)?, ctx.get(1)?, ctx.get(2)?))
-    })?;
     db.create_scalar_function("py_json", 2, flags, |ctx| {
         crate::local::dumps(&ctx.get::<String>(0)?, ctx.get::<bool>(1)?, false)
             .map_err(|e| rusqlite::Error::UserFunctionError(e.to_string().into()))

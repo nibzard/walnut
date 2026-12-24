@@ -172,11 +172,8 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
             Some((t, ask)) if t == turn => Some(ask),
             _ => a.children.contains(&turn).then_some(false),
         };
-        let automatic = crate::approval::automatic(
-            owned.is_some(),
-            grants.contains("yolo"),
-            a.permissions.contains("yolo"),
-        );
+        let automatic =
+            owned.is_some() && grants.contains("yolo") && a.permissions.contains("yolo");
         if owned.is_some() && !a.children.contains(&turn) {
             for key in ["local", "repository", "review"] {
                 if !a.permissions.contains(key) {

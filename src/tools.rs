@@ -804,7 +804,7 @@ impl<'a> Local<'a> {
              EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
             params![self.session, self.owner, self.turn, self.id],
         )?;
-        Ok(crate::recovery::may_start(owned, approved, recorded))
+        Ok(owned && !approved && !recorded)
     }
 
     fn run(
@@ -816,11 +816,7 @@ impl<'a> Local<'a> {
     ) -> Result<String> {
         let mut grants = local::grants(db, self.session, self.turn)?;
         let declined = local::with(|a| a.declined);
-        if !crate::permission::may_access(
-            grants.contains("local"),
-            grants.contains("ask"),
-            declined,
-        ) {
+        if declined || !(grants.contains("local") || grants.contains("ask")) {
             return local::denied(if declined {
                 "local access declined for this turn"
             } else {
