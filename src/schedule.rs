@@ -246,12 +246,8 @@ fn fail(db: &mut Connection, id: i64, error: &str) -> Result<()> {
 }
 
 fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
-    let (_, errors) = crate::peers::sync(db)?;
-    for error in &errors {
-        eprintln!("{error}");
-    }
     let now = Timestamp::now().as_second();
-    let mut failed = enqueue(db, now)? || !errors.is_empty();
+    let mut failed = enqueue(db, now)?;
     let pending=db.column::<i64>("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", [now])?;
     for id in pending {
         if let Err(e) = job(db, id, permissions)

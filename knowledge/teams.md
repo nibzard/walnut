@@ -24,7 +24,7 @@ Expect 47 rows and €10,195.15. The first import in a new database creates
 The parent drives the queue when it waits. For background assignments,
 run `walnut worker` in another terminal with the same `WALNUT_DB`.
 Use `walnut team run` to process ready assignments once. Use
-`walnut tick` to also check schedules, peers, wakeups and webhooks.
+`walnut tick` to also check schedules, wakeups and webhooks.
 
 ## Assign work and read results
 
@@ -77,8 +77,8 @@ An approved read grant extends to each `delegate` assignment, including the
 verifier, a background task and a nested one. Walnut records the path, device
 and inode for each assignment. A worker must run in that directory, including
 after a restart. A different root fails the assignment. File contents can
-change between reads. Message subscriptions, schedules and peer requests
-receive no such grant. Children never inherit command approval, local edits,
+change between reads. Message subscriptions and schedules receive no
+such grant. Children never inherit command approval, local edits,
 webhook delivery or `--yolo`. A child can run SQL that has no undo only when the
 process that starts its turn has `--allow-destructive` or `--yolo`. A task
 from a model turn also needs that grant in the delegating turn. The same
@@ -361,51 +361,3 @@ parent paused. Run the worker or another pass when it wakes. After three
 execution failures the task fails. A failed dependency prevents dependent
 work from starting. Inspect `team tree` for errors and `team results` for
 partial outcomes.
-
-## Link two local databases
-
-Use this only for trusted databases on the same machine. The process must
-have filesystem access to both. The protocol opens peers read-only and
-imports addressed items into its own database. It cannot isolate data from
-someone with direct filesystem access. Do not link untrusted files.
-
-Configure each side separately. The following example permits messages to
-the desk owner and tasks for the office reviewer. The office owner explicitly
-allows automatic replies with `--reply`. A task can read the office workspace
-and send up to 10,000 answer characters back. Only enable this for trusted
-requesters. Omit `--reply` to keep results in the receiving workspace.
-
-```sh
-WALNUT_DB=desk.db walnut team agents
-WALNUT_DB=office.db walnut team add reviewer "Answer questions about saved reports."
-WALNUT_DB=desk.db walnut team link office office.db message owner
-WALNUT_DB=office.db walnut team link desk desk.db task reviewer --reply
-WALNUT_DB=desk.db walnut team request office:reviewer "How many reports are saved?"
-WALNUT_DB=office.db walnut team sync
-WALNUT_DB=office.db walnut team run
-WALNUT_DB=desk.db walnut team sync
-WALNUT_DB=desk.db walnut team messages
-```
-
-Both sides must link each other. Each link pins a workspace identity and
-path. Use distinct new databases. A backup retains the original identity.
-The default accepted kind is `message` and the default recipient is `owner`.
-Use comma-separated lists to allow more kinds or recipients. For example,
-`team link desk desk.db message,skill,fact,artifact owner,reviewer`.
-Use `team peers` to inspect links and `team unlink desk` to revoke one.
-An item outside the receiver's policy stays undelivered. The receiver
-records the reason without the body. After the sender syncs, `team outbox`
-shows `blocked` with that reason. Each sync checks the item again, so it
-arrives once the receiver's policy allows it.
-
-Use `team send desk:owner "Ready"` for a message. The model needs
-`--allow-delivery` to send a peer message. Owners can also use
-`team share desk:owner skill planning`, `team share desk:owner fact 1` or
-`team share desk:owner artifact 7`. After synchronization, inspect
-`team inbox` and use `team accept ORIGIN` to import a selected item.
-Review shared skills before use. Existing skill sections cannot be overwritten.
-
-The worker and `tick` also synchronize peers. Each received item has a
-unique origin. A retry reuses that origin. The sender records acknowledgment
-on its next sync. Check `team outbox` for pending deliveries. A receipt
-confirms delivery. Check the reply or task status for completion.

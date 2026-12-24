@@ -137,6 +137,14 @@ pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
 const SCHEMA: &str = include_str!("../sql/schema.sql");
 pub const SCHEMA_VERSION: i64 = 34;
 
+const RETIRED: [&str; 5] = [
+    "_team_peers",
+    "_team_policy",
+    "_team_outbox",
+    "_team_inbox",
+    "_team_refusals",
+];
+
 #[derive(Deserialize)]
 struct Seeds {
     soul: String,
@@ -433,6 +441,17 @@ pub fn initialize(mut db: Connection, file: Option<&std::path::Path>) -> Result<
                     "turn||'/'||call_id||'/'||seq",
                     "have a response without a result flag, or the reverse",
                 )?;
+                for table in RETIRED {
+                    if tx.table_exists(None, table)?
+                        && !tx
+                            .scalar::<bool>(&format!("SELECT EXISTS(SELECT 1 FROM {table})"), [])?
+                    {
+                        tx.execute_batch(&format!("DROP TABLE {table}"))?;
+                    }
+                }
+                if !tx.table_exists(None, "_team_peers")? {
+                    tx.execute_batch("DROP TABLE IF EXISTS _team_identity")?;
+                }
                 seed(&tx, data)?;
                 tx.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
             }

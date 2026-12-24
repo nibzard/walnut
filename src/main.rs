@@ -7,7 +7,6 @@ mod mcp;
 mod model;
 mod outbox;
 mod owner;
-mod peers;
 mod provider;
 mod replay;
 mod run;

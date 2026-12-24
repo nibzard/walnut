@@ -245,7 +245,6 @@ def delivery():
         ("an outbox insert in SQL is refused under --yolo", ["--yolo"], call(insert, "sql", "sql"), f"error: batch rolled back: {NO_DELIVERY}", False),
         ("host('sql') with an outbox insert is refused under --yolo", ["--yolo"], call(f"host('sql', {{'code': {insert!r}}})", "sql"), json.dumps(f"error: {NO_DELIVERY}"), True),
         ("a webhook through walnut.outbox is refused under --yolo", ["--yolo"], call(f"import walnut; walnut.outbox({{'url': {url!r}, 'body': 'Ready'}}, 'report-42')", "outbox"), "RuntimeError: outbox emit requires --allow-delivery", True),
-        ("a message to a peer is refused under --yolo", ["--yolo"], call("request('send', {'recipient': 'other:agent-x', 'body': 'Ready'})", "send"), "error: cross-workspace sends require --allow-delivery", False),
         ("an outbox insert in SQL is refused without a flag", [], call(insert, "sql", "sql"), f"error: batch rolled back: {NO_DELIVERY}", False),
     ]
     try:

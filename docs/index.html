@@ -501,7 +501,7 @@ walnut import data/expenses.csv</code></pre>
 <ul>
 <li><code>--review</code> needs an interactive conversation without a prompt.</li>
 <li><code>--allow-destructive</code> permits a SQL change that has no undo. Walnut records an undo for each other change of the model, and <code>walnut undo</code> reverses a turn.</li>
-<li><code>--allow-delivery</code> permits webhooks and messages to peers.</li>
+<li><code>--allow-delivery</code> permits webhooks.</li>
 </ul>
 <aside class="callout caution">
 <p class="callout-title">Caution</p>
@@ -1651,38 +1651,6 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <p>A parent agent can request lower limits for one team. Ask for it in your request, or let the model pass a budget with the delegation call: <code>"budget": {"max_tokens": 80000, "deadline_seconds": 600}</code>.</p>
 </details>
 </section>
-
-<section class="chapter" aria-labelledby="peers">
-<h3 id="peers">Link two workspaces</h3>
-<p>Two Walnut workspaces on the same computer can exchange messages, tasks, skills, facts, and files. Each owner must configure the link on their side.</p>
-<div class="table-wrap">
-<table class="compact">
-<thead><tr><th scope="col">Command after <code>walnut team</code></th><th scope="col">It does</th></tr></thead>
-<tbody>
-<tr><th scope="row"><code>link ALIAS PATH [KINDS] [RECIPIENTS] [--reply]</code></th><td>Links a peer workspace. The default kind is <code>message</code>. The default recipient is <code>owner</code>.</td></tr>
-<tr><th scope="row"><code>peers</code>, <code>unlink ALIAS</code></th><td>Shows the links. Revokes one link.</td></tr>
-<tr><th scope="row"><code>send desk:owner "text"</code></th><td>Sends a message to a peer.</td></tr>
-<tr><th scope="row"><code>request office:reviewer "PROMPT"</code></th><td>Sends a task to a peer.</td></tr>
-<tr><th scope="row"><code>share desk:owner skill scheduling</code></th><td>Shares a skill, a fact, or an artifact.</td></tr>
-<tr><th scope="row"><code>sync</code>, <code>inbox</code>, <code>outbox</code>, <code>accept ORIGIN</code></th><td>Exchanges the pending items. Lists them. Imports one item.</td></tr>
-</tbody>
-</table>
-</div>
-<p><code>KINDS</code> is a list with commas, for example <code>message,skill</code>. A receiver needs a link to your workspace that accepts the kind of each item that you send.</p>
-<p>This walk-through sends one task from the desk workspace to the office workspace:</p>
-<ol>
-<li>Register an agent in the office workspace: <code>WALNUT_DB=office.db walnut team add reviewer "Answer questions about saved reports."</code></li>
-<li>Link desk to office: <code>WALNUT_DB=desk.db walnut team link office office.db message owner</code></li>
-<li>Link office to desk, with permission to reply: <code>WALNUT_DB=office.db walnut team link desk desk.db task reviewer --reply</code></li>
-<li>Send the task: <code>WALNUT_DB=desk.db walnut team request office:reviewer "How many reports are saved?"</code></li>
-<li>In office, run <code>walnut team sync</code> and <code>walnut team run</code>.</li>
-<li>In desk, run <code>walnut team sync</code> and <code>walnut team messages</code>.</li>
-</ol>
-<aside class="callout caution">
-<p class="callout-title">Caution</p>
-<p>Link only workspaces that you trust on the same computer. With <code>--reply</code>, a task can read the workspace of the receiver and send an answer back. Read a shared skill before you use it. The model needs <code>--allow-delivery</code> to send a message to a peer.</p>
-</aside>
-</section>
 </section>
 
 <section class="part" aria-labelledby="how-it-works">
@@ -1913,7 +1881,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>review</code></th><td>Edits and commands, each with your approval.</td><td><code>--review</code>.</td></tr>
 <tr><th scope="row"><code>yolo</code></th><td>Edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td><code>--yolo</code>. Also <code>yolo</code> at a question or <code>/permissions yolo</code> in a conversation.</td></tr>
 <tr><th scope="row"><code>destructive</code></th><td>SQL changes that have no undo, by the model.</td><td><code>--allow-destructive</code> or <code>--yolo</code>.</td></tr>
-<tr><th scope="row"><code>delivery</code></th><td>Webhooks and messages to peers.</td><td><code>--allow-delivery</code>.</td></tr>
+<tr><th scope="row"><code>delivery</code></th><td>Webhooks.</td><td><code>--allow-delivery</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2103,7 +2071,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>resume</code></th><td>Recover open turns and send queued webhooks.</td></tr>
 <tr><th scope="row"><code>secret NAME HOSTS</code></th><td>Read a secret from standard input for the hosts that you name.</td></tr>
 <tr><th scope="row"><code>deliver</code></th><td>Send queued webhooks.</td></tr>
-<tr><th scope="row"><code>team --help</code></th><td>Show the commands for agents, tasks, messages, and peers. See <a href="#team-commands">Team commands</a>.</td></tr>
+<tr><th scope="row"><code>team --help</code></th><td>Show the commands for agents, tasks, and messages. See <a href="#team-commands">Team commands</a>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2126,7 +2094,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>--review</code></th><td>Reads. Edits and commands, each with your approval.</td><td>Only in an interactive conversation without a prompt.</td></tr>
 <tr><th scope="row"><code>--yolo</code></th><td>Reads, edits, commands, schedules, SQL changes that have no undo, undo in a conversation, and calls of attached MCP servers, without a question.</td><td>Use only with trusted content. It does not apply to <code>worker</code>, <code>tick</code>, <code>resume</code>, or <code>run --resume</code>.</td></tr>
 <tr><th scope="row"><code>--allow-destructive</code></th><td>SQL changes that have no undo, by the model.</td><td>It does not permit commands or file edits.</td></tr>
-<tr><th scope="row"><code>--allow-delivery</code></th><td>Webhooks and messages to peers.</td><td><code>--yolo</code> does not include this grant.</td></tr>
+<tr><th scope="row"><code>--allow-delivery</code></th><td>Webhooks.</td><td><code>--yolo</code> does not include this grant.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2442,7 +2410,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <li><a href="https://github.com/nibzard/walnut/blob/main/README.md">README</a>: all commands and options.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/architecture.md">Walnut in two pictures</a>: the idea and the diagrams.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/index.md">Walnut knowledge</a>: the index of decisions and records.</li>
-<li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/teams.md">Run a team of Walnuts</a>: budgets, messages, and peers.</li>
+<li><a href="https://github.com/nibzard/walnut/blob/main/knowledge/teams.md">Run a team of Walnuts</a>: budgets and messages.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/walnut-spec.html">Walnut product and architecture spec</a> (HTML): the database and the run loop. GitHub shows the source text. Download the file to open it in a browser.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/adapters/systemd/README.md">Wake Walnut on Linux</a>: a systemd timer that runs <code>walnut worker --once</code> once per minute.</li>
 <li><a href="https://github.com/nibzard/walnut/blob/main/notes/runtime-guarantees.md">Runtime guarantees</a>: what the models of the runtime prove.</li>

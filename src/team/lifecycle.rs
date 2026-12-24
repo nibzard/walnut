@@ -39,22 +39,6 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
             format!("Task {task} {state}: {}", local::clip(result, 3000))
         ],
     )?;
-    if let Some((_, rest)) = owner.split_once(':') {
-        let peer: Option<String> = db
-            .scalar(
-                "SELECT p.peer FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget
-                JOIN _team_peers p ON b.scope LIKE p.peer||'/%' JOIN _team_policy k ON k.peer=p.peer
-                WHERE t.id=? AND t.parent IS NULL AND k.reply=1",
-                [task],
-            )
-            .optional()?;
-        if let Some(peer) = peer {
-            db.execute(
-                "INSERT INTO _team_outbox(id,peer,sender,recipient,kind,body) VALUES (?,?,?,?,?,'message',?)",
-                params![store::token(db)?, peer, name, rest, format!("Task {task} {state}: {}", local::clip(result, 10000))],
-            )?;
-        }
-    }
     let body = format!(
         "{{\"task\": {task}, \"answer\": {}}}",
         local::py(local::clip(result, 1500))

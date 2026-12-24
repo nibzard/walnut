@@ -11,7 +11,7 @@ Before using a workspace, check its path with `walnut --db PATH info`.
 | Route or review with Luna | Decision inputs, questions and results | A separate model request can include parts of the task, evidence or draft. |
 | Save a rule | Skills, examples, query text and versions | A later request may include the procedure. Text and SQL literals may identify a person. |
 | Grant local access | Permission events and tool results | Excerpts can go to the model. Commands may use account credentials and the network. |
-| Delegate, research, connect tools or deliver | Tasks, evidence, responses or queued payloads | Workers, remote sources, MCP servers, peers or delivery endpoints can get inputs. Review each destination. |
+| Delegate, research, connect tools or deliver | Tasks, evidence, responses or queued payloads | Workers, remote sources, MCP servers, or delivery endpoints can get inputs. Review each destination. |
 | Back up, export or schedule | Copies, prompts, results and job state | Export destinations and backup services have their own policies. A running worker can make further calls. |
 
 The [model payload](../sql/respond.sql) requests `store: false`. This is not

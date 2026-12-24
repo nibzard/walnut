@@ -105,19 +105,6 @@ CREATE TABLE IF NOT EXISTS _team_reviews (
  verdict TEXT, source TEXT, created INTEGER DEFAULT(unixepoch())
 ) STRICT;
 CREATE TABLE IF NOT EXISTS _team_schedules (schedule INTEGER PRIMARY KEY, agent TEXT REFERENCES _team_agents) STRICT;
-CREATE TABLE IF NOT EXISTS _team_identity (id TEXT PRIMARY KEY) STRICT;
-INSERT INTO _team_identity SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM _team_identity);
-CREATE TABLE IF NOT EXISTS _team_peers (name TEXT PRIMARY KEY, peer TEXT UNIQUE, path TEXT UNIQUE, accepts TEXT) STRICT;
-CREATE TABLE IF NOT EXISTS _team_policy (peer TEXT PRIMARY KEY, recipients TEXT, reply INTEGER DEFAULT 0) STRICT;
-CREATE TABLE IF NOT EXISTS _team_outbox (
- id TEXT PRIMARY KEY, peer TEXT, sender TEXT, recipient TEXT, kind TEXT, body TEXT, delivered INTEGER, error TEXT
-) STRICT;
-CREATE TABLE IF NOT EXISTS _team_inbox (
- origin TEXT PRIMARY KEY, sender TEXT, recipient TEXT, kind TEXT, body TEXT, accepted INTEGER
-) STRICT;
-CREATE TABLE IF NOT EXISTS _team_refusals (
- origin TEXT PRIMARY KEY, reason TEXT NOT NULL CHECK (reason IN ('kind','recipient')), at INTEGER NOT NULL DEFAULT (unixepoch())
-) STRICT;
 
 CREATE TABLE IF NOT EXISTS _team_roots (
  task INTEGER PRIMARY KEY REFERENCES _team_tasks, path TEXT, device INTEGER, inode INTEGER

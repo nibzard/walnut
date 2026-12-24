@@ -76,10 +76,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ),
             ("schedule list", "List upcoming work"),
             ("schedule cancel ID", "Cancel a schedule and unstarted jobs"),
-            (
-                "team --help",
-                "Delegate tasks, send messages and manage peers",
-            ),
+            ("team --help", "Delegate tasks and send messages"),
             ("worker", "Run scheduled and paused work every 10 seconds"),
             ("worker --once", "Run due jobs and send queued webhooks"),
             ("resume", "Recover open turns and send queued webhooks"),

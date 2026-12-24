@@ -501,9 +501,8 @@ and the drop of a virtual table. With the grant, Walnut runs the change and
 prints `(not undoable: TABLE)`.
 
 In interactive chat, these flags apply to each new turn. Both grants
-persist when Walnut recovers a turn. Delivery also permits messages to
-configured peers. Children do not inherit the delivery grant. A child can
-run SQL that has no undo only when the process that starts its turn has
+persist when Walnut recovers a turn. Children do not inherit the delivery
+grant. A child can run SQL that has no undo only when the process that starts its turn has
 `--allow-destructive` or `--yolo`. A task from a model turn also needs that
 grant in the delegating turn.
 
@@ -923,8 +922,7 @@ Use `/evidence` for shared source excerpts, `/lessons` to inspect team
 outcomes and `/drafts` for reusable read-only queries. The chat footer
 includes the final response and the team's recorded consumption.
 See [Run a team of Walnuts](../knowledge/teams.md) for budgets, cancellation,
-message delivery, event subscriptions, and sharing selected items between
-two local databases. Each database owner must configure the link.
+message delivery, and event subscriptions.
 
 ## Call Walnut from another agent
 
@@ -1544,8 +1542,8 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut schedule WHEN PROMPT` | Schedule work |
 | `walnut schedule list` | List upcoming work |
 | `walnut schedule cancel ID` | Cancel a schedule and its unstarted jobs |
-| `walnut team --help` | Show agent, task, messaging and peer commands |
-| `walnut worker` | Check peers, scheduled jobs, delegated work and due wakeups |
+| `walnut team --help` | Show agent, task, and message commands |
+| `walnut worker` | Check scheduled jobs, delegated work and due wakeups |
 | `walnut worker --once` | Run due jobs and send queued webhooks |
 | `walnut resume` | Recover open turns and send queued webhooks |
 | `walnut secret NAME HOSTS` | Read a secret from standard input for comma-separated hosts |

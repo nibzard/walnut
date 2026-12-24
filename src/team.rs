@@ -577,9 +577,8 @@ pub fn send(
     recipient: &str,
     body: &str,
     parent: Option<&Parent>,
-    origin: Option<&str>,
     scope: Option<&str>,
-) -> Result<Option<i64>> {
+) -> Result<i64> {
     let body = text(Some(body.into()), 12000)?;
     if recipient == "all" {
         let budget = match parent {
@@ -594,30 +593,24 @@ pub fn send(
         let Some(budget) = budget else {
             return Err("delegate tasks before posting to the team board".into());
         };
-        if db.execute(
-            "INSERT INTO _team_messages(sender,recipient,kind,body,origin) VALUES (?,?,'board',?,?) ON CONFLICT(origin) DO NOTHING",
-            params![sender, format!("board:{budget}"), body, origin],
-        )? == 0
-        {
-            return Ok(None);
-        }
-        return Ok(Some(db.last_insert_rowid()));
+        db.execute(
+            "INSERT INTO _team_messages(sender,recipient,kind,body) VALUES (?,?,'board',?)",
+            params![sender, format!("board:{budget}"), body],
+        )?;
+        return Ok(db.last_insert_rowid());
     }
     let known: bool = db.scalar("SELECT ?1='owner' OR EXISTS(SELECT 1 FROM _team_agents WHERE name=?1 AND active) OR EXISTS(SELECT 1 FROM _log WHERE session=?1)",
         [recipient])?;
     if !known {
         return Err("unknown recipient".into());
     }
-    if db.execute(
-        "INSERT INTO _team_messages(sender,recipient,body,origin) VALUES (?,?,?,?) ON CONFLICT(origin) DO NOTHING",
-        params![sender, recipient, body, origin],
-    )? == 0
-    {
-        return Ok(None);
-    }
+    db.execute(
+        "INSERT INTO _team_messages(sender,recipient,body) VALUES (?,?,?)",
+        params![sender, recipient, body],
+    )?;
     let id = db.last_insert_rowid();
     notify(db, sender, "message", &body, parent, Some(recipient), scope)?;
-    Ok(Some(id))
+    Ok(id)
 }
 
 fn results(db: &Connection, tasks: &[i64]) -> Result<Vec<(i64, String, String)>> {
@@ -771,25 +764,9 @@ pub fn operation(
         }
         "send" => {
             let recipient = arg_text(db, args, "recipient", 120)?;
-            let remote = recipient.contains(':');
-            if remote && !grants.contains("delivery") {
-                return local::denied("cross-workspace sends require --allow-delivery");
-            }
             let body = text(crate::store::json_text(db, args, "$.body")?, 12000)?;
-            if remote {
-                let key = crate::peers::queue(db, sender, &recipient, "message", &body)?;
-                return Ok(Some(local::encode(&key, false)));
-            }
-            let id = send(
-                db,
-                sender,
-                &recipient,
-                &body,
-                parent.as_ref(),
-                None,
-                Some(&scope),
-            )?;
-            Ok(id.map(|id| id.to_string()))
+            let id = send(db, sender, &recipient, &body, parent.as_ref(), Some(&scope))?;
+            Ok(Some(id.to_string()))
         }
         "publish" => {
             let topic = arg_text(db, args, "topic", 12000)?;
@@ -1519,7 +1496,7 @@ const DRAFTS: &str = concat!(
     " ORDER BY e.id DESC"
 );
 
-const REPORTS: [(&str, &str); 15] = [
+const REPORTS: [(&str, &str); 12] = [
     (
         "board",
         "SELECT budget,created,kind,author,substr(text,1,300) text,ref FROM _team_board ORDER BY created DESC, ref DESC",
@@ -1561,18 +1538,6 @@ const REPORTS: [(&str, &str); 15] = [
         "budget",
         "SELECT b.id,b.owner,b.tokens,coalesce(b.max_tokens,'unlimited') max_tokens,round(b.tokens*r.cents_per_million/1000000.0,4) estimated_cents,r.max_cents,b.max_agents,b.max_depth,coalesce(datetime(b.deadline,'unixepoch'),'none') deadline_utc,(SELECT count(*) FROM _team_tasks t WHERE t.budget=b.id) assigned FROM _team_budgets b LEFT JOIN _team_rates r ON r.budget=b.id ORDER BY b.id DESC",
     ),
-    (
-        "peers",
-        "SELECT name,path,accepts,recipients,reply FROM _team_peers LEFT JOIN _team_policy USING(peer)",
-    ),
-    (
-        "inbox",
-        "SELECT origin,sender,recipient,kind,substr(body,1,1000) preview,accepted FROM _team_inbox",
-    ),
-    (
-        "outbox",
-        "SELECT id,sender,recipient,kind,CASE WHEN delivered IS NOT NULL THEN 'delivered' WHEN error IS NOT NULL THEN error ELSE 'pending' END status,delivered FROM _team_outbox",
-    ),
     ("subscriptions", "SELECT * FROM _team_subscriptions"),
 ];
 
@@ -1582,11 +1547,7 @@ walnut team evidence | lessons | rate BUDGET good|bad LESSON | drafts | learn ID
 walnut team add NAME ROLE | retire NAME | subscribe NAME TOPIC | unsubscribe NAME TOPIC
 walnut team schedule NAME SECONDS PROMPT
 walnut team spawn PROMPT | assign NAME PROMPT | run | wait ID | cancel ID
-walnut team send RECIPIENT BODY | publish TOPIC BODY | subscriptions
-walnut team link ALIAS PATH [message,task,skill,fact,artifact] [RECIPIENTS] [--reply]
-walnut team unlink ALIAS | peers
-walnut team sync | inbox | outbox | request ALIAS:NAME PROMPT
-walnut team share ALIAS:NAME KIND KEY | accept ORIGIN";
+walnut team send RECIPIENT BODY | publish TOPIC BODY | subscriptions";
 
 fn report(db: &Connection, sql: &str, id: Option<i64>) -> Result<String> {
     let mut stmt = db.prepare(sql)?;
@@ -1715,10 +1676,7 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             )?;
             "Saved team feedback".into()
         }
-        ("send", 2..) if !rest[0].contains(':') => {
-            send(&tx, owner, &rest[0], &joined(1), None, None, None)?
-                .map_or_else(|| "null".into(), |id| id.to_string())
-        }
+        ("send", 2..) => send(&tx, owner, &rest[0], &joined(1), None, None)?.to_string(),
         ("publish", 2..) => notify(
             &tx,
             owner,
@@ -1729,20 +1687,6 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             None,
         )?
         .to_string(),
-        ("unlink", 1) => {
-            tx.execute("DELETE FROM _team_policy WHERE peer IN (SELECT peer FROM _team_peers WHERE name=?)", [&rest[0]])?;
-            tx.execute("DELETE FROM _team_peers WHERE name=?", [&rest[0]])?;
-            "ok".into()
-        }
-        ("send" | "request", 2..) => crate::peers::queue(
-            &tx,
-            owner,
-            &rest[0],
-            if op == "send" { "message" } else { "task" },
-            &text(Some(joined(1)), 12000)?,
-        )?,
-        ("share", 3) => crate::peers::share(&tx, &rest[0], &rest[1], &rest[2])?,
-        ("accept", 1) => crate::peers::accept(&tx, &rest[0])?,
         _ => return Err(HELP.into()),
     };
     tx.commit()?;
@@ -1839,19 +1783,6 @@ pub fn invoke(db: &mut Connection, args: &[String], owner: &str) -> Result<Strin
             format!("Saved skill {name}")
         }
         "run" => format!("{{\n  \"processed\": {}\n}}", run_due(db)?),
-        "sync" => {
-            let (received, errors) = crate::peers::sync(db)?;
-            crate::peers::report(received, &errors)
-        }
-        "link" if rest.len() >= 2 => {
-            let reply = rest.iter().any(|v| v == "--reply");
-            let fields: Vec<String> = rest.iter().filter(|v| *v != "--reply").cloned().collect();
-            if !(2..=4).contains(&fields.len()) {
-                return Err(HELP.into());
-            }
-            crate::peers::link(db, &fields, reply)?;
-            "linked".into()
-        }
         "wait" if !rest.is_empty() => match wait(db, &rest[0])? {
             Some((id, state, result)) => format!(
                 "[\n  [\n    {id},\n    {},\n    {}\n  ]\n]",
