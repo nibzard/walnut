@@ -1,5 +1,6 @@
 import argparse
 import fcntl
+import gzip
 import json
 import os
 import pty
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "smoke"))
 from fake_provider import serve
 
-FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db"
+FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db.gz"
 CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 ASK = b"[y/N] "
 USAGE = "Walnut · usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh"
@@ -453,7 +454,7 @@ def check_missing(report, binary, work, extra, copy):
 def check_old(report, binary, work, extra, supported):
     db = work / "state.db"
     old = work / "old.db"
-    shutil.copyfile(FIXTURE, old)
+    old.write_bytes(gzip.decompress(FIXTURE.read_bytes()))
     version = rows(old, "PRAGMA user_version")[0][0]
     code, shown = prompt(binary, work, extra, ["restore", str(old)], [(ASK, b"y\n")])
     _, fields = info(binary, work, extra)

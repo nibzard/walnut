@@ -1,5 +1,6 @@
 import argparse
 import difflib
+import gzip
 import hashlib
 import json
 import os
@@ -157,7 +158,7 @@ def run_case(binary, case_dir, out_dir):
             work.mkdir()
         db = Path(tmp) / "workspace.db"
         if case.get("workspace"):
-            shutil.copyfile(ROOT / "fixtures" / case["workspace"], db)
+            db.write_bytes(gzip.decompress((ROOT / "fixtures" / case["workspace"]).read_bytes()))
         log = []
         with serve() as provider:
             marks = {"$BINARY": binary, "$URL": provider.url}

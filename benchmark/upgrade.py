@@ -1,4 +1,5 @@
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db"
+FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db.gz"
 CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 CHECKS = {"outbox": "CHECK (status IN", "_wasm_effects": "CHECK ((response IS NULL)"}
 PROBLEMS = {"outbox": "have an unknown status or a partial claim",
@@ -393,7 +394,7 @@ def unconstrained(report, binary, supported, label, bad, repair):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         db = work / "state.db"
-        shutil.copyfile(FIXTURE, db)
+        db.write_bytes(gzip.decompress(FIXTURE.read_bytes()))
         rows = {}
         for table, statement in bad.items():
             cursor = execute(db, [(statement, ())])

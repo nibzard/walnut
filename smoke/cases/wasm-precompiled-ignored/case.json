@@ -1,5 +1,5 @@
 {
- "workspace": "precompiled-51.db",
+ "workspace": "precompiled-51.db.gz",
  "setup": "UPDATE _wasm_artifacts SET precompiled = (SELECT precompiled FROM _wasm_artifacts WHERE name = 'r42'), precompiled_key = (SELECT precompiled_key FROM _wasm_artifacts WHERE name = 'r42') WHERE name = 'rev';",
  "commands": [
   {
