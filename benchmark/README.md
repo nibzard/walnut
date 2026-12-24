@@ -624,7 +624,6 @@ command-line program.
 | --- | --- |
 | `udf_vtab` | A SQL call of `wasm_eval`, and `wasm_vtab` over 1,000 rows |
 | `effects_branch` | A module with three effects, the replay of that call, and a race of three candidates |
-| `tier2_futamura` | A Python skill that Walnut compiles to WebAssembly. The script stops if the module and the Python code give different sums |
 | `cpython_wasi` | A Python script that reads a file and writes a table. It also measures the undo of that turn |
 
 The `cpython_wasi` suite reports an `error` when the interpreter is not

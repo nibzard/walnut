@@ -6,8 +6,8 @@ Run commands from the repository root.
 
 Walnut is an agent with a durable environment. It extends its own
 capabilities with verified skills, coordinates teams of agents, and
-inspects their histories. It compiles repeated work into SQL and
-WebAssembly, so what the model works out once runs again as code.
+inspects their histories. It turns repeated work into saved skills,
+so what the model works out once runs again as code.
 
 You use Walnut from the command line for files, spreadsheets, research,
 and recurring tasks. The Rust runtime stays general. One SQLite database
@@ -1338,31 +1338,6 @@ request("branch_race", {"candidates": [
 - `/wasm branches` lists the branches with their state.
 - The `speculate` skill describes this procedure for the model.
 
-### Compiled skills
-
-After Walnut verifies a skill, it tries to compile the code of the skill to
-WebAssembly. The code must be `wat`, or Python of one of these forms: one
-aggregate over the rows of a read-only query, or an arithmetic expression.
-Walnut compares the output of the module with the saved output on each
-training example and each holdout example. It saves the module in
-`_wasm_artifacts` only when all outputs are equal. Later calls run the
-module without Python. If the module fails, Walnut runs the saved code.
-
-- Walnut uses the module only while the schema digest and the saved code
-  stay the same.
-- `walnut wasm list` shows the saved modules.
-- `walnut wasm compile SKILL` compiles the code of a skill and saves the
-  module. Walnut uses the module only for a skill that passed verification.
-- Set `wasm_rustc` to `1` to also compile Rust code. This needs `rustc`
-  with the target `wasm32-unknown-unknown`. A model request needs command
-  approval or `--yolo`. Folder read permission alone is insufficient.
-  The host compiler can read local files. Walnut stops it after 30 seconds.
-- The model can write a module for a verified skill with
-  `request("wasm_compile", {"skill": NAME, "language": "wat", "code": "..."})`.
-  Walnut compares it with the saved output on every example before it
-  saves the module.
-- `/wasm` in chat lists the modules and the runs that failed.
-
 ### The effect journal
 
 Each Python script and each WebAssembly module saves its effects in
@@ -1389,7 +1364,9 @@ recorded: 7
   prints the turn and the call ID, then the output.
 - In chat, `/wasm effects [TURN]` shows the turn and the call ID of each
   effect.
+- `/wasm` in chat lists the modules and the runs that failed.
 - `walnut wasm load NAME FILE [ABI]` saves a module.
+  `walnut wasm list` shows the saved modules.
   `walnut wasm run NAME FUNC [INPUT]` calls a saved module, or a module
   file, without effects.
 - In SQL, `wasm_wat(TEXT)`, `wasm_eval(MODULE, FUNC, INPUT)`, and
@@ -1619,7 +1596,6 @@ with the list of settings.
 | `query_max_bytes` | `33554432` | Memory for the result of one `walnut.query` call in a Python script, from 64 KiB to 1 GiB. The same value is the limit for all such results of one script in the journal. Raise it together with `cpython_memory` |
 | `cpython_auto_install` | `1` | Download CPython when a script runs for the first time |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |
-| `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
 | `command_timeout` | `120` | Seconds for each local command without its own limit, from 1 to 1800 |
 | `mcp_timeout` | `60` | Seconds for each MCP server connection and call |
 | `mcp_spill_bytes` | `16777216` | Largest MCP result that `request("mcp_call")` saves under `/workspace/mcp/` |

@@ -44,5 +44,6 @@
   ["lua", "Run embedded Lua 5.4.7 in WASM over SQLite and /workspace", "556dafb2319ddc915c4ae7ea1e8b8b96923431e83d31e08646719ec89dbe1b89"],
   ["local_files", "Search, read and edit local files or run commands, including documents", "b67b6d6b694656418460bfeb37c2462d24a75120181d33df60a189cad23c0881"],
   ["lua", "Calculate values and request host operations", "5cf65a23eae8ac64c0b8ec80e4aa6f6664c9fed510d5ff7e808eb6b0383d5f05"],
-  ["research", "Search the web, fetch sources and cite evidence", "08bd4b5187f4ea0a86a1ad7a05a480037bc422c3c341acd618047c6c2101f553"]
+  ["research", "Search the web, fetch sources and cite evidence", "08bd4b5187f4ea0a86a1ad7a05a480037bc422c3c341acd618047c6c2101f553"],
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "8f4b0779d5969740ad552453a267ff4f48f1bb65bb54d3bf78c41b5e6396ad39"]
 ]

@@ -172,107 +172,6 @@ pub fn record(
     Ok(row)
 }
 
-pub(crate) struct Compilation {
-    skill: String,
-    language: String,
-    code: String,
-    explicit: bool,
-    sql: Option<String>,
-    hash: String,
-    compiled: Option<crate::wasm::compile::CompiledArtifact>,
-}
-
-impl Compilation {
-    fn prepare(db: &mut Connection, call: &Local, args: &str) -> Result<Self> {
-        let skill = crate::store::json_text(db, args, "$.skill")?.ok_or("missing skill")?;
-        let (language, code, explicit) = match (
-            crate::store::json_text(db, args, "$.language")?,
-            crate::store::json_text(db, args, "$.code")?,
-        ) {
-            (Some(lang), Some(code)) => (lang, code, true),
-            (None, None) => {
-                let (lang,code) = db.tuple::<(String,String)>("SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",[&skill])?;
-                (lang, code, false)
-            }
-            _ => return Err("supply both language and code".into()),
-        };
-        let sql = crate::store::json_text(db, args, "$.sql")?;
-        let hash = crate::replay::schema(db)?;
-        let compiled = if language == "rust" {
-            let grants = local::grants(db, call.session, call.turn)?;
-            if store::cfg(db, "wasm_rustc", 0)? == 0 || !db.is_autocommit() {
-                return Err("Rust compilation requires wasm_rustc and a standalone request".into());
-            }
-            if db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='approved' AND body->>'$'=?)",params![call.turn,call.id])? {
-                return local::denied("interrupted after compiler approval; inspect the outcome before retrying");
-            }
-            if !grants.contains("yolo")
-                && !((grants.contains("ask") || grants.contains("review"))
-                    && local::with(|a| a.approve).is_some_and(|approve| {
-                        approve(&format!(
-                            "Run host rustc with full local file access on this source? {}",
-                            local::repr(&code)
-                        ))
-                    }))
-            {
-                return local::denied("host Rust compilation requires command approval");
-            }
-            call.owned(db, "approved", &deser_json::to_string(call.id)?)?;
-            Some(crate::wasm::compile::compile_rustc(&code)?)
-        } else {
-            None
-        };
-        Ok(Self {
-            skill,
-            language,
-            code,
-            explicit,
-            sql,
-            hash,
-            compiled,
-        })
-    }
-
-    pub(crate) fn save(self, db: &Connection) -> Result<String> {
-        let Self {
-            skill,
-            language,
-            code,
-            explicit,
-            sql,
-            hash,
-            compiled,
-        } = self;
-        if hash != crate::replay::schema(db)?
-            || (!explicit
-                && !db.scalar::<bool>(
-                    "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=? AND section=? AND body=?)",
-                    [&skill, &language, &code],
-                )?)
-            || (compiled.is_some() && store::cfg(db, "wasm_rustc", 0)? == 0)
-        {
-            return Err("compilation inputs changed".into());
-        }
-        if explicit {
-            return crate::replay::accelerate_skill(
-                db,
-                &skill,
-                &language,
-                &code,
-                sql.as_deref(),
-                compiled,
-            );
-        }
-        let artifact = match compiled {
-            Some(artifact) => Some(artifact),
-            None => crate::wasm::compile::compile_candidate(&language, &code)?,
-        }
-        .ok_or("skill is not eligible for WASM compilation")?;
-        let digest = crate::wasm::compile::save_artifact(db, &skill, &code, &hash, &artifact)?;
-        Ok(format!("compiled {skill} -> {digest}"))
-    }
-}
-
 fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Result<String> {
     match op {
         "list_artifacts"=>Ok(db.scalar("SELECT py_json(json_group_array(json_array(id,name,format,source_url)),0) FROM (SELECT * FROM _artifacts ORDER BY id DESC LIMIT 50)",[])?),
@@ -388,17 +287,6 @@ fn schedule(
         return Err("schedule declined".into());
     }
     Ok((due, prompt, every))
-}
-
-pub(crate) fn prepare_compilation(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    id: &str,
-    args: &str,
-) -> Result<Compilation> {
-    Compilation::prepare(db, &Local::new(session, turn, owner, id), args)
 }
 
 pub fn run_subcall(
@@ -727,12 +615,6 @@ fn dispatch(
             let prepared = prepare_lua_map(db, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 commit_lua_map(tx, prepared?).map(Some)
-            });
-        }
-        "wasm_compile" => {
-            let prepared = Compilation::prepare(db, &call, args);
-            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
-                prepared?.save(tx).map(Some)
             });
         }
         name if team::OPERATIONS.contains(&name) => {

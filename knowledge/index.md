@@ -7,7 +7,7 @@ This folder follows [OAK-0001 v0.5.2](https://oakspec.dev/oak-0001.txt).
 - [Isolated benchmarks](../benchmark/README.md)
 - [Smoke cases](../smoke/run.py): scripted model replies, journal rows, and workspace upgrades. Run `python3 smoke/run.py`
 - [How Walnut checks reusable SQL and Python calculations](../notes/futamura.md)
-- [WebAssembly runtime](../notes/wasm-runtime.md): CPython in WASM, effects, branches, and compiled skills
+- [WebAssembly runtime](../notes/wasm-runtime.md): CPython in WASM, effects, and branches
 - [MCP client](../notes/mcp-client.md): optional servers, attached for each chat
 - [Code Mode for agents](../notes/code-mode.md) and how to measure it
 - [Runtime decisions](topics/sqlite-runtime.md)

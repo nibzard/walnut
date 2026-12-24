@@ -73,7 +73,7 @@ and record the new [results](../notes/formal-verification.md).
 Install Lean 4. The recorded run used Lean 4.36.0. Run each file from the
 repository root. Each command prints nothing on success. The five models
 cover grants, the grants of a helper of a team, interruption, the outbox
-queue, and the policy for effects, branch merges, and compiled skills.
+queue, and the policy for effects and branch merges.
 
 ```bash
 for f in formal/lean/*.lean; do lean "$f" || break; done

@@ -503,7 +503,6 @@ impl Kernel {
                     log(&tx, LOG, None, None)?;
                     tx.commit()?;
                 }
-                let mut compilation = None;
                 let mut subcall = None;
                 let ext = if kind == "luna_judge" {
                     let mode =
@@ -516,11 +515,6 @@ impl Kernel {
                         mode: &mode,
                     }
                     .run(db, &args)
-                } else if op.as_deref() == Some("wasm_compile") {
-                    compilation = Some(tools::prepare_compilation(
-                        db, &session, turn, &owner, &token, &op_args,
-                    ));
-                    Ok(String::new())
                 } else {
                     let op = op.ok_or("missing host_call operation")?;
                     let recorded: Option<String> = if !pending {
@@ -548,11 +542,7 @@ impl Kernel {
                     }
                 };
                 let mut tx = runtime::owned(db, &session, &owner)?;
-                let ext = if let Some(prepared) = compilation {
-                    in_savepoint(&mut tx, |point| {
-                        prepared.and_then(|candidate| candidate.save(point))
-                    })
-                } else if let Some(prepared) = subcall {
+                let ext = if let Some(prepared) = subcall {
                     in_savepoint(&mut tx, |point| {
                         prepared.and_then(|prepared| {
                             tools::apply_subcall(point, &session, turn, prepared)

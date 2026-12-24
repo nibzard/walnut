@@ -1279,7 +1279,6 @@ walnut run --text --session report "Save the result as a CSV file."</code></pre>
 <li>The original code and the proposal must give the same output on current data. A batch accepts up to eight examples.</li>
 <li>A replay cannot write data, read the private journal, or call an external service. The check of a skill that calls a tool of an MCP server uses recorded answers. See <a href="#mcp">Connect tool servers with MCP</a>.</li>
 <li><code>auto_skills 2</code> permits only proposals from the model. The default <code>1</code> also permits the learner for simple reads.</li>
-<li>After the checks, Walnut can also compile the skill to WebAssembly. It uses the compiled module while the tables and the saved code stay the same. Run <code>walnut wasm list</code> to see the modules.</li>
 </ul>
 <details>
 <summary>Adjust the learning policy</summary>
@@ -2264,7 +2263,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>cpython_fuel</code></th><td><code>5000000000</code></td><td>The work that one script can do, in fuel units. The minimum is 100000.</td></tr>
 <tr><th scope="row"><code>cpython_memory</code></th><td><code>134217728</code></td><td>The memory for one script in bytes. From 16 MiB to 256 MiB.</td></tr>
 <tr><th scope="row"><code>query_max_bytes</code></th><td><code>33554432</code></td><td>The memory for the result of one <code>walnut.query</code> call in a Python script. From 64 KiB to 1 GiB. The same value is the limit for all such results of one script in the journal.</td></tr>
-<tr><th scope="row"><code>wasm_rustc</code></th><td><code>0</code></td><td><code>1</code> also compiles Rust skills to WebAssembly. It needs <code>rustc</code> with the target <code>wasm32-unknown-unknown</code>.</td></tr>
 </tbody>
 </table>
 </div>

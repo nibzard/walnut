@@ -140,16 +140,21 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             let source_lang = if binary { "wasm" } else { "wat" };
             let source = (!binary).then(|| String::from_utf8_lossy(&raw).into_owned());
             let wasm = compile_wat_or_wasm(&raw)?;
-            crate::wasm::compile::save_entry(
-                db,
-                name,
-                abi,
-                source_lang,
-                &crate::sha256(&raw),
-                source.as_deref(),
-                &crate::replay::schema(db)?,
-                &wasm,
+            db.execute(
+                "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,schema_hash)
+                 VALUES(?,?,?,?,?,?,?,?)",
+                params![
+                    crate::sha256(&wasm),
+                    name,
+                    abi,
+                    source_lang,
+                    crate::sha256(&raw),
+                    source,
+                    wasm,
+                    crate::replay::schema(db)?,
+                ],
             )?;
+            crate::wasm::sync_registry(db)?;
             println!("loaded {name} ({} bytes, {abi})", wasm.len());
         }
         "run" if matches!(rest.len(), 2 | 3) => {
@@ -193,31 +198,6 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
             }
         }
         "branch" => crate::wasm::branch::command(db, rest)?,
-        "compile" if rest.len() == 1 => {
-            let skill = &rest[0];
-            let (lang, code): (String, String) = db
-                .tuple(
-                    "SELECT section, body FROM skills WHERE skill=? AND section IN ('python','wat','reads')
-                     ORDER BY CASE section WHEN 'wat' THEN 0 WHEN 'python' THEN 1 ELSE 2 END LIMIT 1",
-                    [skill],
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    format!(
-                        "unknown or ineligible skill {skill} (needs python, wat, or reads section)"
-                    )
-                })?;
-            let schema_hash = crate::replay::schema(db)?;
-            match crate::wasm::compile::try_promote(db, skill, &lang, &code, &schema_hash)? {
-                Some(digest) => println!("compiled {skill} -> {digest}"),
-                None => {
-                    return Err(format!(
-                        "skill {skill} is not eligible for Tier-2 WASM compilation"
-                    )
-                    .into());
-                }
-            }
-        }
         "install-cpython" => crate::wasm::cpython::install_cli(rest)?,
         "install-pkg" => crate::wasm::cpython::install_pkg_cli(db, rest)?,
         _ => return Err(WASM_USAGE.into()),
@@ -227,7 +207,7 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
 
 const FS_USAGE: &str = "usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>";
 const WASM_USAGE: &str =
-    "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ...";
+    "usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...";
 
 fn usage(cmd: &str, sub: Option<&str>) -> &'static str {
     match (cmd, sub) {

@@ -15,7 +15,6 @@ use wasmtime::{
 
 pub mod branch;
 pub mod cli;
-pub mod compile;
 pub mod cpython;
 pub mod fast_req;
 pub mod lua;
@@ -58,23 +57,6 @@ impl<'a> Cursor<'a> {
         } else {
             false
         }
-    }
-
-    pub(crate) fn ident(&mut self) -> Option<&'a str> {
-        self.skip_ws();
-        let start = self.pos;
-        if self.pos < self.bytes.len()
-            && (self.bytes[self.pos].is_ascii_alphabetic() || self.bytes[self.pos] == b'_')
-        {
-            self.pos += 1;
-            while self.pos < self.bytes.len()
-                && (self.bytes[self.pos].is_ascii_alphanumeric() || self.bytes[self.pos] == b'_')
-            {
-                self.pos += 1;
-            }
-            return std::str::from_utf8(&self.bytes[start..self.pos]).ok();
-        }
-        None
     }
 }
 
