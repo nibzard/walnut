@@ -95,7 +95,7 @@ runs the saved procedure in a read transaction on current data.
 The [sandbox](../src/sandbox.rs) restricts both paths to public data
 and excludes skills, the outbox and the journal.
 
-The [longitudinal benchmark](../benchmark/longitudinal.py) compared
+The longitudinal benchmark compared
 the original release (`1e1b5cb0d2fb`) with the revised
 release (`26642b00553a`). Each trial used two initial
 inputs, a third input, changed rows, 12 reuse opportunities and a schema
@@ -129,7 +129,7 @@ computation under a different input label.
 
 ## Live proposals on 2026-12-13
 
-Three calls to `gpt-6.2-sol` used the [proposal prompt](../benchmark/longitudinal.py),
+Three calls to `gpt-6.2-sol` used the proposal prompt,
 the editable procedure and two synthetic examples each. The provider did
 not see the later inputs. The runner supplied the language, bindings,
 procedure name and description. The model wrote the code. The remaining
@@ -148,7 +148,7 @@ the cost of learning pays off.
 
 ## Learning policy comparison on 2026-12-13
 
-The [longitudinal runner](../benchmark/longitudinal.py) compared the
+The longitudinal runner compared the
 previous release build with the [shared evaluator](../src/replay.rs).
 Both used scripted replies. All nine combinations of workload and mode
 kept the same call counts, simulated tokens, request sizes and reuse

@@ -112,7 +112,7 @@ _mcp_servers, _mcp_tools     _mcp_chats(session)       attached servers only
   rows in chats that only inherited the server. Explicitly attached chats
   keep theirs. Turning `auto` on again restores no grant. A grant saves an
   allow row only while the root chat still has the server attached.
-  Decided on 2026-12-15 ([state machines](state-machines.md)).
+  Decided on 2026-12-15 (state machines).
 - `_mcp_prompts(server, name, skill, section, upstream, imported)`. Tracks
   each imported prompt skill. `imported` is the text that Walnut wrote last.
   `upstream` is the newest text from the server.

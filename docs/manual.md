@@ -50,11 +50,11 @@ See the [formal checks](../formal/README.md).
 
 ### Upgrade a workspace
 
-Walnut upgrades existing workspaces to schema version 27 in one transaction.
+Walnut saves a backup and upgrades an older workspace in one transaction.
 It refreshes built-in views and recognizes shipped defaults by their content.
-It preserves edited skills and custom instructions. If a newer version created
+It preserves edited skills and custom instructions. It removes tables that
+Walnut no longer uses only if they are empty. If a newer version created
 the workspace, use a Walnut release that supports that version.
-See the [upgrade checks](../notes/remediation.md).
 
 ## Quick start
 

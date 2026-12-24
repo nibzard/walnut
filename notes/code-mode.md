@@ -125,8 +125,8 @@ download. Python stays for these reasons:
    same cost as a host call. A move to Lua must change 15 skill texts.
 2. Python supplies `re`, `datetime`, `csv`, and `sqlite3`. Lua cannot do
    that work.
-3. With the daemon on, Python starts in 5.3 ms. The model latency is
-   much larger than the difference.
+3. Python starts in about 81 ms. That is 0.5 to 5 percent of one model
+   call. For this reason, Walnut has no daemon since 2026-12-24.
 
 A move of the `request(...)` line to Lua needs a Lua return value that
 Walnut dispatches like `request(...)`, with no grant and with the saved

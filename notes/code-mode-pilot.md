@@ -2,7 +2,7 @@
 
 Research date 2026-12-16. Source snapshot `8d62654`.
 
-I ran the [everyday benchmark](../benchmark/agents.py) with one pair per
+I ran the everyday benchmark with one pair per
 task, fresh workspaces and local access. Both paths used the same release
 binary with SHA-256
 `88c20f4a97364fd1124ee0e7468a79e1cac39a3ef1f012fdb01dc9336829974c`.
@@ -74,7 +74,7 @@ I repeated the live comparison with the same baseline and unchanged user
 requests. The only change under src and sql since the baseline was
 the prompt. The release build used SHA-256
 `d981124d8f2adfa9395f467fe5bac471993ab6a892da921ae946249521f4f444`.
-The [benchmark](../benchmark/agents.py) used two pairs per task and
+The benchmark used two pairs per task and
 reversed the order for the second pair. The local run is
 `benchmark/.runs/agents-20261216-083023-12df6533`.
 

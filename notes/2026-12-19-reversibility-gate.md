@@ -1,9 +1,7 @@
 # Gate on reversibility
 
-Research date: 2026-12-19. Sources: recommendation 1 of the
-[recommendations](2026-12-18-walnut-recommendations.md) as commit
-`d2f1c44` holds it, and the [bug fixes](2026-12-19-review-bug-fixes.md)
-of the same day. I ran each statement on the build of `9a33f49`
+Research date: 2026-12-19. Sources: a recommendation of a workspace review
+in commit `d2f1c44`, and the bug fixes of the same day. I ran each statement on the build of `9a33f49`
 (sha256 `f8fda7ba`) and on the build with this change (sha256
 `a6591809`).
 

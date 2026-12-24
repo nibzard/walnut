@@ -4,8 +4,7 @@ Research and implementation date 2026-12-14
 
 Walnut embeds [Wasmtime](https://github.com/bytecodealliance/wasmtime) 51.0.1
 alongside SQLite so SQLite acts as the relational state store,
-content-addressed virtual filesystem, deterministic effect journal, and
-compiled skill cache. All `python` turns route to either a native
+content-addressed virtual filesystem, and deterministic effect journal. All `python` turns route to either a native
 `request(...)` fast-path parser (`src/wasm/fast_req.rs`) or CPython 3.15
 WASI (`src/wasm/cpython.rs`).
 
@@ -38,7 +37,7 @@ WASI (`src/wasm/cpython.rs`).
   `ast.parse`, and `walnut.*` / `host(...)` / `request(...)` / `read(...)`
   bindings. Skill replay checks run read-only CPython-WASI (`run_replay`)
   against `_input.json` (`value`) with `/workspace` writes and external calls
-  disabled, and verified skills promote to Tier-2 WASM via `wasm-encoder`.
+  disabled.
 - **Transactional SQLite WASI-FS and speculative branches**
   ([`src/wasm/vfs.rs`](../src/wasm/vfs.rs),
   [`src/wasm/branch.rs`](../src/wasm/branch.rs)):
@@ -57,33 +56,13 @@ WASI (`src/wasm/cpython.rs`).
   `"<walnut>"` (so tracebacks report exact user lines), isolate stdout/stderr
   and `sys.modules` per job, communicate with `_wasm_effects` over the live
   pipe, and recycle cleanly on traps, fuel exhaustion, or timeout.
-- **Futamura Tier-2 WASM skill compiler**
-  ([`src/wasm/compile.rs`](../src/wasm/compile.rs),
-  [`src/replay.rs`](../src/replay.rs)):
-  When a proposal passes holdout verification (with expected case outputs
-  cached across both checks), `replay.rs` compiles eligible Python and
-  WAT/WASM/Rust skills in-process (`wasm-encoder`), including SQL-backed
-  `host('reads', ...)` / `walnut.reads(...)` queries with optional filters,
-  `sum`/`len`/`min`/`max`, arithmetic/abs map ops, and pure scalar integer
-  AST expressions (`+`, `-`, `*`, `//`, `%`, `**2`, `abs`, `min`, `max`),
-  verifies output parity on every case, and runs the compiled `.wasm` from
-  `_wasm_artifacts` while `schema_hash` and `source_sha256` match.
-- **Model-synthesized WASM acceleration & cross-process daemon**
-  ([`src/replay.rs`](../src/replay.rs), [`src/wasm/cpython.rs`](../src/wasm/cpython.rs)):
-  `request("wasm_compile", {"skill": name, "language": "wat", "code": "...", "sql": "..."})`
-  verifies parity of any synthesized WAT/WASM/Rust accelerator against a
-  verified skill's Python reference on every training and holdout case before
-  saving `accel-<lang>` into `_wasm_artifacts`, falling back transparently to
-  Python on runtime trap. `walnut wasm daemon start|stop|status` keeps warm
-  CPython-WASI workers alive across CLI processes over a `0600`/`SO_PEERCRED`
-  Unix domain socket (`cpython_daemon=1` or active socket).
 - **Branch-per-worker isolated teams & row-level 3-way merge**
   ([`src/team.rs`](../src/team.rs), [`src/wasm/branch.rs`](../src/wasm/branch.rs)):
   Passing `isolate: true` (or `team_isolate=1`) with optional `verify_sql`
   forks an isolated SQLite + `/workspace` snapshot per team worker, forwards
   explicit `--allow-destructive` / `--yolo` grants, checks `verify_sql`,
   syncs token usage back to `_team_budgets`, and performs a row-level 3-way
-  conflict check (`merge_isolated`, gated by `wasm_policy::may_merge_branch`)
+  conflict check (`merge_isolated`)
   so disjoint tables, files, implicit-rowid appends, and disjoint row updates
   merge cleanly together with `_undo` while conflicting writers on the same
   existing row, explicit primary key, DDL, or file fail safely.
@@ -94,9 +73,8 @@ WASI (`src/wasm/cpython.rs`).
   into `/workspace/.pylib` atomically under `_undo` (ignoring `*.dist-info`,
   `*.egg-info`, and `__pycache__`) and rejects `.so`/`.pyd`/`.dylib`/`.dll`
   native extensions upfront. Warm workers expose `/workspace/.pylib` on
-  `PYTHONPATH` with `importlib.invalidate_caches()`. `os_pipe` and
-  `peer_uid_ok` provide `#[cfg]` fallbacks off Linux (`pipe2`/`SO_PEERCRED` ->
-  POSIX `pipe` + `fcntl`, `getpeereid`).
+  `PYTHONPATH` with `importlib.invalidate_caches()`. `os_pipe` has a
+  fallback off Linux (`pipe2` -> POSIX `pipe` + `fcntl`).
 
 ## Measured checks (`target/release/walnut`, 2026-12-14)
 
@@ -110,29 +88,12 @@ process startup unless noted):
 | Multi-effect WAT (`sql_exec` + `fs_write` + `clock_now`) | 0.0350 s |
 | Offline `walnut wasm replay` parity check | 0.0085 s (`replayed: 7 == recorded: 7`) |
 | 3-way parallel speculative `branch race` | 0.0772 s (1 committed, 2 discarded) |
-| Tier-2 Futamura `claims-squares` compiled `.wasm` | 541 bytes, 6/6 parity reuses, 0.0124 s/turn avg (vs 0.0967 s CPython-WASI) |
 | CPython 3.15 WASI (`csv`+`json`+`walnut.sql`+`/workspace`+`undo`) | 0.1049 s exec, 0.0117 s `undo` |
 
-All 10 workloads in `python3 benchmark/longitudinal.py --native target/release/walnut --repeats 6`
-passed (`filter`, `regional`, and `squares` 6/6 reuses; `rejection` stayed
-unpublished; `squares` total `0.6287 s` vs `0.8953 s` off and `0.9148 s`
-original). Targeted checks passed for pure-Python `install-pkg` (`[WALNUT]`,
-`.so` rejected with `native extension binary`), all 5 parallel row-level
-branch-merge and `--allow-destructive` forwarding checks (`APPEND`,
-`DENIED_WITHOUT_FLAG`, `DISJOINT_UPDATE`, `ROW_CONFLICT`, `PK_CONFLICT`),
-plain-dict Python return values without an `"operation"` key (`{'a': 1}`
-after fixing SQLite 3-valued `NULL` evaluation in [`src/tools.rs`](../src/tools.rs)),
-all 4 Lean proofs (`formal/lean/*.lean`), and all 7 TLC configs (`WasmReplay`,
-`WasmReplayStall`, `WasmBranchMerge`, `Outbox`, `Runtime`, `RuntimeStall`,
-`Scheduler`).
-
-In a live 4-turn OpenAI recurring benchmark on `examples/expenses.csv` and
-`examples/travel-policy.md` via `~/.local/bin/walnut` (all 8 turns `status: ok`,
-matching totals `€10,195.15`, 47 rows, `€216.92` avg, `€633.30` flagged),
-cold CLI (`WALNUT_CPYTHON_DAEMON=0`) finished in `63.782 s` across 28 calls
-(`51,774` tokens, `14,478` cached, `3,455` output) while persistent
-`walnut wasm daemon start` (`WALNUT_CPYTHON_DAEMON=1`) finished in `59.259 s`
-across 24 calls (`44,109` tokens, `10,077` cached, `3,469` output).
+On 2026-12-24, Walnut lost two parts that this note described: the daemon
+that kept CPython warm between commands, and the compiler that turned
+verified skills into WASM. The recorded workspaces held no compiled skill.
+The git history of this file has their design and measurements.
 
 ## End-user chat and import integration
 
@@ -143,7 +104,7 @@ across 24 calls (`44,109` tokens, `10,077` cached, `3,469` output).
 - `run_direct` ([`src/wasm/cpython.rs`](../src/wasm/cpython.rs)) auto-installs
   and precompiles CPython-WASI on first use when `cpython_auto_install=1`.
 - Chat turns expose `branch_race`, `fs_list`, `fs_read`, `fs_write`,
-  `fs_delete`, and `wasm_compile` ([`src/tools.rs`](../src/tools.rs)),
+  and `fs_delete` ([`src/tools.rs`](../src/tools.rs)),
   seeded `python` and `speculate` skills ([`sql/seeds.json`](../sql/seeds.json)),
   live `/workspace` listings in `developer(...)` ([`src/model.rs`](../src/model.rs)),
   and `/fs` + `/wasm [effects|replay|branches]` slash commands ([`src/chat.rs`](../src/chat.rs)).

@@ -1,12 +1,10 @@
 # Complete inputs for Python programs
 
-Research date: 2026-12-19. Sources: the
-[recommendations](2026-12-18-walnut-recommendations.md) revised on
-2026-12-19 against `9a33f49`, the commits `aacc240` and its successor on
-the branch `complete-inputs`, the smoke cases, and the
-[benchmark](../benchmark/complete_inputs.py). The revision of the
-recommendations is not in that branch. This note repeats the parts of it
-that the two changes implement.
+Research date: 2026-12-19. Sources: the recommendations of a workspace
+review, revised on 2026-12-19 against `9a33f49`, the commits `aacc240` and
+its successor on the branch `complete-inputs`, the smoke cases, and a
+benchmark. This note repeats the parts of the recommendations that the two
+changes implement.
 
 The revised recommendations make two claims about one workspace. In turn
 239, Walnut made 123 database reads to recover one failed command. The
@@ -165,9 +163,6 @@ seconds on this machine. The change does not show in the elapsed time.
   model selects, or whether it types the content of a file again.
 - The workspaces have no routing and no draft review, so no helper call
   is in the numbers.
-
-To repeat the measurement, follow the steps in the
-[benchmark guide](../benchmark/README.md#measure-complete-inputs).
 
 ## Check on a copy of a real workspace
 

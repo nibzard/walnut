@@ -42,12 +42,12 @@ The [session case](../smoke/cases/context-index/expect.txt) returned no
 rows in a second session. Raw journal access remains workspace-wide.
 [Turn reports](../sql/show.sql) omit tool arguments and output text.
 
-The [live test](../benchmark/context.py) rotated the order of the three
+The live test rotated the order of the three
 modes over three rounds. Each run used a new database, a random receipt,
 6,400 padding characters and a ledger with 73 to 75 rows. The threshold
 was 2,100 tokens to exercise compaction in a short task. Luna routing and
 review were disabled for these nine runs. The table shows medians by
-column. Estimated costs use [local benchmark rates](../benchmark/agents.py).
+column. Estimated costs use local benchmark rates.
 They include summaries and do not establish billed cost.
 
 | Mode | Estimated US dollars | Seconds | Input | Cached | Uncached | Output | Summaries |

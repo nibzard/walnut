@@ -1,11 +1,9 @@
 # One fork primitive
 
-Research date: 2026-12-19. Sources: recommendation 2 of the
-[recommendations](2026-12-18-walnut-recommendations.md) as commit
-`d2f1c44` holds it ("Merge `spawn` into `delegate`. A helper inherits
-the grants of its parent, or fewer."), and [Bug 2 of the bug
-fixes](2026-12-19-review-bug-fixes.md#bug-2-spawn-ignores-local-true) of
-the same day. The owner of the project approved the recommendation on
+Research date: 2026-12-19. Sources: a recommendation of a workspace review
+in commit `d2f1c44` ("Merge `spawn` into `delegate`. A helper inherits the
+grants of its parent, or fewer."), and a defect of the same day: `spawn`
+ignored `local: true`. The owner of the project approved the recommendation on
 2026-12-19. I ran each statement on the build of `9a33f49` (sha256
 `f8fda7ba`) and on the build with this change (sha256 `ca7a6fb7`). The
 team code of `9a33f49` and of `3c08540` is the same.

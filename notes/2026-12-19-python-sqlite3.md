@@ -3,12 +3,11 @@
 Research date: 2026-12-19. Sources: proposal 3 of the proposals that the
 owner approved on 2026-12-19 ("Give Python full access. One tool with a
 real `sqlite3` connection and `/workspace` files. A large paste becomes a
-file."), recommendation 2 of the
-[recommendations](2026-12-18-walnut-recommendations.md), the code in
+file."), the code in
 `src/wasm/cpython.rs`, `src/wasm/runtime.rs`, `src/sandbox.rs` and
 `src/replay.rs`, and the cases `python-sqlite3`, `python-sqlite3-undo`,
-`python-sqlite3-limits`, `python-sqlite3-policy`, `python-sqlite3-replay`
-and `python-sqlite3-daemon`. All runs used the local stub provider and
+`python-sqlite3-limits`, `python-sqlite3-policy`, and
+`python-sqlite3-replay`. All runs used the local stub provider and
 scratch workspaces.
 
 ## Requirement
@@ -87,7 +86,6 @@ of `host('reads')` (50 rows and 8,000 characters).
 | `python-sqlite3-limits` | The ceiling of rows, of bytes, of the budget and of effects, and that the failed effects are logged |
 | `python-sqlite3-policy` | `DROP TABLE` of an `fts5` table fails without the grant and succeeds with `--allow-destructive`, with the warning |
 | `python-sqlite3-replay` | A proposal with `sqlite3` reads, a write refused in replay, the verification, and two skill calls |
-| `python-sqlite3-daemon` | The same statements through the warm daemon |
 
 Other checks:
 
@@ -102,17 +100,11 @@ Other checks:
   matched without a reason. Replay now returns the printed text when
   there is no final expression.
 - **Import cost.** `import sqlite3` costs 11 to 14 ms in one job (two
-  runs, one in a local worker and one in the daemon, with
-  `time.perf_counter`). The same clock reads about 134 ms at the first
+  runs with `time.perf_counter`). The same clock reads about 134 ms at the first
   line of a job, which is the cost of the start of the interpreter.
-- **The daemon.** One script read 4 rows of 6,000,000 characters and
-  changed one row through the daemon. It took 0.32 seconds. The daemon
-  stopped with `walnut wasm daemon stop`.
 
 ## Known limits
 
-- A daemon that an older build started keeps its old prelude until it
-  stops. It stops after 120 seconds without work.
 - After a ceiling or the budget stops a script, each further statement
   of that script fails with the same error.
 - `_wasm_effects` grows with the logged data. The budget of 32 MiB bounds

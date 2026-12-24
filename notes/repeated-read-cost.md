@@ -2,8 +2,8 @@
 
 Research date 2026-12-16
 
-The [reuse benchmark](../benchmark/reuse.py) asks for one integer.
-The [baseline](implementation.md#L130) used the saved skill nine times.
+The reuse benchmark asks for one integer.
+The baseline used the saved skill nine times.
 The [route](../sql/route.sql) offers a skill to the model.
 The [executor](../src/tools.rs) checks and records the requested skill.
 The model still has to request execution and return the integer.

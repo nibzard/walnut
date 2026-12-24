@@ -18,12 +18,11 @@ disabled the corresponding isolated trial had no skill candidates.
 
 ## Live comparison
 
-The [runner](../benchmark/discovery.py) used two generated files in
+The runner used two generated files in
 reversed trial orders. Each trial started in a new workspace without
 conversation recall. The model wrote the code and description once.
 Training used 7,311 tokens. All ten evaluation answers were correct.
 Each turn had one Luna route call. The control requested a byte count.
-See the [procedure](../benchmark/README.md#measure-automatic-skill-discovery).
 
 | Condition | Luna selected target | Executed target | Total tokens | Median seconds | Estimated USD |
 |---|---:|---:|---:|---:|---:|
@@ -48,9 +47,8 @@ which files a skill reads and which effects it can have?
 
 ## Offline ranking replay
 
-The [ranking replay](../benchmark/ranking.py) compared three candidate
-rankings on 2026-12-13 without model calls. See the
-[procedure](../benchmark/README.md#replay-skill-discovery-offline).
+The ranking replay compared three candidate
+rankings on 2026-12-13 without model calls.
 
 - The alphabetical order offered 2 of 44 designed targets at 130 catalog
   rows. Term counts over all terms offered 42. bm25 over all terms offered

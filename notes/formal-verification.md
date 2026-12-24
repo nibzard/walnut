@@ -50,10 +50,11 @@ timing.
 
 ## Rust decisions checked on 2026-12-13
 
-[Anneal](https://github.com/google/anneal) verified the four Rust modules
-listed in the [reproduction instructions](../formal/README.md). Each
+[Anneal](https://github.com/google/anneal) verified four Rust modules.
+Walnut has since moved these one-line decisions into their callers, and
+the proofs are in the git history of `formal/anneal/`. Each
 receipt matched the source digest and reported no taint reasons. The
-[shared proof](../formal/anneal/Proof.lean) uses 48 execution steps as
+shared proof uses 48 execution steps as
 a bound for each input. A smaller bound of 12 did not cover all paths.
 The checks cover the compiled Boolean decisions in isolation. How can
 we connect the SQLite query results to the inputs of these proofs?
@@ -94,7 +95,7 @@ lost lease to the driver at once?
 Added [WasmReplay.tla](../formal/WasmReplay.tla) (`WasmReplay.cfg`,
 `WasmReplayStall.cfg`) and [WasmPolicy.lean](../formal/lean/WasmPolicy.lean)
 modeling crash-safe event-sourced WASM effect replay (`_wasm_effects`) and
-capability gating ([`src/wasm_policy.rs`](../src/wasm_policy.rs)).
+capability gating (`src/wasm_policy.rs`).
 
 | Check | Distinct states | Result |
 | --- | ---: | --- |
@@ -161,7 +162,7 @@ no file under `formal/`.
 Anneal did not run again. The four receipts of 2026-12-13 hold the
 SHA-256 of each source file, and the candidate has the same bytes in the
 four modules. See the
-[release checks](guide-checks.md#release-checks-on-4a54e41).
+release checks of that candidate.
 
 ## Helper grants on 2026-12-19
 
