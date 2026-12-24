@@ -19,6 +19,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    pub fn new(provider: &str, url: &str, key: Option<String>) -> Self {
+        Endpoint {
+            provider: provider.into(),
+            target: Some((url.into(), key)),
+        }
+    }
+
     pub fn address(&self, path: &str) -> Result<(String, Option<String>)> {
         let (base, key) = match &self.target {
             Some(target) => target.clone(),
@@ -26,7 +33,7 @@ impl Endpoint {
                 let key = env::var("OPENAI_API_KEY")
                     .ok()
                     .filter(|s| !s.is_empty())
-                    .ok_or("OPENAI_API_KEY is not set")?;
+                    .ok_or("OPENAI_API_KEY is not set. Set it, or use /providers in a chat")?;
                 let base = env::var("OPENAI_BASE_URL")
                     .unwrap_or_else(|_| "https://api.openai.com/v1".into());
                 (base, Some(key))
@@ -46,10 +53,7 @@ pub fn named(db: &Connection, name: &str) -> Result<Option<Endpoint>> {
         .optional()?;
     row.map(|(url, secret)| {
         let key = secret.map(|s| key(db, name, &url, &s)).transpose()?;
-        Ok(Endpoint {
-            provider: name.into(),
-            target: Some((url, key)),
-        })
+        Ok(Endpoint::new(name, &url, key))
     })
     .transpose()
 }
@@ -63,7 +67,102 @@ pub fn resolve<'a>(db: &Connection, model: &'a str) -> Result<(Endpoint, &'a str
     Ok((Endpoint::default(), model))
 }
 
-fn host(url: &str) -> Result<String> {
+pub fn usable(db: &Connection, model: &str) -> bool {
+    resolve(db, model)
+        .and_then(|(endpoint, _)| endpoint.address(""))
+        .is_ok()
+}
+
+pub fn qualify(name: &str, model: &str) -> String {
+    if name.is_empty() {
+        model.into()
+    } else {
+        format!("{name}/{model}")
+    }
+}
+
+pub fn check(name: &str, url: &str, keyed: bool) -> Result<()> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err("use letters, digits, - and _ in a provider name".into());
+    }
+    host(url)?;
+    if keyed {
+        mcp::require_https(url, "provider credentials require HTTPS")?;
+    }
+    Ok(())
+}
+
+pub fn save(db: &mut Connection, name: &str, url: &str, value: Option<&str>) -> Result<()> {
+    let host = host(url)?;
+    let tx = db.immediate()?;
+    let mut secret: Option<String> = tx
+        .scalar::<Option<String>>("SELECT secret FROM _providers WHERE name=?", [name])
+        .optional()?
+        .flatten();
+    if let Some(value) = value {
+        let target = match secret {
+            Some(target) => target,
+            None => {
+                let mut target = format!("{name}_key");
+                let mut n = 1;
+                while tx.scalar(
+                    "SELECT EXISTS(SELECT 1 FROM _secrets WHERE name=?)",
+                    [&target],
+                )? {
+                    n += 1;
+                    target = format!("{name}_key_{n}");
+                }
+                target
+            }
+        };
+        tx.execute(
+            "INSERT INTO _secrets(name,value,hosts) VALUES(?1,?2,?3)
+             ON CONFLICT(name) DO UPDATE SET value=excluded.value,
+               hosts=CASE WHEN instr(','||replace(lower(hosts),' ','')||',',','||?3||',')>0 THEN hosts ELSE hosts||','||?3 END",
+            [target.as_str(), value, &host],
+        )?;
+        secret = Some(target);
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO _providers(name,url,secret) VALUES(?,?,?)",
+        rusqlite::params![name, url, secret],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn remove(db: &mut Connection, name: &str, with_key: bool) -> Result<()> {
+    let tx = db.immediate()?;
+    let secret: Option<String> = tx
+        .scalar("SELECT secret FROM _providers WHERE name=?", [name])
+        .optional()?
+        .ok_or_else(|| format!("unknown provider {name}"))?;
+    let used: Option<String> = tx.scalar(
+        "SELECT group_concat(k,', ') FROM _config WHERE k IN ('model','luna','search_model','team_model','team_models')
+           AND instr(','||replace(v,' ',''),','||?||'/')>0",
+        [name],
+    )?;
+    if let Some(used) = used {
+        return Err(
+            format!("provider {name} is in use by {used}. Choose another model first").into(),
+        );
+    }
+    tx.execute("DELETE FROM _providers WHERE name=?", [name])?;
+    if with_key {
+        tx.execute(
+            "DELETE FROM _secrets WHERE name=?1 AND NOT EXISTS(SELECT 1 FROM _providers WHERE secret=?1)",
+            [secret],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn host(url: &str) -> Result<String> {
     let uri: ureq::http::Uri = url
         .parse()
         .map_err(|_| format!("invalid provider URL {url}"))?;
@@ -96,9 +195,7 @@ pub fn command(args: &[String]) -> Result<()> {
             );
         }
         ["remove", name] => {
-            if crate::store::open()?.execute("DELETE FROM _providers WHERE name=?", [name])? == 0 {
-                return Err(format!("unknown provider {name}").into());
-            }
+            remove(&mut crate::store::open()?, name, false)?;
             println!("removed {name}");
             return Ok(());
         }
@@ -107,17 +204,7 @@ pub fn command(args: &[String]) -> Result<()> {
         | ["add", name, "--secret", secret, "--url", url] => (*name, *url, Some(*secret)),
         _ => return Err(USAGE.into()),
     };
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    {
-        return Err("use letters, digits, - and _ in a provider name".into());
-    }
-    host(url)?;
-    if secret.is_some() {
-        mcp::require_https(url, "provider credentials require HTTPS")?;
-    }
+    check(name, url, secret.is_some())?;
     let db = crate::store::open()?;
     db.execute(
         "INSERT OR REPLACE INTO _providers(name,url,secret) VALUES(?,?,?)",

@@ -25,7 +25,7 @@ yours to reshape.**
 ## Quick start
 
 On Linux, install Rust 1.97 or later, Cargo, and a C compiler.
-Set `OPENAI_API_KEY` in your shell. Model calls can cost money. Your provider
+Set `OPENAI_API_KEY` in your shell, or add a provider in the first chat. Model calls can cost money. Your provider
 can receive messages, file excerpts, and tool results.
 See [what leaves your machine](docs/privacy.md).
 
@@ -138,6 +138,7 @@ Walnut uses `WALNUT_DB` or defaults to `~/.walnut.db`.
 | `/overview` | Review saved files and recent skill runs. |
 | `/attach PATH` | Import one file. |
 | `/drafts`, `/skills` | Review proposed and saved procedures. |
+| `/providers` | Add providers and keys, and choose the model of each role. |
 | `/model`, `/team` | Choose the main model and configure workers. |
 | `/board` | Read the team's findings. |
 | `/resume` | Continue an unfinished turn from the last recorded step. |

@@ -1,0 +1,176 @@
+{
+ "setup": "INSERT INTO _secrets VALUES('lab_key','old-key','127.0.0.1'),('spare_key','spare','127.0.0.1');INSERT INTO _providers VALUES('lab','$URL/lab','lab_key'),('spare','$URL/spare','spare_key');INSERT OR REPLACE INTO _config VALUES('model','lab/glm-5.4'),('luna','gpt-6-luna'),('team_model','lab/glm-5.3');",
+ "gets": {
+  "/models": {
+   "data": [
+    {
+     "id": "gpt-6.2-sol"
+    },
+    {
+     "id": "gpt-6-luna"
+    }
+   ]
+  }
+ },
+ "routes": {
+  "/lab/models": [
+   {
+    "body": {
+     "data": [
+      {
+       "id": "glm-5.4"
+      }
+     ]
+    }
+   },
+   {
+    "body": {
+     "data": [
+      {
+       "id": "glm-5.4"
+      }
+     ]
+    }
+   },
+   {
+    "status": 401,
+    "body": {
+     "error": "bad key"
+    }
+   }
+  ],
+  "/lab/decisions": [
+   {
+    "status": 404,
+    "body": {
+     "error": "no such endpoint"
+    }
+   }
+  ]
+ },
+ "replies": [
+  {
+   "answers": {
+    "q": 0.9
+   }
+  }
+ ],
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "/providers"
+    ],
+    [
+     "Decisions · off",
+     "2",
+     ""
+    ],
+    [
+     "Decisions · provider",
+     "3",
+     ""
+    ],
+    [
+     "1. lab/glm-5.4",
+     "1",
+     ""
+    ],
+    [
+     "cannot make decisions. Nothing changed",
+     "2",
+     ""
+    ],
+    [
+     "Decisions · provider",
+     "2",
+     ""
+    ],
+    [
+     "gpt-6-luna",
+     "2",
+     ""
+    ],
+    [
+     "Decisions · gpt-6-luna",
+     "4",
+     ""
+    ],
+    [
+     "Workers · provider",
+     "1",
+     ""
+    ],
+    [
+     "Workers · same as main model",
+     "5",
+     ""
+    ],
+    [
+     "2. Replace the key",
+     "2",
+     ""
+    ],
+    [
+     "API key for lab (hidden)",
+     "new-key"
+    ],
+    [
+     "Connected · 1 models",
+     "5",
+     ""
+    ],
+    [
+     "2. Replace the key",
+     "2",
+     ""
+    ],
+    [
+     "API key for lab (hidden)",
+     "wrong-key"
+    ],
+    [
+     "2. Save anyway",
+     "1",
+     ""
+    ],
+    [
+     "Provider lab",
+     "5",
+     ""
+    ],
+    [
+     "3. Remove",
+     "3",
+     ""
+    ],
+    [
+     "provider lab is in use by model",
+     "6",
+     ""
+    ],
+    [
+     "3. Remove",
+     "3",
+     ""
+    ],
+    [
+     "Removed spare",
+     "7",
+     ""
+    ],
+    [
+     "›",
+     "/exit"
+    ]
+   ],
+   "excludes": [
+    "old-key",
+    "new-key",
+    "wrong-key"
+   ]
+  }
+ ],
+ "timeout": 20
+}

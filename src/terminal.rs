@@ -197,6 +197,46 @@ impl Drop for Keys {
     }
 }
 
+pub fn secret(prompt: &str) -> Result<Option<String>> {
+    let keys = Keys::open()?;
+    let mut out = io::stdout();
+    write!(out, "{prompt}")?;
+    out.flush()?;
+    let mut typed = Vec::new();
+    let done = loop {
+        let key = match keys.byte() {
+            Ok(key) => key,
+            Err(e)
+                if e.downcast_ref() == Some(&rustix::io::Errno::INTR)
+                    && !crate::runtime::interrupted() =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        match key {
+            Some(b'\r' | b'\n') => break true,
+            None | Some(3 | 4) => break false,
+            Some(27) => {
+                if keys.escape()?.is_none() {
+                    break false;
+                }
+            }
+            Some(8 | 127) => {
+                typed.pop();
+            }
+            Some(21) => typed.clear(),
+            Some(byte) if byte >= 32 => typed.push(byte),
+            _ => (),
+        }
+    };
+    writeln!(out)?;
+    if !done {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8(typed)?.trim().to_string()))
+}
+
 pub fn menu(title: &str, labels: &[&str], start: usize) -> Result<Option<usize>> {
     let keys = Keys::open()?;
     let count = labels.len();

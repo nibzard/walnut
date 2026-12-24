@@ -1,3 +1,4 @@
+mod providers;
 mod recall;
 use crate::store::{CHAT_USER, Query};
 use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, SHADE, paint, rows, say};
@@ -26,6 +27,10 @@ const COMMON: &[(&str, &str)] = &[
     ("/help [all]", "Show common commands or the full list"),
     ("/attach PATH", "Save a file in the workspace"),
     ("/model", "Choose the workspace model and reasoning effort"),
+    (
+        "/providers",
+        "Add providers and keys, and choose the model of each role",
+    ),
     ("/new", "Start a conversation in this workspace"),
     ("/info", "Inspect this workspace"),
     ("/overview", "Review workspace activity and skill runs"),
@@ -441,21 +446,22 @@ fn recent_models(names: &[String]) -> Result<Vec<String>> {
     Ok(latest.into_iter().flatten().map(|(_, name)| name).collect())
 }
 
+fn listed(db: &Connection, name: &str) -> Result<Vec<String>> {
+    let endpoint = crate::provider::named(db, name)?.unwrap_or_default();
+    let models = crate::model::models(&endpoint)?;
+    let recent = recent_models(&models)?;
+    let models = if recent.is_empty() { models } else { recent };
+    Ok(models
+        .iter()
+        .map(|m| crate::provider::qualify(name, m))
+        .collect())
+}
+
 fn available(db: &Connection) -> Result<Vec<String>> {
     let (mut found, mut failures) = (Vec::new(), Vec::new());
     for name in std::iter::once(String::new()).chain(crate::provider::names(db)?) {
-        let listed = crate::provider::named(db, &name)
-            .and_then(|endpoint| crate::model::models(&endpoint.unwrap_or_default()));
-        match listed {
-            Ok(models) => {
-                let recent = recent_models(&models)?;
-                let models = if recent.is_empty() { models } else { recent };
-                if name.is_empty() {
-                    found.extend(models);
-                } else {
-                    found.extend(models.iter().map(|m| format!("{name}/{m}")));
-                }
-            }
+        match listed(db, &name) {
+            Ok(models) => found.extend(models),
             Err(e) if name.is_empty() => failures.push(format!("default provider: {e}")),
             Err(e) => failures.push(format!("{name}: {e}")),
         }
@@ -1086,6 +1092,7 @@ impl Chat<'_> {
                 );
             }
             ("/model", _) => self.model()?,
+            ("/providers", _) => self.providers()?,
             ("/team", _) => self.team_config()?,
             ("/info", _) => crate::workspace::info(&self.path)?,
             ("/overview", _) => {
@@ -1532,6 +1539,15 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
         };
         chat.open(last)?;
         if prompt.is_empty() {
+            if !chat.ready()? {
+                say(
+                    GOLD,
+                    "  The main model has no API key. Add a provider to start.",
+                );
+                if let Err(e) = chat.providers() {
+                    say(RED, &format!("  {e}"));
+                }
+            }
             loop {
                 let result = chat.repl();
                 terminal::program_clear();

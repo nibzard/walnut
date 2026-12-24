@@ -72,8 +72,16 @@ The owner ran live chat turns with `glm-5.4`.
 - An HTTP 200 body with `"success":false` is an error. The quota codes stop
   the retries. `Prompt too long` starts a compaction.
 
+- [The `/providers` screen](../src/chat/providers.rs) edits the same tables and
+  settings as the commands. It opens when the main model has no key. It
+  checks a key with `/models` and a decision model with one `/decisions`
+  request before it saves them.
+- The workspace stores keys as plain text. A key from a command such as
+  `pass` was rejected, because a workspace file could then run a command.
+
 The proof is in the smoke cases `provider-turn`, `provider-errors`,
-`provider-switch`, `provider-mix` and `provider-menu`.
+`provider-switch`, `provider-mix`, `provider-menu`,
+`providers-first-run` and `providers-edit`.
 
 ## Open questions
 

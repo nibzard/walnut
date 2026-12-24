@@ -1,0 +1,13 @@
+GET	/lab/models	Bearer typed-sample-key	NULL
+GET	/lab/models	Bearer typed-sample-key	NULL
+GET	/lab/models	Bearer typed-sample-key	NULL
+POST	/lab/decisions	Bearer typed-sample-key	glm-5.4
+POST	/lab/responses	Bearer typed-sample-key	glm-5.4
+direct	0
+luna	lab/glm-5.4
+luna_review	0
+model	lab/glm-5.4
+route	0
+lab	$URL/lab	lab_key
+lab_key	typed-sample-key	127.0.0.1
+Ready to work.

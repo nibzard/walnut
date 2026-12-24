@@ -161,6 +161,7 @@ Inside the chat, these commands are available:
 | `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
 | `/show TURN` | Inspect calls, result IDs, errors and usage in this chat |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
+| `/providers` | Add providers and keys, and choose the model of each role |
 | `/model` | Choose a model from the two newest available versions of each GPT family and set reasoning effort |
 | `/exit` | Leave the chat |
 
@@ -1595,7 +1596,21 @@ with the list of settings.
 ### Model providers
 
 Walnut can use each provider that has the OpenAI Responses API. Walnut does
-not support the Chat Completions API. This example adds Z.ai:
+not support the Chat Completions API.
+
+Type `/providers` in a chat to do the setup in a menu:
+
+1. Select **Add a provider…**, then a provider.
+2. Paste the API key. The terminal does not show it. Walnut checks the
+   key with the list of models before it saves the key.
+3. Select a role, a provider, and a model. The roles are the main model,
+   decisions, web search, and workers.
+
+A chat opens this menu when the main model has no key. Walnut tests a
+decision model with one small request. The workspace keeps each setting.
+It also keeps each key as plain text, and so do its backups.
+
+You can also use commands. This example adds Z.ai:
 
 ```sh
 printf '%s\n' "$ZAI_API_KEY" | walnut secret zai_key api.z.ai

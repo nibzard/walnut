@@ -168,6 +168,7 @@ def run_case(binary, case_dir, out_dir):
             env = dict(os.environ, HOME=tmp, WALNUT_NO_STATUS="1", **provider.env)
             env.pop("WALNUT_DB", None)
             env.pop("NO_COLOR", None)
+            env.update(fill(case.get("env", {}), marks))
             if not case.get("db_flag"):
                 env["WALNUT_DB"] = str(db)
             if case.get("python"):

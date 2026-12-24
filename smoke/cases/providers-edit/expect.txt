@@ -1,0 +1,13 @@
+GET	/lab/models	Bearer old-key	NULL
+POST	/lab/decisions	Bearer old-key	glm-5.4
+GET	/lab/models	Bearer new-key	NULL
+GET	/lab/models	Bearer wrong-key	NULL
+/decisions	gpt-6-luna
+direct	1
+luna	gpt-6-luna
+luna_review	1
+model	lab/glm-5.4
+route	1
+team_model	
+lab	$URL/lab	lab_key
+lab_key	new-key	127.0.0.1

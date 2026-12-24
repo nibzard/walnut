@@ -126,6 +126,20 @@ fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<St
     Ok(format!("{{{}}}", answers.join(",")))
 }
 
+pub fn probe(db: &Connection, model: &str) -> Result<()> {
+    let (endpoint, name) = crate::provider::resolve(db, model)?;
+    let spec: String = db.scalar(
+        "SELECT json_array(json_object('name','q','type','predicate','instructions','Is this text a greeting?'))",
+        [],
+    )?;
+    let body: String = db.scalar(
+        "SELECT json_object('model',?1,'input','Hello','questions',json(?2))",
+        [name, &spec],
+    )?;
+    let response = model::post_within(&endpoint, "/decisions", &body, (15, 1))?;
+    extract(db, "probe", &response, &spec).map(|_| ())
+}
+
 pub struct Call<'a> {
     pub session: &'a str,
     pub turn: i64,

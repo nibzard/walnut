@@ -454,6 +454,7 @@ walnut import data/expenses.csv</code></pre>
 <tr><th scope="row"><code>/memory</code></th><td>Show saved preferences.</td></tr>
 <tr><th scope="row"><code>/forget ID</code></th><td>Remove a saved preference.</td></tr>
 <tr><th scope="row"><code>/model</code></th><td>Choose the model and the reasoning effort.</td></tr>
+<tr><th scope="row"><code>/providers</code></th><td>Add providers and keys, and choose the model of each role.</td></tr>
 <tr><th scope="row"><code>/clock</code></th><td>Show local time, UTC, and Unix time.</td></tr>
 </tbody>
 </table>
@@ -2341,7 +2342,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <table class="compact">
 <thead><tr><th scope="col">Message</th><th scope="col">Cause</th><th scope="col">Do this</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>OPENAI_API_KEY is not set</code></th><td>The key is missing.</td><td>Run <code>export OPENAI_API_KEY="your-key"</code> before you start Walnut.</td></tr>
+<tr><th scope="row"><code>OPENAI_API_KEY is not set</code></th><td>The key is missing.</td><td>Add a provider with <code>/providers</code> in a chat. Or run <code>export OPENAI_API_KEY="your-key"</code> before you start Walnut.</td></tr>
 <tr><th scope="row"><code>cannot open workspace "PATH"</code></th><td>Walnut cannot open the workspace file. The end of the message names the cause: a missing folder, a read-only file or folder, or a file that is not a workspace.</td><td>Follow the message. Create the folder, make the file and its folder writable, or point <code>--db</code> or <code>WALNUT_DB</code> at a workspace file.</td></tr>
 <tr><th scope="row"><code>unknown setting NAME; use one of</code></th><td>You read or set a setting with a name that Walnut does not know.</td><td>Run <code>walnut config</code> to list each setting. Check the name.</td></tr>
 <tr><th scope="row"><code>unknown option "--NAME". Run walnut --help-all</code></th><td>You used a flag that Walnut does not know.</td><td>Run <code>walnut --help-all</code>. Check the flag.</td></tr>
