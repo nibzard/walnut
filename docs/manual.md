@@ -1601,8 +1601,8 @@ not support the Chat Completions API.
 Type `/providers` in a chat to do the setup in a menu:
 
 1. Select **Add a provider…**, then a provider.
-2. Paste the API key. The terminal does not show it. Walnut checks the
-   key with the list of models before it saves the key.
+2. Paste the API key two times. The terminal does not show it. Walnut
+   checks the key with the list of models before it saves the key.
 3. Select a role, a provider, and a model. The roles are the main model,
    decisions, web search, and workers.
 

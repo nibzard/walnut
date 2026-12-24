@@ -73,17 +73,27 @@ pub fn models(endpoint: &Endpoint) -> Result<Vec<String>> {
     }
     #[derive(deser::Deserialize)]
     struct Model {
-        id: String,
+        id: Option<String>,
+        slug: Option<String>,
     }
     #[derive(deser::Deserialize)]
     struct List {
-        data: Vec<Model>,
+        data: Option<Vec<Model>>,
+        models: Option<Vec<Model>>,
     }
-    let list: List = deser_json::from_str(&text)?;
+    let unknown = || {
+        format!(
+            "unknown format of the model list: {}",
+            crate::local::clip(&text, 300)
+        )
+    };
+    let list: List = deser_json::from_str(&text).map_err(|_| unknown())?;
     let names: std::collections::BTreeSet<String> = list
         .data
+        .or(list.models)
+        .ok_or_else(unknown)?
         .into_iter()
-        .map(|m| m.id)
+        .filter_map(|m| m.id.or(m.slug))
         .filter(|id| !id.is_empty())
         .collect();
     Ok(names.into_iter().collect())

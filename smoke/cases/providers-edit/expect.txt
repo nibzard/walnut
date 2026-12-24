@@ -2,6 +2,7 @@ GET	/lab/models	Bearer old-key	NULL
 POST	/lab/decisions	Bearer old-key	glm-5.4
 GET	/lab/models	Bearer new-key	NULL
 GET	/lab/models	Bearer wrong-key	NULL
+GET	/spare/models	Bearer spare	NULL
 /decisions	gpt-6-luna
 direct	1
 luna	gpt-6-luna

@@ -31,6 +31,9 @@ The owner ran live chat turns with `glm-5.4`.
   exist. `/api/v1/decisions` answers the same as an unknown path.
 - `/api/v1` returned HTTP 200 for these errors, with a body such as
   `{"code":401,"msg":"...","success":false}`.
+- The live `/api/v1/models` reply of about 3,100 characters has no `data`
+  field. Codex uses `models` with `slug`. Walnut accepts the two formats.
+  The names in the live reply are not yet confirmed.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends
   `store: false` and the full history, so it does not need state.
 - One live turn passed on `https://api.z.ai/api/v1` with `route`, `direct`

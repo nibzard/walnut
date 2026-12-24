@@ -32,6 +32,22 @@ fn role_title(role: &str) -> &'static str {
         .map_or("Model", |(_, title)| title)
 }
 
+fn read_key(prompt: &str) -> Result<Option<String>> {
+    loop {
+        let Some(key) = terminal::secret(&format!("  {prompt} > "))? else {
+            return Ok(None);
+        };
+        if key.is_empty() {
+            return Ok(Some(key));
+        }
+        match terminal::secret("  Paste the key again > ")? {
+            None => return Ok(None),
+            Some(again) if again == key => return Ok(Some(key)),
+            Some(_) => say(GOLD, "  The keys do not match. Try again."),
+        }
+    }
+}
+
 impl Chat<'_> {
     fn decisions(&self) -> Result<bool> {
         for key in DECISIONS {
@@ -137,11 +153,11 @@ impl Chat<'_> {
             String::new()
         } else {
             let prompt = if preset.is_some() {
-                format!("  API key for {name} (hidden) > ")
+                format!("API key for {name} (hidden)")
             } else {
-                "  API key (hidden, empty for none) > ".into()
+                "API key (hidden, empty for none)".into()
             };
-            let Some(key) = terminal::secret(&prompt)? else {
+            let Some(key) = read_key(&prompt)? else {
                 return Ok(());
             };
             if key.is_empty() && preset.is_some() {
@@ -203,7 +219,7 @@ impl Chat<'_> {
                 let url: String = self
                     .db
                     .scalar("SELECT url FROM _providers WHERE name=?", [name])?;
-                match terminal::secret(&format!("  API key for {name} (hidden) > "))? {
+                match read_key(&format!("API key for {name} (hidden)"))? {
                     Some(key) if !key.is_empty() => {
                         self.store_provider(name, &url, &key)?;
                     }

@@ -46,6 +46,13 @@
      "error": "no such endpoint"
     }
    }
+  ],
+  "/spare/models": [
+   {
+    "body": {
+     "items": []
+    }
+   }
   ]
  },
  "replies": [
@@ -117,6 +124,10 @@
      "new-key"
     ],
     [
+     "Paste the key again",
+     "new-key"
+    ],
+    [
      "Connected · 1 models",
      "5",
      ""
@@ -128,6 +139,10 @@
     ],
     [
      "API key for lab (hidden)",
+     "wrong-key"
+    ],
+    [
+     "Paste the key again",
      "wrong-key"
     ],
     [
@@ -147,6 +162,16 @@
     ],
     [
      "provider lab is in use by model",
+     "6",
+     ""
+    ],
+    [
+     "1. Check the connection",
+     "1",
+     ""
+    ],
+    [
+     "unknown format of the model list",
      "6",
      ""
     ],

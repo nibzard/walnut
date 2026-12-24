@@ -9,12 +9,14 @@
   "/lab/models": [
    {
     "body": {
-     "data": [
+     "models": [
       {
-       "id": "glm-5.4"
+       "slug": "glm-5.4",
+       "display_name": "GLM"
       },
       {
-       "id": "glm-5.3"
+       "slug": "glm-5.3",
+       "display_name": "GLM"
       }
      ]
     }
@@ -86,6 +88,18 @@
      "typed-sample-key"
     ],
     [
+     "Paste the key again",
+     "typed-wrong-key"
+    ],
+    [
+     "The keys do not match",
+     "typed-sample-key"
+    ],
+    [
+     "Paste the key again",
+     "typed-sample-key"
+    ],
+    [
      "2. lab/glm-5.4",
      "2",
      ""
@@ -118,7 +132,8 @@
    ],
    "excludes": [
     "typed-sample-key",
-    "Add a provider first"
+    "Add a provider first",
+    "typed-wrong-key"
    ]
   },
   {
