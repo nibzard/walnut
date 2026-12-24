@@ -17,8 +17,24 @@ WITH selected AS (
       CASE WHEN coalesce(?2->>'$.schema.probability',1)>=0.4 THEN json(?1->'imports') END,
     'Luna delegation suggestion',?2->>'$.delegation.choice')) AS data
   FROM filtered
+), swarm AS (
+  SELECT CASE ?2->>'$.swarm.choice' WHEN 'team' THEN 4 WHEN 'fleet' THEN 16 WHEN 'massive' THEN 32 END AS workers,
+    CASE ?2->>'$.swarm.choice' WHEN 'team' THEN 8 WHEN 'fleet' THEN 64 WHEN 'massive' THEN 1000 END AS agents
+  WHERE ?2->>'$.swarm.choice' IN ('team','fleet','massive') AND coalesce(?2->>'$.delegation.choice','')!='solo'
+), tier AS (
+  SELECT CASE ?2->>'$.worker.choice' WHEN 'cheap' THEN (SELECT trim(v) FROM _config WHERE k='team_model_cheap')
+    WHEN 'strong' THEN (SELECT trim(v) FROM _config WHERE k='team_model_strong') END AS name
+  WHERE NOT EXISTS(SELECT 1 FROM _config WHERE k='team_model' AND nullif(trim(v),'') IS NOT NULL)
+), plan AS (
+  SELECT min(32,max(1,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_workers'),workers))) AS workers,
+    coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_max_agents'),agents) AS max_agents,
+    coalesce((SELECT nullif(trim(v),'') FROM _config WHERE k='team_model'),(SELECT name FROM tier
+      WHERE nullif(trim(name),'') IS NOT NULL AND (nullif(trim((SELECT v FROM _config WHERE k='team_models')),'') IS NULL
+        OR instr(','||replace((SELECT v FROM _config WHERE k='team_models'),' ','')||',', ','||name||',')>0))) AS model
+  FROM swarm
 )
-SELECT json_object('effort',coalesce(?2->>'$.effort.choice',(SELECT v FROM _config WHERE k='effort'),'medium'),
+SELECT json_patch(json_object('effort',coalesce(?2->>'$.effort.choice',(SELECT v FROM _config WHERE k='effort'),'medium'),
   'confidence',?2->>'$.effort.confidence','context',json(data),
   'compact',json(CASE WHEN ?2->>'$.compact.probability'>=0.8 THEN 'true' ELSE 'false' END),
-  'retain',?2->>'$.retain.choice') FROM context
+  'retain',?2->>'$.retain.choice'),
+  coalesce((SELECT json_object('swarm',json_object('choice',?2->>'$.swarm.choice','workers',workers,'max_agents',max_agents,'model',model)) FROM plan),'{}')) FROM context

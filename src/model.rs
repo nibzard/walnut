@@ -516,10 +516,16 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
     let assignment = crate::team::assigned(db, session)?;
     if crate::store::cfg(db, "team_max_agents", 5)? > 0 && !assignment {
         text.push_str(" You can delegate independent tasks or consult another agent (team skill). Respect requested limits and check _team_tasks before repeating work. Delegated workers are read-only on host files inside the launch folder (no commands, no host edits, no parent traversal); use isolate=True for SQLite + /workspace branches.");
-        let worker_model: Option<String> = db
+        let swarm = crate::team::Swarm::of(db, &format!("turn:{turn}"))?;
+        let configured: Option<String> = db
             .scalar::<Option<String>>("SELECT nullif(v,'') FROM _config WHERE k='team_model'", [])
             .optional()?
             .flatten();
+        let worker_model: Option<String> = swarm
+            .as_ref()
+            .and_then(|s| s.model.clone())
+            .or(configured)
+            .filter(|m| !m.trim().is_empty());
         let allowed_models: Option<String> = db
             .scalar::<Option<String>>("SELECT nullif(v,'') FROM _config WHERE k='team_models'", [])
             .optional()?
@@ -529,6 +535,12 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
         }
         if let Some(list) = allowed_models {
             text.push_str(&format!(" Allowed task models: {list}."));
+        }
+        if let Some(s) = &swarm {
+            text.push_str(&format!(
+                " The swarm profile for this turn permits up to {} agents, {} at a time. These limits replace team_max_agents and team_workers for this turn.",
+                s.max_agents, s.workers
+            ));
         }
     }
     if assignment {

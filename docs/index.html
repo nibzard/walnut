@@ -1628,7 +1628,7 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <table class="compact">
 <thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Scope</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>team_workers</code></th><td>4</td><td>Tasks that run at the same time in one worker process. From 1 to 16.</td></tr>
+<tr><th scope="row"><code>team_workers</code></th><td>4</td><td>Tasks that run at the same time in one worker process. From 1 to 32.</td></tr>
 <tr><th scope="row"><code>team_max_agents</code></th><td>5</td><td>Child assignments for one team.</td></tr>
 <tr><th scope="row"><code>team_max_depth</code></th><td>2</td><td>Levels of delegation. Children of the parent are level 1.</td></tr>
 <tr><th scope="row"><code>team_max_tokens</code></th><td>0</td><td>Limit for the tokens of all children, including Luna.</td></tr>
@@ -2241,7 +2241,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>sql_timeout</code></th><td><code>10</code></td><td>Seconds for each SQL batch. A fractional value is permitted. <code>0</code> stops each call.</td></tr>
 <tr><th scope="row"><code>lease</code></th><td><code>120</code></td><td>Seconds that a process holds a session. At least 10. A running process renews its lease, also during a long model call.</td></tr>
 <tr><th scope="row"><code>webhook_private</code></th><td><code>0</code></td><td><code>1</code> permits webhooks to private and loopback addresses, for example <code>localhost</code>.</td></tr>
-<tr><th scope="row"><code>team_workers</code></th><td><code>4</code></td><td>Tasks that run at the same time in one worker. From 1 to 16.</td></tr>
+<tr><th scope="row"><code>team_workers</code></th><td><code>4</code></td><td>Tasks that run at the same time in one worker. From 1 to 32.</td></tr>
 <tr><th scope="row"><code>team_max_agents</code></th><td><code>5</code></td><td>Assignments for one team, including verifiers. <code>0</code> also turns consultations off.</td></tr>
 <tr><th scope="row"><code>team_max_depth</code></th><td><code>2</code></td><td>Maximum levels of delegation.</td></tr>
 <tr><th scope="row"><code>team_max_tokens</code></th><td><code>0</code></td><td>Limit for the tokens of all children. <code>0</code> turns the limit off.</td></tr>

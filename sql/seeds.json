@@ -215,6 +215,16 @@
       false
     ],
     [
+      "team_model_cheap",
+      "",
+      false
+    ],
+    [
+      "team_model_strong",
+      "",
+      false
+    ],
+    [
       "team_models",
       "",
       false
