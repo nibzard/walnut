@@ -329,7 +329,7 @@ def exhausted():
         gaps = [round(gap, 1) for gap in lab.gaps()]
         spaced = all(-0.1 < gap - wait < 5 for gap, wait in zip(gaps, [1, 2, 4, 8, 16]))
         check("six failed replies stop the call",
-              done.code == 1 and text.startswith("503 ") and "Error code: 503" in text and lab.sends() == 6
+              done.code == 1 and "(HTTP 503)" in text and "Error code: 503" in text and lab.sends() == 6
               and lab.tail() == ["error"] and text.endswith(RESUME[len("interrupted"):]) and not lab.leased() and spaced,
               f"{state(done, lab)}, {lab.sends()} requests at gaps {gaps} s")
         resumed(lab, "answer after six failures", 7, "the session resumes after six failed replies")

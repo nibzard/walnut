@@ -125,7 +125,7 @@ try:
     check('an interrupted turn has no end row', ends() == before)
     c.send('Another question.')
     raw = watch(c, 20)
-    check('a new message does not run while a turn is open', 'Use /resume for unfinished work or /new for a fresh chat.' in plain(raw) and ends() == before, raw[-300:])
+    check('a new message does not run while a turn is open', 'Type continue for unfinished work or /new for a fresh chat.' in plain(raw) and ends() == before, raw[-300:])
     STATE['plan'] = [read, ('final', 'The resumed turn read the notes.')]
     c.send('/resume')
     raw = watch(c, 60, quiet=2.5)
@@ -160,7 +160,7 @@ try:
     c.read_until(r'›', 20)
     banner = c.take()
     show('banner with an open turn', banner, 8)
-    check('the banner names an open turn in two lines', 'Continuing chat · you asked   Wait.' in banner and 'Unfinished turn · /resume to continue' in banner and 'Unfinished work · /resume to continue' in banner and 'Last reply' not in banner, banner)
+    check('the banner names an open turn in one line', 'Continuing chat · you asked   Wait.' in banner and 'Unfinished turn · /resume to continue' in banner and 'Unfinished work' not in banner and 'Last reply' not in banner, banner)
     before = ends()
     STATE['plan'] = [('final', 'The wait is over.')]
     c.send('/resume')

@@ -353,15 +353,16 @@ def nested():
 
 
 def model_error():
+    failed = re.compile(r"\(HTTP 400\) · use walnut run --session [0-9a-f]+ --resume$")
     with Lab([{"status": 400}, {"status": 400}]) as lab:
         done = lab.run("run", "--text", "This fails")
         check("a model error with --text gives exit 1 and the error on standard error",
-              done.code == 1 and not done.out and done.err.startswith("400"),
+              done.code == 1 and not done.out and done.err.count("\n") == 1 and failed.search(done.err.rstrip("\n")),
               f"exit {done.code}, stdout {done.out!r}, stderr {done.err[:120]!r}")
         done, reply, lines = lab.reply("run", "This fails again")
         check("a model error gives exit 1 and a JSON line with the error",
               done.code == 1 and lines == 1 and bool(reply) and reply["status"] == "error"
-              and reply["answer"] is None and (reply["error"] or "").startswith("400"),
+              and reply["answer"] is None and failed.search(reply["error"] or ""),
               f"exit {done.code}, {lines} lines, {str(reply)[:200]!r}")
 
 

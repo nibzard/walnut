@@ -119,8 +119,10 @@ listed = run('fs', 'ls', '/examples')[1]
 check('fs import copies a folder', rc == 0 and all(n in listed for n in ['expenses.csv', 'expenses.xlsx', 'invoices.json', 'meeting-notes.txt', 'travel-policy.md']), f'rc={rc} out={out!r} err={err.strip()[:200]}')
 print(f'  fs import: {out.strip()[:120]!r}')
 rc, out, err = run('fs', 'export', '/examples', 'copies/example')
-copied = sorted(p.name for p in (WORK / 'copies/example').rglob('*') if p.is_file()) if (WORK / 'copies/example').exists() else []
-check('fs export copies out', rc == 0 and len(copied) == 5, f'rc={rc} copied={copied} err={err.strip()[:200]}')
+target = WORK / 'copies/example'
+copied = {str(p.relative_to(target)): p.read_bytes() for p in target.rglob('*') if p.is_file()} if target.exists() else {}
+expected = {str(p.relative_to(WORK / 'examples')): p.read_bytes() for p in (WORK / 'examples').rglob('*') if p.is_file()}
+check('fs export copies out', rc == 0 and copied == expected, f'rc={rc} files={len(copied)} of {len(expected)} err={err.strip()[:200]}')
 print(f'  fs export: {out.strip()[:120]!r}')
 rc, out, err = run('fs', 'write', '/notes/plan.txt', 'Second step')
 rc, out, err = run('fs', 'usage')

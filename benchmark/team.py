@@ -148,6 +148,18 @@ def replaced(lab):
         ("discarded", "replaced by a retry")]
 
 
+def one_finishes(lab, model, step, first, second):
+    model.wait(step)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and first.poll() is None and second.poll() is None:
+        time.sleep(0.05)
+    model.release(step)
+    ended = [lab.ended(process, (0, 4)) for process in (first, second)]
+    reply = [out for code, out, _ in ended if code == 0]
+    busy = [out for code, out, _ in ended if code == 4]
+    return len(reply) == 1 and len(busy) == 1 and "session busy" in busy[0]["error"] and reply[0]["answer"] == "all done"
+
+
 class Hold:
     def __init__(self):
         self.arrived = threading.Event()
@@ -220,12 +232,15 @@ class Lab:
         return child
 
     def finish(self, child, status=0):
+        return self.ended(child, (status,))[1]
+
+    def ended(self, child, codes):
         out, err = child.communicate(timeout=60)
         self.children.remove(child)
-        if child.returncode != status:
-            raise Failure(f"{child.args[1:]} exited {child.returncode}, expected {status}: "
+        if child.returncode not in codes:
+            raise Failure(f"{child.args[1:]} exited {child.returncode}, expected {codes}: "
                           f"{brief(subprocess.CompletedProcess(child.args, child.returncode, out, err))}")
-        return parsed(out)
+        return child.returncode, parsed(out), err
 
     def signal(self, child, sig):
         if child.poll() is None:
@@ -282,11 +297,6 @@ class Lab:
         for statement in statements:
             self.run("sql", statement)
 
-    def settle(self, paused):
-        for _ in range(paused):
-            self.run("run", "--session", "parent", "--resume", status=3)
-        return self.run("run", "--session", "parent", "--resume")
-
     def check(self, name, ok, detail=""):
         self.pending.remove(name)
         RESULTS.append(ok)
@@ -296,8 +306,7 @@ class Lab:
 def fail(lab, model):
     lab.setup()
     model.replies = {(PARENT, 1): delegate(["first", "second"]), (PARENT, 2): text("all done"), **failures(1), **failures(2)}
-    lab.run("run", "--session", "parent", "do tasks", status=3)
-    reply = lab.settle(1)
+    reply = lab.run("run", "--session", "parent", "do tasks")
     rows = tasks(lab)
     lab.check("fail-records", rows == [(1, "failed", 3, ERR, ERR, 1), (2, "failed", 3, ERR, ERR, 1)]
               and answers(lab, "agent-team-1") == [ERR] and answers(lab, "agent-team-2") == [ERR]
@@ -389,8 +398,7 @@ def mixed(lab, model):
     lab.setup()
     model.replies = {(PARENT, 1): delegate(["first", "second"]), (PARENT, 2): text("all done"),
                      ("agent-team-1", 1): text("first answer"), **failures(2)}
-    lab.run("run", "--session", "parent", "do tasks", status=3)
-    lab.settle(1)
+    lab.run("run", "--session", "parent", "do tasks")
     lab.check("mixed-result", tasks(lab) == [(1, "done", 0, "first answer", None, 1), (2, "failed", 3, ERR, ERR, 1)]
               and answers(lab, "agent-team-1") == ["first answer"] and answers(lab, "agent-team-2") == [ERR]
               and answers(lab, PARENT) == ["all done"]
@@ -419,10 +427,8 @@ def restart(lab, model):
     lab.setup()
     model.replies = {(PARENT, 1): delegate(["first", "second"]), (PARENT, 2): text("all done"),
                      (PARENT, 3): text("all done"), **failures(1), **failures(2)}
-    lab.run("run", "--session", "parent", "do tasks", status=3)
-    lab.run("run", "--session", "parent", "--resume", status=3)
     model.holds = {(PARENT, 2)}
-    child = lab.start("run", "--session", "parent", "--resume")
+    child = lab.start("run", "--session", "parent", "do tasks")
     model.wait((PARENT, 2))
     between = (tasks(lab) == [(1, "failed", 3, ERR, ERR, 1), (2, "failed", 3, ERR, ERR, 1)]
                and answers(lab, PARENT) == [] and len(outputs(lab)) == 1)
@@ -443,20 +449,20 @@ def lease_hold(lab, model):
     lab.setup(lease=20)
     model.replies = {(PARENT, 1): delegate(["first"], isolate=True), (PARENT, 2): text("all done"),
                      ("agent-team-1", 1): sql(WRITE), ("agent-team-1", 2): text("child answer")}
-    model.holds = {("agent-team-1", 1)}
+    model.holds = {("agent-team-1", 1), (PARENT, 2)}
     child = lab.start("run", "--session", "parent", "do tasks")
     model.wait(("agent-team-1", 1))
     before = lab.rows("select owner from _runs where session='agent-team-1'")
-    lab.signal(child, signal.SIGSTOP)
-    again = lab.run("run", "--session", "parent", "--resume", status=3)
+    again = lab.start("run", "--session", "parent", "--resume")
+    time.sleep(3)
     during = lab.rows("select owner from _runs where session='agent-team-1'"), dict(model.counts)
-    lab.signal(child, signal.SIGCONT)
+    waiting = child.poll() is None and again.poll() is None
     model.release(("agent-team-1", 1))
-    lab.finish(child)
-    lab.check("lease-one-owner", len(before) == 1 and during == (before, {PARENT: 1, "agent-team-1": 1})
-              and again["status"] == "paused", (before, during, again))
-    lab.check("lease-result", merged(lab, "child answer")
-              and charged(lab) == ([("agent-team-1", 2)], 220, 220, 0), (state(lab), charged(lab)))
+    lab.check("lease-one-owner", len(before) == 1 and waiting and during == (before, {PARENT: 1, "agent-team-1": 1}),
+              (before, during, waiting))
+    finished = one_finishes(lab, model, (PARENT, 2), child, again)
+    lab.check("lease-result", merged(lab, "child answer") and finished
+              and len(model.seen) == 4 and charged(lab) == ([("agent-team-1", 2)], 220, 220, 0), (state(lab), charged(lab)))
 
 
 def lease_retry(lab, model):
@@ -464,7 +470,7 @@ def lease_retry(lab, model):
     model.replies = {(PARENT, 1): delegate(["first"], isolate=True), (PARENT, 2): text("all done"),
                      ("agent-team-1", 1): sql(WRITE), ("agent-team-1", 2): sql(WRITE),
                      ("agent-team-1", 3): text("child answer")}
-    model.holds = {("agent-team-1", 1), ("agent-team-1", 2)}
+    model.holds = {("agent-team-1", 1), ("agent-team-1", 2), (PARENT, 2)}
     first = lab.start("run", "--session", "parent", "do tasks")
     model.stop_on = ("agent-team-1", 1, first.pid)
     model.wait(("agent-team-1", 1))
@@ -476,16 +482,16 @@ def lease_retry(lab, model):
     new = lab.rows("select owner,until from _runs where session='agent-team-1'")
     lab.signal(first, signal.SIGCONT)
     model.release(("agent-team-1", 1))
-    lab.finish(first, status=3)
+    late_reply_handled()
     late = lab.rows("select owner,until from _runs where session='agent-team-1'")
     model.release(("agent-team-1", 2))
-    lab.finish(second)
     live = len(late) == 1 and late[0][1] > time.time()
     lab.check("retry-owner", expired and len(old) == 1 and len(new) == 1 and len(late) == 1
               and new[0][0] != old[0][0] and new[0][1] > time.time() and live and late[0][0] == new[0][0],
               (expired, old, new, late))
-    lab.check("retry-result", merged(lab, "child answer") and replaced(lab) and len(model.seen) == 5
-              and charged(lab) == ([("agent-team-1", 2)], 220, 220, 0), (state(lab), charged(lab), files(lab)))
+    finished = one_finishes(lab, model, (PARENT, 2), first, second)
+    lab.check("retry-result", merged(lab, "child answer") and replaced(lab) and finished
+              and len(model.seen) == 5 and charged(lab) == ([("agent-team-1", 2)], 220, 220, 0), (state(lab), charged(lab), files(lab)))
 
 
 def crash(lab, model):
@@ -524,13 +530,9 @@ def crash_child(lab, model):
 def attempts(lab, model):
     lab.setup()
     model.replies = {(PARENT, 1): delegate(["first"], isolate=True), (PARENT, 2): text("all done"), **failures(1)}
-    lab.run("run", "--session", "parent", "do tasks", status=3)
-    first = lab.one("select attempts from _team_tasks where id=1")
-    lab.run("run", "--session", "parent", "--resume", status=3)
-    second = lab.one("select attempts from _team_tasks where id=1")
-    lab.run("run", "--session", "parent", "--resume")
-    lab.check("attempts-count", (first, second) == (1, 2) and tasks(lab) == [(1, "failed", 3, ERR, ERR, 1)]
-              and model.counts["agent-team-1"] == 3, (first, second, state(lab)))
+    lab.run("run", "--session", "parent", "do tasks")
+    lab.check("attempts-count", tasks(lab) == [(1, "failed", 3, ERR, ERR, 1)]
+              and model.counts["agent-team-1"] == 3, state(lab))
     lab.check("attempts-records", answers(lab, "agent-team-1") == [ERR] and answers(lab, PARENT) == ["all done"]
               and outputs(lab) == [[[1, "failed", ERR]]] and notices(lab) == [f"Task 1 failed: {ERR}"]
               and lab.one("select count(*) from _wasm_branches where state!='discarded'") == 0
@@ -577,6 +579,10 @@ def merge_cancel(lab, model):
 
 
 def stale_copy_lease_ends():
+    time.sleep(1.2)
+
+
+def late_reply_handled():
     time.sleep(1.2)
 
 
@@ -630,7 +636,7 @@ def exercise(binary, provider, scenario, names):
         finally:
             lab.close()
             model.release_all()
-    for name in lab.pending:
+    for name in list(lab.pending):
         lab.check(name, False, "not run")
 
 

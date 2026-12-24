@@ -363,9 +363,9 @@ def routing():
         done = lab.ask("How many bolts are in the stock?", call("sql", COUNT, "c"), text("The stock holds 7 bolts."),
                        decisions=[effort("high", delegation={"choice": "verify", "probability": 0.6})])
         route, sent = lab.route(lab.turn()), lab.model_requests()
-        check("routing asks Luna before the model which effort and who should act",
+        check("routing asks Luna before the model which effort, who should act and which swarm profile",
               done[0] == 0 and lab.paths() == ["/decisions", "/responses", "/responses"]
-              and questions(lab.decision_requests()[0]) == ["effort", "delegation"],
+              and questions(lab.decision_requests()[0]) == ["effort", "delegation", "swarm"],
               (lab.paths(), [questions(request) for request in lab.decision_requests()]))
         check("the answers of Luna set the effort and the delegation suggestion of the route",
               route["effort"] == "high" and route["confidence"] == 0.8
@@ -373,7 +373,7 @@ def routing():
               and sent[0]["reasoning"]["effort"] == "high" and "Luna delegation suggestion" in json.dumps(sent[0]), route)
         lab.run("config", "effort_mode", "fixed")
         done = lab.ask("How many nuts are in the stock?", call("sql", COUNT, "d"), text("No nuts."), decisions=[{"answers": SOLO}])
-        check("a fixed effort mode removes the effort question", questions(lab.decision_requests()[0]) == ["delegation"],
+        check("a fixed effort mode removes the effort question", questions(lab.decision_requests()[0]) == ["delegation", "swarm"],
               questions(lab.decision_requests()[0]))
         lab.run("config", "effort_mode", "auto")
         lab.run("config", "route", "0")

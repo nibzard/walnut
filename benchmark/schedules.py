@@ -241,7 +241,7 @@ def model_error(server):
     state = jobs(space)
     error = state[0][1] if state else ""
     check("a reply with status 400 fails the pass and keeps the job open with the error",
-          done.returncode == 1 and state == [(1, error, 0)] and error.startswith("400 ") and f"job 1: {error}" in done.stderr
+          done.returncode == 1 and state == [(1, error, 0)] and error.endswith("(HTTP 400)") and f"job 1: {error}" in done.stderr
           and failures(space) == [(1, 1, error)], (state, describe(done)))
     sent = len(server.requests)
     done = space.run(env, "tick")
