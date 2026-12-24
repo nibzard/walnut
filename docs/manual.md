@@ -922,9 +922,6 @@ send one question and selected evidence to a single tool-free model call.
 Use `/evidence` for shared source excerpts, `/lessons` to inspect team
 outcomes and `/drafts` for reusable read-only queries. The chat footer
 includes the final response and the team's recorded consumption.
-See the [isolated roadmap benchmark](../benchmark/README.md) to compare
-solo and team runs on the same source snapshot.
-
 See [Run a team of Walnuts](../knowledge/teams.md) for budgets, cancellation,
 message delivery, event subscriptions, and sharing selected items between
 two local databases. Each database owner must configure the link.

@@ -1,7 +1,5 @@
 mod approval;
 mod artifact;
-#[cfg(feature = "benchmark")]
-mod benchmark;
 mod chat;
 mod decisions;
 mod direct;
@@ -68,12 +66,6 @@ fn permission(flag: &str, grants: &mut Vec<String>) -> bool {
 
 fn dispatch() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    #[cfg(feature = "benchmark")]
-    if let [cmd, mode, prompt] = args.as_slice()
-        && cmd == "--benchmark"
-    {
-        return benchmark::run(mode, prompt);
-    }
     let mut grants = Vec::new();
     let mut args = args.as_slice();
     while let Some((flag, rest)) = args.split_first() {

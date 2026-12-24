@@ -19,7 +19,7 @@ Use `--release` only for a release or a benchmark.
 
 ```sh
 cargo fmt --check
-cargo clippy --profile ci --locked --all-features -- -D warnings
+cargo clippy --profile ci --locked -- -D warnings
 cargo build --profile ci --locked
 python3 smoke/run.py --bin target/ci/walnut
 ```

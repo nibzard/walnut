@@ -4,11 +4,7 @@ use crate::store::Query;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "lua")]
 const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. Prefer lua for fast SQL, JSON, text, or SVG compute (embedded Lua 5.4.7 in WASM with walnut.sql_query/sql_exec/fs_read/fs_write/clock_now/rand_u64/json_encode/json_decode/mcp/mcp_read/host/effect, pcall/xpcall, and zero external runtime). Use request('lua_map', {'query'|'items': ..., 'code': ..., 'batch': 1, 'workers': 8, 'table': ...}) to fan out up to 1000 sandboxed Lua actors (each reading INPUT and read-only walnut.sql_query) in parallel with one atomic commit. Use python when you need Python stdlib/wheels, sqlite3.connect() over /workspace, walnut.query(SQL, params), host('reads'|'sql', {'code': ...}), walnut.* RPC, or request('operation', {'key': value}) host tools. Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","lua","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
-
-#[cfg(not(feature = "lua"))]
-const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For Python use python (runs full CPython 3.15 in WASM over /workspace with stdlib, sqlite3.connect() for the workspace and walnut.query(SQL, params) for one typed read, host('reads'|'sql', {'code': ...}), and walnut.* RPC). Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
 pub fn configured(db: &Connection) -> Result<String> {
     Ok(db.scalar(
@@ -135,10 +131,6 @@ pub fn post_within(
     body: &str,
     limits: (u64, u32),
 ) -> Result<String> {
-    #[cfg(feature = "benchmark")]
-    if let Some(broker) = crate::benchmark::BROKER.get() {
-        return broker.post(path, body);
-    }
     let (send, receive) = std::sync::mpsc::channel();
     let (endpoint, path, body) = (endpoint.clone(), path.to_string(), body.to_string());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -248,9 +240,6 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         }
         tx.commit()?;
     }
-    let active_turn = Some(turn);
-    #[cfg(feature = "benchmark")]
-    let active_turn = active_turn.filter(|_| crate::benchmark::FULL_HISTORY.get() != Some(&true));
     let model: String = db
         .scalar::<Option<String>>(
             "SELECT coalesce(nullif(t.model,''), nullif((SELECT v FROM _config WHERE k='team_model'),''))
@@ -263,7 +252,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     let (endpoint, name) = crate::provider::resolve(db, &model)?;
     let history: String = db.scalar(
         include_str!("../sql/history.sql"),
-        params![session, active_turn, endpoint.provider],
+        params![session, turn, endpoint.provider],
     )?;
     let base = prompt(db, session)?;
     let instructions = format!(

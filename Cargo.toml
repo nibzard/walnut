@@ -4,11 +4,6 @@ version = "0.5.5"
 edition = "2024"
 rust-version = "1.97"
 
-[features]
-default = ["lua"]
-lua = []
-benchmark = []
-
 [dependencies]
 base64 = "0.23.1"
 calamine = "0.40.0"

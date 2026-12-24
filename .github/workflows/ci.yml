@@ -21,7 +21,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --check
-      - run: cargo clippy --profile ci --locked --all-features -- -D warnings
+      - run: cargo clippy --profile ci --locked -- -D warnings
       - run: cargo build --profile ci --locked
       - run: python3 smoke/run.py --bin target/ci/walnut
   audit:
