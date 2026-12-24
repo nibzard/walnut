@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db.gz"
 CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 CHECKS = {"outbox": "CHECK (status IN", "_wasm_effects": "CHECK ((response IS NULL)"}
+RETIRED = {f"_team_{name}" for name in ("reviews", "facts", "ratings", "rates", "subscriptions", "peers", "policy",
+                                        "outbox", "inbox", "refusals")}
 PROBLEMS = {"outbox": "have an unknown status or a partial claim",
             "_wasm_effects": "have a response without a result flag, or the reverse"}
 TAIL = ". The table keeps its old definition without checks. Review these rows with walnut sql."
@@ -169,7 +171,9 @@ def lost_rows(before, after):
             continue
         later = after.tables.get(table)
         if later is None:
-            lost.append(f"{table} was removed")
+            unused = table in RETIRED and not rows
+            if not unused and not (table == "_team_identity" and "_team_peers" not in after.tables):
+                lost.append(f"{table} was removed with {len(rows)} rows")
             continue
         gone = sum(not any(row <= other for other in later[1]) for row in rows)
         if gone:

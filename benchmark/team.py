@@ -565,7 +565,6 @@ def merge_cancel(lab, model):
               and lab.one("select count(*) from _wasm_branches where state='committed'") == 0,
               (held, [name for name in before if after.get(name) != before[name]]))
     lab.check("merge-cancel-delivery", lab.one("select count(*) from outbox") == 0
-              and lab.one("select count(*) from _team_outbox") == 0
               and notices(lab) == ["Task 1 cancelled: cancelled by owner"], notices(lab))
     lab.check("merge-cancel-records", tasks(lab) == [(1, "cancelled", 0, "cancelled by owner", None, 1)]
               and answers(lab, "agent-team-1") == ["cancelled by owner"] and answers(lab, PARENT) == ["all done"]
