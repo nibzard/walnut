@@ -38,5 +38,7 @@
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "393238e3550822dcda549ed380fbae10935851f1b5ed9bf9c92074c0cd951cce"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "0003345319cf6334daf747db2cae66c1f78b41f0c8ccb65254b4b5e62ad4370a"],
   ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "37da0f0b0dbc1593a716a0423be3922cebf1e1535e77de824a2b3cb04adf4a45"],
-  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "491dada4dead6744fbb238e904aa311bb6302bfc16250a7da8bda9c351e7896b"]
+  ["python", "Run full CPython 3.15 in WASM over /workspace and SQLite", "491dada4dead6744fbb238e904aa311bb6302bfc16250a7da8bda9c351e7896b"],
+  ["research", "Search the web, fetch sources and cite evidence", "a42b073d6f8bf12328e7285cc22348ddfdac6f00696a0fd3f28b033d9d569f1c"],
+  ["lua", "Run embedded Lua 5.4.7 in WASM over SQLite and /workspace", "556dafb2319ddc915c4ae7ea1e8b8b96923431e83d31e08646719ec89dbe1b89"]
 ]

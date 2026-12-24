@@ -54,15 +54,6 @@
    "contains": [
     "The worker stopped."
    ]
-  },
-  {
-   "args": [
-    "config",
-    "search_args",
-    "us"
-   ],
-   "status": 1,
-   "error": "Walnut · search_args must be a JSON object"
   }
  ]
 }

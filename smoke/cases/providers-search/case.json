@@ -91,57 +91,32 @@
      "content": [
       {
        "type": "text",
+       "text": "\"[{\\\"title\\\": \\\"Walnut trees\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"About walnuts.\\\"}, {\\\"title\\\": \\\"Again\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"Copy.\\\"}, {\\\"title\\\": \\\"Oak trees\\\", \\\"link\\\": \\\"https://b.test/2\\\", \\\"content\\\": \\\"About oaks.\\\"}]\""
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
        "text": "MCP error -429: {\"error\":{\"code\":\"1310\",\"message\":\"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-23 20:11:32\"}}"
-      }
-     ]
-    }
-   },
-   {
-    "result": {
-     "protocolVersion": "2025-06-18",
-     "capabilities": {
-      "tools": {}
-     },
-     "serverInfo": {
-      "name": "search",
-      "version": "1"
-     }
-    }
-   },
-   {
-    "status": 202
-   },
-   {
-    "result": {
-     "content": [
-      {
-       "type": "text",
-       "text": "Title: Pines\nURL: https://c.test/3\nNo more results."
-      }
-     ]
-    }
-   },
-   {
-    "result": {
-     "protocolVersion": "2025-06-18",
-     "capabilities": {
-      "tools": {}
-     },
-     "serverInfo": {
-      "name": "search",
-      "version": "1"
-     }
-    }
-   },
-   {
-    "status": 202
-   },
-   {
-    "result": {
-     "content": [
-      {
-       "type": "text",
-       "text": "[]"
       }
      ]
     }
@@ -152,18 +127,32 @@
   {
    "id": "a",
    "exec": {
-    "language": "python",
-    "code": "request('search_sources', {'query': 'walnut trees'})"
+    "language": "lua",
+    "code": "local r = walnut.mcp('zai-search', 'web_search_prime', { search_query = 'walnut trees' })\nreturn r.content[1].text"
    }
   },
   {
    "text": "Found."
   },
   {
-   "id": "b",
+   "id": "b1",
    "exec": {
-    "language": "python",
-    "code": "request('search_sources', {'query': 'walnut trees'})"
+    "language": "reads",
+    "code": "SELECT body FROM skills WHERE skill='zai-search'"
+   }
+  },
+  {
+   "id": "b2",
+   "exec": {
+    "language": "lua",
+    "code": "local r = walnut.mcp('zai-search', 'web_search_prime', { search_query = 'SQLite window functions', location = 'us' })\nlocal v = r.content[1].text\nfor _ = 1, 3 do\n  if type(v) == 'string' then\n    local ok, decoded = pcall(walnut.json_decode, v)\n    if ok then v = decoded end\n  end\nend\nlocal out = {}\nfor i, hit in ipairs(type(v) == 'table' and v or {}) do\n  out[i] = { title = hit.title, link = hit.link, content = type(hit.content) == 'string' and hit.content:sub(1, 500) or hit.content }\nend\nreturn #out > 0 and out or v"
+   }
+  },
+  {
+   "id": "b3",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('zai-search', 'web_search_prime', { search_query = 'walnut trees' }).content[1].text"
    }
   },
   {
@@ -177,17 +166,27 @@
    }
   },
   {
-   "text": "Links."
+   "text": "Use the tool."
   },
   {
    "id": "d",
    "exec": {
-    "language": "python",
-    "code": "request('search_sources', {'query': 'walnut trees'})"
+    "language": "lua",
+    "code": "return walnut.mcp('zai-search', 'nope', {})"
    }
   },
   {
-   "text": "Nothing."
+   "text": "No such tool."
+  },
+  {
+   "id": "e",
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.mcp, 'zai-search', 'nope', {})\nreturn {ok = ok, err = err}"
+   }
+  },
+  {
+   "text": "Caught."
   }
  ],
  "turns": [
@@ -203,12 +202,12 @@
      ""
     ],
     [
-     "3. Z.ai Coding Plan search",
+     "Z.ai Coding Plan search",
      "3",
      ""
     ],
     [
-     "Web search · mcp:zai-search/web_search_prime",
+     "Web search · MCP zai-search · allow",
      "\u001b",
      ""
     ],
@@ -230,6 +229,10 @@
    "session": "two"
   },
   {
+   "prompt": "Search three.",
+   "session": "three"
+  },
+  {
    "args": [
     "config",
     "search_model",
@@ -237,12 +240,12 @@
    ]
   },
   {
-   "prompt": "Search three.",
-   "session": "three"
-  },
-  {
    "prompt": "Search four.",
    "session": "four"
+  },
+  {
+   "prompt": "Search five.",
+   "session": "five"
   },
   {
    "args": [

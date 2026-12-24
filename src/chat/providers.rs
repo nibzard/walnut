@@ -25,6 +25,30 @@ const ROLES: &[(&str, &str)] = &[
 
 const ZAI_SEARCH: (&str, &str) = ("zai-search", "/api/mcp/web_search_prime/mcp");
 
+const ZAI_NOTES: (&str, &str) = (
+    "Call the web search of the Z.ai Coding Plan: MCP server zai-search, tool web_search_prime",
+    r#"Call the tool in Lua. Replace the query:
+local r = walnut.mcp('zai-search', 'web_search_prime', { search_query = 'SQLite window functions', location = 'us' })
+local v = r.content[1].text
+for _ = 1, 3 do
+  if type(v) == 'string' then
+    local ok, decoded = pcall(walnut.json_decode, v)
+    if ok then v = decoded end
+  end
+end
+local out = {}
+for i, hit in ipairs(type(v) == 'table' and v or {}) do
+  out[i] = { title = hit.title, link = hit.link, content = type(hit.content) == 'string' and hit.content:sub(1, 500) or hit.content }
+end
+return #out > 0 and out or v
+location selects the region of the search. Z.ai uses cn when you omit it. Use us when the user is outside China.
+The result is an array with title, link and content for each page, or lines with Title: and URL:.
+The list keeps the first 500 characters of each page. Walnut cuts a longer result.
+A result that starts with MCP error -429 means that the plan has no search credits. Tell the user and stop.
+One search costs 1.2 credits of the plan, so write a specific query.
+Fetch each page that you cite. Check each claim against the text of the page."#,
+);
+
 const DECISIONS: &[&str] = &["route", "direct", "luna_review"];
 
 fn role_title(role: &str) -> &'static str {
@@ -71,7 +95,15 @@ impl Chat<'_> {
             format!("{title} · off")
         } else if value.is_empty() {
             format!("{title} · same as main model")
-        } else if value.starts_with("mcp:") || provider::usable(&self.db, &value) {
+        } else if let Some(server) = value.strip_prefix("mcp:") {
+            let policy: Option<String> = self
+                .db
+                .scalar("SELECT policy FROM _mcp_servers WHERE name=?", [server])?;
+            format!(
+                "{title} · MCP {server} · {}",
+                policy.unwrap_or_else(|| "removed".into())
+            )
+        } else if provider::usable(&self.db, &value) {
             format!("{title} · {value}")
         } else {
             format!("{title} · {value} · no key")
@@ -249,23 +281,18 @@ impl Chat<'_> {
         if Endpoint::default().address("").is_ok() {
             options.push(("", "Default · OPENAI_API_KEY"));
         }
-        let tools: Vec<(String, String)> = if role == "search_model" {
-            crate::mcp::search_tools(&self.db, None)?
-                .into_iter()
-                .map(|tool| (format!("mcp:{tool}"), format!("MCP {tool}")))
-                .collect()
+        let servers: Vec<(String, String)> = if role == "search_model" {
+            crate::mcp::search_servers(&self.db)?
         } else {
             Vec::new()
         };
         if role == "search_model"
             && names.iter().any(|n| n == "zai")
-            && !tools
-                .iter()
-                .any(|(_, l)| l.starts_with(&format!("MCP {}/", ZAI_SEARCH.0)))
+            && !servers.iter().any(|(s, _)| s == ZAI_SEARCH.0)
         {
             options.push((":zai", "Z.ai Coding Plan search"));
         }
-        options.extend(tools.iter().map(|(v, l)| (v.as_str(), l.as_str())));
+        options.extend(servers.iter().map(|(v, l)| (v.as_str(), l.as_str())));
         options.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
         if options.len() == usize::from(extra.is_some()) {
             return self.add_provider();
@@ -282,29 +309,26 @@ impl Chat<'_> {
             };
             source
         };
-        if source == ":zai" || source.starts_with("mcp:") {
-            let target = if source == ":zai" {
-                say(MUTED, "  Connecting to the search server…");
-                match self.zai_search() {
-                    Ok(tool) => format!("mcp:{tool}"),
-                    Err(e) => {
-                        say(
-                            GOLD,
-                            &format!("  Search not available. Nothing changed · {e}"),
-                        );
-                        return Ok(());
-                    }
+        if source == ":zai" || servers.iter().any(|(s, _)| s == source) {
+            say(MUTED, "  Connecting to the search server…");
+            let found = if source == ":zai" {
+                self.zai_search()
+            } else {
+                Ok(source.to_string())
+            };
+            match found.and_then(|server| {
+                crate::mcp::attach_search(&mut self.db, &self.session, &server)?;
+                Ok(server)
+            }) {
+                Ok(server) => self.set(role, &format!("mcp:{server}"))?,
+                Err(e) => {
+                    say(
+                        GOLD,
+                        &format!("  Search not available. Nothing changed · {e}"),
+                    );
+                    return Ok(());
                 }
-            } else {
-                source.to_string()
-            };
-            let args = if target.starts_with(&format!("mcp:{}/", ZAI_SEARCH.0)) {
-                r#"{"location":"us"}"#
-            } else {
-                ""
-            };
-            self.set("search_args", args)?;
-            self.set(role, &target)?;
+            }
             say(GREEN, &format!("  {}", self.role_label(role)?));
             return Ok(());
         }
@@ -365,10 +389,11 @@ impl Chat<'_> {
         )?;
         let url = format!("{}{path}", crate::mcp::origin_of(&url)?);
         crate::mcp::register(&mut self.db, name, &url, &headers)?;
-        crate::mcp::search_tools(&self.db, Some(name))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| "the server has no search tool".into())
+        self.db.execute(
+            "INSERT OR IGNORE INTO skills VALUES(?1,'description',?2),(?1,'reads',?3)",
+            params![name, ZAI_NOTES.0, ZAI_NOTES.1],
+        )?;
+        Ok(name.to_string())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<()> {

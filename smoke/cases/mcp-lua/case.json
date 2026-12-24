@@ -1,0 +1,77 @@
+{
+ "setup": "INSERT INTO _mcp_servers(name,argv,policy,auto) VALUES('stub','[\"python3\",\"stub.py\"]','allow',0);\nINSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('stub','add',1,0,1),('stub','fail',0,1,0);\nINSERT INTO _mcp_resources(server,uri,name) VALUES('stub','stub://readme','readme'),('stub','stub://big','big');\nINSERT INTO _mcp_chats(session,server,attached) VALUES('agent-mcp','stub',1);\n",
+ "turns": [
+  {
+   "prompt": "Use the tools.",
+   "session": "mcp"
+  },
+  {
+   "prompt": "Use the tools again.",
+   "session": "other"
+  }
+ ],
+ "replies": [
+  {
+   "id": "f1",
+   "exec": {
+    "language": "lua",
+    "code": "return string.rep('ab', 5000)"
+   }
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('stub', 'add', {a = 2, b = 3})"
+   },
+   "id": "c1"
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('stub', 'fail', {key = 'k1'})"
+   },
+   "id": "c2"
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.mcp, 'stub', 'fail', {key = 'k1'})\nreturn {ok = ok, err = err}"
+   },
+   "id": "c3"
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp_read('stub', 'stub://readme')"
+   },
+   "id": "c4"
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.host('mcp_read', {server = 'stub', uri = 'stub://big'})"
+   },
+   "id": "c5"
+  },
+  {
+   "text": "done"
+  },
+  {
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('stub', 'add', {a = 4})"
+   },
+   "id": "d1"
+  },
+  {
+   "id": "d2",
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.mcp, 'stub', 'add', {a = 4})\nreturn {ok = ok, err = err}"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ]
+}
