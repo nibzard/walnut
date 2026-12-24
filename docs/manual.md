@@ -1533,6 +1533,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut usage [session]` | Inspect tokens, cache hits, and time |
 | `walnut config [key [value]]` | Read or change settings |
 | `walnut mcp --help` | Register Model Context Protocol (MCP) servers and call their tools |
+| `walnut provider --help` | Register model providers with the OpenAI Responses API |
 | `walnut schedule WHEN PROMPT` | Schedule work |
 | `walnut schedule list` | List upcoming work |
 | `walnut schedule cancel ID` | Cancel a schedule and its unstarted jobs |
@@ -1555,6 +1556,7 @@ with the list of settings.
 | --- | --- | --- |
 | `model` | `gpt-6.2-sol` | Main model |
 | `luna` | `gpt-6-luna` | Decision model |
+| `search_model` | empty | Model for web search. Empty uses the main model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
 | `direct` | `1` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
 | `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
@@ -1590,11 +1592,41 @@ with the list of settings.
 | `mcp_spill_bytes` | `16777216` | Largest MCP result that `request("mcp_call")` saves under `/workspace/mcp/` |
 | `mcp_pool` | `0` | Set to `1` to reuse stdio MCP server processes within a session (60 s idle TTL) |
 
+### Model providers
+
+Walnut can use each provider that has the OpenAI Responses API. Walnut does
+not support the Chat Completions API. This example adds Z.ai:
+
+```sh
+printf '%s\n' "$ZAI_API_KEY" | walnut secret zai_key api.z.ai
+walnut provider add zai --url https://api.z.ai/api/v1 --secret zai_key
+walnut config model zai/glm-5.4
+```
+
+Omit `--secret` for a local server without a key. The prefix `zai/` selects
+the provider. It also works in `luna`, `search_model`, `team_model`,
+`team_models` and the model of a delegated task. A model without a registered prefix uses
+`OPENAI_API_KEY` and `OPENAI_BASE_URL`.
+
+You can use a different provider for each setting. This example keeps the
+decisions and the web search on OpenAI, with `OPENAI_API_KEY`:
+
+```sh
+walnut config model zai/glm-5.4
+walnut config luna gpt-6-luna
+walnut config search_model gpt-6.2-sol
+```
+
+Luna needs a `/decisions` endpoint. If no provider has one, set `route`,
+`direct` and `luna_review` to `0`. Web search needs a provider with the
+`web_search` tool. Check that the terms of your plan
+permit Walnut.
+
 ### Environment variables
 
 | Variable | Meaning |
 | --- | --- |
-| `OPENAI_API_KEY` | Required. Key for planning, search, and Luna |
+| `OPENAI_API_KEY` | Key for each model without a provider prefix |
 | `OPENAI_BASE_URL` | Optional. Base address of the model API. Default is `https://api.openai.com/v1` |
 | `WALNUT_DB` | Database path. Default is `~/.walnut.db` |
 | `NO_COLOR` | Set to `1` to disable color |

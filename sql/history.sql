@@ -7,6 +7,10 @@ WITH summary AS (
   SELECT DISTINCT turn FROM journal WHERE kind='end' AND turn<>?2 AND json_type(body,'$.answer')='text'
 ), records AS (
   SELECT * FROM journal WHERE kind='user' OR turn NOT IN (SELECT turn FROM completed)
+), switched AS (
+  SELECT t.turn FROM _usage_turns t JOIN _usage u ON u.id=t.usage
+  WHERE t.turn IN (SELECT turn FROM records) AND u.kind='model' AND coalesce(
+    (SELECT name FROM _providers WHERE name=substr(u.model,1,instr(u.model,'/')-1)),'')<>?3
 ), items AS (
   SELECT -2 AS id,0 AS pos,json_object('role','user','content',
     '(Summary of the conversation so far)'||char(10)||(body->>'text')||
@@ -19,7 +23,9 @@ WITH summary AS (
   SELECT id,0,json_object('role','user','content',json_extract(body,'$'))
   FROM records WHERE kind='user'
   UNION ALL
-  SELECT r.id,i.key,i.value FROM records r,json_each(r.body) i WHERE r.kind='model'
+  SELECT r.id,i.key,CASE WHEN r.turn IN (SELECT turn FROM switched) THEN json_remove(i.value,'$.id') ELSE i.value END
+  FROM records r,json_each(r.body) i WHERE r.kind='model'
+    AND NOT (i.value->>'type'='reasoning' AND r.turn IN (SELECT turn FROM switched))
   UNION ALL
   SELECT id,0,body FROM records WHERE kind='result'
   UNION ALL

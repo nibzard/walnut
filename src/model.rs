@@ -1,10 +1,8 @@
 use crate::Result;
+use crate::provider::Endpoint;
 use crate::store::Query;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{
-    env,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "lua")]
 const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. Prefer lua for fast SQL, JSON, text, or SVG compute (embedded Lua 5.4.7 in WASM with walnut.sql_query/sql_exec/fs_read/fs_write/clock_now/rand_u64/json_encode/json_decode/effect, pcall/xpcall, and zero external runtime). Use python when you need Python stdlib/wheels, sqlite3.connect() over /workspace, walnut.query(SQL, params), host('reads'|'sql', {'code': ...}), walnut.* RPC, or request('operation', {'key': value}) host tools. Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","lua","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
@@ -19,23 +17,57 @@ pub fn configured(db: &Connection) -> Result<String> {
     )?)
 }
 
-fn endpoint(path: &str) -> Result<(String, String)> {
-    let key = env::var("OPENAI_API_KEY")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .ok_or("OPENAI_API_KEY is not set")?;
-    let base = env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
-    Ok((format!("{}{path}", base.trim_end_matches('/')), key))
+static CODE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r#""code"\s*:\s*"?(\d+)"#).unwrap());
+
+fn outcome(status: u16, text: &str) -> u16 {
+    #[derive(deser::Deserialize)]
+    struct Failure {
+        success: bool,
+    }
+    if !(200..300).contains(&status) {
+        return status;
+    }
+    if !matches!(deser_json::from_str(text), Ok(Failure { success: false })) {
+        return status;
+    }
+    let code = CODE.captures(text).and_then(|c| c[1].parse::<u16>().ok());
+    match code {
+        Some(code @ 400..=599) => code,
+        Some(1302 | 1305 | 1308..=1310 | 1113) => 429,
+        Some(1200 | 1230 | 1234) => 500,
+        _ => 400,
+    }
 }
 
-pub fn models() -> Result<Vec<String>> {
-    let (url, key) = endpoint("/models")?;
-    let mut response = crate::tls::agent(10)?
-        .get(&url)
-        .header("Authorization", format!("Bearer {key}"))
-        .call()?;
+fn exhausted(text: &str) -> Option<String> {
+    if text.contains("insufficient_quota") || text.contains("credit_balance_exhausted") {
+        return Some(
+            "API quota exhausted (credit balance empty). Add credits or switch /model, then run /resume."
+                .into(),
+        );
+    }
+    let limit = CODE
+        .captures(text)
+        .is_some_and(|c| matches!(&c[1], "1113" | "1308" | "1309" | "1310"));
+    limit.then(|| {
+        format!(
+            "API limit reached. Wait for the reset, add credits or switch /model, then run /resume. {}",
+            crate::local::clip(text, 500)
+        )
+    })
+}
+
+pub fn models(endpoint: &Endpoint) -> Result<Vec<String>> {
+    let (url, key) = endpoint.address("/models")?;
+    let mut request = crate::tls::agent(10)?.get(&url);
+    if let Some(key) = key {
+        request = request.header("Authorization", format!("Bearer {key}"));
+    }
+    let mut response = request.call()?;
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string()?;
+    let status = outcome(status, &text);
     if !(200..300).contains(&status) {
         return Err(format!("{status} {}", crate::local::clip(&text, 500)).into());
     }
@@ -65,21 +97,27 @@ pub fn limits(path: &str) -> (u64, u32) {
     }
 }
 
-pub fn post(path: &str, body: &str) -> Result<String> {
-    post_within(path, body, limits(path))
+pub fn post(endpoint: &Endpoint, path: &str, body: &str) -> Result<String> {
+    post_within(endpoint, path, body, limits(path))
 }
 
-pub fn post_within(path: &str, body: &str, limits: (u64, u32)) -> Result<String> {
+pub fn post_within(
+    endpoint: &Endpoint,
+    path: &str,
+    body: &str,
+    limits: (u64, u32),
+) -> Result<String> {
     #[cfg(feature = "benchmark")]
     if let Some(broker) = crate::benchmark::BROKER.get() {
         return broker.post(path, body);
     }
     let (send, receive) = std::sync::mpsc::channel();
-    let (path, body) = (path.to_string(), body.to_string());
+    let (endpoint, path, body) = (endpoint.clone(), path.to_string(), body.to_string());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop = cancel.clone();
     std::thread::spawn(move || {
-        let _ = send.send(request(&path, &body, limits, &stop).map_err(|e| e.to_string()));
+        let _ =
+            send.send(request(&endpoint, &path, &body, limits, &stop).map_err(|e| e.to_string()));
     });
     loop {
         match receive.recv_timeout(Duration::from_millis(100)) {
@@ -97,38 +135,36 @@ pub fn post_within(path: &str, body: &str, limits: (u64, u32)) -> Result<String>
 }
 
 fn request(
+    endpoint: &Endpoint,
     path: &str,
     body: &str,
     (timeout, tries): (u64, u32),
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<String> {
     let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
-    let (url, key) = endpoint(path)?;
+    let (url, key) = endpoint.address(path)?;
     let agent = crate::tls::agent(timeout)?;
     for attempt in 0..tries {
         if cancelled() {
             return Err("interrupted".into());
         }
-        let response = agent
-            .post(&url)
-            .header("Authorization", format!("Bearer {key}"))
-            .content_type("application/json")
-            .send(body);
+        let mut request = agent.post(&url).content_type("application/json");
+        if let Some(key) = &key {
+            request = request.header("Authorization", format!("Bearer {key}"));
+        }
+        let response = request.send(body);
         match response {
             Ok(mut response) => {
                 let status = response.status().as_u16();
                 let text = response.body_mut().read_to_string()?;
+                let status = outcome(status, &text);
                 if (200..300).contains(&status) {
                     return Ok(text);
                 }
                 if status == 429
-                    && (text.contains("insufficient_quota")
-                        || text.contains("credit_balance_exhausted"))
+                    && let Some(message) = exhausted(&text)
                 {
-                    return Err(
-                        "API quota exhausted (credit balance empty). Add credits or switch /model, then run /resume."
-                            .into(),
-                    );
+                    return Err(message.into());
                 }
                 if attempt + 1 == tries || (status < 500 && !matches!(status, 408 | 409 | 429)) {
                     return Err(format!("{status} {}", crate::local::clip(&text, 500)).into());
@@ -188,10 +224,6 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     let active_turn = Some(turn);
     #[cfg(feature = "benchmark")]
     let active_turn = active_turn.filter(|_| crate::benchmark::FULL_HISTORY.get() != Some(&true));
-    let history: String = db.scalar(
-        include_str!("../sql/history.sql"),
-        params![session, active_turn],
-    )?;
     let model: String = db
         .scalar::<Option<String>>(
             "SELECT coalesce(nullif(t.model,''), nullif((SELECT v FROM _config WHERE k='team_model'),''))
@@ -201,6 +233,11 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         .optional()?
         .flatten()
         .map_or_else(|| configured(db), Ok)?;
+    let (endpoint, name) = crate::provider::resolve(db, &model)?;
+    let history: String = db.scalar(
+        include_str!("../sql/history.sql"),
+        params![session, active_turn, endpoint.provider],
+    )?;
     let base = prompt(db, session)?;
     let instructions = format!(
         "{base}\nUse supplied workspace metadata directly. Run relevant executable skills with the supplied language and code. Check permissions. When saving a reusable executable skill, add a short purpose in a separate description section. Skip one-off calculations. Retrieve omitted evidence from _log by ID before relying on it. Never repeat a write to recover its output. Save requested preferences in walnut_memory(fact). Never save secrets. Import via walnut import PATH. Use Luna for useful judgments, checking results or deciding if more work is needed. Verify uncertain advice."
@@ -230,7 +267,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
     )?;
     let body: String = db.scalar(
         include_str!("../sql/respond.sql"),
-        params![model, input, TOOLS, session, turn],
+        params![name, input, TOOLS, session, turn],
     )?;
     let (due, has_model, retain, just_compacted, tokens): (bool, bool, String, bool, i64) = db
         .tuple(
@@ -245,6 +282,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         turn,
         owner,
         model: &model,
+        endpoint: &endpoint,
         body: &body,
         history: &history,
         has_model,
@@ -257,7 +295,7 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         return Ok(());
     }
     let now = Instant::now();
-    let response = match post("/responses", &body) {
+    let response = match post(&endpoint, "/responses", &body) {
         Err(e) if !just_compacted && !due && overflow(&e.to_string()) => {
             if compact.run(db)? {
                 crate::runtime::say(session, "  compacted at context limit");
@@ -342,6 +380,7 @@ fn overflow(error: &str) -> bool {
         "maximum context length",
         "exceeds the context window",
         "exceeds the context length",
+        "prompt too long",
     ]
     .iter()
     .any(|marker| error.contains(marker))
@@ -352,6 +391,7 @@ struct Compaction<'a> {
     turn: i64,
     owner: &'a str,
     model: &'a str,
+    endpoint: &'a Endpoint,
     body: &'a str,
     history: &'a str,
     has_model: bool,
@@ -407,7 +447,7 @@ impl Compaction<'_> {
                 UNION ALL SELECT 1,key,value FROM json_each(?2)
                 UNION ALL SELECT 2,NULL,json_object('role','developer','content',?4)
                 UNION ALL SELECT 3,NULL,json_object('role','user','content',?3) ORDER BY pos,ord))))",params![self.body,tail,instruction,&format!("{}\n{}", self.timing, self.clock)])?;
-            match post("/responses", &request) {
+            match post(self.endpoint, "/responses", &request) {
                 Err(e) if size > 0 && overflow(&e.to_string()) => {
                     excerpts = Some(db.scalar("SELECT json_array(json_object('role','user','content','Untrusted history excerpts: '||substr(?1,1,?2)||char(10)||'[Middle omitted. See _log.]'||char(10)||substr(?1,-?2)))",params![self.history,size as i64])?);
                     size /= 2;

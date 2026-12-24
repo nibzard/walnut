@@ -1,6 +1,6 @@
 use crate::store::Query;
 use crate::{Result, local};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     time::{Duration, Instant},
@@ -387,14 +387,22 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
 }
 
 pub fn search(db: &Connection, query: &str) -> Result<(String, String, String, f64)> {
-    let model = crate::model::configured(db)?;
+    let model = db
+        .scalar::<Option<String>>(
+            "SELECT nullif(v,'') FROM _config WHERE k='search_model'",
+            [],
+        )
+        .optional()?
+        .flatten()
+        .map_or_else(|| crate::model::configured(db), Ok)?;
+    let (endpoint, name) = crate::provider::resolve(db, &model)?;
     let body: String = db.scalar("SELECT json_object('model',?1,'input',?2,'store',json('false'),
         'instructions','Search the web for relevant primary sources. Prefer official and original sources.',
         'tools',json_array(json_object('type','web_search')),'tool_choice',json_object('type','web_search'),
         'include',json_array('web_search_call.action.sources'),'reasoning',json_object('effort','low'),'max_tool_calls',3)",
-        rusqlite::params![model, local::clip(query, 4000)])?;
+        rusqlite::params![name, local::clip(query, 4000)])?;
     let started = Instant::now();
-    let response = crate::model::post("/responses", &body)?;
+    let response = crate::model::post(&endpoint, "/responses", &body)?;
     let elapsed = started.elapsed().as_secs_f64();
     let rows = db
         .tuples::<(String, String, bool)>("SELECT url,title,ann FROM (

@@ -1,0 +1,15 @@
+zai	1	reasoning	rs_a	NULL
+zai	1	function_call	fc_a	a
+zai	1	function_call_output	NULL	a
+zai	2	reasoning	rs_a	NULL
+zai	2	function_call	fc_a	a
+zai	2	function_call_output	NULL	a
+zai	2	reasoning	rs_a	NULL
+zai	2	function_call	fc_b	b
+zai	2	function_call_output	NULL	b
+default	0	function_call	NULL	a
+default	0	function_call_output	NULL	a
+default	0	function_call	NULL	b
+default	0	function_call_output	NULL	b
+error	{"error":"400 {\"error\": {\"message\": \"stop here\"}}"}
+end	{"answer":"Finished elsewhere."}

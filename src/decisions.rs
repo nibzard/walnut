@@ -72,6 +72,7 @@ struct Group {
     question: String,
     input: String,
     body: String,
+    endpoint: crate::provider::Endpoint,
 }
 
 fn extract(db: &Connection, mode: &str, response: &str, spec: &str) -> Result<String> {
@@ -220,13 +221,22 @@ impl Call<'_> {
                 params![self.turn, self.id],
             )?
             .into_iter()
-            .map(|(model, question, input, body)| Group {
-                model,
-                question,
-                input,
-                body,
+            .map(|(model, question, input, body)| {
+                let (endpoint, name) = crate::provider::resolve(db, &model)?;
+                let body = if endpoint.provider.is_empty() {
+                    body
+                } else {
+                    db.scalar("SELECT json_set(?,'$.model',?)", [body.as_str(), name])?
+                };
+                Ok(Group {
+                    model,
+                    question,
+                    input,
+                    body,
+                    endpoint,
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let fresh: bool = db.scalar("SELECT coalesce(?->>'fresh',0)", [args])?;
         let mut misses = Vec::new();
         for group in groups {
@@ -254,8 +264,9 @@ impl Call<'_> {
                     let sender = sender.clone();
                     scope.spawn(move || {
                         let start = Instant::now();
-                        let result = model::post_within("/decisions", &group.body, limits)
-                            .map_err(|e| e.to_string());
+                        let result =
+                            model::post_within(&group.endpoint, "/decisions", &group.body, limits)
+                                .map_err(|e| e.to_string());
                         let _ = sender.send((group, result, start.elapsed().as_secs_f64()));
                     });
                 }

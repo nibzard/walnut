@@ -61,6 +61,10 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("usage [session]", "Inspect tokens, cache hits and time"),
             ("config [key [value]]", "Read or change settings"),
             ("mcp ...", "Register MCP servers · see mcp --help"),
+            (
+                "provider ...",
+                "Register model providers · see provider --help",
+            ),
         ],
     ),
     (

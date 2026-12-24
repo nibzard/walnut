@@ -1,0 +1,14 @@
+/zai/decisions	Bearer sample-key	judge
+/zai/responses	Bearer sample-key	glm-5.4
+/zai/responses	Bearer sample-key	glm-5.4
+/open/responses	NULL	vendor/model
+/responses	vendor/model
+agent-glm	luna:route	zai/judge
+agent-glm	model	zai/glm-5.4
+agent-glm	model	zai/glm-5.4
+agent-open	model	open/vendor/model
+agent-default	model	vendor/model
+It is 42.
+Local reply.
+Default reply.
+zai	zai_key

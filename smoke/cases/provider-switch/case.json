@@ -1,0 +1,102 @@
+{
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');",
+ "routes": {
+  "/zai/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "reasoning",
+       "id": "rs_a",
+       "summary": [],
+       "encrypted_content": "opaque"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "a",
+       "name": "exec",
+       "arguments": "{\"language\": \"reads\", \"code\": \"SELECT 1 AS n\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "reasoning",
+       "id": "rs_a",
+       "summary": [],
+       "encrypted_content": "opaque"
+      },
+      {
+       "type": "function_call",
+       "id": "fc_b",
+       "call_id": "b",
+       "name": "exec",
+       "arguments": "{\"language\": \"reads\", \"code\": \"SELECT 2 AS n\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "status": 400,
+    "body": {
+     "error": {
+      "message": "stop here"
+     }
+    }
+   }
+  ]
+ },
+ "replies": [
+  {
+   "text": "Finished elsewhere."
+  }
+ ],
+ "turns": [
+  {
+   "args": [
+    "provider",
+    "add",
+    "zai",
+    "--url",
+    "$URL/zai",
+    "--secret",
+    "zai_key"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "zai/glm-5.4"
+   ]
+  },
+  {
+   "prompt": "Read twice.",
+   "session": "swap",
+   "status": 1
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "gpt-6.2-sol"
+   ]
+  },
+  {
+   "session": "swap",
+   "resume": true
+  }
+ ]
+}

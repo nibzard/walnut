@@ -12,6 +12,7 @@ mod outbox;
 mod owner;
 mod peers;
 mod permission;
+mod provider;
 mod recovery;
 mod replay;
 mod retry;
@@ -159,6 +160,7 @@ fn dispatch() -> Result<()> {
         }
         "team" => team::command(&args[1..]),
         "mcp" => mcp::command(&args[1..]),
+        "provider" => provider::command(&args[1..]),
         flag if flag.starts_with('-') && !matches!(flag, "--new" | "-c") => {
             Err(format!("unknown option {flag:?}. Run walnut --help-all").into())
         }

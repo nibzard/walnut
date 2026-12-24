@@ -1,0 +1,107 @@
+{
+ "python": true,
+ "config": {
+  "route": 1,
+  "luna": "gpt-6-luna",
+  "search_model": "gpt-6.2-sol",
+  "team_model": "other/worker"
+ },
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');INSERT INTO _providers VALUES('zai','$URL/zai','zai_key'),('other','$URL/other',NULL);INSERT OR REPLACE INTO _config VALUES('model','zai/glm-5.4');",
+ "routes": {
+  "/zai/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "s",
+       "name": "exec",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('search_sources', {'query': 'walnut trees'})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "d",
+       "name": "exec",
+       "arguments": "{\"language\": \"python\", \"code\": \"request('delegate', {'tasks': [{'key': 'one', 'task': 'Count trees'}]})\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Mixed."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ],
+  "/other/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Three trees."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ]
+ },
+ "replies": [
+  {
+   "answers": {
+    "effort": {
+     "choice": "low",
+     "probability": 0.9
+    }
+   }
+  },
+  {
+   "text": "Search reply."
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Research walnut trees.",
+   "session": "mix"
+  }
+ ]
+}

@@ -441,6 +441,34 @@ fn recent_models(names: &[String]) -> Result<Vec<String>> {
     Ok(latest.into_iter().flatten().map(|(_, name)| name).collect())
 }
 
+fn available(db: &Connection) -> Result<Vec<String>> {
+    let (mut found, mut failures) = (Vec::new(), Vec::new());
+    for name in std::iter::once(String::new()).chain(crate::provider::names(db)?) {
+        let listed = crate::provider::named(db, &name)
+            .and_then(|endpoint| crate::model::models(&endpoint.unwrap_or_default()));
+        match listed {
+            Ok(models) => {
+                let recent = recent_models(&models)?;
+                let models = if recent.is_empty() { models } else { recent };
+                if name.is_empty() {
+                    found.extend(models);
+                } else {
+                    found.extend(models.iter().map(|m| format!("{name}/{m}")));
+                }
+            }
+            Err(e) if name.is_empty() => failures.push(format!("default provider: {e}")),
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    if found.is_empty() && !failures.is_empty() {
+        return Err(failures.join("; ").into());
+    }
+    for failure in failures {
+        say(MUTED, &format!("  No models from {failure}"));
+    }
+    Ok(found)
+}
+
 fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result<Option<&'a str>> {
     let labels: Vec<&str> = options.iter().map(|&(_, label)| label).collect();
     let marked = options
@@ -719,11 +747,11 @@ impl Chat<'_> {
 
     fn model(&mut self) -> Result<()> {
         say(MUTED, "  Loading models…");
-        let models = recent_models(&crate::model::models()?)?;
+        let models = available(&self.db)?;
         if models.is_empty() {
             say(
                 GOLD,
-                "  No recent GPT models found. Use walnut config model MODEL_ID to set one manually.",
+                "  No models found. Use walnut config model MODEL_ID to set one manually.",
             );
             return Ok(());
         }
@@ -809,7 +837,7 @@ impl Chat<'_> {
             match choice {
                 "worker" => {
                     say(MUTED, "  Loading models…");
-                    let models = recent_models(&crate::model::models()?)?;
+                    let models = available(&self.db)?;
                     let mut opts = vec![("", "Same as orchestrator")];
                     for m in &models {
                         opts.push((m.as_str(), m.as_str()));
@@ -835,7 +863,7 @@ impl Chat<'_> {
                 }
                 "allowed" => {
                     say(MUTED, "  Loading models…");
-                    let models = recent_models(&crate::model::models()?)?;
+                    let models = available(&self.db)?;
                     let mut current: Vec<String> = allowed
                         .split(',')
                         .map(str::trim)

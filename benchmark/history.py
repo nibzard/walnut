@@ -17,6 +17,8 @@ def histories(full):
     db.create_function("py_json", 2, lambda value, _: value)
     db.create_function("py_repr", 1, repr)
     db.execute("CREATE TABLE _log(id INTEGER PRIMARY KEY, session, turn, kind, body)")
+    db.executescript("CREATE TABLE _usage(id INTEGER PRIMARY KEY, kind, model); CREATE TABLE _usage_turns(usage, turn);"
+                     "CREATE TABLE _providers(name)")
 
     def add(kind, body):
         db.execute("INSERT INTO _log(session,turn,kind,body) VALUES('sample',1,?,?)", [kind, json.dumps(body)])
@@ -24,7 +26,7 @@ def histories(full):
     sql = SQL.replace("length(body->>'output')>2000", "0") if full else SQL
     add("user", "Read the archive records.")
     for i in range(20):
-        data = db.execute(sql, {"1": "sample", "2": 1}).fetchone()[0]
+        data = db.execute(sql, {"1": "sample", "2": 1, "3": ""}).fetchone()[0]
         yield json.loads(data)
         key = f"archive_{i}"
         add("model", [dict(type="function_call", call_id=key, name="archive", arguments=json.dumps(dict(index=i)))])

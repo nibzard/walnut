@@ -1,0 +1,169 @@
+{
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');INSERT INTO _secrets VALUES('other_key','sample-key','example.com');",
+ "routes": {
+  "/zai/responses": [
+   {
+    "body": {
+     "code": 401,
+     "msg": "token expired or incorrect",
+     "success": false
+    }
+   },
+   {
+    "body": {
+     "code": 500,
+     "msg": "busy",
+     "success": false
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "id": "msg_a",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Recovered."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "status": 429,
+    "body": {
+     "error": {
+      "code": "1308",
+      "message": "Usage limit reached for 5 hours. Your limit will reset at 12:00"
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "id": "msg_a",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "After reset."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ]
+ },
+ "turns": [
+  {
+   "args": [
+    "provider",
+    "add",
+    "zai",
+    "--url",
+    "$URL/zai",
+    "--secret",
+    "zai_key"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "zai/glm-5.4"
+   ]
+  },
+  {
+   "prompt": "One.",
+   "session": "one",
+   "status": 1
+  },
+  {
+   "prompt": "Two.",
+   "session": "two"
+  },
+  {
+   "prompt": "Three.",
+   "session": "three",
+   "status": 1
+  },
+  {
+   "args": [
+    "provider",
+    "add",
+    "bad",
+    "--url",
+    "ftp://example.com"
+   ],
+   "status": 1,
+   "error": "Walnut · invalid provider URL ftp://example.com"
+  },
+  {
+   "args": [
+    "provider",
+    "add",
+    "bad",
+    "--url",
+    "http://example.com/v1",
+    "--secret",
+    "other_key"
+   ],
+   "status": 1,
+   "error": "Walnut · provider credentials require HTTPS"
+  },
+  {
+   "args": [
+    "provider",
+    "add",
+    "a/b",
+    "--url",
+    "https://example.com"
+   ],
+   "status": 1,
+   "error": "Walnut · use letters, digits, - and _ in a provider name"
+  },
+  {
+   "args": [
+    "provider",
+    "remove",
+    "none"
+   ],
+   "status": 1,
+   "error": "Walnut · unknown provider none"
+  },
+  {
+   "args": [
+    "provider",
+    "add",
+    "zai",
+    "--url",
+    "$URL/zai",
+    "--secret",
+    "other_key"
+   ],
+   "contains": [
+    "secret other_key is not allowed for 127.0.0.1"
+   ]
+  },
+  {
+   "prompt": "Four.",
+   "session": "four",
+   "status": 1
+  }
+ ]
+}

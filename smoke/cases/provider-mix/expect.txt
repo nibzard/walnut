@@ -1,0 +1,13 @@
+/zai/responses	Bearer sample-key	glm-5.4
+/zai/responses	Bearer sample-key	glm-5.4
+/other/responses	NULL	worker
+/zai/responses	Bearer sample-key	glm-5.4
+/decisions	gpt-6-luna	NULL
+/responses	gpt-6.2-sol	web_search
+/decisions	gpt-6-luna	NULL
+luna:route	gpt-6-luna	2
+model	other/worker	1
+model	zai/glm-5.4	3
+search	gpt-6.2-sol	1
+agent-team-1	Three trees.
+agent-mix	Mixed.

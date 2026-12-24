@@ -69,7 +69,7 @@ pub fn close_pool() {
     store::lock(&POOL).clear();
 }
 
-fn secret(db: &Connection, scope: &str, host: Option<&str>, name: &str) -> Result<String> {
+pub fn secret(db: &Connection, scope: &str, host: Option<&str>, name: &str) -> Result<String> {
     let (value, hosts): (String, String) = db
         .tuple("SELECT value,hosts FROM _secrets WHERE name=?", [name])
         .optional()?
@@ -213,7 +213,7 @@ fn b64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn require_https(url: &str, message: &str) -> Result<()> {
+pub fn require_https(url: &str, message: &str) -> Result<()> {
     let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
     let host = uri.host().unwrap_or_default().to_ascii_lowercase();
     if uri.scheme_str() != Some("https") && !loopback(&host) {

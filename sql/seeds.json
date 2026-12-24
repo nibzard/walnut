@@ -235,6 +235,11 @@
       false
     ],
     [
+      "search_model",
+      "",
+      false
+    ],
+    [
       "route",
       "1",
       true

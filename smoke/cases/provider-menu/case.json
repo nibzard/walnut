@@ -1,0 +1,68 @@
+{
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');INSERT INTO _providers VALUES('zai','$URL/zai','zai_key');",
+ "gets": {
+  "/models": {
+   "data": [
+    {
+     "id": "gpt-6.2-sol"
+    },
+    {
+     "id": "embedding-1"
+    }
+   ]
+  }
+ },
+ "routes": {
+  "/zai/models": [
+   {
+    "body": {
+     "data": [
+      {
+       "id": "glm-5.4"
+      },
+      {
+       "id": "glm-5.3-flash"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "/model"
+    ],
+    [
+     "Esc close",
+     "\u001b[B",
+     ""
+    ],
+    [
+     "›  2. zai/glm-5.3-flash",
+     "\u001b[B",
+     ""
+    ],
+    [
+     "›  3. zai/glm-5.4",
+     "\r",
+     ""
+    ],
+    [
+     "Reasoning effort",
+     "\r",
+     ""
+    ],
+    [
+     "zai/glm-5.4 · effort auto",
+     "/exit"
+    ]
+   ],
+   "excludes": [
+    "embedding-1"
+   ]
+  }
+ ]
+}

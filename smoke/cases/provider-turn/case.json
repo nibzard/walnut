@@ -1,0 +1,190 @@
+{
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');",
+ "routes": {
+  "/zai/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "function_call",
+       "id": "fc_a",
+       "call_id": "a",
+       "name": "exec",
+       "arguments": "{\"language\": \"reads\", \"code\": \"SELECT 40+2 AS n\"}"
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   },
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "id": "msg_a",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "It is 42."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ],
+  "/zai/decisions": [
+   {
+    "body": {
+     "answers": [
+      {
+       "type": "choice",
+       "name": "effort",
+       "choice": "low",
+       "confidence": 0.9
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ],
+  "/open/responses": [
+   {
+    "body": {
+     "output": [
+      {
+       "type": "message",
+       "id": "msg_a",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_text",
+         "text": "Local reply."
+        }
+       ]
+      }
+     ],
+     "usage": {
+      "input_tokens": 100,
+      "output_tokens": 10
+     }
+    }
+   }
+  ]
+ },
+ "replies": [
+  {
+   "text": "Default reply."
+  }
+ ],
+ "turns": [
+  {
+   "args": [
+    "provider",
+    "add",
+    "zai",
+    "--url",
+    "$URL/zai",
+    "--secret",
+    "zai_key"
+   ],
+   "contains": [
+    "added zai"
+   ]
+  },
+  {
+   "args": [
+    "provider",
+    "add",
+    "open",
+    "--url",
+    "$URL/open"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "zai/glm-5.4"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "luna",
+    "zai/judge"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "route",
+    "1"
+   ]
+  },
+  {
+   "prompt": "Add the numbers.",
+   "session": "glm"
+  },
+  {
+   "args": [
+    "config",
+    "route",
+    "0"
+   ]
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "open/vendor/model"
+   ]
+  },
+  {
+   "prompt": "Use the open model.",
+   "session": "open"
+  },
+  {
+   "args": [
+    "config",
+    "model",
+    "vendor/model"
+   ]
+  },
+  {
+   "prompt": "Use the default provider.",
+   "session": "default"
+  },
+  {
+   "args": [
+    "provider"
+   ],
+   "contains": [
+    "zai",
+    "zai_key"
+   ],
+   "excludes": [
+    "sample-key"
+   ]
+  },
+  {
+   "args": [
+    "provider",
+    "remove",
+    "open"
+   ],
+   "reply": "removed open"
+  }
+ ]
+}

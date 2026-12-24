@@ -1,5 +1,10 @@
 # Walnut learnings
 
+- 2026-12-24. The Z.ai address `https://api.z.ai/api/v1` can return an
+  error with HTTP 200 and `"success":false`. [The model client](src/model.rs)
+  checks the body before it reads the output. See the
+  [provider notes](notes/openai-compatible-providers.md).
+
 - 2026-12-17. [Walnut’s module loader](src/wasm/mod.rs) uses a host key
   for compatibility. [Wasmtime](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
   requires trusted compiled bytes. The [cloud transfer design](notes/walnut-cloud-v1.md#workspace-transfer)
