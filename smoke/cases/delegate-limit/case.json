@@ -1,0 +1,36 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "d1",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'key': 'one', 'task': 'Count trees'}]})"
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "status": 429,
+   "body": {
+    "error": {
+     "code": "rate_limit_exceeded",
+     "message": "Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 21:28:36"
+    }
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "text": "A second attempt ran."
+  },
+  {
+   "for": "agent-parent",
+   "text": "The worker stopped."
+  }
+ ],
+ "turns": [
+  {
+   "session": "parent",
+   "prompt": "Delegate the count."
+  }
+ ]
+}

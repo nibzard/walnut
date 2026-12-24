@@ -17,48 +17,62 @@ pub fn configured(db: &Connection) -> Result<String> {
     )?)
 }
 
-static CODE: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r#""code"\s*:\s*"?(\d+)"#).unwrap());
+pub const LIMIT: &str = "Add credits, wait for the reset or switch /model, then run /resume.";
 
 fn outcome(status: u16, text: &str) -> u16 {
     #[derive(deser::Deserialize)]
     struct Failure {
         success: bool,
     }
-    if !(200..300).contains(&status) {
-        return status;
+    static CODE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#""code"\s*:\s*"?([45]\d\d)\b"#).unwrap());
+    if (200..300).contains(&status)
+        && matches!(deser_json::from_str(text), Ok(Failure { success: false }))
+    {
+        return CODE
+            .captures(text)
+            .and_then(|c| c[1].parse().ok())
+            .unwrap_or(400);
     }
-    if !matches!(deser_json::from_str(text), Ok(Failure { success: false })) {
-        return status;
-    }
-    let code = CODE.captures(text).and_then(|c| c[1].parse::<u16>().ok());
-    match code {
-        Some(code @ 400..=599) => code,
-        Some(1302 | 1305 | 1308..=1310 | 1113) => 429,
-        Some(1200 | 1230 | 1234) => 500,
-        _ => 400,
-    }
+    status
 }
 
-fn exhausted(text: &str) -> Option<String> {
-    if text.contains("insufficient_quota") || text.contains("credit_balance_exhausted") {
-        return Some(
-            "API quota exhausted (credit balance empty). Add credits or switch /model, then run /resume."
-                .into(),
-        );
-    }
-    let limit = CODE
-        .captures(text)
-        .is_some_and(|c| matches!(&c[1], "1113" | "1308" | "1309" | "1310"))
-        || ["usage limit reached", "limit exhausted"]
-            .iter()
-            .any(|marker| text.to_lowercase().contains(marker));
-    limit.then(|| {
-        format!(
-            "API limit reached. Wait for the reset, add credits or switch /model, then run /resume. {}",
-            crate::local::clip(text, 500)
+fn details(text: &str) -> Result<(Option<String>, Option<String>)> {
+    Ok(Connection::open_in_memory()?.tuple(
+        "WITH body AS (SELECT CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END AS json),
+         tree AS (SELECT t.* FROM body,json_tree(body.json) t WHERE atom IS NOT NULL AND trim(atom)<>'')
+         SELECT (SELECT atom FROM tree WHERE type='text' AND key IN ('message','msg','detail','error_description','error')
+                 ORDER BY length(path),key='error',id LIMIT 1),
+           (SELECT CAST(atom AS TEXT) FROM tree WHERE key IN ('code','type') ORDER BY key,length(path),id LIMIT 1)",
+        [text],
+    )?)
+}
+
+fn failure(endpoint: &Endpoint, status: u16, text: &str) -> (String, bool) {
+    static SPENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)quota|credit|balance|usage limit|limit exhausted|will reset|expired",
         )
-    })
+        .unwrap()
+    });
+    let (message, code) = details(text).unwrap_or_default();
+    let message = crate::local::flat(message.as_deref().unwrap_or(text));
+    let message = match crate::local::clip(&message, 300).trim_end_matches('.') {
+        "" => "no details",
+        message => message,
+    };
+    let mut line = match code.filter(|c| *c != status.to_string()) {
+        Some(code) => format!("{message} (HTTP {status} · {code})"),
+        None => format!("{message} (HTTP {status})"),
+    };
+    if !endpoint.provider.is_empty() {
+        line = format!("{}: {line}", endpoint.provider);
+    }
+    let spent = matches!(status, 402 | 429) && SPENT.is_match(&line);
+    if spent {
+        line = format!("{line}. {LIMIT}");
+    }
+    (line, spent)
 }
 
 pub fn models(endpoint: &Endpoint) -> Result<Vec<String>> {
@@ -72,7 +86,7 @@ pub fn models(endpoint: &Endpoint) -> Result<Vec<String>> {
     let text = response.body_mut().read_to_string()?;
     let status = outcome(status, &text);
     if !(200..300).contains(&status) {
-        return Err(format!("{status} {}", crate::local::clip(&text, 500)).into());
+        return Err(failure(endpoint, status, &text).0.into());
     }
     #[derive(deser::Deserialize)]
     struct Model {
@@ -174,13 +188,12 @@ fn request(
                 if (200..300).contains(&status) {
                     return Ok(text);
                 }
-                if status == 429
-                    && let Some(message) = exhausted(&text)
+                let (message, spent) = failure(endpoint, status, &text);
+                if spent
+                    || attempt + 1 == tries
+                    || (status < 500 && !matches!(status, 408 | 409 | 429))
                 {
                     return Err(message.into());
-                }
-                if attempt + 1 == tries || (status < 500 && !matches!(status, 408 | 409 | 429)) {
-                    return Err(format!("{status} {}", crate::local::clip(&text, 500)).into());
                 }
             }
             Err(e) if attempt + 1 == tries => return Err(e.into()),

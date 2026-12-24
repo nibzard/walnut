@@ -78,9 +78,12 @@ The owner ran live chat turns with `glm-5.4`.
   `team_model`. An empty `search_model` uses the main model.
 - After a change of provider in an open turn, the replayed history omits
   the reasoning items and the item IDs of that turn.
-- An HTTP 200 body with `"success":false` is an error. The quota codes stop
-  the retries. `Prompt too long` starts a compaction.
-
+- An HTTP 200 body with `"success":false` is an error. `Prompt too long`
+  starts a compaction.
+- One formatter prints each API error: the provider, the first message in
+  the JSON body, the HTTP status, and the code. It does not know the codes
+  of a provider. For HTTP 402 and 429, a short list of words such as
+  `quota` and `will reset` selects an immediate stop in place of a retry.
 - [The `/providers` screen](../src/chat/providers.rs) edits the same tables and
   settings as the commands. It opens when the main model has no key. It
   checks a key with `/models` and a decision model with one `/decisions`

@@ -1,6 +1,9 @@
-5
-agent-one	error	{"error":"401 {\"code\": 401, \"msg\": \"token expired or incorrect\", \"success\": false}"}
+8
+agent-one	error	{"error":"zai: token expired or incorrect (HTTP 401)"}
 agent-two	end	{"answer":"Recovered."}
-agent-three	error	{"error":"API limit reached. Wait for the reset, add credits or switch /model, then run /resume. {\"error\": {\"code\": \"1308\", \"message\": \"Usage limit reached for 5 hours. Your limit will reset at 12:00\"}}"}
-agent-live	error	{"error":"API limit reached. Wait for the reset, add credits or switch /model, then run /resume. {\"error\": {\"code\": \"rate_limit_exceeded\", \"message\": \"Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 21:28:36\", \"param\": null, \"type\": \"rate_limit_exceeded\"}}"}
+agent-three	error	{"error":"zai: Usage limit reached for 5 hours. Your limit will reset at 12:00 (HTTP 429 · 1308). Add credits, wait for the reset or switch /model, then run /resume."}
+agent-live	error	{"error":"zai: Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 21:28:36 (HTTP 429 · rate_limit_exceeded). Add credits, wait for the reset or switch /model, then run /resume."}
+agent-plain	error	{"error":"zai: <html> <h1>Bad gateway</h1> </html> (HTTP 400)"}
+agent-list	error	{"error":"zai: Field is wrong (HTTP 400 · value_error)"}
+agent-empty	error	{"error":"zai: no details (HTTP 403)"}
 agent-four	error	{"error":"provider zai: secret other_key is not allowed for 127.0.0.1"}

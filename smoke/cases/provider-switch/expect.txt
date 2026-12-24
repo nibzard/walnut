@@ -11,5 +11,5 @@ default	0	function_call	NULL	a
 default	0	function_call_output	NULL	a
 default	0	function_call	NULL	b
 default	0	function_call_output	NULL	b
-error	{"error":"400 {\"error\": {\"message\": \"stop here\"}}"}
+error	{"error":"zai: stop here (HTTP 400)"}
 end	{"answer":"Finished elsewhere."}

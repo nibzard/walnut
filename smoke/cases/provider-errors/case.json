@@ -58,25 +58,23 @@
     }
    },
    {
+    "status": 400,
+    "text": "<html>\n <h1>Bad   gateway</h1>\n</html>"
+   },
+   {
+    "status": 400,
     "body": {
-     "output": [
+     "detail": [
       {
-       "type": "message",
-       "id": "msg_a",
-       "role": "assistant",
-       "content": [
-        {
-         "type": "output_text",
-         "text": "After reset."
-        }
-       ]
+       "msg": "Field is wrong",
+       "type": "value_error"
       }
-     ],
-     "usage": {
-      "input_tokens": 100,
-      "output_tokens": 10
-     }
+     ]
     }
+   },
+   {
+    "status": 403,
+    "text": ""
    }
   ]
  },
@@ -116,6 +114,21 @@
   {
    "prompt": "Three again.",
    "session": "live",
+   "status": 1
+  },
+  {
+   "prompt": "Plain.",
+   "session": "plain",
+   "status": 1
+  },
+  {
+   "prompt": "List.",
+   "session": "list",
+   "status": 1
+  },
+  {
+   "prompt": "Empty.",
+   "session": "empty",
    "status": 1
   },
   {

@@ -1,0 +1,2 @@
+failed	1	Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 21:28:36 (HTTP 429 · rate_limit_exceeded). Add credits, wait for the reset or switch /model, then run /resume.
+The worker stopped.
