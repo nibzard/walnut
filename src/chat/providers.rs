@@ -61,7 +61,7 @@ impl Chat<'_> {
     }
 
     pub fn providers(&mut self) -> Result<()> {
-        let mut marked = String::new();
+        let mut marked = if self.ready()? { "" } else { ":add" }.to_string();
         loop {
             let mut items = Vec::new();
             for (role, _) in ROLES {
@@ -233,8 +233,7 @@ impl Chat<'_> {
         }
         options.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
         if options.len() == usize::from(extra.is_some()) {
-            say(GOLD, "  Add a provider first.");
-            return Ok(());
+            return self.add_provider();
         }
         let current = self.cfg(role)?;
         let (endpoint, _) = provider::resolve(&self.db, &current).unwrap_or_default();

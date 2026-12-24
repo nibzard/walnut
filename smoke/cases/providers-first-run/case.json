@@ -64,8 +64,8 @@
   {
    "chat": [
     [
-     "Esc close",
-     "5",
+     "›  5. Add a provider",
+     "1",
      ""
     ],
     [
@@ -117,7 +117,8 @@
     "The main model has no API key"
    ],
    "excludes": [
-    "typed-sample-key"
+    "typed-sample-key",
+    "Add a provider first"
    ]
   },
   {
