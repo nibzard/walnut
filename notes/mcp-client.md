@@ -528,13 +528,21 @@ Design of the **Web search** role:
   that each new chat gets the server. A policy `ask` becomes `reads`.
 - `request("search_sources")` with that value returns an error that tells
   the model to call the tool in code.
-- The Z.ai option registers `zai-search` with policy `allow`. It also saves
-  the skill `zai-search` with a Lua example that sets `location` to `us`.
+- The Z.ai option registers `zai-search` with policy `allow`. It also
+  saves the skill `zai-search` in one row: the description is in
+  `section`, and the text is in `body`. Thus `exec skill zai-search`
+  returns the error that tells how to read a skill. The description
+  names the argument `search_query`, because the context note shows the
+  description of each matching skill. The text has a Lua example that
+  sets `location` to `us` and keeps three fields of each page. The text
+  also says that the server has no fetch tool and no resources, and it
+  shows the Python step that fetches a page.
 
 Open questions:
 
-- A live model did not run with these functions. It is not known if the
-  model selects the fields in its first call, or if it needs the cut note.
+- A live model ran on 2026-12-24. It selects the fields when it reads
+  the skill of the server first. See
+  [live turns with a model](#live-turns-with-a-model).
 - A cut step result has no saved copy. A spill for each cut result, or a
   Lua return value in the form of `request(...)`, would prevent a second
   call. The second option also gives Lua the path that needs no grant.
@@ -576,6 +584,126 @@ Open questions:
 
 - The cost of one call with a key is not known. Confirm the cost of
   `web_research` before a turn calls it with no approval.
+
+### Live turns with a model
+
+Research date: 2026-12-24. Model: `zai/glm-5.4`, with `route`, `direct`,
+and `luna_review` set to 0. Seven turns ran in `walnut run`, with no
+person present. The binary for turns 1 to 4 was a copy of the build of
+commit `26782b9`. For turns 5 to 7, the binary and the two skill rows
+came from the tree of commit `1cc76ae`. Turn 7 was after the change of
+the description. The workspace was a temporary file, which was
+overwritten after the check.
+
+The Z.ai setup:
+
+```sh
+pass show dotfiles/api-keys/zai | \
+  walnut --db WS.db secret zai_key api.z.ai
+walnut --db WS.db provider add zai --url https://api.z.ai/api/v1 \
+  --secret zai_key
+walnut --db WS.db config model zai/glm-5.4
+walnut --db WS.db mcp add zai-search \
+  --url https://api.z.ai/api/mcp/web_search_prime/mcp \
+  --header 'Authorization=Bearer {{secret:zai_key}}' --policy allow --auto
+walnut --db WS.db config search_model mcp:zai-search
+```
+
+The skill `zai-search` held the text of `ZAI_NOTES` in
+[src/chat/providers.rs](../src/chat/providers.rs). That is the text that
+the Z.ai option of `walnut provider` saves. The server lists one tool
+and no resources. The Parallel server used the setup of
+[the same server with an API key](#the-same-server-with-an-api-key),
+with `?tools=web_search,web_fetch` in its URL. It had no skill.
+
+| Turn | Server and skill text | Model calls | Searches | Tokens | Time | First call | Page fetched |
+|---|---|---|---|---|---|---|---|
+| 1 | Z.ai, text of `164e32b` | 9 | 2 | 32,394 | 43.3 s | correct | no |
+| 2 | Z.ai, text of `164e32b` | 6 | 1 | 21,707 | 28.9 s | correct | no |
+| 3 | Parallel, no skill | 3 | 1 | 12,718 | 12.4 s | correct | yes |
+| 4 | Parallel, second turn of the same session | 6 | 1 | 23,840 | 24.0 s | correct | yes |
+| 5 | Z.ai, text of `1cc76ae` | 7 | 1 | 32,678 | 41.7 s | rejected | yes |
+| 6 | Z.ai, text of `1cc76ae` | 4 | 1 | 9,408 | 16.6 s | rejected | not tried |
+| 7 | Z.ai, text and description of `1cc76ae` | 7 | 2 | 25,188 | 37.1 s | correct | no |
+
+"Searches" counts the calls that returned a list. "First call" is the
+first call of the search tool in that turn. "Tokens" adds input and
+output.
+
+Verified findings:
+
+- Each turn ended with status `ok`. Each answer agreed with the public
+  page of the project: SQLite 3.55.0 of 2026-12-07, Lua 5.5.1 of
+  2026-08-03, CPython 3.15.3 of 2026-12-08, and Rust 1.101.0 of
+  2026-12-24. `curl` confirmed the four versions and the four dates.
+- The model copies the example of the skill of the server. In turns 1,
+  2, and 7 it read the skill before its first call. It then returned
+  `title`, `link`, and the first 350 to 700 characters of `content` for
+  each page. Those five results had 2,016 to 3,997 characters.
+- When the model did not read the skill of the server first, it
+  returned the full result in six search calls. Four of them returned a
+  list, one in each of the turns 3, 4, 5, and 6. The server rejected
+  the other two. Walnut cut three of the four results of Parallel:
+  `[Cut: 7948 of 20323 characters. Narrow the output.]` (20,323,
+  23,566, and 12,313 characters). The cut note did not cause a second
+  call of a search tool. In turn 4, the model narrowed `web_fetch` to
+  the first 1,500 characters.
+- The full table of a Z.ai result is small. `return r` gave 4,131 and
+  4,986 characters, so Walnut did not cut it.
+- In turns 5 and 6, the model called `web_search_prime` before it read
+  the skill or the schema. It sent the argument `query`. The server
+  answered `MCP error -400: search_query cannot be empty` in a result
+  with `isError`. The model then read `_mcp_tools` or the skill, and its
+  next call was correct. In turn 6, the wrong call was alone in its
+  step, so it cost one model call. In turn 5, it was in the step that
+  also ran `skill zai-search`, so it cost no extra model call.
+- Four turns tried to fetch a page: 1, 2, 5, and 7. Each one first wrote
+  a Python program around `request("fetch_source", ...)`. In CPython,
+  `request` returns the operation and the arguments, and it runs
+  nothing. The model lost three or four calls. Then:
+  - Turn 1 called `walnut.mcp_read`. It failed with `MCP zai-search:
+    Method not found: resources/read`. The model then made a second
+    search.
+  - Turn 2 stopped. The answer used only the extracts of the list.
+  - Turn 5 used two steps with only the line `request("fetch_source",
+    {"url": ...})`. Each step returned `Source artifact N`, the URL, and
+    the page text: 4,579 and 6,059 characters, in 1.3 s and 3.7 s. The
+    answer quoted two changes from the release notes.
+  - Turn 7 tried `urllib.request`. It failed with `unknown url type:
+    https`. The model then made a second search.
+- The model wrote 42 steps in four languages: 20 Lua, 10 Python, 9 SQL,
+  and 3 `skill`. One model call can hold two steps. Lua had one syntax
+  error and one type error in 20 steps. The type error was
+  `for row in walnut.sql_query(...)`. The result is a table, not an
+  iterator. Each `skill` step ran a skill with text only, and got the
+  error that tells how to read it.
+- Time: a Z.ai search took 2.2 to 3.9 s. A Parallel call took 0.85 to
+  1.31 s. A model call took 1.7 to 7.4 s. A turn took 12 to 43 s.
+- Cost: seven Z.ai searches (8.4 credits), two calls that the server
+  rejected, and two calls of `resources/read`. Parallel made two
+  searches and two fetches. Its result reports `cost_usd: 0` for
+  `sku_search` and `sku_extract_excerpts`.
+- `_usage.cached` shows 4,224 to 9,664 input tokens in turns 2, 4, 5,
+  and 7. It shows 0 in the other turns.
+
+Open questions:
+
+- `request` in a program. The skill text of `1cc76ae` asks for one
+  step with only the line. The two later turns that tried to fetch also
+  wrote the program first. A note in the result of a Python step can
+  teach the model at the point of failure: the step called `request`,
+  and it did not end with it. That note is not built.
+- The description of the skill now names the argument. Turn 7 was the
+  only turn after that change. It read the skill first, so the change
+  has no live result.
+- A cut result in Lua has no saved copy, as above. Of the 11 search
+  calls of the live model, 4 returned a list in full and 5 returned
+  selected fields. The server rejected the other 2.
+- Three of seven turns began with `skill NAME` for a skill with text
+  only. The error costs one model call.
+- The cost of a call that the Z.ai server rejects is not known.
+- The paths of the model changed from one turn to the next with the
+  same text. Each count is one sample of seven turns, not a rate.
 
 ## Open questions
 

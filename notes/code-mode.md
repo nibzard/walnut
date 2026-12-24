@@ -130,8 +130,14 @@ download. Python stays for these reasons:
 
 A move of the `request(...)` line to Lua needs a Lua return value that
 Walnut dispatches like `request(...)`, with no grant and with the saved
-copy of a large result. The rate of syntax errors with a live model is
-not measured. That rate can change the decision.
+copy of a large result.
+
+Seven live turns with `zai/glm-5.4` on 2026-12-24 wrote 20 Lua steps and
+10 Python steps for a web search. Lua had one syntax error and one type
+error in 20 steps. Python had no language error, but 7 of its 10 steps
+used `request(...)` inside a program, which runs nothing. The two steps
+with only the `request(...)` line fetched a page. See
+[live turns with a model](mcp-client.md#live-turns-with-a-model).
 
 ## Proposed experiment and open questions
 

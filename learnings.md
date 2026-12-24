@@ -15,6 +15,25 @@
   note that gives the full count. See
   [the model writes the call in Lua](notes/mcp-client.md#the-model-writes-the-call-in-lua).
 
+- 2026-12-24. Seven live turns with `zai/glm-5.4` confirmed the Lua
+  call of an MCP tool. Each answer agreed with the public page of the
+  project. Three lessons:
+  - The model copies the example. After it read the skill of the
+    server, it returned selected fields in 5 of 5 search calls. When it
+    did not read the skill first, it returned the whole result in 6 of 6
+    calls. The server rejected 2 of the 6 for a wrong argument. Walnut
+    cut both search results of Parallel at `max_chars`.
+  - `request(...)` is a trap in a program. In CPython it returns the
+    operation and the arguments, and it runs nothing. In 4 of 4 turns
+    that tried to fetch a page, the model wrote a program around it and
+    lost three or four calls. The text of `research` in `164e32b` had
+    lost the sentence of `main`: "Run each line separately in Python."
+  - The model does not always read before it calls. In 2 of 5 turns on
+    Z.ai it sent the argument `query`. The server rejected the call. The
+    turn lost one model call in turn 6. In turn 5, the wrong call shared
+    a step with a failed `skill` call, so it lost none.
+  See [live turns with a model](notes/mcp-client.md#live-turns-with-a-model).
+
 - 2026-12-24. A binary from a feature worktree opened the default
   workspace `~/.walnut.db` during a `--help` check and upgraded it from
   schema 31 to 32. The installed Walnut supports 31 and refused the
