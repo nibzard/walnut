@@ -220,19 +220,18 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
         }
         "install-cpython" => crate::wasm::cpython::install_cli(rest)?,
         "install-pkg" => crate::wasm::cpython::install_pkg_cli(db, rest)?,
-        "daemon" => crate::wasm::cpython::daemon_cli(db, rest)?,
         _ => return Err(WASM_USAGE.into()),
     }
     Ok(())
 }
 
 const FS_USAGE: &str = "usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>";
-const WASM_USAGE: &str = "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ...";
+const WASM_USAGE: &str =
+    "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ...";
 
 fn usage(cmd: &str, sub: Option<&str>) -> &'static str {
     match (cmd, sub) {
         ("wasm", Some("branch")) => crate::wasm::branch::USAGE,
-        ("wasm", Some("daemon")) => crate::wasm::cpython::DAEMON_USAGE,
         ("wasm", Some("install-cpython")) => crate::wasm::cpython::INSTALL_CPYTHON_USAGE,
         ("wasm", Some("install-pkg")) => crate::wasm::cpython::INSTALL_PKG_USAGE,
         ("wasm", _) => WASM_USAGE,

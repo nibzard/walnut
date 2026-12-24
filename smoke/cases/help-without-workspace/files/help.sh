@@ -8,7 +8,6 @@ show() {
 show top --help
 show wasm wasm --help
 show branch wasm branch --help
-show daemon wasm daemon --help
 show install-cpython wasm install-cpython --help
 show install-pkg wasm install-pkg --help
 show fs fs --help

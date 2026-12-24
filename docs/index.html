@@ -2260,7 +2260,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>cpython_auto_install</code></th><td><code>1</code></td><td>Walnut downloads the Python interpreter when a script runs for the first time. <code>0</code> turns the download off.</td></tr>
-<tr><th scope="row"><code>cpython_daemon</code></th><td><code>0</code></td><td><code>1</code> starts a background process that keeps Python ready, so that a script starts faster.</td></tr>
 <tr><th scope="row"><code>cpython_wasm_dir</code></th><td>empty</td><td>A folder with <code>python.wasm</code> and <code>lib/</code>. Walnut uses this interpreter instead of the downloaded one.</td></tr>
 <tr><th scope="row"><code>cpython_fuel</code></th><td><code>5000000000</code></td><td>The work that one script can do, in fuel units. The minimum is 100000.</td></tr>
 <tr><th scope="row"><code>cpython_memory</code></th><td><code>134217728</code></td><td>The memory for one script in bytes. From 16 MiB to 256 MiB.</td></tr>
@@ -2294,9 +2293,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>NO_COLOR</code></th><td>Set it to <code>1</code> to disable color.</td></tr>
 <tr><th scope="row"><code>SSL_CERT_FILE</code></th><td>Optional. A path to trusted certificates in PEM format, a text format for certificates. The file replaces the built-in trusted roots for model calls, webhooks, and page downloads.</td></tr>
 <tr><th scope="row"><code>WALNUT_CPYTHON_WASM</code></th><td>Optional. A <code>python.wasm</code> file, or a folder with <code>python.wasm</code> and <code>lib/</code>. It replaces the setting <code>cpython_wasm_dir</code>.</td></tr>
-<tr><th scope="row"><code>WALNUT_CPYTHON_DAEMON</code></th><td><code>1</code> starts the background process for Python on first use. <code>0</code> turns it off. Both replace the setting <code>cpython_daemon</code>.</td></tr>
-<tr><th scope="row"><code>WALNUT_CPYTHON_DAEMON_IDLE</code></th><td>Seconds without work before the background process stops. The default is 120. The range is 5 to 86400.</td></tr>
-<tr><th scope="row"><code>WALNUT_CPYTHON_SOCK</code></th><td>Optional. The path of the socket of the background process.</td></tr>
 <tr><th scope="row"><code>WALNUT_NO_STATUS</code></th><td>Set it to any value to stop the status report to the terminal and the change of the title of the tab.</td></tr>
 </tbody>
 </table>

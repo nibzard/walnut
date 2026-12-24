@@ -355,11 +355,6 @@
       true
     ],
     [
-      "cpython_daemon",
-      "0",
-      true
-    ],
-    [
       "team_isolate",
       "0",
       true

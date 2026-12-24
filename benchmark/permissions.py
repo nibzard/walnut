@@ -105,7 +105,7 @@ class Lab:
         env = dict(PATH=os.environ.get("PATH", os.defpath), LANG="C.UTF-8", HOME=str(self.home), WALNUT_DB=str(self.db),
                    WALNUT_NO_STATUS="1", **self.server.env)
         if self.python:
-            env.update(WALNUT_CPYTHON_WASM=str(RUNTIME), WALNUT_CPYTHON_SOCK=str(self.tmp / "python.sock"), WALNUT_CPYTHON_DAEMON="0")
+            env.update(WALNUT_CPYTHON_WASM=str(RUNTIME))
         env.update(extra)
         return env
 

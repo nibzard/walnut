@@ -201,7 +201,6 @@ class Bench:
     def env(self, path, provider):
         env = dict(os.environ, HOME=str(self.folder), WALNUT_DB=str(path), WALNUT_NO_STATUS="1", **provider.env)
         env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
-        env.pop("WALNUT_CPYTHON_DAEMON", None)
         return env
 
     def walnut(self, args, path, provider, prefix=(), limit=30):

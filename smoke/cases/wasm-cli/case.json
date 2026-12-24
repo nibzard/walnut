@@ -6,7 +6,7 @@
     "wasm"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -14,7 +14,7 @@
     "bogus"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -23,7 +23,7 @@
     "extra"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -31,7 +31,7 @@
     "load"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -40,7 +40,7 @@
     "rev"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -48,14 +48,14 @@
     "compile"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
     "wasm",
     "--help"
    ],
-   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -63,7 +63,7 @@
     "load",
     "--help"
    ],
-   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "reply": "usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -72,14 +72,6 @@
     "--help"
    ],
    "reply": "usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ..."
-  },
-  {
-   "args": [
-    "wasm",
-    "daemon",
-    "--help"
-   ],
-   "reply": "usage: walnut wasm daemon <start|stop|status>"
   },
   {
    "args": [
@@ -182,7 +174,7 @@
     "extra"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -727,7 +719,7 @@
     "replay"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -736,7 +728,7 @@
     "2"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -747,7 +739,7 @@
     "extra"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   }
  ]
 }

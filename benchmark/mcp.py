@@ -233,7 +233,6 @@ class Lab:
         self.stub.write_text(STUB)
         env = dict(os.environ, HOME=str(self.home), WALNUT_DB=str(self.db), WALNUT_NO_STATUS="1", **provider.env)
         env.pop("WALNUT_CPYTHON_WASM", None)
-        env.update(WALNUT_CPYTHON_DAEMON="0", WALNUT_CPYTHON_SOCK=str(folder / "python.sock"))
         if cpython:
             env["WALNUT_CPYTHON_WASM"] = str(cpython)
         self.env, self.live = env, {key: value for key, value in env.items() if key != "WALNUT_NO_STATUS"}

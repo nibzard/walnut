@@ -506,8 +506,7 @@ def procedure(binary, url, tool, arguments, folder):
     folder.mkdir(parents=True, mode=0o700)
     (folder / "home").mkdir()
     (folder / "work").mkdir()
-    env = dict(os.environ, HOME=str(folder / "home"), WALNUT_DB=str(folder / "state.db"), WALNUT_CPYTHON_DAEMON="0",
-               WALNUT_CPYTHON_SOCK=str(folder / "python.sock"))
+    env = dict(os.environ, HOME=str(folder / "home"), WALNUT_DB=str(folder / "state.db"))
     env.pop("WALNUT_NO_STATUS", None)
     if cpython:
         env["WALNUT_CPYTHON_WASM"] = str(cpython)

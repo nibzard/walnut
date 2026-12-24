@@ -178,9 +178,6 @@ def run_case(binary, case_dir, out_dir):
                     env.pop("WALNUT_CPYTHON_WASM", None)
                 else:
                     env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
-            if case.get("daemon"):
-                env["WALNUT_CPYTHON_DAEMON"] = "1"
-                env["WALNUT_CPYTHON_SOCK"] = str(Path(tmp) / "daemon.sock")
 
             def walnut(*args, status=0, interrupt=False, reply=None, error=None, consent=None):
                 command = [binary, *selected, *args]

@@ -101,7 +101,6 @@ command to override `WALNUT_DB` for one invocation. For example, run
 `walnut --db ./project.db info` to check the file. A command that the
 agent runs receives the same path in `WALNUT_DB`. For example,
 `walnut export ID PATH` in a session reads the workspace of that session.
-The daemon of Python receives the path too.
 
 Walnut asks before creating a file at an explicit path in a terminal.
 Scripts still create it automatically. The parent directory must exist.
@@ -1172,11 +1171,6 @@ Facts about a script:
   operation after the script exits. Read the result in the next model step.
   A script that is only a literal `request(...)` runs without Python.
 
-`walnut wasm daemon start` keeps Python workers warm in a background
-process, so that a script starts faster. The daemon stops after 120
-seconds without work. Set `cpython_daemon` to `1` to start it on first use.
-The daemon opens the workspace of the command that starts it.
-
 #### WebAssembly modules
 
 Set `language` to `wat` for a module in the text format of WebAssembly.
@@ -1624,7 +1618,6 @@ with the list of settings.
 | `cpython_memory` | `134217728` | Memory for each Python script in bytes, from 16 MiB to 256 MiB |
 | `query_max_bytes` | `33554432` | Memory for the result of one `walnut.query` call in a Python script, from 64 KiB to 1 GiB. The same value is the limit for all such results of one script in the journal. Raise it together with `cpython_memory` |
 | `cpython_auto_install` | `1` | Download CPython when a script runs for the first time |
-| `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |
 | `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
 | `command_timeout` | `120` | Seconds for each local command without its own limit, from 1 to 1800 |
@@ -1711,9 +1704,6 @@ that costs money can be read-only.
 | `NO_COLOR` | Set to `1` to disable color |
 | `SSL_CERT_FILE` | Optional path to trusted certificates in PEM format. This replaces the built-in roots for model calls, webhooks, and source downloads. |
 | `WALNUT_CPYTHON_WASM` | Optional. A `python.wasm` file or a folder with `python.wasm` and `lib/`. It replaces the setting `cpython_wasm_dir` |
-| `WALNUT_CPYTHON_DAEMON` | `1` starts the daemon on first use. `0` disables it. Both replace the setting `cpython_daemon` |
-| `WALNUT_CPYTHON_DAEMON_IDLE` | Seconds without work before the daemon stops. Default is 120. Range is 5 to 86400 |
-| `WALNUT_CPYTHON_SOCK` | Optional path of the socket of the daemon |
 
 ### Exit codes for `walnut run`
 

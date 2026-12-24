@@ -7,7 +7,7 @@
     "wat"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   },
   {
    "args": [
@@ -186,7 +186,7 @@
     "extra"
    ],
    "status": 1,
-   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg|daemon> ..."
+   "error": "Walnut \u00b7 usage: walnut wasm <list|load|run|exec|replay|branch|compile|install-cpython|install-pkg> ..."
   }
  ]
 }
