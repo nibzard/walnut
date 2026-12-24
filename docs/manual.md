@@ -502,9 +502,9 @@ prints `(not undoable: TABLE)`.
 
 In interactive chat, these flags apply to each new turn. Both grants
 persist when Walnut recovers a turn. Children do not inherit the delivery
-grant. A child can run SQL that has no undo only when the process that starts its turn has
-`--allow-destructive` or `--yolo`. A task from a model turn also needs that
-grant in the delegating turn.
+grant. A child can run SQL that has no undo only when the process that
+starts its turn has `--allow-destructive` or `--yolo`. A task from a model
+turn also needs that grant in the delegating turn.
 
 ### Skip approvals for trusted work
 
@@ -647,7 +647,7 @@ the main model. The setting `direct` controls this step.
 
 | Value | Effect |
 | ---: | --- |
-| `0` | Off |
+| `0` | Off. This is the default |
 | `1` | Record the answer that the skill gives. The main model still answers |
 | `2` | Answer with the output of the skill |
 
@@ -660,7 +660,7 @@ always use the main model.
 Values `1` and `2` add up to two Luna calls to a request that has an
 eligible skill. These calls contain the request, the code of the skill,
 and up to eight earlier requests with their inputs. They do not depend on
-`route`. Set `direct` to `0` to stop them.
+`route`.
 
 Luna can accept a wrong match. Before you use `2`, read
 [the measurements](../notes/2026-12-23-direct-dispatch.md#live-test).
@@ -919,9 +919,9 @@ main model request. For a second opinion, Walnut can use `consult` to
 send one question and selected evidence to a single tool-free model call.
 
 Use `/evidence` for shared source excerpts and `/drafts` for reusable
-read-only queries. The chat footer
-includes the final response and the team's recorded consumption.
-See [Run a team of Walnuts](../knowledge/teams.md) for budgets, cancellation,
+read-only queries. The chat footer includes the final response and the
+team's recorded consumption. See
+[Run a team of Walnuts](../knowledge/teams.md) for budgets, cancellation,
 and message delivery.
 
 ## Call Walnut from another agent
@@ -1563,7 +1563,7 @@ with the list of settings.
 | `luna` | `gpt-6-luna` | Decision model |
 | `search_model` | empty | Model for web search, or `mcp:SERVER` for an MCP server with a search tool. Empty uses the main model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
-| `direct` | `1` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
+| `direct` | `0` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
 | `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
 | `effort_mode` | `auto` | Use routing settings or select `fixed` to override Luna for main replies |
 | `effort` | `medium` | Reasoning effort when `route` is `0` or `effort_mode` is `fixed` |

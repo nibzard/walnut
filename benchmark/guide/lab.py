@@ -157,8 +157,7 @@ def prepare():
 
 def private(db, port, **extra):
     e = {'HOME': str(HOME), 'WALNUT_DB': str(db), 'PATH': os.environ['PATH'], 'LANG': 'C.UTF-8',
-         'TMPDIR': str(HOME / 'tmp'), 'OPENAI_BASE_URL': f'http://127.0.0.1:{port}/v1', 'OPENAI_API_KEY': 'offline',
-         'WALNUT_CPYTHON_SOCK': str(HOME / 'cpython.sock')}
+         'TMPDIR': str(HOME / 'tmp'), 'OPENAI_BASE_URL': f'http://127.0.0.1:{port}/v1', 'OPENAI_API_KEY': 'offline'}
     e.update(extra)
     return e
 

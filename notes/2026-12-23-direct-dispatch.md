@@ -1,6 +1,6 @@
 # Direct dispatch of verified skills
 
-Date: 2026-12-23. Status: built, with shadow mode as the default. Base
+Date: 2026-12-23. Status: built, and off by default since 2026-12-24. Base
 commit: `8d42b35`. Sources: the [premise benchmark](../benchmark/premise.py),
 [`src/runtime.rs`](../src/runtime.rs), [`src/decisions.rs`](../src/decisions.rs),
 [`src/replay.rs`](../src/replay.rs), and [`sql/history.sql`](../sql/history.sql).
@@ -124,13 +124,14 @@ The queries that read `kind='model'` to find calls need the new kind:
 
 - `0`: off.
 - `1`: shadow. Walnut runs all checks and the skill, records the output,
-  and still asks the main model. The [README](../README.md) has a query
+  and still asks the main model. The [manual](../docs/manual.md#answer-with-a-verified-skill-directly) has a query
   that compares the two. A turn in which the model used the same skill is
   not evidence.
 - `2`: on.
 
-Shadow is the default. It costs Luna tokens and saves nothing, but it
-measures precision on real requests.
+Off is the default since 2026-12-24. Shadow costs up to two Luna calls
+for each eligible request and saves nothing. Use it to measure precision
+on real requests before you select `2`.
 
 ## What the benchmark can prove
 

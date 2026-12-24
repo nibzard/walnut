@@ -336,7 +336,7 @@ impl Chat<'_> {
         }
         if source == ":none" {
             if role == "luna" {
-                self.set_decisions("0")?;
+                self.set_decisions(false)?;
             } else {
                 self.set(role, "")?;
             }
@@ -370,7 +370,7 @@ impl Chat<'_> {
             }
             self.set(role, &picked)?;
             if !self.decisions()? {
-                self.set_decisions("1")?;
+                self.set_decisions(true)?;
             }
         } else {
             self.set(role, &picked)?;
@@ -406,13 +406,13 @@ impl Chat<'_> {
         Ok(())
     }
 
-    fn set_decisions(&mut self, value: &str) -> Result<()> {
+    fn set_decisions(&mut self, on: bool) -> Result<()> {
         let tx = self.db.immediate()?;
         for key in DECISIONS {
-            tx.execute(
-                "INSERT OR REPLACE INTO _config VALUES (?,?)",
-                params![key, value],
-            )?;
+            tx.execute("DELETE FROM _config WHERE k=?", [key])?;
+            if !on {
+                tx.execute("INSERT INTO _config VALUES (?,'0')", [key])?;
+            }
         }
         tx.commit()?;
         Ok(())

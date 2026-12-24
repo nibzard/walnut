@@ -43,8 +43,7 @@ class Lab:
 
     def env(self):
         env = dict(os.environ, HOME=str(self.home), WALNUT_DB=str(self.db), WALNUT_NO_STATUS="1", **self.server.env)
-        for name in ("WALNUT_CPYTHON_WASM", "WALNUT_CPYTHON_SOCK"):
-            env.pop(name, None)
+        env.pop("WALNUT_CPYTHON_WASM", None)
         return env
 
     def run(self, *args, stdin=None, timeout=90):

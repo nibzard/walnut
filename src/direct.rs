@@ -136,7 +136,7 @@ fn request(db: &Connection, turn: i64) -> Result<String> {
 }
 
 fn mode(db: &Connection) -> Result<i64> {
-    store::cfg(db, "direct", 1)
+    store::cfg(db, "direct", 0)
 }
 
 pub fn due(db: &Connection, session: &str, turn: i64) -> Result<bool> {

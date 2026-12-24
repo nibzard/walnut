@@ -256,7 +256,7 @@
     ],
     [
       "direct",
-      "1",
+      "0",
       true
     ],
     [
@@ -333,11 +333,6 @@
       "cpython_wasm_dir",
       "",
       false
-    ],
-    [
-      "wasm_rustc",
-      "0",
-      true
     ],
     [
       "cpython_auto_install",
