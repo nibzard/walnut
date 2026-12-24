@@ -2198,3 +2198,32 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
 - Verified on 2026-12-24 at 09:52 UTC on the binary with sha256
   `f82cb613`: `cargo fmt --check`, clippy with `-D warnings`, the build
   of the `ci` profile, and 166 of 166 smoke cases.
+
+## 2026-12-24 — Undo and syntax checks for local edits
+
+- `edit_local` saves the earlier text in `_local_edits` before it replaces the
+  file (schema version `32`). The inverse in `_undo` is a `DELETE` of that
+  row, so the turn lookup, the counts, and the completion need no change.
+- A file has no SQLite transaction. `undo` restores files after all SQL
+  statements. A file that already has the earlier text counts as restored, so
+  you can repeat an undo after a crash.
+- `undo` compares the SHA-256 digest of the file with the digest of the edit.
+  It keeps a file that changed later. The inverse row then stays in `_undo`.
+- A branch refuses `edit_local` and `command`. A discarded branch cannot
+  discard a change of a real file.
+- `edits` changes several files with one approval. Walnut checks each edit
+  before it writes. If a write fails, it restores the files that it wrote.
+- `src/syntax.rs` parses the edited file and reports only failures. A checker
+  that also fails on a valid sample is broken, and its report is dropped.
+- `node --check` reads standard input as CommonJS. Give it a file with the
+  extension `.mjs` or `.cjs`.
+
+## 2026-12-24 — Time limit of a command
+
+- `command_timeout` sets the default limit, and `timeout` sets the limit of
+  one command. The heartbeat renews the session lease during the command.
+  The Python deadline stops during a host call. So a long command needs no
+  other limit to change.
+- A command that times out returns the last 2,000 bytes of its output.
+- A command result keeps the first 2,000 and the last 4,000 bytes. Build
+  tools print the error at the end.

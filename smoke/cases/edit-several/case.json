@@ -1,0 +1,116 @@
+{
+ "replies": [
+  {
+   "id": "applied",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"edits\": [{\"path\": \"a.txt\", \"old\": \"one\", \"new\": \"1\"}, {\"path\": \"sub/b.txt\", \"old\": \"two\", \"new\": \"2\"}, {\"path\": \"./a.txt\", \"old\": \"1\", \"new\": \"uno\"}, {\"path\": \"c.py\", \"old\": \"\", \"new\": \"x = (\\n\"}]})"
+   }
+  },
+  {
+   "text": "edited"
+  },
+  {
+   "id": "undone",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"cat a.txt sub/b.txt; ls\"]})"
+   }
+  },
+  {
+   "id": "no-match",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"edits\": [{\"path\": \"a.txt\", \"old\": \"one\", \"new\": \"1\"}, {\"path\": \"sub/b.txt\", \"old\": \"absent\", \"new\": \"2\"}]})"
+   }
+  },
+  {
+   "id": "lock",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"chmod 555 sub\"]})"
+   }
+  },
+  {
+   "id": "rollback",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"edits\": [{\"path\": \"a.txt\", \"old\": \"one\", \"new\": \"1\"}, {\"path\": \"d.txt\", \"old\": \"\", \"new\": \"new\\n\"}, {\"path\": \"sub/b.txt\", \"old\": \"two\", \"new\": \"2\"}]})"
+   }
+  },
+  {
+   "id": "unlock",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"chmod 755 sub\"]})"
+   }
+  },
+  {
+   "id": "unchanged",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"cat a.txt sub/b.txt; ls; ls -A sub\"]})"
+   }
+  },
+  {
+   "id": "noop",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"edits\": [{\"path\": \"a.txt\", \"old\": \"one\", \"new\": \"1\"}, {\"path\": \"a.txt\", \"old\": \"1\", \"new\": \"one\"}]})"
+   }
+  },
+  {
+   "id": "outside",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"edits\": [{\"path\": \"a.txt\", \"old\": \"one\", \"new\": \"1\"}, {\"path\": \"../b.txt\", \"old\": \"\", \"new\": \"2\"}]})"
+   }
+  },
+  {
+   "id": "empty",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {'edits': []})"
+   }
+  },
+  {
+   "id": "extra",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {'edits': [{'path':'a.txt','old':'one','new':'1','mode':'x'}]})"
+   }
+  },
+  {
+   "id": "mixed",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {'path':'a.txt','edits': [{'path':'a.txt','old':'one','new':'1'}]})"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "contains": [
+    "undid turn 2: 3 changes"
+   ]
+  },
+  {
+   "prompt": "Check.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

@@ -810,6 +810,13 @@ const LOCAL: [&str; 6] = [
     "command",
 ];
 
+pub const BRANCH_LOCAL: &str =
+    "branches cannot edit local files or run commands. Do this after the branch commits";
+
+pub fn changes_files(operation: &str) -> bool {
+    matches!(operation, "edit_local" | "command")
+}
+
 struct Local<'a> {
     session: &'a str,
     turn: i64,
@@ -900,6 +907,12 @@ impl<'a> Local<'a> {
             a.permissions.iter().cloned().collect()
         });
         self.owned(db, "permissions", &deser_json::to_string(&granted)?)
+    }
+
+    fn in_branch(&self, db: &Connection) -> bool {
+        self.owner == "branch"
+            || self.id.starts_with(&format!("wasm-{}-race-", self.turn))
+            || crate::wasm::branch::is_branch(db)
     }
 
     fn may_start(&self, db: &Connection) -> Result<bool> {
@@ -1000,6 +1013,9 @@ impl<'a> Local<'a> {
                 .push((source(db, name, args)?, result.clone()));
             return Ok(result);
         }
+        if self.in_branch(db) {
+            return local::denied(BRANCH_LOCAL);
+        }
         if !self.may_start(db)? {
             return local::denied(
                 "interrupted after approval, verify the outcome before requesting another action",
@@ -1037,17 +1053,50 @@ impl<'a> Local<'a> {
         };
         match name {
             "edit_local" => {
-                fields(db, args, &["path", "old", "new"], &[])?;
-                let text = |key| -> Result<String> {
-                    field(db, args, key, "text")?
-                        .ok_or_else(|| "give a visible filename and text".into())
+                let several =
+                    db.scalar::<bool>("SELECT json_type(?,'$.edits') IS NOT NULL", [args])?;
+                let changes = if several {
+                    fields(db, args, &["edits"], &[])?;
+                    let valid: bool = db.scalar(
+                        "SELECT json_type(?1,'$.edits')='array' AND json_array_length(?1,'$.edits') BETWEEN 1 AND 50
+                         AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.edits') e WHERE e.type!='object'
+                            OR (SELECT count(*)!=3 OR count(DISTINCT key)!=3 OR sum(type='text' AND key IN ('path','old','new'))!=3 FROM json_each(?1,e.fullkey)))",
+                        [args],
+                    )?;
+                    if !valid {
+                        return Err(
+                            "use a list of 1 to 50 edits. Each edit has path, old and new as text"
+                                .into(),
+                        );
+                    }
+                    db.tuples::<(String, String, String)>(
+                        "SELECT value->>'path',value->>'old',value->>'new' FROM json_each(?,'$.edits') ORDER BY key",
+                        [args],
+                    )?
+                } else {
+                    fields(db, args, &["path", "old", "new"], &[])?;
+                    let text = |key| -> Result<String> {
+                        field(db, args, key, "text")?
+                            .ok_or_else(|| "give a visible filename and text".into())
+                    };
+                    vec![(text("path")?, text("old")?, text("new")?)]
                 };
-                let (path, old, new) = (text("path")?, text("old")?, text("new")?);
-                let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
-                local::edit_local(&mut |text| approve(db, text), &path, &old, &new, &token)
+                let changes: Vec<_> = changes
+                    .into_iter()
+                    .map(|(path, old, new)| local::Change { path, old, new })
+                    .collect();
+                local::edit_local(db, self.turn, &mut |db, text| approve(db, text), &changes)
             }
             "command" => {
-                fields(db, args, &["argv"], &[])?;
+                fields(db, args, &["argv"], &["timeout"])?;
+                let limit = local::MAX_COMMAND_SECONDS;
+                let seconds = match field::<i64>(db, args, "timeout", "integer")? {
+                    Some(n) if (1..=limit).contains(&n) => n,
+                    Some(_) => {
+                        return Err(format!("use a timeout from 1 to {limit} seconds").into());
+                    }
+                    None => store::cfg(db, "command_timeout", 120)?.clamp(1, limit),
+                };
                 let argv = db
                     .scalar::<bool>("SELECT json_type(?1,'$.argv')='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.argv') WHERE type!='text')", [args])?
                     .then(|| {
@@ -1055,7 +1104,7 @@ impl<'a> Local<'a> {
                     })
                     .transpose()?
                     .ok_or("give a list of command arguments")?;
-                local::command(&mut |text| approve(db, text), &argv)
+                local::command(&mut |text| approve(db, text), &argv, seconds as u64)
             }
             _ => Err(format!("unknown tool {name}").into()),
         }
@@ -1116,8 +1165,7 @@ impl<'a> Local<'a> {
         let policy: String =
             db.scalar("SELECT policy FROM _mcp_servers WHERE name=?", [&server])?;
         let grants = local::grants(db, self.session, self.turn)?;
-        let branch =
-            self.owner == "branch" || self.id.starts_with(&format!("wasm-{}-race-", self.turn));
+        let branch = self.in_branch(db);
         if branch && !read_only {
             return local::denied("branches run only read-only MCP tools");
         }

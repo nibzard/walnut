@@ -1,0 +1,17 @@
+json-broken	Saved data.json
+Syntax check failed.
+line 2: malformed JSON
+json-still	Saved data.json
+Syntax check failed. The file also failed before this edit.
+line 2: malformed JSON
+json-fixed	Saved data.json
+json-comments	Saved tsconfig.json
+python-broken	Saved tool.py
+Syntax check failed.
+line 3: '(' was never closed
+python-fixed	Saved tool.py
+shell-broken	Saved run.sh
+Syntax check failed.
+bash: line 2: syntax error: unexpected end of file
+no-checker	Saved notes.txt
+8

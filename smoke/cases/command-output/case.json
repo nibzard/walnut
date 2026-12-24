@@ -1,0 +1,36 @@
+{
+ "replies": [
+  {
+   "id": "long",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo first; seq 1 5000; echo 'error: at the end'; exit 3\"]})"
+   }
+  },
+  {
+   "id": "color",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"i=0; while [ $i -lt 2000 ]; do printf '\\\\033[31m\\\"x\\\"\\\\n'; i=$((i+1)); done; echo 'error: at the end'\"]})"
+   }
+  },
+  {
+   "id": "exact",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"printf '%6000s' end\"]})"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Build.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

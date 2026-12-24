@@ -1,0 +1,33 @@
+applied	Saved a.txt
+Saved sub/b.txt
+Saved c.py
+Syntax check failed.
+line 1: '(' was never closed
+undone	Exit 0
+one
+two
+a.txt
+sub
+
+no-match	error: sub/b.txt: old must match exactly once in an existing file. No file changed
+lock	Exit 0
+
+rollback	error: sub/b.txt: Permission denied (os error 13). No file changed
+unlock	Exit 0
+
+unchanged	Exit 0
+one
+two
+a.txt
+sub
+b.txt
+
+noop	error: give a text change
+outside	error: ../b.txt: use a relative path without hidden names or parent traversal. No file changed
+empty	error: use a list of 1 to 50 edits. Each edit has path, old and new as text
+extra	error: use a list of 1 to 50 edits. Each edit has path, old and new as text
+mixed	error: unexpected argument path. Required: edits. Optional: none
+0
+0
+2	1
+12	5

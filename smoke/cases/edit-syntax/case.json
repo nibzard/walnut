@@ -1,0 +1,71 @@
+{
+ "replies": [
+  {
+   "id": "json-broken",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"data.json\", \"old\": \"2]\", \"new\": \"2\"})"
+   }
+  },
+  {
+   "id": "json-still",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"data.json\", \"old\": \"1,\", \"new\": \"3,\"})"
+   }
+  },
+  {
+   "id": "json-fixed",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"data.json\", \"old\": \"2\", \"new\": \"2]\"})"
+   }
+  },
+  {
+   "id": "json-comments",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"tsconfig.json\", \"old\": \"1\", \"new\": \"2\"})"
+   }
+  },
+  {
+   "id": "python-broken",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"tool.py\", \"old\": \"(a):\", \"new\": \"(a:\"})"
+   }
+  },
+  {
+   "id": "python-fixed",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"tool.py\", \"old\": \"(a:\", \"new\": \"(a):\"})"
+   }
+  },
+  {
+   "id": "shell-broken",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"run.sh\", \"old\": \"\", \"new\": \"if true; then\\n\"})"
+   }
+  },
+  {
+   "id": "no-checker",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"notes.txt\", \"old\": \"\", \"new\": \"if (\\n\"})"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS _usage (id INTEGER PRIMARY KEY, session TEXT, kind TE
 CREATE INDEX IF NOT EXISTS _usage_session_kind ON _usage (session, kind, id);
 CREATE TABLE IF NOT EXISTS _undo (id INTEGER PRIMARY KEY, turn INT NOT NULL, sql TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS _undo_turn ON _undo (turn, id);
+CREATE TABLE IF NOT EXISTS _local_edits (
+ id INTEGER PRIMARY KEY, turn INTEGER NOT NULL, root TEXT NOT NULL, file TEXT NOT NULL,
+ before TEXT, after_sha256 TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS _local_edits_turn ON _local_edits (turn);
 CREATE TABLE IF NOT EXISTS _runs (session TEXT PRIMARY KEY, owner TEXT, until REAL);
 CREATE TABLE IF NOT EXISTS _config (k TEXT PRIMARY KEY, v);
 CREATE TABLE IF NOT EXISTS _secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, hosts TEXT NOT NULL);

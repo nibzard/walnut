@@ -1,0 +1,39 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "race",
+   "exec": {
+    "language": "python",
+    "code": "request('branch_race', {\"candidates\": [{\"label\": \"edit\", \"language\": \"python\", \"code\": \"host('edit_local', {'path':'notes.txt','old':'alpha','new':'beta'})\", \"verify_sql\": \"SELECT 1\"}, {\"label\": \"command\", \"language\": \"python\", \"code\": \"host('command', {'argv':['touch','made.txt']})\", \"verify_sql\": \"SELECT 1\"}, {\"label\": \"read\", \"language\": \"python\", \"code\": \"host('sql', {'code':'CREATE TABLE seen(t)'}); host('read_local', {'path':'notes.txt'})\", \"verify_sql\": \"SELECT 1\"}]})"
+   }
+  },
+  {
+   "text": "one"
+  },
+  {
+   "id": "check",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"cat notes.txt; ls\"]})"
+   }
+  },
+  {
+   "text": "two"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Race.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Check.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

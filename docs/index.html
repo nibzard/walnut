@@ -251,7 +251,7 @@
 <li>It runs on Linux only.</li>
 <li>It needs an OpenAI key and network access. Each turn uses tokens.</li>
 <li>It can be wrong. Check important results before you use them.</li>
-<li>Its undo reverses changes in the workspace database, also in the files of <code>/workspace</code>. Commands, edits of your local files, and sent webhooks stay.</li>
+<li>Its undo reverses changes in the workspace database, also in the files of <code>/workspace</code>. It also reverses the edits that the model made to your local files. Commands and sent webhooks stay.</li>
 <li>Its sessions are not a security boundary. Use a separate workspace file for work that you do not trust.</li>
 <li>Its commands run with the permissions of your account.</li>
 <li>Its MCP servers also run with the permissions of your account. The results go to the model.</li>
@@ -516,13 +516,13 @@ walnut import data/expenses.csv</code></pre>
 <tr><th scope="row">List a folder</th><td><code>What files are in examples/?</code></td><td>100 entries for each page.</td></tr>
 <tr><th scope="row">Search for a phrase</th><td><code>Find all lines with "pending" in the notes folder.</code></td><td>30 matches in up to 2,000 files. About 3 seconds for each search.</td></tr>
 <tr><th scope="row">Edit a file</th><td><code>Create notes/open-tasks.md with the open tasks from the meeting notes.</code></td><td>Text files up to 1 MB. Text that Walnut replaces must occur exactly one time.</td></tr>
-<tr><th scope="row">Run a command</th><td><code>Run git status and summarize it.</code></td><td>20 seconds. Up to 6,000 characters of output go to the model.</td></tr>
+<tr><th scope="row">Run a command</th><td><code>Run git status and summarize it.</code></td><td>120 seconds (<code>command_timeout</code>). The model can request up to 1,800 seconds for one command. Up to 6,000 bytes of output go to the model: the first 2,000 and the last 4,000 of a longer output.</td></tr>
 </tbody>
 </table>
 </div>
 <aside class="callout caution">
 <p class="callout-title">Caution</p>
-<p>A command runs with the permissions of your account. Walnut cannot undo a command or a file edit. Check the result after you interrupt Walnut.</p>
+<p>A command runs with the permissions of your account. Walnut cannot undo a command. <code>walnut undo</code> reverses a file edit. Check the result after you interrupt Walnut.</p>
 </aside>
 <details>
 <summary>Read a local file from a Python script</summary>
@@ -959,9 +959,10 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 </ol>
 <p>Walnut keeps managed backups beside the workspace, for example in <code>alpha.db.backups/</code>. Protect these copies. They can contain secrets. Review restored schedules and pending work before restarting workers. External actions can run again.</p>
 <p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. Your own commands <code>walnut fs write</code>, <code>walnut fs rm</code>, <code>walnut fs import</code>, and <code>walnut import</code> record their changes in the same way. Each command gets its own turn number. <code>walnut undo</code> without a turn number uses the latest turn with changes. This can be the turn of one of these commands. Undo also removes a <a href="#paste-a-file">pasted file</a> of the turn with its table and its artifact. A pasted table is a pasted file.</p>
+<p>Undo also reverses the edits that the model made to your local files. If a file changed after the edit, Walnut keeps the file and reports it.</p>
 <p>Undo does not reverse these:</p>
 <ul>
-<li>Commands, and edits of your local files.</li>
+<li>Commands, and the local files that a command changes.</li>
 <li>Webhooks that Walnut sent.</li>
 <li><code>DROP</code> and <code>ALTER</code>. Walnut reports them as not undoable.</li>
 </ul>
@@ -2321,7 +2322,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row">Local file</th><td>6,000 bytes for each page of text. 100 entries for each page of a folder.</td></tr>
 <tr><th scope="row">Local search</th><td>30 matches, 2,000 files, 512,000 bytes for each file, about 3 seconds.</td></tr>
 <tr><th scope="row">Local edit</th><td>A text file up to 1 MB.</td></tr>
-<tr><th scope="row">Command</th><td>20 seconds. 6,000 characters of output.</td></tr>
+<tr><th scope="row">Command</th><td>120 seconds (<code>command_timeout</code>), or up to 1,800 seconds on request. 6,000 bytes of output, from the start and the end.</td></tr>
 <tr><th scope="row">MCP call</th><td>60 seconds for each call (<code>mcp_timeout</code>). 8,000 characters of each result for the model. A longer result goes to <code>/workspace/mcp/</code>, up to 16 MiB (<code>mcp_spill_bytes</code>).</td></tr>
 <tr><th scope="row">Web page</th><td>2 MB.</td></tr>
 <tr><th scope="row">Luna</th><td>400 named questions in one request. 100 rows in one batch. 12 calls at the same time.</td></tr>

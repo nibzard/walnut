@@ -1,0 +1,68 @@
+{
+ "python": true,
+ "config": {
+  "command_timeout": 1
+ },
+ "replies": [
+  {
+   "id": "default",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo started; sleep 5; echo late\"]})"
+   }
+  },
+  {
+   "id": "silent",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"sleep 5\"]})"
+   }
+  },
+  {
+   "id": "longer",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"sleep 2; echo built\"], \"timeout\": 20})"
+   }
+  },
+  {
+   "id": "host",
+   "exec": {
+    "language": "python",
+    "code": "host('command', {\"argv\": [\"sh\", \"-c\", \"sleep 2; echo built\"], \"timeout\": 20})"
+   }
+  },
+  {
+   "id": "zero",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo no\"], \"timeout\": 0})"
+   }
+  },
+  {
+   "id": "above",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo no\"], \"timeout\": 1801})"
+   }
+  },
+  {
+   "id": "text",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo no\"], \"timeout\": \"9\"})"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Build.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

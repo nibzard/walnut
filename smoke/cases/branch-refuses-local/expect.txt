@@ -1,0 +1,14 @@
+edit	0	line 1: host('edit_local', {'path':'notes.txt','old':'alpha','new':'beta'})
+RuntimeError: branches cannot edit local files or run commands. Do this after the branch commits
+command	0	line 1: host('command', {'argv':['touch','made.txt']})
+RuntimeError: branches cannot edit local files or run commands. Do this after the branch commits
+read	1	verified
+Exit 0
+alpha
+notes.txt
+
+0
+1
+command	discarded
+edit	discarded
+read	committed

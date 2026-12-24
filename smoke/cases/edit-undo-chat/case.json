@@ -1,0 +1,60 @@
+{
+ "replies": [
+  {
+   "id": "edit",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"notes.txt\", \"old\": \"alpha\", \"new\": \"beta\"})"
+   }
+  },
+  {
+   "text": "all done"
+  },
+  {
+   "id": "cat",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {'argv': ['cat', 'notes.txt']})"
+   }
+  },
+  {
+   "text": "checked"
+  }
+ ],
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "go"
+    ],
+    [
+     "[Y/n/r/yolo] > ",
+     "y"
+    ],
+    [
+     "[Y/n/r/yolo] > ",
+     "y"
+    ],
+    [
+     "all done",
+     "/undo"
+    ],
+    [
+     "notes.txt? [Y/n/yolo] > ",
+     "y"
+    ],
+    [
+     "Reversed 1 changes",
+     "/exit"
+    ]
+   ]
+  },
+  {
+   "prompt": "Check.",
+   "flags": [
+    "--yolo"
+   ]
+  }
+ ]
+}

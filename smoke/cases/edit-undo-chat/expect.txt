@@ -1,0 +1,4 @@
+edit	Saved notes.txt
+cat	Exit 0
+alpha
+

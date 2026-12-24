@@ -1,0 +1,1 @@
+SELECT body->>'call_id', length(body->>'output'), substr(body->>'output',1,14), substr(body->>'output',instr(body->>'output','[')*(instr(body->>'output','omitted')>0),24), substr(body->>'output',-18) FROM _log WHERE kind='result' ORDER BY id;

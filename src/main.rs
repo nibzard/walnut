@@ -22,6 +22,7 @@ mod sandbox;
 mod schedule;
 mod sources;
 mod store;
+mod syntax;
 mod team;
 mod terminal;
 mod tls;
