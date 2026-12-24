@@ -306,6 +306,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         "secret" if args.len() == 2 => {
             let mut value = String::new();
             io::stdin().read_line(&mut value)?;
+            store::private(&store::location()?)?;
             db.execute(
                 "INSERT OR REPLACE INTO _secrets VALUES(?,?,?)",
                 [args[0].as_str(), value.trim(), &args[1]],

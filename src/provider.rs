@@ -98,6 +98,9 @@ pub fn check(name: &str, url: &str, keyed: bool) -> Result<()> {
 
 pub fn save(db: &mut Connection, name: &str, url: &str, value: Option<&str>) -> Result<()> {
     let host = host(url)?;
+    if value.is_some() {
+        crate::store::private(&crate::store::location()?)?;
+    }
     let tx = db.immediate()?;
     let mut secret: Option<String> = tx
         .scalar::<Option<String>>("SELECT secret FROM _providers WHERE name=?", [name])

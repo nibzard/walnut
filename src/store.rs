@@ -245,7 +245,30 @@ pub fn connect(path: &str) -> Result<Connection> {
     open_at(&expand(path)?)
 }
 
+pub fn private(file: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = file.as_os_str().to_owned();
+        path.push(suffix);
+        match std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("cannot protect {}: {e}", path.display()).into());
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 fn open_at(file: &Path) -> Result<Connection> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if file != Path::new(":memory:") {
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(file);
+    }
     let db =
         Connection::open(file).map_err(|e| format!("cannot open workspace {:?}: {e}", file))?;
     explain(file, ready(db))

@@ -12,3 +12,4 @@ route	1
 team_model	
 lab	$URL/lab	lab_key
 lab_key	new-key	127.0.0.1
+0o600

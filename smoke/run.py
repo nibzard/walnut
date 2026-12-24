@@ -52,6 +52,7 @@ def rows(path, sql, requests, routes=(), url=""):
         con.create_function("walnut_requests", 0, lambda: json.dumps(requests))
         con.create_function("walnut_routes", 0, lambda: json.dumps(routes))
         con.create_function("walnut_url", 0, lambda: url)
+        con.create_function("walnut_mode", 0, lambda: oct(os.stat(path).st_mode & 0o777))
         out = []
         for statement in filter(str.strip, sql.split(";\n")):
             for row in con.execute(statement):
@@ -225,6 +226,8 @@ def run_case(binary, case_dir, out_dir):
                 con.executescript(fill(case["setup"], marks))
                 con.commit()
                 con.close()
+            if case.get("chmod"):
+                db.chmod(int(case["chmod"], 8))
             def command(entry):
                 entry = fill(entry, marks)
                 result = walnut(*entry["args"], status=entry.get("status", 0), reply=entry.get("reply"),

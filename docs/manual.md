@@ -1608,7 +1608,8 @@ Type `/providers` in a chat to do the setup in a menu:
 
 A chat opens this menu when the main model has no key. Walnut tests a
 decision model with one small request. The workspace keeps each setting.
-It also keeps each key as plain text, and so do its backups.
+It also keeps each key as plain text, and so do its backups. Only your
+user can read a new workspace file, or a file in which you save a key.
 
 You can also use commands. This example adds Z.ai:
 
