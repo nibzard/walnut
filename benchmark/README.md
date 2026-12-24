@@ -631,6 +631,43 @@ The `cpython_wasi` suite reports an `error` when the interpreter is not
 installed. The [runtime note](../notes/wasm-runtime.md) holds recorded
 results.
 
+## Measure a swarm of Lua actors
+
+Run the [swarm matrix](swarm_matrix.py) and the
+[AG News benchmark](swarm_hf.py) from the repository root. Each script
+starts Walnut in `swarm-bench` mode, which needs the `benchmark` feature.
+Both scripts use temporary workspaces and make no model calls.
+`swarm_hf.py` downloads 1,000 rows of `fancyzhx/ag_news` from the Hugging
+Face Datasets Server.
+
+```sh
+cargo build --profile ci --locked --features benchmark
+python3 -I benchmark/swarm_matrix.py --bin target/ci/walnut --out benchmark/.runs/swarm-matrix.json
+python3 -I benchmark/swarm_hf.py --bin target/ci/walnut --out benchmark/.runs/swarm-hf.json
+```
+
+`swarm-bench` runs N sandboxed Lua actors on one workspace. Each actor
+reads a slice of rows, computes in Lua, and stores one result row for each
+input row.
+
+| Mode | Connection of an actor | Commit |
+| --- | --- | --- |
+| `shared_wal_rw` | Its own connection in WAL mode. A busy handler retries for 5 seconds, as `busy_timeout=5000` does. | Each actor writes its result rows. |
+| `shared_wal_ro_batch` | A read-only connection. | The coordinator commits all results in one transaction. |
+| `isolated_copy` | A connection to a private copy of the workspace. | The coordinator merges each copy back. |
+
+Each cell does one warm-up run and three measured runs with the same
+actors and thread count. The scripts print the median of the measured runs.
+They stop when an actor fails or a result row is missing. `swarm_matrix.py`
+takes `--grids` to select the grids, and `--repeat`, `--actors`, and
+`--threads` to change the sizes. Pass `--dir` to put the workspaces on
+another file system. `swarm_hf.py` takes `--tuned` to use the Walnut busy
+backoff with the SQLite memory statistics off, and `--cache` to reuse the
+downloaded pages.
+
+The [swarm I/O note](../notes/swarm-io-experiment.md) holds the measured
+results of 2026-12-24 and the bottleneck analysis.
+
 ## Checks before a release
 
 Use a clean checkout and disposable workspaces. Record the date, revision,
