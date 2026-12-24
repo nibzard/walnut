@@ -16,16 +16,16 @@
     "median": 4,
     "gap": 4
   },
-  "instructions": 38247674,
+  "instructions": 39940114,
   "instructions_by_family": {
-    "over": 40251088,
-    "customer": 39369122,
-    "before": 40871119,
-    "regions": 40765731,
-    "regional": 37065698,
-    "window": 36169144,
-    "top": 35457067,
-    "tier": 37126225
+    "over": 41838829,
+    "customer": 41062246,
+    "before": 42511642,
+    "regions": 42372761,
+    "regional": 38792935,
+    "window": 37832213,
+    "top": 36996743,
+    "tier": 38817983
   },
   "calls_per_repeat": 2.25,
   "luna_per_repeat": 1.31,
@@ -34,5 +34,5 @@
   "missed_discovery": 3,
   "tasks": 200,
   "repeats": 170,
-  "suite_sha256": "17ed99185103e1f311be95443566f733ad5e328bf8c75b14ada777aed46e8195"
+  "suite_sha256": "b0e517dcd7ca19238f1e2f073b089d441ed1395fb9c00fedaa693b82718cb3d7"
 }
