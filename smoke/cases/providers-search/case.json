@@ -135,6 +135,13 @@
    "text": "Found."
   },
   {
+   "id": "b0",
+   "exec": {
+    "language": "skill",
+    "code": "zai-search"
+   }
+  },
+  {
    "id": "b1",
    "exec": {
     "language": "reads",

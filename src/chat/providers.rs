@@ -390,7 +390,7 @@ impl Chat<'_> {
         let url = format!("{}{path}", crate::mcp::origin_of(&url)?);
         crate::mcp::register(&mut self.db, name, &url, &headers)?;
         self.db.execute(
-            "INSERT OR IGNORE INTO skills VALUES(?1,'description',?2),(?1,'reads',?3)",
+            "INSERT OR IGNORE INTO skills VALUES(?1,?2,?3)",
             params![name, ZAI_NOTES.0, ZAI_NOTES.1],
         )?;
         Ok(name.to_string())
