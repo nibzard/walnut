@@ -2246,3 +2246,38 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
 - A command that times out returns the last 2,000 bytes of its output.
 - A command result keeps the first 2,000 and the last 4,000 bytes. Build
   tools print the error at the end.
+
+## 2026-12-24 — Release v0.5.5
+
+- The releases `v0.5.1` to `v0.5.4` have no record in
+  `notes/guide-checks.md`. Write the record in the session of the release.
+- A session that stops at a usage limit of the provider leaves no report.
+  Run the release checks on the merged tree before you merge more.
+- A changed body of a shipped skill needs its old body in
+  `sql/previous-defaults.json` and a new workspace version. Three bodies
+  were missing. `benchmark/upgrade.py` reads the history of
+  `sql/seeds.json`, so a miss names the commit that made it.
+- A change of a message or of a behavior on `main` must also change the
+  scripts in `benchmark/`. Seven scripts expected the text from before
+  the change.
+- A smoke case must not depend on the version of a tool or on the mode of
+  a file that git checks out. The runner of GitHub has a newer bash and
+  files with mode `644`. Keep the start of the message of a tool. Set the
+  mode of a file in the case itself.
+- To reproduce the host of CI, run the suite in a tree from `git archive`
+  with umask `022`. Put a stand-in for the tool first in `PATH`. The
+  stand-in must keep the name of the program in `argv[0]`, or the tool
+  prints its path.
+- `walnut mcp add --help`, `config --help`, `sql --help`, `skill --help`,
+  and `chat --help` create the default workspace. The last two then ask
+  the model provider for the Luna route. `walnut --help` and
+  `provider --help` create no workspace. The repair `9e2a94c` of
+  2026-12-16 did not cover these forms. Row 22 of the plan holds the
+  defect. A check of `--help` needs a scratch `HOME` and no key of a
+  provider in the environment.
+- `walnut mcp list` prints the local time. `walnut artifacts` prints the
+  time in UTC.
+- With `zai/glm-5.4`, the model lost three calls on programs around
+  `request()` in one turn, although the first result had the note. It
+  also sent the argument `query` to the search tool before it read the
+  schema.
