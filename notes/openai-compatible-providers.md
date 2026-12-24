@@ -46,6 +46,13 @@ The owner ran live chat turns with `glm-5.4`.
   `link` and `content`. The documentation names the tool `webSearchPrime`.
   A spent plan returns the text `MCP error -429` with a JSON body. A search
   costs 1.2 credits in the plan table.
+- Live searches through `web_search_prime` passed while the 5-hour limit
+  blocked GLM on the same plan. One run had 89 searches. Nine results were
+  empty, and one search had a server error.
+- The live schema gives `cn` as the default `location`. It gives `us` for
+  users outside China. Walnut does not send this argument.
+- That run used five workers on `openai/gpt-6-luna` through `/responses`. All
+  five finished. It used 2.97 million tokens, and 87% were cached.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends
   `store: false` and the full history, so it does not need state.
 - One live turn passed on `https://api.z.ai/api/v1` with `route`, `direct`
@@ -109,5 +116,4 @@ The proof is in the smoke cases `provider-turn`, `provider-errors`,
 - Why did the live requests have no cached tokens?
 - Does Z.ai obey the fields that it accepts, or ignore them?
 - Does the Responses endpoint support the hosted `web_search` tool?
-- Does the search server work in a live Walnut chat?
 - Will Z.ai permit Walnut on the Coding Plan?
