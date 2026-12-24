@@ -1,4 +1,4 @@
-use super::{Stop, address, notify, parent_task};
+use super::{Stop, address, event};
 use crate::store::Query;
 use crate::{Result, local, runtime, store};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -43,16 +43,7 @@ pub fn terminal(db: &Connection, task: i64, state: &str, result: &str) -> Result
         "{{\"task\": {task}, \"answer\": {}}}",
         local::py(local::clip(result, 1500))
     );
-    let parent = parent_task(db, &session)?;
-    notify(
-        db,
-        &name,
-        &format!("task.{state}"),
-        &body,
-        parent.as_ref(),
-        None,
-        None,
-    )?;
+    event(db, &name, &format!("task.{state}"), &body)?;
     Ok(())
 }
 

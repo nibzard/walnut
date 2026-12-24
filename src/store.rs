@@ -137,7 +137,12 @@ pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
 const SCHEMA: &str = include_str!("../sql/schema.sql");
 pub const SCHEMA_VERSION: i64 = 34;
 
-const RETIRED: [&str; 5] = [
+const RETIRED: [&str; 10] = [
+    "_team_reviews",
+    "_team_facts",
+    "_team_ratings",
+    "_team_rates",
+    "_team_subscriptions",
     "_team_peers",
     "_team_policy",
     "_team_outbox",

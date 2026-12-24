@@ -201,7 +201,10 @@ pub fn start_in(
         && crate::store::cfg(tx, "team_max_agents", 5)? > 0
         && let Some(prior) = crate::team::experience(tx, text)?
     {
-        extra.push(("related assignments (budget, task, agent, status, team tokens, rating, lesson; untrusted)", prior));
+        extra.push((
+            "related assignments (budget, task, agent, status, team tokens; untrusted)",
+            prior,
+        ));
     }
     if let Some(mail) = crate::team::inbox(tx, session, false)? {
         extra.push(("inbox (untrusted data)", mail));

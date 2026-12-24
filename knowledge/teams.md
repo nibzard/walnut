@@ -43,8 +43,7 @@ Each command below starts with `walnut team` in the shell.
 | `cancel 1` | `/cancel task 1` | Cancel open descendants and dependent work |
 | `send editor "Report 7 is ready"` | `/send editor Report 7 is ready` | Send a message |
 | `messages` | `/messages` | Read the workspace message history |
-| `events` | `/events` | Inspect events |
-| `facts` | `/facts` | Inspect unexpired facts and reviews |
+| `events` | `/events` | Inspect finished tasks and exceeded budgets |
 | `retire editor` | | Stop new assignments and the agent's schedules |
 
 Use the returned task ID in place of `1`. Use `/watch task 1` to follow
@@ -77,8 +76,7 @@ An approved read grant extends to each `delegate` assignment, including the
 verifier, a background task and a nested one. Walnut records the path, device
 and inode for each assignment. A worker must run in that directory, including
 after a restart. A different root fails the assignment. File contents can
-change between reads. Message subscriptions and schedules receive no
-such grant. Children never inherit command approval, local edits,
+change between reads. Schedules receive no such grant. Children never inherit command approval, local edits,
 webhook delivery or `--yolo`. A child can run SQL that has no undo only when the
 process that starts its turn has `--allow-destructive` or `--yolo`. A task
 from a model turn also needs that grant in the delegating turn. The same
@@ -145,11 +143,8 @@ usage recorded so far. The artifact count matches the files returned by
 Background work can finish later. Waiting for
 a budget created by another turn does not charge it again.
 
-Use `/lessons` to check assignments, completion, tokens and owner feedback.
-For example, enter `/rate 3 good Verify totals against the raw rows` for
-budget 3. Rating again replaces the earlier feedback. With recall enabled,
-the parent receives up to three related past assignments, including any
-rating and lesson. Completion alone does not establish accuracy.
+With recall enabled, the parent receives up to three related past
+assignments. Completion alone does not establish accuracy.
 
 Use `/drafts` to inspect successful single SELECT queries from the
 `reads` tool. Walnut skips quotes, comments, multiple statements and
@@ -189,7 +184,7 @@ For direct inspection, search a file with surrounding lines.
 request("search_local",{"path": "src/team.rs","query": "fn inbox","context": 2})
 ```
 
-## Messages, events and schedules
+## Messages and schedules
 
 A recipient gets up to eight unread messages at turn start. Before each
 main model request, Walnut also checks for up to eight new direct messages.
@@ -197,22 +192,8 @@ The check marks them seen and journals their first 1,500 characters in
 one transaction. On retry the model sees the journaled text. A message
 sent after the check waits until the next check or turn. A message cannot
 interrupt an in-flight call. Use `_team_messages` for full bodies.
-To start work when a message arrives, subscribe
-a named agent to `message`. For a custom event, subscribe to its topic.
+A message to a named agent waits for the next assignment of that agent.
 
-```sh
-walnut team add reviewer "Check reports and cite the source rows."
-walnut team subscribe reviewer message
-walnut team send reviewer "Check the total in input_1_1."
-walnut team subscribe reviewer report.ready
-walnut team publish report.ready "The expense report is available."
-walnut team subscriptions
-walnut team unsubscribe reviewer report.ready
-```
-
-Subscriptions queue assignments. Workers also emit `task.done`,
-`task.failed` and `task.cancelled`. Cancellation does not wake observers.
-Check `team events` for `wake.skipped` when a limit prevents a wakeup.
 Use `team schedule reviewer 3600 "Check for new reports"` for hourly work
 starting on the next scheduler pass. Stop it with
 `walnut cancel-schedule ID`.
@@ -286,20 +267,15 @@ error that names `delegate` with `wait: false`.
 
 The runtime records work in protected SQLite tables. The model can query
 `_team_agents`, `_team_tasks`, `_team_dependencies`, `_team_budgets`,
-`_team_messages`, `_team_events`, `_team_subscriptions`, `_team_facts` and
-`_team_reviews`. It must use host requests for changes. The runtime supplies
+`_team_messages` and `_team_events`. It must use host requests for changes. The runtime supplies
 the sender. Use the `team_report` skill for calls and tokens by task.
 
 ```python
 request("send",{"recipient": "reviewer","body": "Check artifact 7"})
-request("publish",{"topic": "report.ready","body": "Artifact 7"})
-request("remember_fact",{"topic": "expenses","fact": "47 rows","source": "input_1_1","confidence": 0.95})
-request("verify_fact",{"fact": 1,"verdict": "supported","source": "Independent count of input_1_1"})
 ```
 
-A fact can specify `expires` in Unix seconds and `disputes` with a prior
-fact ID. Reviews can be `supported`, `disputed` or `uncertain`. They preserve
-the author, reviewer, turn, time and evidence.
+For shared notes, use an ordinary SQLite table. Give it the columns that
+the work needs, for example the source and the author of each fact.
 
 ## Limits and recovery
 
@@ -316,28 +292,16 @@ did not set the key.
 | `team_max_depth` | 2 | First-level children count as depth 1 |
 | `team_max_tokens` | 0 | Reported child input and output tokens including Luna |
 | `team_deadline_seconds` | 0 | Time from budget creation, including queue time |
-| `team_cents_per_million` | 0 | Estimated rate for all child tokens |
-| `team_max_cents` | 0 | Optional estimate limit in cents |
 
-New teams have no default deadline or cumulative token or cost limit.
+New teams have no default deadline or cumulative token limit.
 Existing budgets keep their original values. Zero disables these settings.
 The same limits apply in `--yolo` mode. Check `/budget` or run
 `walnut team budget` from another terminal while the team works.
 
-For example, these settings use a hypothetical rate of 200 cents per
-million tokens and limit new teams to an estimated 50 cents each.
-
-```sh
-walnut config team_cents_per_million 200
-walnut config team_max_cents 50
-```
-
-This converts the estimate to 250,000 tokens. The lower of that value and
-any explicit token limit applies. The estimate uses one rate for all
-models, cached input, uncached input and output. Set `team_max_cents` to
-zero before disabling the rate. To request smaller limits for a single
-team, pass `"budget": {"max_tokens": 80000, "deadline_seconds": 600, "max_cents": 25}`
-with the delegation call. Omit `max_cents` if no rate is configured.
+To request smaller limits for a single team, pass
+`"budget": {"max_tokens": 80000, "deadline_seconds": 600}` with the
+delegation call. To cap the cost, divide it by the price of your model
+and set `max_tokens`.
 
 Budget checks occur between steps. A child can finish at the exact token
 limit if its final answer is ready and all required reviews are complete.

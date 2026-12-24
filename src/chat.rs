@@ -83,12 +83,8 @@ const MORE: &[(&str, &str)] = &[
     ("/watch task ID", "Follow a delegated task"),
     ("/cancel task ID", "Stop a task tree"),
     ("/results [ID]", "Read delegated results"),
-    ("/events", "Show published events"),
-    ("/subscribe NAME TOPIC", "Wake an agent on events"),
-    ("/facts", "Read current attributed facts"),
+    ("/events", "Show team events"),
     ("/evidence [ID]", "Inspect shared sources"),
-    ("/lessons", "Review past teams"),
-    ("/rate ID good|bad LESSON", "Rate a team budget"),
     ("/drafts [ID]", "Inspect reusable queries"),
     ("/learn ID NAME", "Save a reviewed draft as a skill"),
 ];
@@ -1323,7 +1319,7 @@ impl Chat<'_> {
                     self.watch(job)?;
                 }
             }
-            (_, "/spawn" | "/assign" | "/wait" | "/send" | "/subscribe" | "/rate" | "/learn") => {
+            (_, "/spawn" | "/assign" | "/wait" | "/send" | "/learn") => {
                 self.team(command, value)?
             }
             (_, c)

@@ -1531,16 +1531,9 @@ walnut team budget</code></pre>
 <tr><th scope="row"><code>team cancel ID</code></th><td><code>/cancel task ID</code></td><td>Cancels an assignment and the work that depends on it.</td></tr>
 <tr><th scope="row"><code>team send NAME "text"</code></th><td><code>/send NAME text</code></td><td>Sends a message to an agent.</td></tr>
 <tr><th scope="row"><code>team messages</code></th><td><code>/messages</code></td><td>Reads the messages of the workspace.</td></tr>
-<tr><th scope="row"><code>team subscribe NAME TOPIC</code></th><td><code>/subscribe NAME TOPIC</code></td><td>Wakes an agent when an event arrives on the topic. The topic <code>message</code> wakes it for each message.</td></tr>
-<tr><th scope="row"><code>team unsubscribe NAME TOPIC</code></th><td></td><td>Removes the link of an agent to a topic.</td></tr>
-<tr><th scope="row"><code>team publish TOPIC "text"</code></th><td></td><td>Publishes an event on a topic.</td></tr>
-<tr><th scope="row"><code>team events</code></th><td><code>/events</code></td><td>Shows the events of the workspace.</td></tr>
-<tr><th scope="row"><code>team subscriptions</code></th><td></td><td>Shows the links between the agents and the topics.</td></tr>
+<tr><th scope="row"><code>team events</code></th><td><code>/events</code></td><td>Shows finished tasks and exceeded budgets.</td></tr>
 <tr><th scope="row"><code>team schedule NAME SECONDS PROMPT</code></th><td></td><td>Schedules a repeating assignment for an agent. It starts at the next pass of the worker. Stop it with <code>walnut cancel-schedule ID</code>.</td></tr>
 <tr><th scope="row"><code>team evidence</code></th><td><code>/evidence [ID]</code></td><td>Shows the source excerpts that the agents shared.</td></tr>
-<tr><th scope="row"><code>team facts</code></th><td><code>/facts</code></td><td>Shows the facts and their reviews.</td></tr>
-<tr><th scope="row"><code>team lessons</code></th><td><code>/lessons</code></td><td>Shows past assignments, their tokens, and your feedback.</td></tr>
-<tr><th scope="row"><code>team rate 1 good "lesson"</code></th><td><code>/rate 1 good lesson</code></td><td>Saves a rating and a lesson for one team.</td></tr>
 <tr><th scope="row"><code>team drafts</code></th><td><code>/drafts [ID]</code></td><td>Shows queries that Walnut can learn as skills.</td></tr>
 <tr><th scope="row"><code>team learn ID NAME</code></th><td><code>/learn ID NAME</code></td><td>Saves a draft as a skill.</td></tr>
 <tr><th scope="row"><code>team retire NAME</code></th><td></td><td>Stops new assignments for an agent.</td></tr>
@@ -1601,20 +1594,15 @@ walnut team budget</code></pre>
 </section>
 
 <section class="chapter" aria-labelledby="messages-events-facts">
-<h3 id="messages-events-facts">Messages, events, and facts</h3>
-<p>Agents can exchange messages. They can also wake another agent with an event.</p>
+<h3 id="messages-events-facts">Messages between agents</h3>
+<p>Agents can exchange messages. For shared notes, they use ordinary SQLite tables.</p>
 <pre data-lang="sh"><code>walnut team add reviewer "Check reports and cite the source rows."
-walnut team send reviewer "Check the total in input_1_1."
-walnut team subscribe reviewer report.ready
-walnut team publish report.ready "The expense report is available."</code></pre>
+walnut team send reviewer "Check the total in input_1_1."</code></pre>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Feature</th><th scope="col">How it works</th></tr></thead>
 <tbody>
 <tr><th scope="row">Messages</th><td>An agent reads up to eight unread messages at the start of its turn. Walnut also checks for new messages before each model call.</td></tr>
-<tr><th scope="row">Events</th><td>A subscription links an agent to a topic. When another agent publishes the topic, the subscriber gets an assignment. Workers publish <code>task.done</code>, <code>task.failed</code>, and <code>task.cancelled</code>. You can use your own topics.</td></tr>
-<tr><th scope="row">Facts</th><td>An agent can save a fact with a source and a confidence. Another agent can review the fact as <code>supported</code>, <code>disputed</code>, or <code>uncertain</code>.</td></tr>
-<tr><th scope="row">Lessons</th><td><code>/rate ID good|bad LESSON</code> saves your feedback for one team. With recall on, a parent agent reads up to three related past assignments with their lessons.</td></tr>
 <tr><th scope="row">Second opinion</th><td><code>consult</code> sends one question and selected evidence to one model call without tools. It costs less than a new agent.</td></tr>
 </tbody>
 </table>
@@ -1634,8 +1622,6 @@ walnut team publish report.ready "The expense report is available."</code></pre>
 <tr><th scope="row"><code>team_max_depth</code></th><td>2</td><td>Levels of delegation. Children of the parent are level 1.</td></tr>
 <tr><th scope="row"><code>team_max_tokens</code></th><td>0</td><td>Limit for the tokens of all children, including Luna.</td></tr>
 <tr><th scope="row"><code>team_deadline_seconds</code></th><td>0</td><td>Time from the start of the team, including the time in the queue.</td></tr>
-<tr><th scope="row"><code>team_cents_per_million</code></th><td>0</td><td>Estimated price for one million tokens of the children.</td></tr>
-<tr><th scope="row"><code>team_max_cents</code></th><td>0</td><td>Limit for the estimated cost of one team.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2116,17 +2102,15 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>/cancel task ID</code></th><td>Stop a task tree.</td></tr>
 <tr><th scope="row"><code>/clock</code></th><td>Show local time, UTC, and Unix time.</td></tr>
 <tr><th scope="row"><code>/drafts [ID]</code></th><td>Inspect reusable queries.</td></tr>
-<tr><th scope="row"><code>/events</code></th><td>Show published events.</td></tr>
+<tr><th scope="row"><code>/events</code></th><td>Show team events.</td></tr>
 <tr><th scope="row"><code>/evidence [ID]</code></th><td>Inspect shared sources.</td></tr>
 <tr><th scope="row"><code>/exit</code></th><td>Leave chat.</td></tr>
-<tr><th scope="row"><code>/facts</code></th><td>Read current attributed facts.</td></tr>
 <tr><th scope="row"><code>/files [PATH]</code></th><td>List saved files, or inspect a local path.</td></tr>
 <tr><th scope="row"><code>/forget ID</code></th><td>Remove a saved preference.</td></tr>
 <tr><th scope="row"><code>/fs [PATH]</code></th><td>List the files of <code>/workspace</code>, or read one file.</td></tr>
 <tr><th scope="row"><code>/help</code>, <code>/help all</code></th><td>Show common commands or the full list.</td></tr>
 <tr><th scope="row"><code>/history</code></th><td>Show recent turns.</td></tr>
 <tr><th scope="row"><code>/learn ID NAME</code></th><td>Save a reviewed draft as a skill.</td></tr>
-<tr><th scope="row"><code>/lessons</code></th><td>Review past teams.</td></tr>
 <tr><th scope="row"><code>/mcp [NAME]</code></th><td>Choose MCP servers for this conversation, or attach and detach one.</td></tr>
 <tr><th scope="row"><code>/memory</code></th><td>Show saved preferences.</td></tr>
 <tr><th scope="row"><code>/messages</code></th><td>Read workspace messages.</td></tr>
@@ -2135,7 +2119,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>/info</code></th><td>Show the workspace path, schema, size, counts, and latest managed backup.</td></tr>
 <tr><th scope="row"><code>/fresh</code></th><td>Back up this workspace and start from defaults after confirmation.</td></tr>
 <tr><th scope="row"><code>/permissions</code></th><td>Show active permissions. <code>/permissions read</code> permits local reads and blocks edits and commands. <code>/permissions ask</code> asks again for each access. <code>/permissions yolo</code> stops the questions in this conversation.</td></tr>
-<tr><th scope="row"><code>/rate ID good|bad LESSON</code></th><td>Rate a team budget.</td></tr>
 <tr><th scope="row"><code>/remember TEXT</code></th><td>Save a preference.</td></tr>
 <tr><th scope="row"><code>/result JOB</code></th><td>Read a job result.</td></tr>
 <tr><th scope="row"><code>/resume</code></th><td>Continue unfinished work.</td></tr>
@@ -2145,7 +2128,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>/skill NAME</code></th><td>Read a saved skill.</td></tr>
 <tr><th scope="row"><code>/skills</code></th><td>Browse saved skills.</td></tr>
 <tr><th scope="row"><code>/spawn PROMPT</code></th><td>Queue a child assignment.</td></tr>
-<tr><th scope="row"><code>/subscribe NAME TOPIC</code></th><td>Wake an agent on events.</td></tr>
 <tr><th scope="row"><code>/switch ID</code></th><td>Open a conversation.</td></tr>
 <tr><th scope="row"><code>/task PROMPT</code></th><td>Queue a background task.</td></tr>
 <tr><th scope="row"><code>/tasks</code></th><td>Show schedules and recent results.</td></tr>
@@ -2215,8 +2197,6 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row"><code>team_max_depth</code></th><td><code>2</code></td><td>Maximum levels of delegation.</td></tr>
 <tr><th scope="row"><code>team_max_tokens</code></th><td><code>0</code></td><td>Limit for the tokens of all children. <code>0</code> turns the limit off.</td></tr>
 <tr><th scope="row"><code>team_deadline_seconds</code></th><td><code>0</code></td><td>Seconds from the start of the team. <code>0</code> turns the deadline off.</td></tr>
-<tr><th scope="row"><code>team_cents_per_million</code></th><td><code>0</code></td><td>Estimated price for one million tokens of the children. <code>0</code> turns the estimate off.</td></tr>
-<tr><th scope="row"><code>team_max_cents</code></th><td><code>0</code></td><td>Limit for the estimated cost of one team. It needs a price.</td></tr>
 <tr><th scope="row"><code>team_isolate</code></th><td><code>0</code></td><td><code>1</code> runs each worker of a team in a copy of the workspace.</td></tr>
 </tbody>
 </table>

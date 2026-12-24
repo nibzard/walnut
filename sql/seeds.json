@@ -205,11 +205,6 @@
       true
     ],
     [
-      "team_max_cents",
-      "0",
-      true
-    ],
-    [
       "team_model",
       "",
       false
@@ -296,11 +291,6 @@
     ],
     [
       "context_window",
-      "0",
-      true
-    ],
-    [
-      "team_cents_per_million",
       "0",
       true
     ],

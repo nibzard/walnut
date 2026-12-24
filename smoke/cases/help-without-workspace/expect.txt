@@ -6,6 +6,6 @@ install-cpython: exit 0 usage: walnut wasm install-cpython [--path DIR_OR_ZIP | 
 install-pkg: exit 0 usage: walnut wasm install-pkg <wheel_or_zip> ...
 fs: exit 0 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>
 mcp: exit 0 walnut mcp [list]
-team: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events | facts
+team: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events
 ls: cannot access 'new.db': No such file or directory
 

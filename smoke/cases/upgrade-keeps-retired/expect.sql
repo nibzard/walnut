@@ -4,3 +4,8 @@ SELECT recipients, reply FROM _team_policy;
 SELECT recipient, kind, body, delivered IS NULL FROM _team_outbox;
 SELECT count(*) FROM _team_identity;
 SELECT name FROM sqlite_schema WHERE name IN ('_team_inbox', '_team_refusals');
+SELECT topic, fact, source, confidence FROM _team_facts;
+SELECT verdict, source FROM _team_reviews;
+SELECT rating, lesson FROM _team_ratings;
+SELECT cents_per_million FROM _team_rates;
+SELECT agent, topic FROM _team_subscriptions;

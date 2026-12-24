@@ -157,7 +157,7 @@ Inside the chat, these commands are available:
 | `/agents`, `/tree`, `/budget` | Inspect a team and its limits |
 | `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
-| `/messages`, `/events`, `/facts`, `/results [ID]` | Read shared work and its sources |
+| `/messages`, `/events`, `/results [ID]` | Read shared work and its sources |
 | `/show TURN` | Inspect calls, result IDs, errors and usage in this chat |
 | `/usage` | Inspect calls, tokens, cache hits, and time |
 | `/providers` | Add providers and keys, and choose the model of each role |
@@ -918,11 +918,11 @@ recent evidence references. New direct messages arrive before the next
 main model request. For a second opinion, Walnut can use `consult` to
 send one question and selected evidence to a single tool-free model call.
 
-Use `/evidence` for shared source excerpts, `/lessons` to inspect team
-outcomes and `/drafts` for reusable read-only queries. The chat footer
+Use `/evidence` for shared source excerpts and `/drafts` for reusable
+read-only queries. The chat footer
 includes the final response and the team's recorded consumption.
 See [Run a team of Walnuts](../knowledge/teams.md) for budgets, cancellation,
-message delivery, and event subscriptions.
+and message delivery.
 
 ## Call Walnut from another agent
 
@@ -1581,8 +1581,6 @@ with the list of settings.
 | `team_max_agents` | `5` | Assignments per budget, including verifiers |
 | `team_max_depth` | `2` | Maximum delegation depth |
 | `team_max_tokens` | `0` | Shared child token limit. Zero disables it |
-| `team_cents_per_million` | `0` | Estimated price per million child tokens. Zero disables estimates |
-| `team_max_cents` | `0` | Optional estimated cost limit. Requires a price |
 | `team_deadline_seconds` | `0` | Seconds from queue creation. Zero disables the deadline |
 | `team_isolate` | `0` | Set to `1` to run each worker in a copy of the workspace |
 | `webhook_private` | `0` | Set to `1` to send webhooks to private addresses |

@@ -52,9 +52,6 @@ CREATE TABLE IF NOT EXISTS _team_budgets (
  id INTEGER PRIMARY KEY, owner TEXT NOT NULL, scope TEXT NOT NULL UNIQUE, max_agents INTEGER, max_depth INTEGER,
  max_tokens INTEGER, tokens INTEGER DEFAULT 0, deadline INTEGER
 ) STRICT;
-CREATE TABLE IF NOT EXISTS _team_rates (
- budget INTEGER PRIMARY KEY REFERENCES _team_budgets, cents_per_million INTEGER NOT NULL, max_cents INTEGER
-) STRICT;
 CREATE TABLE IF NOT EXISTS _team_tasks (
  id INTEGER PRIMARY KEY, budget INTEGER NOT NULL REFERENCES _team_budgets, parent INTEGER REFERENCES _team_tasks,
  depth INTEGER NOT NULL, owner TEXT NOT NULL, agent TEXT NOT NULL, task TEXT NOT NULL, state TEXT DEFAULT 'queued',
@@ -93,17 +90,6 @@ WHERE coalesce(t.budget, b.id) IS NOT NULL;
 CREATE TABLE IF NOT EXISTS _team_events (
  id INTEGER PRIMARY KEY, topic TEXT, sender TEXT, body TEXT, created INTEGER DEFAULT(unixepoch())
 ) STRICT;
-CREATE TABLE IF NOT EXISTS _team_subscriptions (
- agent TEXT REFERENCES _team_agents, topic TEXT, PRIMARY KEY(agent,topic)
-) STRICT;
-CREATE TABLE IF NOT EXISTS _team_facts (
- id INTEGER PRIMARY KEY, author TEXT, turn INTEGER, topic TEXT, fact TEXT, source TEXT,
- confidence REAL, expires INTEGER, disputes INTEGER REFERENCES _team_facts, created INTEGER DEFAULT(unixepoch())
-) STRICT;
-CREATE TABLE IF NOT EXISTS _team_reviews (
- id INTEGER PRIMARY KEY, fact INTEGER REFERENCES _team_facts, reviewer TEXT, turn INTEGER,
- verdict TEXT, source TEXT, created INTEGER DEFAULT(unixepoch())
-) STRICT;
 CREATE TABLE IF NOT EXISTS _team_schedules (schedule INTEGER PRIMARY KEY, agent TEXT REFERENCES _team_agents) STRICT;
 
 CREATE TABLE IF NOT EXISTS _team_roots (
@@ -115,9 +101,6 @@ CREATE TABLE IF NOT EXISTS _team_branches (
 CREATE TABLE IF NOT EXISTS _team_evidence (
  id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, source TEXT, sha256 TEXT, excerpt TEXT,
  UNIQUE(turn,source,sha256)
-) STRICT;
-CREATE TABLE IF NOT EXISTS _team_ratings (
- budget INTEGER PRIMARY KEY REFERENCES _team_budgets, rating INTEGER CHECK(rating IN (-1,1)), lesson TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS _team_drafts (
  id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, query TEXT UNIQUE, promoted TEXT
