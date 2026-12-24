@@ -35,7 +35,7 @@
    "id": "reverted",
    "exec": {
     "language": "python",
-    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"cat sub/notes.txt; stat -c %a sub/notes.txt; ls; $BINARY sql \\\"select count(*) from sqlite_schema where name='claims'\\\"\"]})"
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"chmod 640 sub/notes.txt; cat sub/notes.txt; ls; $BINARY sql \\\"select count(*) from sqlite_schema where name='claims'\\\"\"]})"
    }
   },
   {
@@ -65,7 +65,7 @@
    "id": "order",
    "exec": {
     "language": "python",
-    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"$BINARY undo 30 2>&1; cat sub/notes.txt; cd / && $BINARY undo && $BINARY undo; cat \\\"$OLDPWD/sub/notes.txt\\\"\"]})"
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"$BINARY undo 30 2>&1; cat sub/notes.txt; stat -c %a sub/notes.txt; cd / && $BINARY undo && $BINARY undo; cat \\\"$OLDPWD/sub/notes.txt\\\"; stat -c %a \\\"$OLDPWD/sub/notes.txt\\\"\"]})"
    }
   },
   {

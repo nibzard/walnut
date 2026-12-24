@@ -4,7 +4,6 @@ second	Saved sub/notes.txt
 create	Saved fresh.txt
 reverted	Exit 0
 alpha
-664
 sub
 0
 
@@ -13,9 +12,11 @@ newer	Saved sub/notes.txt
 order	Exit 0
 Walnut · turn 40 changed sub/notes.txt after turn 30. Undo turn 40 first.
 gamma
+640
 undid turn 40: 1 changes
 undid turn 30: 1 changes
 alpha
+640
 
 mine	Saved sub/notes.txt
 yours	Exit 0
