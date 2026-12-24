@@ -1164,10 +1164,16 @@ pub fn repository(view: &str, path: Option<&str>) -> Result<String> {
         parts(path)?;
         command.arg(path);
     }
-    output(command)
+    output(command, 20)
 }
 
-pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -> Result<String> {
+pub const MAX_COMMAND_SECONDS: i64 = 1800;
+
+pub fn command(
+    approve: &mut dyn FnMut(&str) -> Result<bool>,
+    argv: &[String],
+    seconds: u64,
+) -> Result<String> {
     if argv.is_empty() {
         return Err("give a list of command arguments".into());
     }
@@ -1188,17 +1194,17 @@ pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -
         .collect::<Vec<_>>()
         .join(" ");
     if !approve(&format!(
-        "Run in {cwd:?}\n  {command}\nFull account access, including other folders and the network. Output goes to the model."
+        "Run in {cwd:?}\n  {command}\nTime limit {seconds} seconds. Full account access, including other folders and the network. Output goes to the model."
     ))? {
         return denied("command declined");
     }
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
     cmd.env("WALNUT_DB", crate::store::location()?);
-    output(cmd)
+    output(cmd, seconds)
 }
 
-fn output(mut cmd: Command) -> Result<String> {
+fn output(mut cmd: Command, seconds: u64) -> Result<String> {
     let mut output = tempfile::tempfile()?;
     let mut child = cmd
         .process_group(0)
@@ -1206,7 +1212,19 @@ fn output(mut cmd: Command) -> Result<String> {
         .stdout(output.try_clone()?)
         .stderr(output.try_clone()?)
         .spawn()?;
-    let status = crate::runtime::wait_child(&mut child, 20, "command")?;
+    let status = match crate::runtime::wait_child(&mut child, seconds, "command") {
+        Ok(status) => status,
+        Err(e) => {
+            let start = output.metadata()?.len().saturating_sub(2000);
+            let tail = read_upto(&output, start, 2000)?;
+            let tail = String::from_utf8_lossy(&tail);
+            return Err(if tail.trim().is_empty() {
+                e
+            } else {
+                format!("{e}. Last output:\n{tail}").into()
+            });
+        }
+    };
     output.rewind()?;
     let mut data = Vec::new();
     output.take(6001).read_to_end(&mut data)?;

@@ -2184,3 +2184,11 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   that also fails on a valid sample is broken, and its report is dropped.
 - `node --check` reads standard input as CommonJS. Give it a file with the
   extension `.mjs` or `.cjs`.
+
+## 2026-12-24 — Time limit of a command
+
+- `command_timeout` sets the default limit, and `timeout` sets the limit of
+  one command. The heartbeat renews the session lease during the command.
+  The Python deadline stops during a host call. So a long command needs no
+  other limit to change.
+- A command that times out returns the last 2,000 bytes of its output.

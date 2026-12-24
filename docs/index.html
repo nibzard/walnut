@@ -516,7 +516,7 @@ walnut import data/expenses.csv</code></pre>
 <tr><th scope="row">List a folder</th><td><code>What files are in examples/?</code></td><td>100 entries for each page.</td></tr>
 <tr><th scope="row">Search for a phrase</th><td><code>Find all lines with "pending" in the notes folder.</code></td><td>30 matches in up to 2,000 files. About 3 seconds for each search.</td></tr>
 <tr><th scope="row">Edit a file</th><td><code>Create notes/open-tasks.md with the open tasks from the meeting notes.</code></td><td>Text files up to 1 MB. Text that Walnut replaces must occur exactly one time.</td></tr>
-<tr><th scope="row">Run a command</th><td><code>Run git status and summarize it.</code></td><td>20 seconds. Up to 6,000 characters of output go to the model.</td></tr>
+<tr><th scope="row">Run a command</th><td><code>Run git status and summarize it.</code></td><td>120 seconds (<code>command_timeout</code>). The model can request up to 1,800 seconds for one command. Up to 6,000 characters of output go to the model.</td></tr>
 </tbody>
 </table>
 </div>
@@ -2322,7 +2322,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row">Local file</th><td>6,000 bytes for each page of text. 100 entries for each page of a folder.</td></tr>
 <tr><th scope="row">Local search</th><td>30 matches, 2,000 files, 512,000 bytes for each file, about 3 seconds.</td></tr>
 <tr><th scope="row">Local edit</th><td>A text file up to 1 MB.</td></tr>
-<tr><th scope="row">Command</th><td>20 seconds. 6,000 characters of output.</td></tr>
+<tr><th scope="row">Command</th><td>120 seconds (<code>command_timeout</code>), or up to 1,800 seconds on request. 6,000 characters of output.</td></tr>
 <tr><th scope="row">MCP call</th><td>60 seconds for each call (<code>mcp_timeout</code>). 8,000 characters of each result for the model. A longer result goes to <code>/workspace/mcp/</code>, up to 16 MiB (<code>mcp_spill_bytes</code>).</td></tr>
 <tr><th scope="row">Web page</th><td>2 MB.</td></tr>
 <tr><th scope="row">Luna</th><td>400 named questions in one request. 100 rows in one batch. 12 calls at the same time.</td></tr>

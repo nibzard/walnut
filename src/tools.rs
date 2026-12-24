@@ -1051,7 +1051,15 @@ impl<'a> Local<'a> {
                 result
             }
             "command" => {
-                fields(db, args, &["argv"], &[])?;
+                fields(db, args, &["argv"], &["timeout"])?;
+                let limit = local::MAX_COMMAND_SECONDS;
+                let seconds = match field::<i64>(db, args, "timeout", "integer")? {
+                    Some(n) if (1..=limit).contains(&n) => n,
+                    Some(_) => {
+                        return Err(format!("use a timeout from 1 to {limit} seconds").into());
+                    }
+                    None => store::cfg(db, "command_timeout", 120)?.clamp(1, limit),
+                };
                 let argv = db
                     .scalar::<bool>("SELECT json_type(?1,'$.argv')='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.argv') WHERE type!='text')", [args])?
                     .then(|| {
@@ -1059,7 +1067,7 @@ impl<'a> Local<'a> {
                     })
                     .transpose()?
                     .ok_or("give a list of command arguments")?;
-                local::command(&mut |text| approve(db, text), &argv)
+                local::command(&mut |text| approve(db, text), &argv, seconds as u64)
             }
             _ => Err(format!("unknown tool {name}").into()),
         }

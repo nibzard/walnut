@@ -288,8 +288,10 @@ prove that the file is correct.
 
 **Commands run with your full account access.** They can read secrets,
 change files outside the folder, or access the network. Walnut sends command
-output to the model. Only approve commands you understand. The command
-timeout is 20 seconds. Undo cannot reverse commands, or the files that a
+output to the model. Only approve commands you understand. A command
+stops after 120 seconds. Change this limit with `walnut config
+command_timeout`. The model can request up to 1,800 seconds for one command,
+and the approval shows the limit. Undo cannot reverse commands, or the files that a
 command changes.
 If Walnut stops after approval, verify the outcome before you retry.
 
@@ -1605,6 +1607,7 @@ with the list of settings.
 | `cpython_daemon` | `0` | Set to `1` to keep Python workers warm in a daemon |
 | `cpython_wasm_dir` | empty | Folder that holds `python.wasm` and `lib/` |
 | `wasm_rustc` | `0` | Set to `1` to also compile Rust skills to WebAssembly |
+| `command_timeout` | `120` | Seconds for each local command without its own limit, from 1 to 1800 |
 | `mcp_timeout` | `60` | Seconds for each MCP server connection and call |
 | `mcp_spill_bytes` | `16777216` | Largest MCP result that `request("mcp_call")` saves under `/workspace/mcp/` |
 | `mcp_pool` | `0` | Set to `1` to reuse stdio MCP server processes within a session (60 s idle TTL) |
