@@ -1,0 +1,256 @@
+{
+ "python": true,
+ "timeout": 30,
+ "setup": "INSERT INTO _secrets VALUES('zai_key','sample-key','127.0.0.1');INSERT INTO _providers VALUES('zai','$URL/zai/v1','zai_key');",
+ "routes": {
+  "/api/mcp/web_search_prime/mcp": [
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "tools": [
+      {
+       "name": "web_search_prime",
+       "description": "Search",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "location": {
+          "type": "string"
+         },
+         "search_query": {
+          "type": "string"
+         },
+         "count": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "search_query"
+        ]
+       }
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "\"[{\\\"title\\\": \\\"Walnut trees\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"About walnuts.\\\"}, {\\\"title\\\": \\\"Again\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"Copy.\\\"}, {\\\"title\\\": \\\"Oak trees\\\", \\\"link\\\": \\\"https://b.test/2\\\", \\\"content\\\": \\\"About oaks.\\\"}]\""
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "MCP error -429: {\"error\":{\"code\":\"1310\",\"message\":\"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-23 20:11:32\"}}"
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "Title: Pines\nURL: https://c.test/3\nNo more results."
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "search",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "[]"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "replies": [
+  {
+   "id": "a",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'walnut trees'})"
+   }
+  },
+  {
+   "text": "Found."
+  },
+  {
+   "id": "b",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'walnut trees'})"
+   }
+  },
+  {
+   "text": "Limited."
+  },
+  {
+   "id": "c",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'walnut trees'})"
+   }
+  },
+  {
+   "text": "Links."
+  },
+  {
+   "id": "d",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'walnut trees'})"
+   }
+  },
+  {
+   "text": "Nothing."
+  }
+ ],
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "/providers"
+    ],
+    [
+     "Main model",
+     "3",
+     ""
+    ],
+    [
+     "3. Z.ai Coding Plan search",
+     "3",
+     ""
+    ],
+    [
+     "Web search · mcp:zai-search/web_search_prime",
+     "\u001b",
+     ""
+    ],
+    [
+     "›",
+     "/exit"
+    ]
+   ],
+   "excludes": [
+    "sample-key"
+   ]
+  },
+  {
+   "prompt": "Search one.",
+   "session": "one"
+  },
+  {
+   "prompt": "Search two.",
+   "session": "two"
+  },
+  {
+   "args": [
+    "config",
+    "search_model",
+    "mcp:zai-search"
+   ]
+  },
+  {
+   "prompt": "Search three.",
+   "session": "three"
+  },
+  {
+   "prompt": "Search four.",
+   "session": "four"
+  },
+  {
+   "args": [
+    "provider",
+    "remove",
+    "zai"
+   ],
+   "reply": "removed zai"
+  }
+ ]
+}

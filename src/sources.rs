@@ -395,6 +395,25 @@ pub fn search(db: &Connection, query: &str) -> Result<(String, String, String, f
         .optional()?
         .flatten()
         .map_or_else(|| crate::model::configured(db), Ok)?;
+    if let Some(target) = model.strip_prefix("mcp:") {
+        let started = Instant::now();
+        let rows = crate::mcp::search(db, target, local::clip(query, 4000))?;
+        let items: Vec<String> = rows
+            .iter()
+            .take(12)
+            .map(|row| {
+                let cells: Vec<String> = row.iter().map(|c| local::encode(c, false)).collect();
+                format!("[{}]", cells.join(", "))
+            })
+            .collect();
+        let elapsed = started.elapsed().as_secs_f64();
+        return Ok((
+            format!("[{}]", items.join(", ")),
+            "{}".into(),
+            model,
+            elapsed,
+        ));
+    }
     let (endpoint, name) = crate::provider::resolve(db, &model)?;
     let body: String = db.scalar("SELECT json_object('model',?1,'input',?2,'store',json('false'),
         'instructions','Search the web for relevant primary sources. Prefer official and original sources.',

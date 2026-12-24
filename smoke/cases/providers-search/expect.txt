@@ -1,0 +1,13 @@
+tools/list	NULL	NULL	Bearer sample-key
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+agent-one	[["https://a.test/1", "Walnut trees", "About walnuts."], ["https://b.test/2", "Oak trees", "About oaks."]]
+agent-two	error: zai-search: Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-23 20:11:32
+agent-three	[["https://c.test/3"]]
+agent-four	[]
+search	mcp:zai-search	0	2
+search	mcp:zai-search/web_search_prime	0	1
+zai-search	{"Authorization":"Bearer {{secret:zai_key}}"}	reads	0
+zai_key

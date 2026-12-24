@@ -48,6 +48,16 @@ fn details(text: &str) -> Result<(Option<String>, Option<String>)> {
     )?)
 }
 
+pub fn reason(text: &str) -> String {
+    let body = text.find('{').map_or(text, |start| &text[start..]);
+    let message = details(body).ok().and_then(|(message, _)| message);
+    let message = crate::local::flat(message.as_deref().unwrap_or(text));
+    match crate::local::clip(&message, 300) {
+        "" => "no details".into(),
+        message => message.into(),
+    }
+}
+
 fn failure(endpoint: &Endpoint, status: u16, text: &str) -> (String, bool) {
     static SPENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(

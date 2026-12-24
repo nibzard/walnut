@@ -23,6 +23,8 @@ const ROLES: &[(&str, &str)] = &[
     ("team_model", "Workers"),
 ];
 
+const ZAI_SEARCH: (&str, &str) = ("zai-search", "/api/mcp/web_search_prime/mcp");
+
 const DECISIONS: &[&str] = &["route", "direct", "luna_review"];
 
 fn role_title(role: &str) -> &'static str {
@@ -69,7 +71,7 @@ impl Chat<'_> {
             format!("{title} · off")
         } else if value.is_empty() {
             format!("{title} · same as main model")
-        } else if provider::usable(&self.db, &value) {
+        } else if value.starts_with("mcp:") || provider::usable(&self.db, &value) {
             format!("{title} · {value}")
         } else {
             format!("{title} · {value} · no key")
@@ -247,6 +249,23 @@ impl Chat<'_> {
         if Endpoint::default().address("").is_ok() {
             options.push(("", "Default · OPENAI_API_KEY"));
         }
+        let tools: Vec<(String, String)> = if role == "search_model" {
+            crate::mcp::search_tools(&self.db, None)?
+                .into_iter()
+                .map(|tool| (format!("mcp:{tool}"), format!("MCP {tool}")))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if role == "search_model"
+            && names.iter().any(|n| n == "zai")
+            && !tools
+                .iter()
+                .any(|(_, l)| l.starts_with(&format!("MCP {}/", ZAI_SEARCH.0)))
+        {
+            options.push((":zai", "Z.ai Coding Plan search"));
+        }
+        options.extend(tools.iter().map(|(v, l)| (v.as_str(), l.as_str())));
         options.extend(names.iter().map(|n| (n.as_str(), n.as_str())));
         if options.len() == usize::from(extra.is_some()) {
             return self.add_provider();
@@ -263,6 +282,26 @@ impl Chat<'_> {
             };
             source
         };
+        if source == ":zai" || source.starts_with("mcp:") {
+            let target = if source == ":zai" {
+                say(MUTED, "  Connecting to the search server…");
+                match self.zai_search() {
+                    Ok(tool) => format!("mcp:{tool}"),
+                    Err(e) => {
+                        say(
+                            GOLD,
+                            &format!("  Search not available. Nothing changed · {e}"),
+                        );
+                        return Ok(());
+                    }
+                }
+            } else {
+                source.to_string()
+            };
+            self.set(role, &target)?;
+            say(GREEN, &format!("  {}", self.role_label(role)?));
+            return Ok(());
+        }
         if source == ":none" {
             if role == "luna" {
                 self.set_decisions("0")?;
@@ -306,6 +345,24 @@ impl Chat<'_> {
         }
         say(GREEN, &format!("  {}", self.role_label(role)?));
         Ok(())
+    }
+
+    fn zai_search(&mut self) -> Result<String> {
+        let (name, path) = ZAI_SEARCH;
+        let (url, secret): (String, Option<String>) = self
+            .db
+            .tuple("SELECT url,secret FROM _providers WHERE name='zai'", [])?;
+        let secret = secret.ok_or("the provider zai has no key")?;
+        let headers: String = self.db.scalar(
+            "SELECT json_object('Authorization','Bearer {{secret:'||?||'}}')",
+            [secret],
+        )?;
+        let url = format!("{}{path}", crate::mcp::origin_of(&url)?);
+        crate::mcp::register(&mut self.db, name, &url, &headers)?;
+        crate::mcp::search_tools(&self.db, Some(name))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| "the server has no search tool".into())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<()> {

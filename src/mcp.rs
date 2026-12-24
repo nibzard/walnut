@@ -222,7 +222,7 @@ pub fn require_https(url: &str, message: &str) -> Result<()> {
     Ok(())
 }
 
-fn origin_of(url: &str) -> Result<String> {
+pub fn origin_of(url: &str) -> Result<String> {
     let uri: ureq::http::Uri = url.parse().map_err(|_| format!("invalid MCP URL {url}"))?;
     let scheme = uri.scheme_str().ok_or("missing URL scheme")?;
     let authority = uri.authority().ok_or("missing URL host")?.as_str();
@@ -1195,6 +1195,94 @@ fn refreshed(db: &mut Connection, name: &str) -> Result<()> {
             Err("refresh failed. Check the command or URL, then run walnut mcp refresh".into())
         }
     }
+}
+
+pub fn register(db: &mut Connection, name: &str, url: &str, headers: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO _mcp_servers(name,url,headers,policy) VALUES(?,?,?,'reads')",
+        [name, url, headers],
+    )?;
+    let result = refresh(db, name).map(|_| ());
+    if result.is_err() {
+        db.execute("DELETE FROM _mcp_servers WHERE name=?", [name])?;
+    }
+    result
+}
+
+pub fn search_tools(db: &Connection, server: Option<&str>) -> Result<Vec<String>> {
+    Ok(db.column(
+        "SELECT server||'/'||name FROM _mcp_tools
+         WHERE (?1 IS NULL OR server=?1) AND lower(name) LIKE '%search%' ORDER BY server,name",
+        [server],
+    )?)
+}
+
+pub fn search(db: &Connection, target: &str, query: &str) -> Result<Vec<Vec<String>>> {
+    let found;
+    let (server, tool) = match target.split_once('/') {
+        Some(pair) => pair,
+        None => {
+            found = search_tools(db, Some(target))?;
+            found
+                .first()
+                .and_then(|t| t.split_once('/'))
+                .ok_or_else(|| format!("MCP {target} has no search tool"))?
+        }
+    };
+    let field: String = db
+        .scalar(
+            "SELECT p.key FROM _mcp_tools t,json_each(t.input_schema,'$.properties') p
+             WHERE t.server=?1 AND t.name=?2 AND p.value->>'type'='string'
+             ORDER BY lower(p.key) NOT LIKE '%query%',lower(p.key)<>'q',
+               NOT EXISTS(SELECT 1 FROM json_each(t.input_schema,'$.required') r WHERE r.value=p.key),p.id LIMIT 1",
+            [server, tool],
+        )
+        .optional()?
+        .ok_or_else(|| format!("MCP {server} has no search tool {tool} with a text argument"))?;
+    let arguments: String = db.scalar("SELECT json_object(?,?)", [&field, query])?;
+    let result = call(db, server, tool, &arguments)?;
+    let mut texts: Vec<String> = db.column(
+        "SELECT json(?1->'structuredContent') WHERE json_type(?1,'$.structuredContent') IS NOT NULL
+         UNION ALL SELECT c.value->>'text' FROM json_each(?1,'$.content') c WHERE c.value->>'type'='text'",
+        [&result],
+    )?;
+    for text in &mut texts {
+        while let Some(inner) = db.scalar::<Option<String>>(
+            "SELECT CASE WHEN json_valid(?1) THEN CASE json_type(?1) WHEN 'text' THEN json_extract(?1,'$') END END",
+            [text.as_str()],
+        )? {
+            *text = inner;
+        }
+    }
+    let all = texts.join("\n");
+    if db.scalar("SELECT coalesce(?->>'isError',0)", [&result])? || all.starts_with("MCP error") {
+        return Err(format!("{server}: {}", crate::model::reason(&all)).into());
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for text in &texts {
+        let found = db.tuples::<(String, String, String)>(
+            "WITH item AS (
+               SELECT t.id,coalesce(t.value->>'link',t.value->>'url',t.value->>'href') AS url,
+                 coalesce(t.value->>'title',t.value->>'name','') AS title,
+                 coalesce(t.value->>'content',t.value->>'snippet',t.value->>'description',t.value->>'text','') AS body
+               FROM json_tree(CASE WHEN json_valid(?1) THEN ?1 ELSE 'null' END) t WHERE t.type='object')
+             SELECT url,title,substr(body,1,300) FROM item WHERE url LIKE 'http%' ORDER BY id",
+            [text.as_str()],
+        )?;
+        rows.extend(
+            found
+                .into_iter()
+                .map(|(url, title, body)| vec![url, title, body]),
+        );
+    }
+    if rows.is_empty() {
+        static LINK: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r#"https?://[^\s"'<>)\]]+"#).unwrap());
+        rows.extend(LINK.find_iter(&all).map(|m| vec![m.as_str().into()]));
+    }
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|row| seen.insert(row[0].clone()));
+    Ok(rows)
 }
 
 fn exists(db: &Connection, name: &str) -> Result<()> {

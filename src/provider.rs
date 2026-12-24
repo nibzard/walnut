@@ -157,7 +157,9 @@ pub fn remove(db: &mut Connection, name: &str, with_key: bool) -> Result<()> {
     tx.execute("DELETE FROM _providers WHERE name=?", [name])?;
     if with_key {
         tx.execute(
-            "DELETE FROM _secrets WHERE name=?1 AND NOT EXISTS(SELECT 1 FROM _providers WHERE secret=?1)",
+            "DELETE FROM _secrets WHERE name=?1 AND NOT EXISTS(SELECT 1 FROM _providers WHERE secret=?1)
+               AND NOT EXISTS(SELECT 1 FROM _mcp_servers WHERE instr(headers,'{{secret:'||?1||'}}')>0
+                 OR EXISTS(SELECT 1 FROM json_each(env) WHERE value=?1))",
             [secret],
         )?;
     }

@@ -40,6 +40,12 @@ The owner ran live chat turns with `glm-5.4`.
   agrees with UTC+8 only.
 - A live Luna request on OpenAI passed in the same chat, with GLM as the
   main model.
+- The [search server of the Coding Plan](https://docs.z.ai/devpack/mcp/search-mcp-server)
+  is a remote MCP server. Past sessions on this machine show the tool
+  `web_search_prime`, the argument `search_query`, and results with `title`,
+  `link` and `content`. The documentation names the tool `webSearchPrime`.
+  A spent plan returns the text `MCP error -429` with a JSON body. A search
+  costs 1.2 credits in the plan table.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends
   `store: false` and the full history, so it does not need state.
 - One live turn passed on `https://api.z.ai/api/v1` with `route`, `direct`
@@ -84,6 +90,9 @@ The owner ran live chat turns with `glm-5.4`.
   the JSON body, the HTTP status, and the code. It does not know the codes
   of a provider. For HTTP 402 and 429, a short list of words such as
   `quota` and `will reset` selects an immediate stop in place of a retry.
+- `search_model` accepts `mcp:SERVER/TOOL`. Walnut finds the query argument
+  in the schema of the tool, and the links in a JSON or text result. The
+  Z.ai option registers `web_search_prime` with the key of the provider.
 - [The `/providers` screen](../src/chat/providers.rs) edits the same tables and
   settings as the commands. It opens when the main model has no key. It
   checks a key with `/models` and a decision model with one `/decisions`
@@ -93,11 +102,12 @@ The owner ran live chat turns with `glm-5.4`.
 
 The proof is in the smoke cases `provider-turn`, `provider-errors`,
 `provider-switch`, `provider-mix`, `provider-menu`,
-`providers-first-run` and `providers-edit`.
+`providers-first-run`, `providers-edit` and `providers-search`.
 
 ## Open questions
 
 - Why did the live requests have no cached tokens?
 - Does Z.ai obey the fields that it accepts, or ignore them?
-- Does the endpoint support the hosted `web_search` tool?
+- Does the Responses endpoint support the hosted `web_search` tool?
+- Does the search server work in a live Walnut chat?
 - Will Z.ai permit Walnut on the Coding Plan?
