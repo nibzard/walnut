@@ -1,5 +1,55 @@
 # Walnut learnings
 
+- 2026-12-24. The MCP search adapter of `c552736` (`mcp::search` in
+  [src/mcp.rs](src/mcp.rs)) failed against the live Parallel server. It
+  sent `objective` and no `search_queries`. With `search_args` it
+  returned titles with empty bodies. Its guesses about argument names
+  and result keys fit Z.ai only. It is removed. With
+  `search_model=mcp:SERVER`, the line `request("search_sources", ...)`
+  returns an error that teaches the call. The model reads the tool
+  schema in `_mcp_tools` and writes the call in Lua with
+  `walnut.mcp(server, tool, arguments)`. The reason: a raw Parallel
+  `web_search` result is 31,463 characters as a Lua table, and
+  `max_chars` is 8,000. Only code from the model can select fields
+  before the cut. A step result longer than `max_chars` now ends with a
+  note that gives the full count. See
+  [the model writes the call in Lua](notes/mcp-client.md#the-model-writes-the-call-in-lua).
+
+- 2026-12-24. Seven live turns with `zai/glm-5.4` confirmed the Lua
+  call of an MCP tool. Each answer agreed with the public page of the
+  project. Three lessons:
+  - The model copies the example. After it read the skill of the
+    server, it returned selected fields in 5 of 5 search calls. When it
+    did not read the skill first, it returned the whole result in 6 of 6
+    calls. The server rejected 2 of the 6 for a wrong argument. Walnut
+    cut both search results of Parallel at `max_chars`.
+  - `request(...)` is a trap in a program. In CPython it returns the
+    operation and the arguments, and it runs nothing. In 4 of 4 turns
+    that tried to fetch a page, the model wrote a program around it and
+    lost three or four calls. The text of `research` in `164e32b` had
+    lost the sentence of `main`: "Run each line separately in Python."
+  - The model does not always read before it calls. In 2 of 5 turns on
+    Z.ai it sent the argument `query`. The server rejected the call. The
+    turn lost one model call in turn 6. In turn 5, the wrong call shared
+    a step with a failed `skill` call, so it lost none.
+  See [live turns with a model](notes/mcp-client.md#live-turns-with-a-model).
+
+- 2026-12-24. A binary from a feature worktree opened the default
+  workspace `~/.walnut.db` during a `--help` check and upgraded it from
+  schema 31 to 32. The installed Walnut supports 31 and refused the
+  workspace. The repair restored the two changed skill rows and
+  `user_version` from the managed backup, in one transaction. Two runs
+  with words in place of a subcommand then started turns in the latest
+  conversation of that workspace, and used the real model. A script
+  removed the rows of those turns after a rehearsal on a copy. Lessons:
+  - Run a worktree binary only with `--db PATH` or `WALNUT_DB`.
+  - `walnut wasm exec LANGUAGE CODE` runs code and starts no turn.
+  - `walnut WORDS` does not check for a subcommand. The words become
+    the prompt of the latest conversation. The run first resumes the
+    open turn of that conversation.
+  - A closed pipe stops `walnut` during a turn, and the turn stays
+    open. Write the output to a file. Do not pipe a turn into `head`.
+
 - 2026-12-24. The Z.ai address `https://api.z.ai/api/v1` can return an
   error with HTTP 200 and `"success":false`. [The model client](src/model.rs)
   checks the body before it reads the output. See the

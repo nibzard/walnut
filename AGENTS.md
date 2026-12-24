@@ -39,5 +39,7 @@ the case where the runtime is not installed.
   outside write transactions.
 - Enforce permissions in the runtime. Preserve existing data.
 - Add no code comments, docstrings, or Rust unit tests. Add a smoke case.
+- Run a binary from a worktree only with `--db PATH` or `WALNUT_DB`. A bare
+  run opens `~/.walnut.db` and can upgrade it.
 - Keep TLA+ specs and Lean proofs under `formal/`. Keep `learnings.md`
   current.

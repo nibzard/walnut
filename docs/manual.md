@@ -996,6 +996,8 @@ Set `language` to `sql`, `reads`, `lua`, `python`, `wat`, `wasm`, `wasi`, or
 `skill`. Return a JSON-compatible value from Lua (or call `print()`), or end a
 Python script with a JSON-compatible expression such as `sum(range(10))`.
 The result holds the printed text and then the value of that expression.
+Walnut cuts a result longer than `max_chars`. A note at the end gives the
+full count.
 
 For a recurring task, save the procedure as a SQLite skill. For a one-time
 calculation, group and filter rows in SQL. Use a single Python script when
@@ -1048,6 +1050,19 @@ Lua scripts can access the workspace through `walnut.sql_query(sql, params)`,
 `walnut.clock_now()`, `walnut.rand_u64()`, `walnut.json_encode(val)`,
 `walnut.json_decode(text)`, and `walnut.effect(req)`. Every effect is logged in
 `_wasm_effects` for deterministic `walnut wasm replay`.
+
+Lua scripts can also call the tools of the attached MCP servers:
+
+- `walnut.mcp(server, tool, arguments)` calls a tool.
+- `walnut.mcp_read(server, uri)` reads a resource.
+- `walnut.host(operation, arguments)` runs a host tool. It needs
+  `--allow-local`.
+
+`walnut.mcp` and `walnut.mcp_read` return the raw result as a table. It has
+`content`, `isError`, and `structuredContent` when the server sends it. A
+failed call stops the script. Use `pcall` to catch the error. Return only
+the fields that you need, because Walnut cuts a long result. The Python
+functions `mcp()` and `mcp_read()` do the same.
 
 #### Python in the sandbox
 
@@ -1116,6 +1131,7 @@ uses the current permissions.
 | `walnut.query(sql, params)` | Run one read-only `SELECT` with parameters. It returns typed rows |
 | `walnut.luna(question, text)` | Ask Luna. See [Luna decisions](#luna-decisions) |
 | `walnut.outbox(payload)` | Queue a webhook. It needs `--allow-delivery` |
+| `mcp(server, tool, arguments)` or `mcp_read(server, uri)` | Call a tool of an attached MCP server, or read one of its resources. See [Lua in the sandbox](#lua-in-the-sandbox) |
 | `walnut.clock_now()` | Read the clock |
 | `walnut.rand_u64()` | Get a random number |
 
@@ -1579,8 +1595,7 @@ with the list of settings.
 | --- | --- | --- |
 | `model` | `gpt-6.2-sol` | Main model |
 | `luna` | `gpt-6-luna` | Decision model |
-| `search_model` | empty | Model or MCP search tool for web search. Empty uses the main model |
-| `search_args` | empty | JSON object with more arguments for an MCP search tool, such as `{"location":"us"}` |
+| `search_model` | empty | Model for web search, or `mcp:SERVER` for an MCP server with a search tool. Empty uses the main model |
 | `route` | `1` | Ask Luna to select effort and relevant context |
 | `direct` | `1` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
 | `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
@@ -1593,7 +1608,7 @@ with the list of settings.
 | `context_window` | `0` | Model capacity in tokens. Zero uses provider overflow signals |
 | `compact_at` | `0` | Optional explicit threshold in tokens |
 | `max_rows` | `50` | Rows returned to the model for each result |
-| `max_chars` | `8000` | Characters returned to the model for each result |
+| `max_chars` | `8000` | Characters returned to the model for each result. A longer result is cut and ends with a note |
 | `sql_timeout` | `10` | Seconds for each SQL batch |
 | `lease` | `120` | Seconds that a worker holds a session |
 | `team_workers` | `4` | Concurrent tasks per process |
@@ -1662,12 +1677,29 @@ Luna needs a `/decisions` endpoint. If no provider has one, set `route`,
 `web_search` tool, or an MCP server with a search tool. In `/providers`,
 select **Web search**, then **Z.ai Coding Plan search**, to use the search
 of that plan with the saved key. For a different server, add it with
-`walnut mcp add`, then select its tool in the same menu. You can also run
-`walnut config search_model mcp:SERVER/TOOL`. The Z.ai option
-sets the region `us`, which is each region outside China. To change it, set
-`search_args`. Your selection permits
+`walnut mcp add`, then select the server in the same menu. You can also run
+`walnut config search_model mcp:SERVER`. The selection attaches the server
+to this chat and to each new chat. The model then calls the search tool of
+the server in Lua. The Z.ai option saves a skill with the name `zai-search`
+that shows the call. Its example sets the region `us`, which is each region
+outside China. Your selection permits
 Walnut to send each search query to that server. Check that the terms of your plan
 permit Walnut.
+
+A server that needs a key reads the key from a secret. The scope `mcp:NAME`
+binds the secret to the server `NAME`. This example adds the Parallel Search
+server:
+
+```sh
+printf '%s\n' "$PARALLEL_API_KEY" | walnut secret parallel_key mcp:parallel
+walnut mcp add parallel --url https://mcp.parallel.ai/mcp \
+  --header 'Authorization=Bearer {{secret:parallel_key}}' --policy reads --auto
+```
+
+Omit `--header` for a server that needs no key. The tools of a server can
+depend on the key, so run `walnut mcp tools SERVER` to see the list. The
+policy `reads` permits each tool that the server marks as read-only. A tool
+that costs money can be read-only.
 
 ### Environment variables
 

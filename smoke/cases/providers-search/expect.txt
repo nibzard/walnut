@@ -1,13 +1,18 @@
 tools/list	NULL	NULL	Bearer sample-key
-tools/call	web_search_prime	{"location":"us","search_query":"walnut trees"}	Bearer sample-key
-tools/call	web_search_prime	{"location":"us","search_query":"walnut trees"}	Bearer sample-key
-tools/call	web_search_prime	{"location":"us","search_query":"walnut trees"}	Bearer sample-key
-tools/call	web_search_prime	{"location":"us","search_query":"walnut trees"}	Bearer sample-key
-agent-one	[["https://a.test/1", "Walnut trees", "About walnuts."], ["https://b.test/2", "Oak trees", "About oaks."]]
-agent-two	error: zai-search: Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-23 20:11:32
-agent-three	[["https://c.test/3"]]
-agent-four	[]
-search	mcp:zai-search	0	2
-search	mcp:zai-search/web_search_prime	0	1
-zai-search	{"Authorization":"Bearer {{secret:zai_key}}"}	reads	0
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+tools/call	web_search_prime	{"location":"us","search_query":"SQLite window functions"}	Bearer sample-key
+tools/call	web_search_prime	{"search_query":"walnut trees"}	Bearer sample-key
+agent-one	a	"\"[{\\\"title\\\": \\\"Walnut trees\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"About walnuts.\\\"}, {\\\"title\\\": \\\"Again\\\", \\\"link\\\": \\\"https://a.test/1\\\", \\\"content\\\": \\\"Copy.\\\"}, {\\\"title\\\": \\\"Oak trees\\\", \\\"link\\\": \\\"https://b.test/2\\\", \\\"content\\\": \\\"About oaks.\\\"}]\""
+agent-two	b0	error: skill zai-search has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='zai-search'
+agent-two	b1	[1] body
+Call the tool in Lua. Replace the query:\nlocal r = walnut.mcp('zai-search', 'web_search_prime', { search_query = 'SQLite window functions', location = 'us' })\nlocal v = r.content[1].text\nfor _ = 1, 3 do\n  if type(v) == 'string' then\n    local ok, decoded = pcall(walnut.json_decode, v)\n    if ok then v = decoded end\n  end\nend\nlocal out = {}\nfor i, hit in ipairs(type(v) == 'table' and v or {}) do\n  out[i] = { title = hit.title, link = hit.link, content = type(hit.content) == 'string' and hit.content:sub(1, 500) or hit.content }\nend\nreturn #out > 0 and out or v\nlocation selects the region of the search. Z.ai uses cn when you omit it. Use us when the user is outside China.\nThe result is an array with title, link and content for each page, or lines with Title: and URL:.\nThe list keeps the first 500 characters of each page. Walnut cuts a longer result.\nA result that starts with MCP error -429 means that the plan has no search credits. Tell the user and stop.\nOne search costs 1.2 credits of the plan, so write a specific query.\nThis server has no fetch tool and no resources. Fetch each page that you cite with one Python step with only this line. Replace the example URL with a link of the list:\nrequest("fetch_source", {"url": "https://sqlite.org/windowfunctions.html"})\nCheck each claim against the text of the page.
+agent-two	b2	[{"content":"About walnuts.","link":"https://a.test/1","title":"Walnut trees"},{"content":"Copy.","link":"https://a.test/1","title":"Again"},{"content":"About oaks.","link":"https://b.test/2","title":"Oak trees"}]
+agent-two	b3	"MCP error -429: {\"error\":{\"code\":\"1310\",\"message\":\"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-23 20:11:32\"}}"
+agent-three	c	error: search_model names the MCP server zai-search. The model calls its search tool in code: in Lua walnut.mcp('zai-search', 'TOOL', {...}), in Python mcp('zai-search', 'TOOL', {...}). Read the tool names and the arguments in _mcp_tools WHERE server='zai-search'
+agent-four	d	error: unknown tool nope on zai-search. Check _mcp_tools or ask the owner to run walnut mcp refresh zai-search
+agent-five	e	{"err":"unknown tool nope on zai-search. Check _mcp_tools or ask the owner to run walnut mcp refresh zai-search","ok":false}
+mcp	zai-search.web_search_prime	3
+zai-search	{"Authorization":"Bearer {{secret:zai_key}}"}	allow	1	search
+zai-search	1	1
+search_model	mcp:zai-search
 zai_key

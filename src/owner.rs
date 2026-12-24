@@ -24,9 +24,6 @@ fn config(db: &Connection, args: &[String]) -> Result<()> {
             .iter()
             .find(|(name, _, _)| name == k)
             .ok_or_else(|| unknown(k))?;
-        if k == "search_args" && !v.is_empty() && !store::is_json_object(db, v).unwrap_or(false) {
-            return Err("search_args must be a JSON object".into());
-        }
         let value = if *numeric {
             let number = if k == "sql_timeout" {
                 v.parse::<f64>().ok().filter(|n| {

@@ -132,6 +132,22 @@ pub fn last_ok() -> bool {
     LAST_OK.with(|c| c.get())
 }
 
+fn cut_note(db: &Connection, output: String) -> Result<String> {
+    let limit = store::cfg(db, "max_chars", 8000)?.max(0) as usize;
+    let total = output.chars().count();
+    let width = format!("\n[Cut: {limit} of {total} characters. Narrow the output.]")
+        .chars()
+        .count();
+    let keep = limit.saturating_sub(width);
+    if total <= limit || keep < 100 {
+        return Ok(output);
+    }
+    Ok(format!(
+        "{}\n[Cut: {keep} of {total} characters. Narrow the output.]",
+        local::clip(&output, keep)
+    ))
+}
+
 pub fn record(
     db: &Connection,
     session: &str,
@@ -142,7 +158,7 @@ pub fn record(
 ) -> Result<i64> {
     let ok = result.is_ok();
     set_last_ok(ok);
-    let output = result.unwrap_or_else(|e| format!("error: {e}"));
+    let output = cut_note(db, result.unwrap_or_else(|e| format!("error: {e}")))?;
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(

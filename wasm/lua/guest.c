@@ -578,6 +578,18 @@ static const char *SHIM_LUA =
 "end\n"
 "function walnut.rand_u64()\n"
 "  return check_err(walnut.effect({ kind = 'rand_u64' })).value\n"
+"end\n"
+"function walnut.host(operation, arguments)\n"
+"  local req = { kind = 'host_call', operation = operation }\n"
+"  if arguments ~= nil then req.arguments = arguments end\n"
+"  return check_err(walnut.effect(req))\n"
+"end\n"
+"function walnut.mcp(server, tool, arguments)\n"
+"  local args = { server = server, tool = tool, arguments = arguments or {} }\n"
+"  return walnut.host('mcp_call', args)\n"
+"end\n"
+"function walnut.mcp_read(server, uri)\n"
+"  return walnut.host('mcp_read', { server = server, uri = uri })\n"
 "end\n";
 
 static StrBuf g_print_buf = { NULL, 0, 0 };

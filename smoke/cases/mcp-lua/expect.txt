@@ -1,0 +1,32 @@
+result	f1	8000 chars, head "ababa, tail bababa
+[Cut: 7948 of 10002 characters. Narrow the output.]
+result	c1	{"content":[{"text":"5","type":"text"}],"structuredContent":{"result":5}}
+result	c2	{"content":[{"text":"no such record: k1","type":"text"}],"isError":true}
+result	c3	{"err":{"content":[{"text":"no such record: k1","type":"text"}],"isError":true},"ok":true}
+result	c4	{"contents":[{"mimeType":"text/plain","text":"stub readme","uri":"stub://readme"}]}
+result	c5	{"contents":[{"mimeType":"text/plain","text":"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789","uri":"stub://big"}]}
+result	d1	error: MCP server stub is not attached to this chat. Ask the user to run /mcp stub
+result	d2	{"err":"MCP server stub is not attached to this chat. Ask the user to run /mcp stub","ok":false}
+model	gpt-6.2-sol
+model	gpt-6.2-sol
+mcp	stub.add
+model	gpt-6.2-sol
+mcp	stub.fail
+model	gpt-6.2-sol
+mcp	stub.fail
+model	gpt-6.2-sol
+mcp	stub.stub://readme
+model	gpt-6.2-sol
+mcp	stub.stub://big
+model	gpt-6.2-sol
+model	gpt-6.2-sol
+model	gpt-6.2-sol
+model	gpt-6.2-sol
+2	c1	1	host_call	1
+2	c2	1	host_call	1
+2	c3	1	host_call	1
+2	c4	1	host_call	1
+2	c5	1	host_call	1
+24	d1	1	host_call	0
+24	d2	1	host_call	0
+agent-mcp	stub	1

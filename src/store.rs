@@ -135,7 +135,7 @@ pub fn add_column(db: &Connection, table: &str, def: &str) -> Result<()> {
 }
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
-pub const SCHEMA_VERSION: i64 = 32;
+pub const SCHEMA_VERSION: i64 = 33;
 
 #[derive(Deserialize)]
 struct Seeds {
