@@ -1239,7 +1239,10 @@ pub fn search(db: &Connection, target: &str, query: &str) -> Result<Vec<Vec<Stri
         )
         .optional()?
         .ok_or_else(|| format!("MCP {server} has no search tool {tool} with a text argument"))?;
-    let arguments: String = db.scalar("SELECT json_object(?,?)", [&field, query])?;
+    let arguments: String = db.scalar(
+        "SELECT json_patch(coalesce((SELECT nullif(v,'') FROM _config WHERE k='search_args'),'{}'),json_object(?,?))",
+        [&field, query],
+    )?;
     let result = call(db, server, tool, &arguments)?;
     let mut texts: Vec<String> = db.column(
         "SELECT json(?1->'structuredContent') WHERE json_type(?1,'$.structuredContent') IS NOT NULL

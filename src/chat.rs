@@ -475,6 +475,22 @@ fn available(db: &Connection) -> Result<Vec<String>> {
     Ok(found)
 }
 
+fn resumes(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let line = line.trim_matches(|c: char| !c.is_alphanumeric());
+    matches!(
+        line,
+        "continue"
+            | "continue now"
+            | "please continue"
+            | "resume"
+            | "go on"
+            | "keep going"
+            | "retry"
+            | "try again"
+    )
+}
+
 fn choose<'a>(title: &str, options: &[(&'a str, &str)], default: &str) -> Result<Option<&'a str>> {
     let labels: Vec<&str> = options.iter().map(|&(_, label)| label).collect();
     let marked = options
@@ -708,6 +724,14 @@ impl Chat<'_> {
             MUTED,
             &format!("  {}", terminal::stats(&self.db, turn)?.usage),
         );
+        for (count, error) in self.db.tuples::<(i64, String)>(
+            "SELECT count(*),coalesce(t.error,'no details') FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget
+             WHERE b.scope=? AND t.state='failed' GROUP BY 2 ORDER BY min(t.id)",
+            [format!("turn:{turn}")],
+        )? {
+            let unit = if count == 1 { "agent" } else { "agents" };
+            terminal::wrapped(GOLD, &format!("{count} {unit} failed · {error}"));
+        }
         println!();
         crate::outbox::deliver(&self.db)?;
         Ok(0)
@@ -1358,12 +1382,15 @@ impl Chat<'_> {
             {
                 say(GOLD, "  Unknown command · /help lists commands");
             }
+            _ if resumes(line) && self.open_turn()?.is_some() && !self.running()? => {
+                self.work(None)?;
+            }
             _ if self.open_turn()?.is_some() => say(
                 GOLD,
                 if self.running()? {
                     RUNNING
                 } else {
-                    "  Use /resume for unfinished work or /new for a fresh chat."
+                    "  Type continue for unfinished work or /new for a fresh chat."
                 },
             ),
             _ => {

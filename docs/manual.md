@@ -1558,6 +1558,7 @@ with the list of settings.
 | `model` | `gpt-6.2-sol` | Main model |
 | `luna` | `gpt-6-luna` | Decision model |
 | `search_model` | empty | Model or MCP search tool for web search. Empty uses the main model |
+| `search_args` | empty | JSON object with more arguments for an MCP search tool, such as `{"location":"us"}` |
 | `route` | `1` | Ask Luna to select effort and relevant context |
 | `direct` | `1` | Verified skill without the main model: `0` off, `1` record only, `2` answer |
 | `luna_review` | `1` | Check substantive drafts and ask for changes up to two times |
@@ -1639,7 +1640,9 @@ Luna needs a `/decisions` endpoint. If no provider has one, set `route`,
 select **Web search**, then **Z.ai Coding Plan search**, to use the search
 of that plan with the saved key. For a different server, add it with
 `walnut mcp add`, then select its tool in the same menu. You can also run
-`walnut config search_model mcp:SERVER/TOOL`. Your selection permits
+`walnut config search_model mcp:SERVER/TOOL`. The Z.ai option
+sets the region `us`, which is each region outside China. To change it, set
+`search_args`. Your selection permits
 Walnut to send each search query to that server. Check that the terms of your plan
 permit Walnut.
 

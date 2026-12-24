@@ -17,7 +17,8 @@ pub fn configured(db: &Connection) -> Result<String> {
     )?)
 }
 
-pub const LIMIT: &str = "Add credits, wait for the reset or switch /model, then run /resume.";
+pub const LIMIT: &str =
+    "Add credits, wait for the reset or choose another model in /providers, then run /resume.";
 
 fn outcome(status: u16, text: &str) -> u16 {
     #[derive(deser::Deserialize)]

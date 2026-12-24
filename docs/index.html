@@ -400,7 +400,7 @@ walnut import data/expenses.csv</code></pre>
 <summary>Continue unfinished work</summary>
 <p>An interrupt or a crash can leave a turn open. After an interrupt, Walnut shows <code>Interrupted · press Ctrl+C again within 2 seconds to exit · /resume for unfinished work</code>. At the next start, it shows <code>Unfinished turn · /resume to continue</code>. Type <code>/resume</code> to continue the turn.</p>
 <p>If another process runs the turn or its delegated tasks, Walnut shows <code>Running in another process · /new for a separate chat</code>. Let that process finish, or type <code>/new</code>.</p>
-<p>If you type a new message while a turn is open, Walnut does not run it. If no other process runs the turn, it shows <code>Use /resume for unfinished work or /new for a fresh chat</code>.</p>
+<p>If you type a new message while a turn is open, Walnut does not run it. If no other process runs the turn, it shows <code>Type continue for unfinished work or /new for a fresh chat</code>.</p>
 <p>After a restart, use <code>/resume</code> in the original folder and approve local access again. A start with <code>--allow-local</code> gives the resumed turn local access at once. For a named run, add <code>--allow-local</code> to the resume command. If the original folder is unknown or has changed, start a new turn.</p>
 <p>Walnut can take over a lease early if it verifies that the owner exited on the same boot and in the same process namespace. Otherwise, <code>session busy</code> shows the remaining time. Retry after expiry. The bulk command <code>walnut resume</code> returns 3 for busy or paused turns and 1 on error.</p>
 </details>

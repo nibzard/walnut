@@ -298,6 +298,12 @@ impl Chat<'_> {
             } else {
                 source.to_string()
             };
+            let args = if target.starts_with(&format!("mcp:{}/", ZAI_SEARCH.0)) {
+                r#"{"location":"us"}"#
+            } else {
+                ""
+            };
+            self.set("search_args", args)?;
             self.set(role, &target)?;
             say(GREEN, &format!("  {}", self.role_label(role)?));
             return Ok(());

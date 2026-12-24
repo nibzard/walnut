@@ -240,6 +240,11 @@
       false
     ],
     [
+      "search_args",
+      "",
+      false
+    ],
+    [
       "route",
       "1",
       true

@@ -50,7 +50,8 @@ The owner ran live chat turns with `glm-5.4`.
   blocked GLM on the same plan. One run had 89 searches. Nine results were
   empty, and one search had a server error.
 - The live schema gives `cn` as the default `location`. It gives `us` for
-  users outside China. Walnut does not send this argument.
+  users outside China. The Z.ai option in `/providers` sets `search_args` to
+  `{"location":"us"}`. No live search has used this value.
 - That run used five workers on `openai/gpt-6-luna` through `/responses`. All
   five finished. It used 2.97 million tokens, and 87% were cached.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends

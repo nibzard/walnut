@@ -1104,7 +1104,7 @@ pub struct Stats {
 pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
     let tasks = db
         .tuples(
-            "SELECT t.id,t.agent,t.state,t.task,
+            "SELECT t.id,t.agent,t.state,CASE t.state WHEN 'failed' THEN coalesce(t.error,t.task) ELSE t.task END,
                     coalesce(nullif(t.model,''),nullif((SELECT v FROM _config WHERE k='team_model'),''),''),
                     coalesce((SELECT group_concat(needs) FROM _team_dependencies WHERE task=t.id),'')
              FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE b.scope=? ORDER BY t.id",
@@ -1127,8 +1127,16 @@ pub fn stats(db: &Connection, turn: i64) -> Result<Stats> {
     if !tasks.is_empty() {
         tokens.push_str(&format!(" ({} orchestrator)", comma(parent_tokens)));
     }
+    let failed = tasks
+        .iter()
+        .filter(|task: &&(i64, String, String, String, String, String)| task.2 == "failed")
+        .count();
+    let mut agents = count(tasks.len() as i64, "agent");
+    if failed > 0 {
+        agents.push_str(&format!(" ({failed} failed)"));
+    }
     let mut parts = vec![
-        count(tasks.len() as i64, "agent"),
+        agents,
         count(calls, "call"),
         tokens,
         format!("{} cached · {} uncached", comma(cached), comma(uncached)),

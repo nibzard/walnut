@@ -1,3 +1,3 @@
 2
-error	{"error":"You have no credits remaining (HTTP 429 · credit_balance_exhausted). Add credits, wait for the reset or switch /model, then run /resume."}
+error	{"error":"You have no credits remaining (HTTP 429 · credit_balance_exhausted). Add credits, wait for the reset or choose another model in /providers, then run /resume."}
 end	{"answer":"Resumed cleanly."}
