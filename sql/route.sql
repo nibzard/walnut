@@ -27,7 +27,10 @@ WITH selected AS (
   WHERE NOT EXISTS(SELECT 1 FROM _config WHERE k='team_model' AND nullif(trim(v),'') IS NOT NULL)
 ), plan AS (
   SELECT min(32,max(1,coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_workers'),workers))) AS workers,
-    coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_max_agents'),agents) AS max_agents,
+    coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_max_agents'),
+      CASE WHEN coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_swarm_max_agents'),0)>0
+        THEN min(agents,(SELECT CAST(v AS INTEGER) FROM _config WHERE k='team_swarm_max_agents'))
+        ELSE agents END) AS max_agents,
     coalesce((SELECT nullif(trim(v),'') FROM _config WHERE k='team_model'),(SELECT name FROM tier
       WHERE nullif(trim(name),'') IS NOT NULL AND (nullif(trim((SELECT v FROM _config WHERE k='team_models')),'') IS NULL
         OR instr(','||replace((SELECT v FROM _config WHERE k='team_models'),' ','')||',', ','||name||',')>0))) AS model

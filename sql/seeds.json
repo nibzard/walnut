@@ -225,6 +225,11 @@
       false
     ],
     [
+      "team_swarm_max_agents",
+      "",
+      false
+    ],
+    [
       "team_models",
       "",
       false

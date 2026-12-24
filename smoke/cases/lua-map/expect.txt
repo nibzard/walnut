@@ -1,0 +1,9 @@
+0	1	{"id":1,"total_docs":6,"words":6}
+1	1	{"id":2,"total_docs":6,"words":4}
+2	1	{"id":3,"total_docs":6,"words":4}
+3	1	{"id":4,"total_docs":6,"words":4}
+4	1	{"id":5,"total_docs":6,"words":5}
+5	1	{"id":6,"total_docs":6,"words":4}
+map-query	{"actors":6,"ok":6,"errors":0,"threads":4,"table":"scored","sample":[{"id":1,"total_docs":6,"words":6},{"id":2,"total_docs":6,"words":4},{"id":3,"total_docs":6,"words":4},{"id":4,"total_docs":6,"words":4},{"id":5,"total_docs":6,"words":5}]}
+map-items	{"actors":2,"ok":2,"errors":0,"threads":2,"truncated":false,"results":[30,70]}
+map-bad-table	error: table must be an ASCII identifier without a leading underscore and not outbox

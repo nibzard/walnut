@@ -4,7 +4,8 @@
 4	agent-plain	5	2	NULL	NULL	NULL	NULL
 5	agent-bg	64	2	fleet	16	64	gpt-5-nano
 6	agent-overrides	64	2	fleet	8	64	worker-default
-7	agent-cap	5	2	fleet	8	5	worker-default
+7	agent-ceiling	25	2	massive	8	25	worker-default
+8	agent-cap	5	2	fleet	8	5	worker-default
 1	gpt-5-nano	done	2
 2	gpt-5-nano	done	12
 3	NULL	done	1
@@ -12,7 +13,8 @@
 4	NULL	done	2
 5	gpt-5-nano	done	6
 6	worker-default	done	12
-7	worker-default	done	3
+7	worker-default	done	2
+8	worker-default	done	3
 1	gpt-5-nano	2
 2	gpt-5-nano	12
 3	gpt-5-nano	20
@@ -20,9 +22,11 @@
 4	gpt-6.2-sol	2
 5	gpt-5-nano	6
 6	worker-default	12
-7	worker-default	3
+7	worker-default	2
+8	worker-default	3
 agent-bg	The swarm profile for this turn permits up to 64 agents, 16	Default worker model: gpt-5-nano.
 agent-cap	The swarm profile for this turn permits up to 5 agents, 8	Default worker model: worker-default.
+agent-ceiling	The swarm profile for this turn permits up to 25 agents, 8	Default worker model: worker-default.
 agent-fleet	The swarm profile for this turn permits up to 64 agents, 16	Default worker model: gpt-5-nano.
 agent-massive	The swarm profile for this turn permits up to 1000 agents, 32	Default worker model: gpt-5-nano.
 agent-overrides	The swarm profile for this turn permits up to 64 agents, 8	Default worker model: worker-default.
@@ -34,4 +38,6 @@ Fan out twenty checks.	effort,delegation,swarm,worker,skill
 Read two settings without a swarm.	effort,delegation,swarm,worker,skill
 Queue six probes for later.	effort,delegation,swarm,worker,skill
 Audit the ledgers with my settings.	effort,delegation,swarm,skill
-Count three ledgers under my cap.	effort,delegation,swarm
+Scan under the swarm ceiling.	effort,delegation,swarm
+Count three ledgers under my cap.	effort,delegation,swarm,skill
+10

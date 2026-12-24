@@ -14,3 +14,4 @@ SELECT DISTINCT who,
 FROM parents WHERE c LIKE '%Turn permissions%' ORDER BY who;
 SELECT r.value->>'$.body.input', (SELECT group_concat(q.value->>'name', ',') FROM json_each(r.value,'$.body.questions') q)
 FROM json_each(walnut_requests()) r WHERE r.value->>'path'='/decisions' AND json_array_length(r.value->>'$.body.questions')>2 ORDER BY r.key;
+SELECT count(*) FROM json_each(walnut_requests()) r WHERE r.value->>'path'='/decisions';
