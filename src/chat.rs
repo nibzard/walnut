@@ -1285,12 +1285,16 @@ impl Chat<'_> {
                 let changes: i64 = self
                     .db
                     .scalar("SELECT count(*) FROM _undo WHERE turn=?", [turn])?;
+                let files: String = self.db.scalar(
+                    "SELECT coalesce(', including local files: '||group_concat(DISTINCT root||'/'||file),'') FROM _local_edits WHERE turn=?",
+                    [turn],
+                )?;
                 if changes == 0 {
                     println!("  Nothing to undo.");
                 } else if local::with(|a| a.permissions.contains("yolo"))
                     || answer(
                         &format!(
-                            "  Undo {changes} SQLite and /workspace changes from turn {}? [Y/n/yolo] > ",
+                            "  Undo {changes} changes from turn {}{files}? [Y/n/yolo] > ",
                             turn.unwrap_or_default()
                         ),
                         &[],

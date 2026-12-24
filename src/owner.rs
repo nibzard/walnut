@@ -1,7 +1,7 @@
 use crate::store::{CHAT_USER, Query};
 use crate::terminal::Output;
 use crate::{Result, local, store};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -213,12 +213,28 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
             .into());
         }
     }
+    let newer = tx
+        .tuple::<(i64, String)>(
+            "SELECT l.turn,l.file FROM _local_edits l JOIN _local_edits m ON l.root=m.root AND l.file=m.file AND l.id>m.id
+             WHERE m.turn=?1 AND l.turn<>?1 ORDER BY l.id DESC LIMIT 1",
+            [turn],
+        )
+        .optional()?;
+    if let Some((other, file)) = newer {
+        return Err(format!(
+            "turn {other} changed {file} after turn {}. Undo turn {other} first.",
+            turn.unwrap_or_default()
+        )
+        .into());
+    }
     let mut blobs = Vec::new();
+    let mut edits = Vec::new();
     let mut done = 0usize;
     let mut left = Vec::new();
     for (id, sql) in &rows {
         match target(sql) {
             Some((table, row)) if table == "fs_blobs" && sql.starts_with("DELETE") => blobs.push(row),
+            Some((table, row)) if table == "_local_edits" => edits.push((*id, row, sql)),
             Some((table, row))
                 if table == "outbox"
                     && sql.starts_with("DELETE")
@@ -247,6 +263,15 @@ pub fn undo(db: &mut Connection, requested: Option<i64>) -> Result<(Option<i64>,
             [row],
         )?;
         done += 1;
+    }
+    for (id, row, sql) in edits {
+        match local::revert(&tx, row) {
+            Ok(()) => {
+                tx.execute(sql, [])?;
+                done += 1;
+            }
+            Err(e) => left.push((id, e.to_string())),
+        }
     }
     if left.is_empty() {
         tx.execute("DELETE FROM _undo WHERE turn=?", [turn])?;

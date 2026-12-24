@@ -412,9 +412,13 @@ fn safe_read() -> OFlags {
 }
 
 fn open_parts(parts: &[&str]) -> Result<OwnedFd> {
+    open_from(".", parts)
+}
+
+fn open_from(root: &str, parts: &[&str]) -> Result<OwnedFd> {
     let mut fd = fs::openat(
         CWD,
-        ".",
+        root,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -922,8 +926,115 @@ fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
     Ok((Some(String::from_utf8(data)?), info.st_mode as u32 & 0o777))
 }
 
+pub struct Edit {
+    root: String,
+    file: String,
+    before: Option<String>,
+    after: String,
+}
+
+impl Edit {
+    pub fn record(&self, db: &mut rusqlite::Connection, turn: i64) -> Result<i64> {
+        let tx = db.immediate()?;
+        tx.execute(
+            "INSERT INTO _local_edits(turn,root,file,before,after_sha256) VALUES(?,?,?,?,?)",
+            rusqlite::params![
+                turn,
+                self.root,
+                self.file,
+                self.before,
+                crate::sha256(self.after.as_bytes())
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        crate::undo::record(&tx, turn, &inverse(id))?;
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+fn inverse(id: i64) -> String {
+    format!("DELETE FROM \"_local_edits\" WHERE id = {id}")
+}
+
+pub fn forget_edit(db: &mut rusqlite::Connection, id: i64) -> Result<()> {
+    let tx = db.immediate()?;
+    tx.execute("DELETE FROM _undo WHERE sql=?", [inverse(id)])?;
+    tx.execute(&inverse(id), [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn revert(db: &rusqlite::Connection, id: i64) -> Result<()> {
+    let (root, file, before, after) = db.tuple::<(String, String, Option<String>, String)>(
+        "SELECT root,file,before,after_sha256 FROM _local_edits WHERE id=?",
+        [id],
+    )?;
+    (|| -> Result<()> {
+        let all = parts(&file)?;
+        let (name, folders) = all.split_last().ok_or("missing file name")?;
+        let parent = open_from(&root, folders)?;
+        let (now, mode) = current(&parent, name)?;
+        if now.as_ref().map(|text| crate::sha256(text.as_bytes())) != Some(after) {
+            return if now == before {
+                Ok(())
+            } else {
+                Err("the file changed after the edit".into())
+            };
+        }
+        match &before {
+            Some(text) => {
+                let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
+                replace(&parent, name, &token, &now, text, mode)
+            }
+            None => fs::unlinkat(&parent, *name, AtFlags::empty())
+                .map_err(|e| std::io::Error::from(e).into()),
+        }
+    })()
+    .map_err(|e| format!("{root}/{file}: {e}").into())
+}
+
+fn replace(
+    parent: &OwnedFd,
+    name: &str,
+    token: &str,
+    before: &Option<String>,
+    after: &str,
+    mode: u32,
+) -> Result<()> {
+    let tmp = format!(".walnut-{token}");
+    let fd = fs::openat(
+        parent,
+        tmp.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(std::io::Error::from)?;
+    let result = (|| -> Result<()> {
+        let mut file = File::from(fd);
+        file.write_all(after.as_bytes())?;
+        fs::fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(std::io::Error::from)?;
+        fs::fsync(&file).map_err(std::io::Error::from)?;
+        if current(parent, name)? != (before.clone(), mode) {
+            return Err("file changed during approval".into());
+        }
+        if before.is_none() {
+            fs::linkat(parent, tmp.as_str(), parent, name, AtFlags::empty())
+        } else {
+            fs::renameat(parent, tmp.as_str(), parent, name)
+        }
+        .map_err(std::io::Error::from)?;
+        Ok(())
+    })();
+    match fs::unlinkat(parent, tmp.as_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => (),
+        Err(e) => return Err(std::io::Error::from(e).into()),
+    }
+    result
+}
+
 pub fn edit_local(
-    approve: &mut dyn FnMut(&str) -> Result<bool>,
+    approve: &mut dyn FnMut(&str, &Edit) -> Result<bool>,
     path: &str,
     old: &str,
     new: &str,
@@ -957,42 +1068,27 @@ pub fn edit_local(
     if before.as_deref() == Some(after.as_str()) || after.contains('\0') {
         return Err("give a text change".into());
     }
-    let cwd = std::env::current_dir()?;
-    if !approve(&format!(
-        "Write {path:?} in {cwd:?}\nReplace {old:?}\nWith {new:?}"
-    ))? {
+    let (root, _, _) = self::root()?;
+    let edit = Edit {
+        root,
+        file: all.join("/"),
+        before,
+        after,
+    };
+    if !approve(
+        &format!(
+            "Write {path:?} in {:?}\nReplace {old:?}\nWith {new:?}",
+            edit.root
+        ),
+        &edit,
+    )? {
         return denied("edit declined");
     }
-    let tmp = format!(".walnut-{token}");
-    let fd = fs::openat(
-        &parent,
-        tmp.as_str(),
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )
-    .map_err(std::io::Error::from)?;
-    let result = (|| -> Result<()> {
-        let mut file = File::from(fd);
-        file.write_all(after.as_bytes())?;
-        fs::fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(std::io::Error::from)?;
-        fs::fsync(&file).map_err(std::io::Error::from)?;
-        if current(&parent, name)? != (before.clone(), mode) {
-            return Err("file changed during approval".into());
-        }
-        if before.is_none() {
-            fs::linkat(&parent, tmp.as_str(), &parent, name, AtFlags::empty())
-        } else {
-            fs::renameat(&parent, tmp.as_str(), &parent, name)
-        }
-        .map_err(std::io::Error::from)?;
-        Ok(())
-    })();
-    match fs::unlinkat(&parent, tmp.as_str(), AtFlags::empty()) {
-        Ok(()) | Err(Errno::NOENT) => (),
-        Err(e) => return Err(std::io::Error::from(e).into()),
-    }
-    result?;
-    Ok(format!("Saved {path}"))
+    replace(&parent, name, token, &edit.before, &edit.after, mode)?;
+    Ok(format!(
+        "Saved {path}{}",
+        crate::syntax::note(name, edit.before.as_deref(), &edit.after)
+    ))
 }
 
 pub fn repository_available() -> bool {

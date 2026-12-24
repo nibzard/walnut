@@ -1,0 +1,186 @@
+{
+ "replies": [
+  {
+   "id": "table",
+   "exec": {
+    "language": "sql",
+    "code": "CREATE TABLE claims(id INTEGER PRIMARY KEY); INSERT INTO claims VALUES(1)"
+   }
+  },
+  {
+   "id": "first",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"alpha\", \"new\": \"beta\"})"
+   }
+  },
+  {
+   "id": "second",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"beta\", \"new\": \"gamma\"})"
+   }
+  },
+  {
+   "id": "create",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"fresh.txt\", \"old\": \"\", \"new\": \"made\\n\"})"
+   }
+  },
+  {
+   "text": "one"
+  },
+  {
+   "id": "reverted",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"cat sub/notes.txt; stat -c %a sub/notes.txt; ls; $BINARY sql \\\"select count(*) from sqlite_schema where name='claims'\\\"\"]})"
+   }
+  },
+  {
+   "text": "two"
+  },
+  {
+   "id": "older",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"alpha\", \"new\": \"beta\"})"
+   }
+  },
+  {
+   "text": "three"
+  },
+  {
+   "id": "newer",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"beta\", \"new\": \"gamma\"})"
+   }
+  },
+  {
+   "text": "four"
+  },
+  {
+   "id": "order",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"$BINARY undo 30 2>&1; cat sub/notes.txt; cd / && $BINARY undo && $BINARY undo; cat \\\"$OLDPWD/sub/notes.txt\\\"\"]})"
+   }
+  },
+  {
+   "text": "five"
+  },
+  {
+   "id": "mine",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"alpha\", \"new\": \"beta\"})"
+   }
+  },
+  {
+   "id": "yours",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {\"argv\": [\"sh\", \"-c\", \"echo mine >> sub/notes.txt\"]})"
+   }
+  },
+  {
+   "text": "six"
+  },
+  {
+   "id": "private",
+   "exec": {
+    "language": "reads",
+    "code": "SELECT before FROM _local_edits"
+   }
+  },
+  {
+   "text": "seven"
+  },
+  {
+   "id": "declined",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"beta\", \"new\": \"gamma\"})"
+   }
+  },
+  {
+   "id": "missing",
+   "exec": {
+    "language": "python",
+    "code": "request('edit_local', {\"path\": \"sub/notes.txt\", \"old\": \"nowhere\", \"new\": \"gamma\"})"
+   }
+  },
+  {
+   "text": "eight"
+  }
+ ],
+ "turns": [
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "contains": [
+    "undid turn 2: "
+   ]
+  },
+  {
+   "prompt": "Check.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Edit again.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Undo.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "args": [
+    "undo"
+   ],
+   "status": 1,
+   "error_contains": [
+    "sub/notes.txt: the file changed after the edit"
+   ]
+  },
+  {
+   "prompt": "Read.",
+   "flags": [
+    "--yolo"
+   ]
+  },
+  {
+   "prompt": "Edit.",
+   "flags": [
+    "--allow-local"
+   ]
+  }
+ ]
+}

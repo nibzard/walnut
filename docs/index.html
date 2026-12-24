@@ -251,7 +251,7 @@
 <li>It runs on Linux only.</li>
 <li>It needs an OpenAI key and network access. Each turn uses tokens.</li>
 <li>It can be wrong. Check important results before you use them.</li>
-<li>Its undo reverses changes in the workspace database, also in the files of <code>/workspace</code>. Commands, edits of your local files, and sent webhooks stay.</li>
+<li>Its undo reverses changes in the workspace database, also in the files of <code>/workspace</code>. It also reverses the edits that the model made to your local files. Commands and sent webhooks stay.</li>
 <li>Its sessions are not a security boundary. Use a separate workspace file for work that you do not trust.</li>
 <li>Its commands run with the permissions of your account.</li>
 <li>Its MCP servers also run with the permissions of your account. The results go to the model.</li>
@@ -522,7 +522,7 @@ walnut import data/expenses.csv</code></pre>
 </div>
 <aside class="callout caution">
 <p class="callout-title">Caution</p>
-<p>A command runs with the permissions of your account. Walnut cannot undo a command or a file edit. Check the result after you interrupt Walnut.</p>
+<p>A command runs with the permissions of your account. Walnut cannot undo a command. <code>walnut undo</code> reverses a file edit. Check the result after you interrupt Walnut.</p>
 </aside>
 <details>
 <summary>Read a local file from a Python script</summary>
@@ -959,9 +959,10 @@ walnut backup backups/walnut-2026-12-13.db</code></pre>
 </ol>
 <p>Walnut keeps managed backups beside the workspace, for example in <code>alpha.db.backups/</code>. Protect these copies. They can contain secrets. Review restored schedules and pending work before restarting workers. External actions can run again.</p>
 <p>Undo reverses inserts, updates, and deletes in the tables of the workspace. It also reverses the changes of the files in <code>/workspace</code>. Your own commands <code>walnut fs write</code>, <code>walnut fs rm</code>, <code>walnut fs import</code>, and <code>walnut import</code> record their changes in the same way. Each command gets its own turn number. <code>walnut undo</code> without a turn number uses the latest turn with changes. This can be the turn of one of these commands. Undo also removes a <a href="#paste-a-file">pasted file</a> of the turn with its table and its artifact. A pasted table is a pasted file.</p>
+<p>Undo also reverses the edits that the model made to your local files. If a file changed after the edit, Walnut keeps the file and reports it.</p>
 <p>Undo does not reverse these:</p>
 <ul>
-<li>Commands, and edits of your local files.</li>
+<li>Commands, and the local files that a command changes.</li>
 <li>Webhooks that Walnut sent.</li>
 <li><code>DROP</code> and <code>ALTER</code>. Walnut reports them as not undoable.</li>
 </ul>

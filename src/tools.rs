@@ -1028,7 +1028,27 @@ impl<'a> Local<'a> {
                 };
                 let (path, old, new) = (text("path")?, text("old")?, text("new")?);
                 let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
-                local::edit_local(&mut |text| approve(db, text), &path, &old, &new, &token)
+                let mut main = crate::wasm::branch::is_branch(db)
+                    .then(crate::store::open)
+                    .transpose()?;
+                let mut saved = None;
+                let result = local::edit_local(
+                    &mut |text, edit| {
+                        if !approve(db, text)? {
+                            return Ok(false);
+                        }
+                        saved = Some(edit.record(main.as_mut().unwrap_or(db), self.turn)?);
+                        Ok(true)
+                    },
+                    &path,
+                    &old,
+                    &new,
+                    &token,
+                );
+                if let (Err(_), Some(id)) = (&result, saved) {
+                    local::forget_edit(main.as_mut().unwrap_or(db), id)?;
+                }
+                result
             }
             "command" => {
                 fields(db, args, &["argv"], &[])?;

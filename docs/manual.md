@@ -154,7 +154,7 @@ Inside the chat, these commands are available:
 | `/wasm [SUBCMD]` | Inspect WebAssembly modules, effects, replay, and branches |
 | `/task PROMPT`, `/watch SECONDS PROMPT` | Queue one task or repeat it |
 | `/tasks`, `/result JOB`, `/cancel ID` | Review jobs, read an answer, or stop a schedule |
-| `/undo [TURN]` | Confirm a reversal of tracked changes in SQLite and `/workspace` |
+| `/undo [TURN]` | Confirm a reversal of tracked changes in SQLite, `/workspace`, and edited local files |
 | `/agents`, `/tree`, `/budget` | Inspect a team and its limits |
 | `/spawn PROMPT`, `/assign NAME PROMPT` | Queue work for a temporary or named agent |
 | `/wait ID`, `/watch task ID`, `/cancel task ID` | Process, monitor or cancel delegated work |
@@ -276,11 +276,21 @@ Read the proposed arguments or replacement text. Press Enter to proceed, or
 type `n` to deny.
 Walnut can create a text file or replace one unique passage in an existing
 file up to 1 MB. It checks for changes before replacing the file.
+`walnut undo` reverses these edits. See [Undo and back up](#undo-and-back-up).
+
+After an edit, Walnut checks the syntax of the file. It reports only
+failures to the model. JSON needs no other program. Other files need a
+program on your `PATH`: `python3` for Python, `rustfmt` for Rust, `gofmt`
+for Go, `node` for JavaScript, and `bash` for shell scripts. The check
+parses the file and does not run it. Walnut skips the check when the
+program is missing or takes more than five seconds. No report does not
+prove that the file is correct.
 
 **Commands run with your full account access.** They can read secrets,
 change files outside the folder, or access the network. Walnut sends command
 output to the model. Only approve commands you understand. The command
-timeout is 20 seconds. SQLite undo cannot reverse commands or file edits.
+timeout is 20 seconds. Undo cannot reverse commands, or the files that a
+command changes.
 If Walnut stops after approval, verify the outcome before you retry.
 
 Import a file, ask a question, and export the result:
@@ -429,6 +439,11 @@ walnut backup snapshot.db
   commands gets its own turn number. It also removes a
   [pasted file](#paste-a-file) of that turn with its table and artifact.
   Other shell commands are not tracked.
+- `undo` also reverses the edits that the model made to your local files
+  with `edit_local`. It works from any folder. It deletes a file that the
+  edit created. If a file changed after the edit, Walnut keeps the file and
+  reports it. Walnut saves the earlier text of each edited file in the
+  workspace, so backups contain it too.
 - `backup PATH` saves a consistent snapshot, even while Walnut runs.
 
 ### Start over or restore a workspace
@@ -1528,7 +1543,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut backup [PATH]` | Save a consistent SQLite snapshot |
 | `walnut backups` | List managed snapshots |
 | `walnut restore ID_OR_PATH` | Back up and restore a snapshot |
-| `walnut undo [turn]` | Reverse the tracked changes of a turn in tables and in `/workspace` |
+| `walnut undo [turn]` | Reverse the tracked changes of a turn in tables, in `/workspace`, and in edited local files |
 | `walnut fs ls`, `cat`, `write`, `rm`, `import`, `export` | Manage the files of `/workspace` |
 | `walnut wasm SUBCOMMAND` | Install CPython, run modules, replay effects, and compare candidates |
 | `walnut usage [session]` | Inspect tokens, cache hits, and time |
