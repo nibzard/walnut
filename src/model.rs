@@ -49,7 +49,10 @@ fn exhausted(text: &str) -> Option<String> {
     }
     let limit = CODE
         .captures(text)
-        .is_some_and(|c| matches!(&c[1], "1113" | "1308" | "1309" | "1310"));
+        .is_some_and(|c| matches!(&c[1], "1113" | "1308" | "1309" | "1310"))
+        || ["usage limit reached", "limit exhausted"]
+            .iter()
+            .any(|marker| text.to_lowercase().contains(marker));
     limit.then(|| {
         format!(
             "API limit reached. Wait for the reset, add credits or switch /model, then run /resume. {}",

@@ -47,6 +47,17 @@
     }
    },
    {
+    "status": 429,
+    "body": {
+     "error": {
+      "code": "rate_limit_exceeded",
+      "message": "Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 21:28:36",
+      "param": null,
+      "type": "rate_limit_exceeded"
+     }
+    }
+   },
+   {
     "body": {
      "output": [
       {
@@ -100,6 +111,11 @@
   {
    "prompt": "Three.",
    "session": "three",
+   "status": 1
+  },
+  {
+   "prompt": "Three again.",
+   "session": "live",
    "status": 1
   },
   {

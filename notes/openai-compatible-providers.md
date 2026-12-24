@@ -34,6 +34,12 @@ The owner ran live chat turns with `glm-5.4`.
 - The live `/api/v1/models` reply of about 3,100 characters has no `data`
   field. Codex uses `models` with `slug`. Walnut accepts the two formats.
   The names in the live reply are not yet confirmed.
+- A live quota error on `/api/v1` had HTTP 429, the code
+  `rate_limit_exceeded` and the text `Usage limit reached for 5 hour`. It did
+  not have the documented code 1308. The reset time had no time zone. It
+  agrees with UTC+8 only.
+- A live Luna request on OpenAI passed in the same chat, with GLM as the
+  main model.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends
   `store: false` and the full history, so it does not need state.
 - One live turn passed on `https://api.z.ai/api/v1` with `route`, `direct`
