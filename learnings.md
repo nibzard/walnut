@@ -2178,8 +2178,10 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   you can repeat an undo after a crash.
 - `undo` compares the SHA-256 digest of the file with the digest of the edit.
   It keeps a file that changed later. The inverse row then stays in `_undo`.
-- An edit in a branch changes the real file. Its undo row goes to the main
-  workspace, because a discarded branch loses its rows.
+- A branch refuses `edit_local` and `command`. A discarded branch cannot
+  discard a change of a real file.
+- `edits` changes several files with one approval. Walnut checks each edit
+  before it writes. If a write fails, it restores the files that it wrote.
 - `src/syntax.rs` parses the edited file and reports only failures. A checker
   that also fails on a valid sample is broken, and its report is dropped.
 - `node --check` reads standard input as CommonJS. Give it a file with the
@@ -2192,3 +2194,5 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   The Python deadline stops during a host call. So a long command needs no
   other limit to change.
 - A command that times out returns the last 2,000 bytes of its output.
+- A command result keeps the first 2,000 and the last 4,000 bytes. Build
+  tools print the error at the end.

@@ -276,6 +276,8 @@ Read the proposed arguments or replacement text. Press Enter to proceed, or
 type `n` to deny.
 Walnut can create a text file or replace one unique passage in an existing
 file up to 1 MB. It checks for changes before replacing the file.
+Walnut can also change several files in one step, with up to 50 edits and one
+approval. If one edit fails, Walnut restores the other files.
 `walnut undo` reverses these edits. See [Undo and back up](#undo-and-back-up).
 
 After an edit, Walnut checks the syntax of the file. It reports only
@@ -288,7 +290,8 @@ prove that the file is correct.
 
 **Commands run with your full account access.** They can read secrets,
 change files outside the folder, or access the network. Walnut sends command
-output to the model. Only approve commands you understand. A command
+output to the model. For output over 6,000 bytes, it sends the first 2,000
+bytes and the last 4,000 bytes. Only approve commands you understand. A command
 stops after 120 seconds. Change this limit with `walnut config
 command_timeout`. The model can request up to 1,800 seconds for one command,
 and the approval shows the limit. Undo cannot reverse commands, or the files that a
@@ -1314,6 +1317,8 @@ request("branch_race", {"candidates": [
 - Walnut merges row, file, and index changes against the saved copy.
   Conflicting changes to the same row or file stop the merge.
   Branches cannot merge changes to views or triggers.
+- A candidate can read local files. It cannot edit them or run commands,
+  because Walnut cannot discard those changes with the branch.
 - The workspace can have up to 128 MiB.
 - The result names the committed branch and the outcome of each candidate.
   `walnut undo TURN` reverses the commit.

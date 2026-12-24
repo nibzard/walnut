@@ -1,7 +1,0 @@
-race	error: all 1 speculative branches failed verification: [{"label":"a","ok":false,"detail":"verification requires a nonzero numeric result"}]
-cat	Exit 0
-beta
-
-2	notes.txt	alpha
-
-2	DELETE FROM "_local_edits" WHERE id = 1

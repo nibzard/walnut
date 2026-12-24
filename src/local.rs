@@ -9,7 +9,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     fs::File,
-    io::{Read, Seek, Write},
+    io::{Read, Write},
     os::{
         fd::OwnedFd,
         unix::{fs::FileExt, process::ExitStatusExt},
@@ -926,38 +926,42 @@ fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
     Ok((Some(String::from_utf8(data)?), info.st_mode as u32 & 0o777))
 }
 
-pub struct Edit {
+struct Edit {
     root: String,
     file: String,
+    parent: OwnedFd,
+    mode: u32,
     before: Option<String>,
     after: String,
 }
 
-impl Edit {
-    pub fn record(&self, db: &mut rusqlite::Connection, turn: i64) -> Result<i64> {
-        let tx = db.immediate()?;
+fn record(db: &mut rusqlite::Connection, turn: i64, edits: &[Edit]) -> Result<Vec<i64>> {
+    let tx = db.immediate()?;
+    let mut ids = Vec::new();
+    for edit in edits {
         tx.execute(
             "INSERT INTO _local_edits(turn,root,file,before,after_sha256) VALUES(?,?,?,?,?)",
             rusqlite::params![
                 turn,
-                self.root,
-                self.file,
-                self.before,
-                crate::sha256(self.after.as_bytes())
+                edit.root,
+                edit.file,
+                edit.before,
+                crate::sha256(edit.after.as_bytes())
             ],
         )?;
         let id = tx.last_insert_rowid();
         crate::undo::record(&tx, turn, &inverse(id))?;
-        tx.commit()?;
-        Ok(id)
+        ids.push(id);
     }
+    tx.commit()?;
+    Ok(ids)
 }
 
 fn inverse(id: i64) -> String {
     format!("DELETE FROM \"_local_edits\" WHERE id = {id}")
 }
 
-pub fn forget_edit(db: &mut rusqlite::Connection, id: i64) -> Result<()> {
+fn forget_edit(db: &mut rusqlite::Connection, id: i64) -> Result<()> {
     let tx = db.immediate()?;
     tx.execute("DELETE FROM _undo WHERE sql=?", [inverse(id)])?;
     tx.execute(&inverse(id), [])?;
@@ -1033,13 +1037,14 @@ fn replace(
     result
 }
 
-pub fn edit_local(
-    approve: &mut dyn FnMut(&str, &Edit) -> Result<bool>,
-    path: &str,
-    old: &str,
-    new: &str,
-    token: &str,
-) -> Result<String> {
+pub struct Change {
+    pub path: String,
+    pub old: String,
+    pub new: String,
+}
+
+fn plan(edits: &mut Vec<Edit>, root: &str, change: &Change) -> Result<()> {
+    let Change { path, old, new } = change;
     if path.starts_with('/') {
         return Err("use a relative path without hidden names or parent traversal".into());
     }
@@ -1051,44 +1056,137 @@ pub fn edit_local(
         return Err("give a visible filename and text".into());
     }
     let all = parts(path)?;
-    let parent = open_parts(&all[..all.len() - 1])?;
-    let (before, mode) = current(&parent, name)?;
-    if before.is_none() && !old.is_empty() {
+    let file = all.join("/");
+    let earlier = edits.iter().position(|edit| edit.file == file);
+    let mut edit = match earlier {
+        Some(index) => edits.remove(index),
+        None => {
+            let parent = open_parts(&all[..all.len() - 1])?;
+            let (before, mode) = current(&parent, name)?;
+            Edit {
+                root: root.into(),
+                file,
+                parent,
+                mode,
+                after: before.clone().unwrap_or_default(),
+                before,
+            }
+        }
+    };
+    let exists = earlier.is_some() || edit.before.is_some();
+    if !exists && !old.is_empty() {
         return Err("file missing".into());
     }
-    if let Some(text) = &before
-        && (old.is_empty() || text.matches(old).count() != 1)
-    {
+    if exists && (old.is_empty() || edit.after.matches(old.as_str()).count() != 1) {
         return Err("old must match exactly once in an existing file".into());
     }
-    let after = match &before {
-        None => new.to_string(),
-        Some(text) => text.replacen(old, new, 1),
+    let after = if exists {
+        edit.after.replacen(old.as_str(), new, 1)
+    } else {
+        new.clone()
     };
-    if before.as_deref() == Some(after.as_str()) || after.contains('\0') {
+    if exists && edit.after == after || after.contains('\0') {
         return Err("give a text change".into());
     }
+    if after.len() > 1_000_000 {
+        return Err("keep the file within 1 MB".into());
+    }
+    edit.after = after;
+    edits.insert(earlier.unwrap_or(edits.len()), edit);
+    Ok(())
+}
+
+fn restore(db: &mut rusqlite::Connection, ids: &[i64], written: usize) -> Result<Vec<String>> {
+    let mut left = Vec::new();
+    for (index, id) in ids.iter().enumerate().rev() {
+        if index < written
+            && let Err(e) = revert(db, *id)
+        {
+            left.push(e.to_string());
+            continue;
+        }
+        forget_edit(db, *id)?;
+    }
+    Ok(left)
+}
+
+pub fn edit_local(
+    db: &mut rusqlite::Connection,
+    turn: i64,
+    approve: &mut dyn FnMut(&mut rusqlite::Connection, &str) -> Result<bool>,
+    changes: &[Change],
+) -> Result<String> {
     let (root, _, _) = self::root()?;
-    let edit = Edit {
-        root,
-        file: all.join("/"),
-        before,
-        after,
-    };
-    if !approve(
-        &format!(
-            "Write {path:?} in {:?}\nReplace {old:?}\nWith {new:?}",
-            edit.root
-        ),
-        &edit,
-    )? {
+    let several = changes.len() > 1;
+    let mut edits = Vec::new();
+    for change in changes {
+        plan(&mut edits, &root, change).map_err(|e| {
+            if several {
+                format!("{}: {e}. No file changed", change.path).into()
+            } else {
+                e
+            }
+        })?;
+    }
+    if edits
+        .iter()
+        .any(|e| e.before.as_deref() == Some(e.after.as_str()))
+    {
+        return Err("give a text change".into());
+    }
+    let text = changes
+        .iter()
+        .map(|Change { path, old, new }| {
+            format!("Write {path:?} in {root:?}\nReplace {old:?}\nWith {new:?}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !approve(db, &text)? {
         return denied("edit declined");
     }
-    replace(&parent, name, token, &edit.before, &edit.after, mode)?;
-    Ok(format!(
-        "Saved {path}{}",
-        crate::syntax::note(name, edit.before.as_deref(), &edit.after)
-    ))
+    let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
+    let ids = record(db, turn, &edits)?;
+    for (index, edit) in edits.iter().enumerate() {
+        let name = edit.file.rsplit('/').next().unwrap_or(&edit.file);
+        if let Err(e) = replace(
+            &edit.parent,
+            name,
+            &token,
+            &edit.before,
+            &edit.after,
+            edit.mode,
+        ) {
+            let left = restore(db, &ids, index)?;
+            return Err(if !several {
+                e
+            } else if left.is_empty() {
+                format!("{}: {e}. No file changed", edit.file).into()
+            } else {
+                format!(
+                    "{}: {e}. These edits stay, and undo can reverse them: {}",
+                    edit.file,
+                    left.join("; ")
+                )
+                .into()
+            });
+        }
+    }
+    Ok(edits
+        .iter()
+        .map(|edit| {
+            let name = edit.file.rsplit('/').next().unwrap_or(&edit.file);
+            let path = if several {
+                &edit.file
+            } else {
+                &changes[0].path
+            };
+            format!(
+                "Saved {path}{}",
+                crate::syntax::note(name, edit.before.as_deref(), &edit.after)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 pub fn repository_available() -> bool {
@@ -1205,7 +1303,7 @@ pub fn command(
 }
 
 fn output(mut cmd: Command, seconds: u64) -> Result<String> {
-    let mut output = tempfile::tempfile()?;
+    let output = tempfile::tempfile()?;
     let mut child = cmd
         .process_group(0)
         .stdin(Stdio::null())
@@ -1225,19 +1323,23 @@ fn output(mut cmd: Command, seconds: u64) -> Result<String> {
             });
         }
     };
-    output.rewind()?;
-    let mut data = Vec::new();
-    output.take(6001).read_to_end(&mut data)?;
+    let size = output.metadata()?.len();
+    let text = if size <= 6000 {
+        String::from_utf8_lossy(&read_upto(&output, 0, 6000)?).into_owned()
+    } else {
+        let (start, end) = (
+            read_upto(&output, 0, 2000)?,
+            read_upto(&output, size - 4000, 4000)?,
+        );
+        format!(
+            "{}\n[{} bytes omitted]\n{}",
+            String::from_utf8_lossy(&start),
+            size - 6000,
+            String::from_utf8_lossy(&end)
+        )
+    };
     let code = status
         .code()
         .unwrap_or_else(|| -status.signal().unwrap_or(0));
-    Ok(format!(
-        "Exit {code}\n{}{}",
-        String::from_utf8_lossy(&data[..data.len().min(6000)]),
-        if data.len() > 6000 {
-            "\n[truncated]"
-        } else {
-            ""
-        }
-    ))
+    Ok(format!("Exit {code}\n{text}"))
 }

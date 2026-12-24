@@ -475,6 +475,11 @@ impl Kernel {
                     [req_json, args.as_str()],
                 )?;
                 if kind == "host_call" {
+                    if op.as_deref().is_some_and(tools::changes_files)
+                        && (owner == "branch" || crate::wasm::branch::is_branch(db))
+                    {
+                        return Err(tools::BRANCH_LOCAL.into());
+                    }
                     let declined = local::with(|a| a.declined);
                     let remote = op.as_deref().is_some_and(|op| op.starts_with("mcp_"));
                     if !remote
