@@ -26,7 +26,7 @@ const ROLES: &[(&str, &str)] = &[
 const ZAI_SEARCH: (&str, &str) = ("zai-search", "/api/mcp/web_search_prime/mcp");
 
 const ZAI_NOTES: (&str, &str) = (
-    "Call the web search of the Z.ai Coding Plan: MCP server zai-search, tool web_search_prime",
+    "Call the web search of the Z.ai Coding Plan: MCP server zai-search, tool web_search_prime with the argument search_query",
     r#"Call the tool in Lua. Replace the query:
 local r = walnut.mcp('zai-search', 'web_search_prime', { search_query = 'SQLite window functions', location = 'us' })
 local v = r.content[1].text
@@ -46,7 +46,9 @@ The result is an array with title, link and content for each page, or lines with
 The list keeps the first 500 characters of each page. Walnut cuts a longer result.
 A result that starts with MCP error -429 means that the plan has no search credits. Tell the user and stop.
 One search costs 1.2 credits of the plan, so write a specific query.
-Fetch each page that you cite. Check each claim against the text of the page."#,
+This server has no fetch tool and no resources. Fetch each page that you cite with one Python step with only this line. Replace the example URL with a link of the list:
+request("fetch_source", {"url": "https://sqlite.org/windowfunctions.html"})
+Check each claim against the text of the page."#,
 );
 
 const DECISIONS: &[&str] = &["route", "direct", "luna_review"];
