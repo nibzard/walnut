@@ -66,7 +66,7 @@ export PATH="$PWD/target/release:$PATH"
 walnut
 ```
 
-For the invoice check, see the [quick start](../README.md#quick-start).
+For the invoice check, see the [worked example](../examples/work/).
 Try these messages one at a time. When Walnut asks to read local files,
 check the folder before you type `yes`.
 
