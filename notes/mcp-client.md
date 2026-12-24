@@ -220,6 +220,13 @@ transaction, and `walnut undo` removes the file. Results larger than
 48 MiB, are only clipped. The Python workspace limit is 64 MiB. Python
 `mcp()` still returns the full result directly.
 
+The functions `mcp()` in Python and `walnut.mcp()` in Lua return the full
+result to the script. `mcp::shown` does not run for them. The step result of
+the script goes through `tools::record`. That function cuts a result at
+`max_chars` and adds the note `[Cut: N of M characters. Narrow the output.]`.
+Walnut saves no copy of a cut step result. The model must call the tool
+again with a narrower return value. Checked on 2026-12-24.
+
 ### Replay-verified skills
 
 A Python skill can call `mcp()` and `mcp_read()` for read-only tools and
@@ -250,6 +257,14 @@ The developer message lists only attached servers. It gives the tool names
 when there are 12 tools or fewer, and the tool count otherwise. It points the
 model at `_mcp_tools` and `_mcp_servers.instructions` for details. Servers
 that are not attached add no text.
+
+When a skill has the name of a server, the line of the server ends with
+`; notes in skill NAME`. The note then tells the model to read that skill
+before the first call. The `USE` text names the Lua functions
+`walnut.mcp` and `walnut.mcp_read`, the Python functions `mcp` and
+`mcp_read`, and the `request(...)` form. It says that each function returns
+the raw result, and that the model must return only the fields that it
+needs. Checked on 2026-12-24.
 
 ## Smoke checks for the follow-ups on 2026-12-14
 
@@ -365,6 +380,202 @@ Open questions:
   keeps the 0.2.0 text. With an open turn, `main` prints
   `Unfinished turn · /resume to continue` and then
   `Unfinished work · /resume to continue`. Is one line enough?
+
+## Live check against a public server on 2026-12-24
+
+Research date: 2026-12-24. Binary: `target/ci/walnut` from `main` at
+`a64ea4e`. Server: the Parallel MCP server at `https://mcp.parallel.ai/mcp`,
+with no key. The workspace was a temporary file. Each scripted turn used the
+stub Responses API of `smoke/fake_provider.py`. The first checks made seven
+tool calls without a key. The checks of the search adapter made three more.
+None returned a rate-limit error.
+
+Verified findings:
+
+- `walnut mcp add parallel --url https://mcp.parallel.ai/mcp` finds 6 tools
+  in 1.3 s: `find_verticals`, `image_search`, `search_vertical`,
+  `web_decisions`, `web_fetch`, and `web_search`. The server marks each tool
+  with `readOnlyHint`, so `walnut mcp tools` shows the kind `read` for all
+  six. The server offers no resources and no prompts.
+- The server answers `initialize` and `tools/call` with an SSE stream. A
+  call takes about 1 s.
+- The result holds `structuredContent`. Python `mcp()` returns a dictionary
+  with the keys `content`, `isError`, and `structuredContent`.
+  `request("mcp_call")` shows the JSON of `structuredContent`.
+- The text of one `web_search` result had 11,342 characters.
+  `request("mcp_call")` gave the model 8,000 characters and saved the full
+  result as `/workspace/mcp/parallel/tool-web_search-<digest>.json`.
+- Walnut sends a URL with its query string in each POST. `--url
+  'https://mcp.parallel.ai/mcp?tools=web_search,web_fetch'` gave 2 tools.
+- With policy `reads` and `--auto`, a turn of `walnut run` called a tool
+  with no person present. Without `--auto`, the call failed with "MCP server
+  parallel is not attached to this chat". With policy `ask`, the call failed
+  with "MCP server parallel needs approval".
+- The note for the attached server adds 706 characters to the developer
+  message.
+- `walnut mcp add` accepts the header `x-parallel-mcp-config` with a literal
+  JSON value. The server then answered HTTP 401 with "Connection settings
+  (x-parallel-mcp-config) need sign-in". The failed `add` kept the row. A
+  literal value in a header with a key is refused before the insert.
+- `POST {}` to `https://mcp.parallel.ai/mcp?login` returns HTTP 401 with
+  `WWW-Authenticate: Bearer resource_metadata=...`. The Protected Resource
+  Metadata names the authorization server
+  `https://platform.parallel.ai/getServiceKeys`, an issuer with a path. Its
+  `.well-known/oauth-authorization-server` answers HTTP 307 to a sign-in
+  page. Its `.well-known/openid-configuration` answers HTTP 200 with the
+  endpoints. In the source of ureq 3.6.0, a limit of 0 redirects returns
+  the 307 response without an error. Walnut then tries the second address.
+  The metadata lists a `registration_endpoint`, the method `S256`, and the
+  method `none`. Only `curl` made these requests; `walnut mcp auth` was not
+  run.
+- The site search for agents at
+  `https://docs.parallel.ai/.well-known/search?q=...` answers HTTP 200 with
+  `text/markdown`. `request("fetch_source", {"url": ...})` saved the result
+  as a source artifact.
+
+### The search adapter against the same server
+
+Research date: 2026-12-24. Binary: `target/ci/walnut`, built from the
+working tree before commit `622bbc7`, which holds the setting `search_args`.
+The same server, with no key. The query was "SQLite window functions".
+
+Commit `c552736` lets `search_model` name an MCP tool. Then `mcp::search`
+in [src/mcp.rs](../src/mcp.rs) builds the arguments and reads the result.
+Verified findings:
+
+- `walnut config search_model mcp:parallel/web_search` fails. The turn
+  returns `error: parallel: Missing required argument: search_queries. ...
+  Retry: keep your objective and add search_queries.` The adapter puts the
+  query in the first property of type string, `objective`. The type of
+  `search_queries` is an array, so the adapter does not send it. The runtime
+  builds the arguments, so the model cannot apply the advice of the server.
+- With `search_args={"search_queries": ["SQLite window functions"]}` the
+  call succeeds in 0.99 s. The model gets 10 rows of a URL and a title, in
+  1,196 characters. Each row has an empty body. The adapter reads the body
+  from `content`, `snippet`, `description`, or `text`. This server uses
+  `excerpts`. `search_args` is one setting, so each later query reuses the
+  same `search_queries` value.
+- `search_model=mcp:parallel` with no tool name selects `image_search`,
+  the first tool with a name that has "search".
+- Python `mcp('parallel', 'web_search', {'objective': ..., 'search_queries':
+  [...]})` succeeds in 0.95 s. The result has 28,344 characters and 10
+  results with 11,688 characters of excerpts.
+- `src/` has no line that names this server. The lines with "parallel" are
+  `std::thread::available_parallelism` and the description of `exec`.
+- For this server, `_mcp_tools.description` has 3,270 characters in total,
+  `input_schema` has 10,124 characters, and `_mcp_servers.instructions` has
+  2,587 characters. The note for the attached server lists only the tool
+  names.
+
+Open questions:
+
+- The sign-in with `--oauth` was not run. It needs a browser and an account.
+  The value of `read_only` for `web_research` is not known. If the server
+  does not mark the tool read-only, policy `reads` asks for each call.
+- The rate limit of calls without a key is not known. The response headers
+  show no limit.
+- The scripted turns had the arguments in their code. It is not known if a
+  live model writes the correct arguments when only the tool names are in
+  its context.
+
+### The model writes the call in Lua
+
+Research date: 2026-12-24. Binary: `target/ci/walnut` from the branch
+`feat/mcp-search-skill`, built from the tree of commit `164e32b`. The
+same server, with no key.
+
+The adapter could not build the arguments of a tool that it does not know.
+Commit `164e32b` removes `mcp::search`, `search_tools`, and the setting
+`search_args`. The model reads the schema in `_mcp_tools` and writes the
+call. For that, the Lua guest has three functions: `walnut.mcp(server, tool,
+arguments)`, `walnut.mcp_read(server, uri)`, and `walnut.host(operation,
+arguments)`.
+
+Verified findings:
+
+- `walnut.mcp('parallel', 'web_search', {...})` passed in Lua, with no
+  CPython runtime. The turn took 1.09 s, and the call took 1.05 s.
+- The result table has the keys `content`, `isError`, and
+  `structuredContent`. `content` has one text of 15,227 characters, which is
+  JSON of the same object as `structuredContent`. That object has
+  `results` (10 items with `url`, `title`, `publish_date`, and `excerpts`),
+  `search_id`, `session_id`, `warnings`, and `metadata`. The table has
+  31,463 characters as JSON, because the data is in two keys.
+- `return r` returns more than `max_chars`. The model gets the first 7,948
+  characters and the cut note. `return r.structuredContent.results` is also
+  longer than `max_chars`. The model must select fields in Lua.
+- A result with `isError: true` is data. `walnut.mcp` raises an error only
+  when the call fails. Examples are a server that is not attached and an
+  unknown tool. `pcall(walnut.mcp, ...)` catches the error and returns the
+  message.
+- `walnut.mcp_read` and `walnut.host('mcp_read', ...)` return the same
+  resource envelope: `contents` with `uri`, `mimeType`, and `text`.
+- Walnut refuses an unknown tool before it connects to the server. The
+  error is `unknown tool NAME on SERVER. Check _mcp_tools or ask the owner
+  to run walnut mcp refresh SERVER`.
+- `walnut.host` for an operation that does not start with `mcp_` needs the
+  grant `local` or `ask`. A Python line that is only `request(...)` needs
+  no grant and starts no CPython.
+- The smoke case `mcp-lua` runs with no CPython runtime. It covers a tool
+  call, a tool error, a caught error, a resource read, a call from a chat
+  that is not attached, and the cut note.
+
+Design of the **Web search** role:
+
+- The menu lists each registered server that has a tool with "search" in
+  its name. `search_model` is then `mcp:SERVER`.
+- The selection attaches the server to the chat and sets `auto` to 1, so
+  that each new chat gets the server. A policy `ask` becomes `reads`.
+- `request("search_sources")` with that value returns an error that tells
+  the model to call the tool in code.
+- The Z.ai option registers `zai-search` with policy `allow`. It also saves
+  the skill `zai-search` with a Lua example that sets `location` to `us`.
+
+Open questions:
+
+- A live model did not run with these functions. It is not known if the
+  model selects the fields in its first call, or if it needs the cut note.
+- A cut step result has no saved copy. A spill for each cut result, or a
+  Lua return value in the form of `request(...)`, would prevent a second
+  call. The second option also gives Lua the path that needs no grant.
+  Neither is built.
+- `walnut provider remove zai` does not warn about `zai-search`, which uses
+  the key of that provider.
+
+### The same server with an API key
+
+Research date: 2026-12-24. Binary: `target/ci/walnut` from the tree of
+commit `164e32b` on the branch `feat/mcp-search-skill`. The key came
+from `pass`. It stayed in a temporary workspace, which was overwritten
+after the check. The check made one call of `web_search`.
+
+```sh
+pass show dotfiles/api-keys/parallel | \
+  walnut --db WS.db secret parallel_key mcp:parallel
+walnut --db WS.db mcp add parallel --url https://mcp.parallel.ai/mcp \
+  --header 'Authorization=Bearer {{secret:parallel_key}}' --policy reads --auto
+```
+
+Verified findings:
+
+- `walnut secret` reads one line from standard input. `walnut mcp add`
+  stores the header as the template `{{secret:parallel_key}}` and prints
+  no header.
+- With the key, the server lists 11 tools in place of 6. The key adds
+  `web_research`, `web_monitor_cancel`, `web_monitor_create`,
+  `web_monitor_events`, and `web_monitor_list`.
+- The server marks `web_monitor_create` and `web_monitor_cancel` as tools
+  that are not read-only. Policy `reads` blocks these two. The policy
+  permits `web_research`. Walnut has one policy for each server and no
+  policy for one tool.
+- One call of `web_search` from Lua succeeded: 1.09 s, 10 results, and
+  31,100 characters for the table. The table also has the key `_meta`.
+  The first result was `http://sqlite.org/releaselog/3_50_0.html`.
+
+Open questions:
+
+- The cost of one call with a key is not known. Confirm the cost of
+  `web_research` before a turn calls it with no approval.
 
 ## Open questions
 

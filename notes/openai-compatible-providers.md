@@ -50,8 +50,9 @@ The owner ran live chat turns with `glm-5.4`.
   blocked GLM on the same plan. One run had 89 searches. Nine results were
   empty, and one search had a server error.
 - The live schema gives `cn` as the default `location`. It gives `us` for
-  users outside China. The Z.ai option in `/providers` sets `search_args` to
-  `{"location":"us"}`. No live search has used this value.
+  users outside China. The skill `zai-search`, which the Z.ai option of
+  `/providers` saves, has a Lua example with `location = 'us'`. No live
+  search has used this value.
 - That run used five workers on `openai/gpt-6-luna` through `/responses`. All
   five finished. It used 2.97 million tokens, and 87% were cached.
 - OpenRouter and Ollama have stateless Responses endpoints. Walnut sends
@@ -98,9 +99,12 @@ The owner ran live chat turns with `glm-5.4`.
   the JSON body, the HTTP status, and the code. It does not know the codes
   of a provider. For HTTP 402 and 429, a short list of words such as
   `quota` and `will reset` selects an immediate stop in place of a retry.
-- `search_model` accepts `mcp:SERVER/TOOL`. Walnut finds the query argument
-  in the schema of the tool, and the links in a JSON or text result. The
-  Z.ai option registers `web_search_prime` with the key of the provider.
+- `search_model` accepts `mcp:SERVER` for a server that has a search tool.
+  The model reads the schema of the tool in `_mcp_tools` and writes the call
+  in Lua. The Z.ai option registers `zai-search` with the key of the provider
+  and saves the skill `zai-search`. The adapter of commit `c552736`, which
+  built the arguments in the runtime, is removed. See
+  [the MCP client note](mcp-client.md#the-model-writes-the-call-in-lua).
 - [The `/providers` screen](../src/chat/providers.rs) edits the same tables and
   settings as the commands. It opens when the main model has no key. It
   checks a key with `/models` and a decision model with one `/decisions`
