@@ -215,6 +215,21 @@
       false
     ],
     [
+      "team_model_cheap",
+      "",
+      false
+    ],
+    [
+      "team_model_strong",
+      "",
+      false
+    ],
+    [
+      "team_swarm_max_agents",
+      "",
+      false
+    ],
+    [
       "team_models",
       "",
       false

@@ -398,6 +398,13 @@ pub fn run_subcall(
     match op {
         name if LOCAL.contains(&name) => call.run(db, name, args, None),
         "branch_race" => branch_race(db, session, turn, owner, args),
+        "lua_map" => {
+            let prepared = prepare_lua_map(db, args)?;
+            let tx = runtime::owned(db, session, owner)?;
+            let out = commit_lua_map(&tx, prepared)?;
+            tx.commit()?;
+            Ok(out)
+        }
         "mcp_call" | "mcp_read" => call.mcp(db, op, args),
         _ => Err(format!("unsupported host_call operation {op}").into()),
     }
@@ -700,6 +707,12 @@ fn dispatch(
             });
         }
         "branch_race" => branch_race(db, session, turn, owner, args),
+        "lua_map" => {
+            let prepared = prepare_lua_map(db, args);
+            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                commit_lua_map(tx, prepared?).map(Some)
+            });
+        }
         "wasm_compile" => {
             let prepared = Compilation::prepare(db, &call, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
@@ -1267,4 +1280,209 @@ impl<'a> Local<'a> {
         }
         Ok(format!("[{}]", outputs.join(", ")))
     }
+}
+
+struct LuaMapPrepared {
+    table: Option<String>,
+    results: Vec<std::result::Result<String, String>>,
+    threads: usize,
+    elapsed_ms: u64,
+}
+
+fn valid_map_table(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && !name.eq_ignore_ascii_case("outbox")
+        && bytes[0].is_ascii_alphabetic()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+fn prepare_lua_map(db: &mut Connection, args: &str) -> Result<LuaMapPrepared> {
+    fields(
+        db,
+        args,
+        &["code"],
+        &["query", "items", "batch", "workers", "table"],
+    )?;
+    let code = store::json_text(db, args, "$.code")?.ok_or("code must be a string")?;
+    if code.trim().is_empty() {
+        return Err("code must not be empty".into());
+    }
+    let query = store::json_text(db, args, "$.query")?;
+    let has_items: bool = db.scalar("SELECT json_type(?,'$.items') IS NOT NULL", [args])?;
+    if query.is_some() == has_items {
+        return Err("provide either query or items".into());
+    }
+    let table = match store::json_text(db, args, "$.table")? {
+        Some(t) => {
+            if !valid_map_table(&t) {
+                return Err(
+                    "table must be an ASCII identifier without a leading underscore and not outbox"
+                        .into(),
+                );
+            }
+            Some(t)
+        }
+        None => {
+            if db.scalar::<bool>("SELECT json_type(?,'$.table') IS NOT NULL", [args])? {
+                return Err("table must be a string".into());
+            }
+            None
+        }
+    };
+    let batch: i64 = db.scalar("SELECT coalesce(?->>'batch',1)", [args])?;
+    if !(1..=1000).contains(&batch) {
+        return Err("batch must be between 1 and 1000".into());
+    }
+    let default_workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(8) as i64;
+    let workers: i64 = db.scalar(
+        "SELECT coalesce(?1->>'workers',?2)",
+        params![args, default_workers],
+    )?;
+    let items: Vec<String> = if let Some(sql) = query {
+        let budget =
+            store::cfg(db, "query_max_bytes", 33_554_432)?.clamp(65_536, 1_073_741_824) as usize;
+        let typed = crate::sandbox::typed_query(db, &sql, "[]", budget)?;
+        db.column::<String>(
+            "SELECT (SELECT json_group_object(c.value,
+                CASE r.type
+                  WHEN 'array' THEN json(r.value)
+                  WHEN 'object' THEN json(r.value)
+                  WHEN 'true' THEN json('true')
+                  WHEN 'false' THEN json('false')
+                  ELSE r.value
+                END)
+              FROM json_each(?1,'$.columns') c
+              JOIN json_each(row.value) r ON r.key=c.key)
+             FROM json_each(?1,'$.rows') row
+             ORDER BY row.key",
+            [&typed],
+        )?
+    } else {
+        if !db.scalar::<bool>("SELECT json_type(?,'$.items')='array'", [args])? {
+            return Err("items must be a JSON array".into());
+        }
+        db.column::<String>(
+            "SELECT CASE type
+               WHEN 'object' THEN value
+               WHEN 'array' THEN value
+               WHEN 'true' THEN 'true'
+               WHEN 'false' THEN 'false'
+               ELSE json_quote(value)
+             END
+             FROM json_each(?,'$.items') ORDER BY key",
+            [args],
+        )?
+    };
+    if items.is_empty() {
+        return Err("lua_map requires at least one item".into());
+    }
+    if items.len() > 10_000 {
+        return Err("lua_map exceeds 10000 items".into());
+    }
+    let batch = batch as usize;
+    let actors: Vec<String> = if batch == 1 {
+        items
+    } else {
+        items
+            .chunks(batch)
+            .map(|chunk| format!("[{}]", chunk.join(",")))
+            .collect()
+    };
+    if actors.len() > 1_000 {
+        return Err("lua_map exceeds 1000 actors; increase batch".into());
+    }
+    let threads = (workers.clamp(1, 16) as usize).min(actors.len());
+    crate::terminal::notice(&format!(
+        "Spawning {} Lua actors (concurrency {})",
+        actors.len(),
+        threads
+    ));
+    let started = Instant::now();
+    let results = crate::wasm::lua::run_map(db, &code, &actors, threads)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(LuaMapPrepared {
+        table,
+        results,
+        threads,
+        elapsed_ms,
+    })
+}
+
+fn commit_lua_map(tx: &Connection, prepared: LuaMapPrepared) -> Result<String> {
+    let actors = prepared.results.len();
+    let mut ok_count = 0usize;
+    let mut err_count = 0usize;
+    if let Some(ref table) = prepared.table {
+        tx.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS \"{table}\"(idx INTEGER PRIMARY KEY, ok INTEGER NOT NULL, output TEXT NOT NULL)"
+        ))?;
+        let mut stmt = tx.prepare(&format!(
+            "INSERT OR REPLACE INTO \"{table}\"(idx,ok,output) VALUES(?,?,?)"
+        ))?;
+        for (i, item) in prepared.results.iter().enumerate() {
+            match item {
+                Ok(out) => {
+                    ok_count += 1;
+                    stmt.execute(params![i as i64, 1i64, out])?;
+                }
+                Err(err) => {
+                    err_count += 1;
+                    stmt.execute(params![i as i64, 0i64, err])?;
+                }
+            }
+        }
+        let sample: Vec<String> = prepared
+            .results
+            .iter()
+            .take(5)
+            .map(|r| match r {
+                Ok(v) => v.clone(),
+                Err(e) => format!(
+                    "{{\"error\":{}}}",
+                    deser_json::to_string(e).unwrap_or_default()
+                ),
+            })
+            .collect();
+        return Ok(format!(
+            "{{\"actors\":{actors},\"ok\":{ok_count},\"errors\":{err_count},\"threads\":{},\"elapsed_ms\":{},\"table\":{},\"sample\":[{}]}}",
+            prepared.threads,
+            prepared.elapsed_ms,
+            deser_json::to_string(table)?,
+            sample.join(",")
+        ));
+    }
+    let max_chars = store::cfg(tx, "max_chars", 8000)?.max(512) as usize;
+    let mut items = Vec::with_capacity(actors);
+    let mut total_len = 0usize;
+    let mut truncated = false;
+    for item in &prepared.results {
+        let entry = match item {
+            Ok(out) => {
+                ok_count += 1;
+                out.clone()
+            }
+            Err(err) => {
+                err_count += 1;
+                format!("{{\"error\":{}}}", deser_json::to_string(err)?)
+            }
+        };
+        if !truncated && total_len + entry.len() + 2 <= max_chars.saturating_sub(200) {
+            total_len += entry.len() + 2;
+            items.push(entry);
+        } else {
+            truncated = true;
+        }
+    }
+    Ok(format!(
+        "{{\"actors\":{actors},\"ok\":{ok_count},\"errors\":{err_count},\"threads\":{},\"elapsed_ms\":{},\"truncated\":{truncated},\"results\":[{}]}}",
+        prepared.threads,
+        prepared.elapsed_ms,
+        items.join(",")
+    ))
 }

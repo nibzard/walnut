@@ -1208,6 +1208,17 @@ pub fn pause<T>(f: impl FnOnce() -> T) -> T {
     value
 }
 
+pub fn notice(text: &str) {
+    let chat = crate::store::lock(&ACTIVE).is_some();
+    pause(|| {
+        if chat {
+            say(GOLD, text)
+        } else {
+            eprintln!("{}", clean(text))
+        }
+    });
+}
+
 pub fn waiting() -> Duration {
     let guard = crate::store::lock(&ACTIVE);
     guard.as_ref().map_or(Duration::ZERO, |s| s.waiting)

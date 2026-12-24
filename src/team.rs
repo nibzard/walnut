@@ -174,6 +174,42 @@ fn registered(db: &Connection, name: &str) -> Result<bool> {
     )?)
 }
 
+pub struct Swarm {
+    pub workers: i64,
+    pub max_agents: i64,
+    pub model: Option<String>,
+}
+
+impl Swarm {
+    pub fn of(db: &Connection, scope: &str) -> Result<Option<Swarm>> {
+        let Some(turn) = scope
+            .strip_prefix("turn:")
+            .and_then(|t| t.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        Ok(db
+            .tuple::<(i64, i64, Option<String>)>(
+                "SELECT CAST(body->>'$.swarm.workers' AS INTEGER),CAST(body->>'$.swarm.max_agents' AS INTEGER),nullif(body->>'$.swarm.model','')
+                 FROM _log WHERE turn=? AND kind='route' AND json_type(body,'$.swarm')='object'",
+                [turn],
+            )
+            .optional()?
+            .map(|(workers, max_agents, model)| Swarm {
+                workers,
+                max_agents,
+                model,
+            }))
+    }
+
+    pub fn budget(db: &Connection, budget: i64) -> Result<Option<Swarm>> {
+        let scope: Option<String> = db
+            .scalar("SELECT scope FROM _team_budgets WHERE id=?", [budget])
+            .optional()?;
+        scope.map_or(Ok(None), |scope| Self::of(db, &scope))
+    }
+}
+
 pub struct Assignment {
     task: i64,
     agent: String,
@@ -233,6 +269,7 @@ pub fn spawn(
             (Some(p.id), p.budget, p.depth + 1)
         }
         None => {
+            let profile = Swarm::of(db, scope)?;
             let limits = raw(db, args, "budget")?.unwrap_or_else(|| "{}".into());
             let valid: bool = db.scalar("SELECT json_type(?1)='object' AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE key NOT IN ('max_agents','max_depth','max_tokens','deadline_seconds','max_cents'))",
                 [&limits])?;
@@ -242,7 +279,13 @@ pub fn spawn(
             let defaults = [5, 2, 0, 0, 0];
             let mut values: Vec<Option<i64>> = Vec::new();
             for (key, default) in LIMITS.iter().zip(defaults) {
-                let cap = store::cfg(db, &format!("team_{key}"), default)?;
+                let cap = if *key == "max_agents"
+                    && let Some(profile) = &profile
+                {
+                    profile.max_agents
+                } else {
+                    store::cfg(db, &format!("team_{key}"), default)?
+                };
                 let optional = matches!(*key, "max_tokens" | "deadline_seconds" | "max_cents");
                 let given = kind(db, &limits, key)?;
                 if optional && cap == 0 && given.is_none() {
@@ -299,7 +342,9 @@ pub fn spawn(
         }
     };
     let model: Option<String> = match kind(db, args, "model")?.as_deref() {
-        None | Some("null") => None,
+        None | Some("null") => Swarm::budget(db, budget)?
+            .filter(|_| prompt != VERIFY)
+            .and_then(|s| s.model),
         Some("text") => {
             let m = arg_text(db, args, "model", 120)?;
             let allow: Option<String> = db
@@ -1219,6 +1264,13 @@ fn execute(path: &str, task: i64) -> Result<Step> {
     }
 }
 
+const QUEUED: &str = "SELECT coalesce(nullif(trim(t.model),''),nullif(trim((SELECT v FROM _config WHERE k='team_model')),''),'')
+    FROM _team_tasks t WHERE t.state='queued' AND (?1 IS NULL OR t.budget=?1)";
+
+const WORKERS: &str = "SELECT min(32,max(1,max(?2,coalesce(max(w),0)))) FROM (SELECT coalesce(CAST((SELECT l.body->>'$.swarm.workers'
+    FROM _log l WHERE l.turn=CAST(substr(b.scope,6) AS INTEGER) AND l.kind='route') AS INTEGER),0) AS w
+    FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.state='queued' AND (?1 IS NULL OR t.budget=?1) AND b.scope LIKE 'turn:%')";
+
 pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
     use std::{collections::HashSet, sync::mpsc};
     let path = db
@@ -1226,7 +1278,25 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
         .filter(|p| !p.is_empty())
         .ok_or("team work needs a file workspace")?
         .to_string();
-    let workers = store::cfg(db, "team_workers", 4)?.clamp(1, 16) as usize;
+    let workers =
+        db.scalar::<i64>(WORKERS, params![budget, store::cfg(db, "team_workers", 4)?])? as usize;
+    let queued: Vec<String> = db.column(QUEUED, [budget])?;
+    if !queued.is_empty() && !runtime::interrupted() {
+        let fallback = crate::model::configured(db)?;
+        let mut models: Vec<String> = queued
+            .iter()
+            .map(|m| if m.is_empty() { &fallback } else { m }.to_owned())
+            .collect();
+        models.sort();
+        models.dedup();
+        crate::terminal::notice(&format!(
+            "  Spawning {} agent{} with {} (concurrency {})",
+            queued.len(),
+            if queued.len() == 1 { "" } else { "s" },
+            models.join(", "),
+            workers.min(queued.len())
+        ));
+    }
     let mut count = 0;
     let mut launched = 0usize;
     let max_launches = 64 * workers;

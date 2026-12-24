@@ -38,6 +38,48 @@
     ]
   },
   {
+    "name": "swarm",
+    "type": "choice",
+    "instructions": "How large a worker swarm does the assistant need if it delegates this request? Honor each limit that the user states. Choose solo when one agent is enough.",
+    "choices": [
+      {
+        "value": "solo",
+        "description": "No swarm. One agent handles the request."
+      },
+      {
+        "value": "team",
+        "description": "A small team. 4 workers, up to 8 agents."
+      },
+      {
+        "value": "fleet",
+        "description": "Many independent tasks. 16 workers, up to 64 agents."
+      },
+      {
+        "value": "massive",
+        "description": "A very large workload that the user asks for. 32 workers, up to 1000 agents."
+      }
+    ]
+  },
+  {
+    "name": "worker",
+    "type": "choice",
+    "instructions": "Which model tier fits the workers if the assistant delegates this request? Choose default when in doubt.",
+    "choices": [
+      {
+        "value": "default",
+        "description": "The worker model of the user."
+      },
+      {
+        "value": "cheap",
+        "description": "A fast model with a low cost, for simple mechanical tasks."
+      },
+      {
+        "value": "strong",
+        "description": "A capable model, for difficult tasks where quality matters."
+      }
+    ]
+  },
+  {
     "name": "memory",
     "type": "predicate",
     "instructions": "Would the retrieved past chats help answer the current request?"

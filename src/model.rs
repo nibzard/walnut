@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "lua")]
-const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. Prefer lua for fast SQL, JSON, text, or SVG compute (embedded Lua 5.4.7 in WASM with walnut.sql_query/sql_exec/fs_read/fs_write/clock_now/rand_u64/json_encode/json_decode/effect, pcall/xpcall, and zero external runtime). Use python when you need Python stdlib/wheels, sqlite3.connect() over /workspace, walnut.query(SQL, params), host('reads'|'sql', {'code': ...}), walnut.* RPC, or request('operation', {'key': value}) host tools. Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","lua","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
+const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. Prefer lua for fast SQL, JSON, text, or SVG compute (embedded Lua 5.4.7 in WASM with walnut.sql_query/sql_exec/fs_read/fs_write/clock_now/rand_u64/json_encode/json_decode/effect, pcall/xpcall, and zero external runtime). Use request('lua_map', {'query'|'items': ..., 'code': ..., 'batch': 1, 'workers': 8, 'table': ...}) to fan out up to 1000 sandboxed Lua actors (each reading INPUT and read-only walnut.sql_query) in parallel with one atomic commit. Use python when you need Python stdlib/wheels, sqlite3.connect() over /workspace, walnut.query(SQL, params), host('reads'|'sql', {'code': ...}), walnut.* RPC, or request('operation', {'key': value}) host tools. Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","lua","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
 
 #[cfg(not(feature = "lua"))]
 const TOOLS: &str = r#"[{"type":"function","name":"exec","description":"Run a saved skill by name with skill. For a replay-verified skill append one JSON input as described. For a reads skill with :value append a space and one signed integer to its name, for example invoices-filter 45. Use only a value supported by the request. If the rule or schema differs, run a fresh query. Compute locally before answering. Use reads for read-only SQL batches and sql for atomic writes. Aggregate, join and filter in SQL. For Python use python (runs full CPython 3.15 in WASM over /workspace with stdlib, sqlite3.connect() for the workspace and walnut.query(SQL, params) for one typed read, host('reads'|'sql', {'code': ...}), and walnut.* RPC). Use wasm/wat/wasi for raw WASM modules. Return only the needed evidence as a final JSON-compatible expression. Without host calls, a final request('operation', {'key': value}) runs one tool. No direct host disk or network. Batch independent calls.","strict":true,"parameters":{"type":"object","properties":{"language":{"type":"string","enum":["sql","reads","python","wasm","wat","wasi","skill"]},"code":{"type":"string"}},"required":["language","code"],"additionalProperties":false}}]"#;
@@ -593,10 +593,16 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
     let assignment = crate::team::assigned(db, session)?;
     if crate::store::cfg(db, "team_max_agents", 5)? > 0 && !assignment {
         text.push_str(" You can delegate independent tasks or consult another agent (team skill). Respect requested limits and check _team_tasks before repeating work. Delegated workers are read-only on host files inside the launch folder (no commands, no host edits, no parent traversal); use isolate=True for SQLite + /workspace branches.");
-        let worker_model: Option<String> = db
+        let swarm = crate::team::Swarm::of(db, &format!("turn:{turn}"))?;
+        let configured: Option<String> = db
             .scalar::<Option<String>>("SELECT nullif(v,'') FROM _config WHERE k='team_model'", [])
             .optional()?
             .flatten();
+        let worker_model: Option<String> = swarm
+            .as_ref()
+            .and_then(|s| s.model.clone())
+            .or(configured)
+            .filter(|m| !m.trim().is_empty());
         let allowed_models: Option<String> = db
             .scalar::<Option<String>>("SELECT nullif(v,'') FROM _config WHERE k='team_models'", [])
             .optional()?
@@ -606,6 +612,12 @@ fn developer(db: &Connection, session: &str, turn: i64, timing: &str) -> Result<
         }
         if let Some(list) = allowed_models {
             text.push_str(&format!(" Allowed task models: {list}."));
+        }
+        if let Some(s) = &swarm {
+            text.push_str(&format!(
+                " The swarm profile for this turn permits up to {} agents, {} at a time. These limits replace team_max_agents and team_workers for this turn.",
+                s.max_agents, s.workers
+            ));
         }
     }
     if assignment {

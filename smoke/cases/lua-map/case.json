@@ -1,0 +1,49 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "map-query",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'query': 'SELECT id, body FROM docs ORDER BY id', 'workers': 4, 'table': 'scored', 'code': 'local n = walnut.sql_query(\"SELECT count(*) AS c FROM docs\")[1].c; return {id = INPUT.id, words = select(2, INPUT.body:gsub(\"%S+\", \"\")), total_docs = n}'})"
+   }
+  },
+  {
+   "id": "map-items",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [10, 20, 30, 40], 'batch': 2, 'workers': 2, 'code': 'return INPUT[1] + INPUT[2]'})"
+   }
+  },
+  {
+   "id": "map-bad-table",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [1], 'table': '_bad', 'code': 'return input'})"
+   }
+  },
+  {
+   "text": "mapped"
+  }
+ ],
+ "turns": [
+  {
+   "args": ["sql", "CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT)"]
+  },
+  {
+   "args": [
+    "sql",
+    "INSERT INTO docs VALUES (1,'oil prices surge on supply fears'),(2,'team wins championship match'),(3,'new silicon chip launches'),(4,'central bank holds rates'),(5,'soccer finals draw record crowd'),(6,'cloud software update ships')"
+   ]
+  },
+  {
+   "args": ["run", "--session", "luamap", "Score docs with lua_map."],
+   "contains": ["\"answer\":\"mapped\""],
+   "excludes": ["Spawning"],
+   "error_contains": [
+    "Spawning 6 Lua actors (concurrency 4)",
+    "Spawning 2 Lua actors (concurrency 2)"
+   ]
+  }
+ ]
+}

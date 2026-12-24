@@ -425,3 +425,132 @@ pub fn run_lua(
     )?
     .output)
 }
+
+#[cfg(feature = "lua")]
+fn map_effect(conn: &mut Connection, request: &str, budget: usize) -> Result<String> {
+    use crate::store::Query;
+    let kind: Option<String> = conn.scalar("SELECT ?1->>'kind'", [request])?;
+    match kind.as_deref() {
+        Some("sql_query") => {
+            let sql = crate::store::json_text(conn, request, "$.query")?.ok_or("missing query")?;
+            let params: String = conn.scalar("SELECT coalesce(?1->'params','[]')", [request])?;
+            crate::sandbox::typed_query(conn, &sql, &params, budget)
+        }
+        _ => Err("only walnut.sql_query() runs in lua_map".into()),
+    }
+}
+
+#[cfg(feature = "lua")]
+fn open_map_ro(path: &str) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    crate::store::functions(&conn)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    Ok(conn)
+}
+
+#[cfg(feature = "lua")]
+pub fn run_map(
+    db: &mut Connection,
+    code: &str,
+    inputs: &[String],
+    workers: usize,
+) -> Result<Vec<std::result::Result<String, String>>> {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    warm_module();
+    let total = inputs.len();
+    if total == 0 {
+        return Ok(Vec::new());
+    }
+    let threads = workers.clamp(1, 16).min(total);
+    let budget =
+        crate::store::cfg(db, "query_max_bytes", 33_554_432)?.clamp(65_536, 1_073_741_824) as usize;
+    let path = db.path().filter(|p| !p.is_empty()).map(str::to_owned);
+    if threads == 1 || path.is_none() {
+        let mut owned = match path.as_deref() {
+            Some(p) => Some(open_map_ro(p)?),
+            None => None,
+        };
+        let conn = owned.as_mut().unwrap_or(db);
+        let mut out = Vec::with_capacity(total);
+        for item in inputs {
+            let res = run_replay(
+                conn,
+                code,
+                Some(item),
+                65_536,
+                Duration::from_secs(5),
+                |c, req| map_effect(c, req, budget),
+            )
+            .map_err(|e| e.to_string());
+            out.push(res);
+        }
+        return Ok(out);
+    }
+    let path = path.unwrap();
+    let next = AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<std::result::Result<String, String>>>> =
+        Mutex::new(vec![None; total]);
+    let init_err: Mutex<Option<String>> = Mutex::new(None);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let path = &path;
+            let next = &next;
+            let slots = &slots;
+            let init_err = &init_err;
+            s.spawn(move || {
+                let mut conn = match open_map_ro(path) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let mut guard = crate::store::lock(init_err);
+                        if guard.is_none() {
+                            *guard = Some(e.to_string());
+                        }
+                        return;
+                    }
+                };
+                loop {
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    let res = run_replay(
+                        &mut conn,
+                        code,
+                        Some(&inputs[idx]),
+                        65_536,
+                        Duration::from_secs(5),
+                        |c, req| map_effect(c, req, budget),
+                    )
+                    .map_err(|e| e.to_string());
+                    crate::store::lock(slots)[idx] = Some(res);
+                }
+            });
+        }
+    });
+    if let Some(err) = init_err.into_inner().unwrap_or(None) {
+        return Err(err.into());
+    }
+    Ok(slots
+        .into_inner()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|slot| slot.unwrap_or_else(|| Err("actor did not run".into())))
+        .collect())
+}
+
+#[cfg(not(feature = "lua"))]
+pub fn run_map(
+    _db: &mut Connection,
+    _code: &str,
+    _inputs: &[String],
+    _workers: usize,
+) -> Result<Vec<std::result::Result<String, String>>> {
+    Err("walnut was built without the lua feature".into())
+}

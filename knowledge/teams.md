@@ -226,6 +226,24 @@ whether to delegate. When automatic review is enabled, Luna checks joined
 results for unresolved disagreements. A flagged conflict requests a single
 high-effort reconsideration. Check sources before trusting agreement.
 
+Luna also selects a swarm profile for a turn when delegation is permitted
+and the session is not a worker. The profiles are `solo`, `team` (4
+workers, 8 agents), `fleet` (16 workers, 64 agents) and `massive` (32
+workers, 1000 agents). The route row of the turn stores the effective
+values in `swarm`. A new root budget uses them for `team_workers` and
+`team_max_agents`. A key that you set with `walnut config` keeps your
+value.
+
+Luna selects a worker tier (`default`, `cheap` or `strong`) only when
+`team_model` is empty and `team_model_cheap` or `team_model_strong` has
+a value. A new task without a `model` field then uses the model of the
+tier, unless `team_models` excludes it. A verifier keeps the default
+worker model.
+
+Walnut prints one line when queued tasks start, for example
+`Spawning 12 agents with gpt-5-nano (concurrency 8)`. The line waits for
+no input.
+
 Inspect `/skill team` for the editable procedure. Example Python requests for
 the model's `exec` tool follow.
 
@@ -287,11 +305,13 @@ the author, reviewer, turn, time and evidence.
 
 Set owner limits with `walnut config KEY VALUE`. New root assignments
 use the configured limits. A parent can request lower limits for a new
-budget. Child assignments and verifiers share it.
+budget. Child assignments and verifiers share it. A swarm profile of
+Luna replaces `team_workers` and `team_max_agents` for a turn when you
+did not set the key.
 
 | Key | Default | Scope |
 | --- | ---: | --- |
-| `team_workers` | 4 | Concurrent tasks per worker process, from 1 to 16 |
+| `team_workers` | 4 | Concurrent tasks per worker process, from 1 to 32 |
 | `team_max_agents` | 5 | Total child assignments per budget |
 | `team_max_depth` | 2 | First-level children count as depth 1 |
 | `team_max_tokens` | 0 | Reported child input and output tokens including Luna |

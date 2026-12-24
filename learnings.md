@@ -2130,3 +2130,40 @@ See [the record](notes/guide-checks.md#the-merge-and-the-candidate-20d4460).
   artifact list after undo. Its filename remains in the owner log and
   the earlier snapshot retains its contents. Test and document recovery
   separately from deletion.
+
+## 2026-12-24 — Luna swarm profile
+
+- Luna answers `swarm` and `worker` in the route call. `sql/route.sql`
+  stores the effective values in `swarm` of the route row. A setting in
+  `_config` wins for its key. A turn without a `swarm` object keeps the
+  old limits. See [the record](notes/luna-swarm-config.md).
+- Find the route row of a turn with `WHERE turn=? AND kind='route'`.
+  Its `turn` column is the id of the user row. Its own `id` is a later
+  number. `Swarm::of` reads the row for a `turn:N` scope. A query by the
+  `id` of the turn finds no row. The profile is then absent, and a
+  `delegate` above the default cap fails with "team budget exhausted or
+  depth exceeded".
+- `team::drain` runs `max(team_workers, swarm.workers)` tasks at the
+  same time, from 1 to 32. Each drain with queued tasks prints one line
+  through `terminal::notice`. A chat gets a gold line. A command gets
+  the line on stderr.
+- The tier model applies to a new task without a `model` field. A
+  verifier keeps the default worker model (`prompt != VERIFY`).
+- A case with route on: each worker turn takes one `/decisions` reply
+  while `luna_review` is `0`, the default of the runner. With
+  `luna_review` on, each worker draft takes one more reply for the
+  questions `unsupported` and `continue`. Target each reply with `for`,
+  and add one `{"for": "luna", "answers": {}}` for each worker. A worker
+  without a reply gets the final text of the provider.
+- A second `delegate` in one turn uses the same budget and prints a
+  second notice. A scratch run confirmed this, and the `team` profile
+  gave the budget a cap of 8.
+- `walnut worker --once` runs the queued tasks of a `wait: False`
+  delegation. It does not resume the parent, because the parent has no
+  row in `_team_waits`. It prints no reply.
+- The route SQL adds `swarm` only when Luna selects a profile. The
+  patch is `coalesce(json_object('swarm', …), '{}')`, and an empty patch
+  changes no key.
+- Verified on 2026-12-24 at 09:52 UTC on the binary with sha256
+  `f82cb613`: `cargo fmt --check`, clippy with `-D warnings`, the build
+  of the `ci` profile, and 166 of 166 smoke cases.

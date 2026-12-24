@@ -385,7 +385,11 @@ pub fn route(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Resu
         ),
         params![session, include_str!("../sql/route.json"), context],
     )?;
-    let enabled = crate::store::cfg(db, "route", 1)? != 0;
+    let swarm_worker: bool = db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget JOIN _log l ON l.kind='route' AND b.scope='turn:'||l.turn WHERE t.session=?1 AND l.body->>'$.swarm.choice' IN ('fleet','massive'))",
+        [session],
+    )?;
+    let enabled = crate::store::cfg(db, "route", 1)? != 0 && !swarm_worker;
     let choices = if enabled && questions != "[]" {
         let text:String=db.scalar("SELECT coalesce((SELECT 'Assistant, before: '||substr(body->>'answer',1,1500)||char(10,10)||'User: ' FROM _log WHERE session=?1 AND kind='end' ORDER BY id DESC LIMIT 1),'')||json_extract(body,'$')||coalesce((SELECT group_concat(char(10)||key||': '||substr(value,1,1800),'') FROM json_each(?3) WHERE key LIKE 'past chats%' OR key='imports' OR key LIKE 'inbox%' OR key='open assignments'),'') FROM _log WHERE id=?2",params![session,turn,context])?;
         judge(db, session, turn, owner, "route", &text, &questions)?
