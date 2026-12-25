@@ -175,15 +175,6 @@ print(f'  journal row {turn_first}: {out.strip()!r} {err.strip()[:120]!r}')
 plan(('final', 'only text'))
 rc, out, err = run('run', '--text', '--session', 'textsession', 'Say it')
 check('--text prints only the answer', rc == 0 and out == 'only text\n', f'rc={rc} out={out!r} err={err.strip()[:200]}')
-for alias in (['--json'], ['--non-interactive']):
-    plan(('final', 'alias answer'))
-    rc, out, err = run(*alias, '--session', 'math', 'Again?')
-    try:
-        data = json.loads(out)
-    except Exception:
-        data = {}
-    check(f'walnut {alias[0]} does the same as walnut run', rc == 0 and data.get('answer') == 'alias answer' and data.get('session') == 'math' and data.get('turn', 0) > turn_first, f'rc={rc} out={out[:200]!r} err={err.strip()[:200]}')
-    turn_first = data.get('turn', turn_first)
 plan(('exec', 'sql', 'SELECT 1 AS probe'), ('final', 'done after one call'))
 rc, out, err = run('run', '--session', 'steps', 'Run one query')
 data = json.loads(out) if out.startswith('{') else {}

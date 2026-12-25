@@ -211,7 +211,7 @@ after = run('schedule', 'list')[1]
 check('the cancelled schedule stays in the list as cancelled', 'Check the inbox' in after and after.count('cancelled') == 1, after[:300])
 
 section('Run due work')
-for args in [('worker', '--once'), ('tick',), ('resume',)]:
+for args in [('worker', '--once'), ('resume',)]:
     rc, out, err = run(*args)
     check(f'{" ".join(args)} exits with code 0', rc == 0, f'rc={rc} out={out.strip()[:200]!r} err={err.strip()[:200]}')
     print(f'  {" ".join(args)}: {out.strip()[:160]!r}')

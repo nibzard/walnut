@@ -295,12 +295,6 @@ pub const JOBS: &str = "SELECT j.id AS Job,j.schedule_id AS Schedule,
     ORDER BY j.id DESC LIMIT 15";
 
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
-    let (cmd, args) = match (cmd, args) {
-        ("schedule", [op, rest @ ..]) if op == "list" => ("schedules", rest),
-        ("schedule", [op, rest @ ..]) if op == "cancel" => ("cancel-schedule", rest),
-        ("worker", [op]) if op == "--once" => ("tick", &args[..0]),
-        _ => (cmd, args),
-    };
     if cmd == "schedule"
         && args
             .iter()
@@ -314,9 +308,12 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
     }
     let mut db = store::open()?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
-    match cmd {
-        "schedule" if args.len() == 2 && args[0] == "retry" => {
-            let id = args[1].parse::<i64>()?;
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    match (cmd, words.as_slice()) {
+        ("schedule", ["list"]) => Output::Table.show(&db, LIST, [])?,
+        ("schedule", ["cancel", id]) => cancel(&mut db, id.parse()?)?,
+        ("schedule", ["retry", id]) => {
+            let id: i64 = id.parse()?;
             if db.execute("DELETE FROM _schedule_retries WHERE schedule=? AND EXISTS(SELECT 1 FROM _schedules WHERE id=schedule AND due_at IS NOT NULL)", [id])? == 0 {
                 return Err("no failed team schedule with that ID".into());
             }
@@ -328,15 +325,13 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
                     .unwrap_or_default()
             );
         }
-        "schedule" => println!("{}", add(&db, args)?),
-        "schedules" if args.is_empty() => Output::Table.show(&db, LIST, [])?,
-        "cancel-schedule" if args.len() == 1 => cancel(&mut db, args[0].parse::<i64>()?)?,
-        "tick" if args.is_empty() => {
+        ("schedule", _) => println!("{}", add(&db, args)?),
+        ("worker", ["--once"]) => {
             let result = tick(&mut db, &permissions);
             outbox::deliver(&db)?;
             result?;
         }
-        "worker" if args.is_empty() => {
+        ("worker", []) => {
             println!("Watching scheduled work every 10 seconds. Press Ctrl+C to stop.");
             loop {
                 if let Err(e) = tick(&mut db, &permissions) {
@@ -348,7 +343,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
                 std::thread::sleep(Duration::from_secs(10));
             }
         }
-        _ => return Err("invalid schedule arguments".into()),
+        _ => return Err("usage: walnut worker [--once]".into()),
     }
     Ok(())
 }

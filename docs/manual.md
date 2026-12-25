@@ -194,7 +194,7 @@ local request times. The schedule list uses UTC.
 the previous Monday through Sunday. These lookups include the current chat.
 A request such as “Run this task in 15 minutes” measures the delay from
 when Walnut received the request. Actual execution depends on the worker
-or the next `tick`.
+or the next `walnut worker --once`.
 
 ### Remember preferences and find earlier work
 
@@ -809,7 +809,7 @@ repeated hour. It moves a missing hour forward by the offset change.
 Manage schedules:
 
 - `walnut schedule list` shows due times, errors, and team retry times.
-- `walnut schedule retry ID` lets the next tick retry a failed team assignment.
+- `walnut schedule retry ID` lets the next pass retry a failed team assignment.
   Automatic retries wait 30 seconds, then 120 seconds. After three failures,
   Walnut suspends the assignment. Its original due time stays in the database.
   Fix the cause before you request a retry.
@@ -845,7 +845,7 @@ For a single pass, run the following command.
 walnut worker --once
 ```
 
-`tick` runs due jobs, wakes paused turns, and sends queued webhooks. To run
+The command runs due jobs, wakes paused turns, and sends queued webhooks. To run
 it every minute on Linux, install the [systemd timer](../adapters/systemd/README.md).
 Run `walnut resume` to recover unfinished turns by hand. It processes
 other sessions if one is busy. It exits with 3 if any turn remains
@@ -902,7 +902,7 @@ Pass `wait: false` to queue work in the background:
 ```
 
 The call returns the assignments at once. Save the task IDs. Call
-`wait` later to join them. The operation `spawn` is removed.
+`wait` later to join them.
 
 Add `isolate: true` to a task to run that worker in a copy of the
 workspace. Walnut checks the copy with `verify_sql` and merges its changes
@@ -961,7 +961,6 @@ A typical response:
   Automatic approval expires.
   To renew a previous read grant, add `--allow-local` in the same folder.
 - `walnut log agent-review` shows the journal for `--session review`.
-- `--non-interactive` and `--json` at the top level are aliases for `run`.
 
 Agent sessions never replace your own conversation. All sessions share the
 workspace data, so sessions are **not a security boundary**. Use `--db PATH`
@@ -1544,8 +1543,6 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut resume` | Recover open turns and send queued webhooks |
 | `walnut secret NAME HOSTS` | Read a secret from standard input for comma-separated hosts |
 | `walnut deliver` | Send queued webhooks |
-
-Existing scripts can still use `schedules`, `cancel-schedule ID`, and `tick`.
 
 ### Settings
 

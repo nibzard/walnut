@@ -24,7 +24,7 @@ Expect 47 rows and €10,195.15. The first import in a new database creates
 The parent drives the queue when it waits. For background assignments,
 run `walnut worker` in another terminal with the same `WALNUT_DB`.
 Use `walnut team run` to process ready assignments once. Use
-`walnut tick` to also check schedules, wakeups and webhooks.
+`walnut worker --once` to also check schedules, wakeups and webhooks.
 
 ## Assign work and read results
 
@@ -196,7 +196,7 @@ A message to a named agent waits for the next assignment of that agent.
 
 Use `team schedule reviewer 3600 "Check for new reports"` for hourly work
 starting on the next scheduler pass. Stop it with
-`walnut cancel-schedule ID`.
+`walnut schedule cancel ID`.
 
 ## How the main model delegates
 

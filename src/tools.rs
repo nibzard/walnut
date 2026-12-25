@@ -198,7 +198,6 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             let n=crate::undo::track(db,turn,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
-        "spawn"=>Err("spawn is removed. Use delegate with wait false for work in the background".into()),
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -627,7 +626,7 @@ fn dispatch(
                 )?;
                 let n = tx.last_insert_rowid();
                 Ok(Some(format!(
-                    "Queued schedule {n}. Run walnut worker or tick. Check /tasks and stop with /cancel {n}."
+                    "Queued schedule {n}. Run walnut worker. Check /tasks and stop with /cancel {n}."
                 )))
             });
         }

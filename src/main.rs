@@ -92,7 +92,7 @@ fn dispatch() -> Result<()> {
     if has("yolo") && has("review") {
         return Err("choose either --review or --yolo".into());
     }
-    if has("yolo") && matches!(cmd, Some("worker" | "tick" | "resume")) {
+    if has("yolo") && matches!(cmd, Some("worker" | "resume")) {
         return Err("--yolo applies only to new requests".into());
     }
     if has("review")
@@ -110,7 +110,7 @@ fn dispatch() -> Result<()> {
         println!("walnut {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if matches!(cmd, Some("run" | "--json" | "--non-interactive")) {
+    if matches!(cmd, Some("run")) {
         return run::command(&args[1..], grants);
     }
     local::configure(&grants, None);
@@ -132,9 +132,7 @@ fn dispatch() -> Result<()> {
         "info" | "backup" | "backups" | "restore" | "--fresh" => {
             workspace::command(&args[0], &args[1..], &grants)
         }
-        "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
-            schedule::command(&args[0], &args[1..], &grants)
-        }
+        "schedule" | "worker" => schedule::command(&args[0], &args[1..], &grants),
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
         "fs" | "wasm" => {

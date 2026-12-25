@@ -141,18 +141,6 @@ def fresh():
         check("--text prints only the answer",
               done.code == 0 and done.out == "The answer is 33.\n" and not done.err,
               f"exit {done.code}, stdout {done.out!r}, stderr {done.err[-200:]!r}")
-        done, reply, lines = lab.reply("--json", "Alias question")
-        check("--json at the top level is an alias for run",
-              done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok"
-              and lab.users()[-1] == "Alias question", f"exit {done.code}, {reply!r}")
-        done, reply, lines = lab.reply("--non-interactive", "Second alias question")
-        check("--non-interactive at the top level is an alias for run",
-              done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok"
-              and lab.users()[-1] == "Second alias question", f"exit {done.code}, {reply!r}")
-        done = lab.run("--non-interactive", "--text", "-", stdin="Alias with piped input\n")
-        check("an alias reads piped input with --text",
-              done.code == 0 and done.out == "The answer is 33.\n" and lab.users()[-1] == "Alias with piped input\n",
-              f"exit {done.code}, stdout {done.out!r}")
         done, reply, lines = lab.reply("run", "--json", "Flag question")
         check("--json after run gives JSON", done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok",
               f"exit {done.code}, {reply!r}")

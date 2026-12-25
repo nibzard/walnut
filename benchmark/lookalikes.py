@@ -126,6 +126,8 @@ def train(binary, folder):
 def tasks(bench, limit, wordings, count):
     out = []
     for family in bench.families:
+        if "skill" not in family.spec:
+            continue
         for kind, prompts in (("lookalike", wordings["lookalike"][family.name]), ("reworded", wordings["reworded"][family.name]),
                               ("repeated", [family.spec["ask"]] * 2)):
             for index, prompt in enumerate(prompts):
@@ -179,7 +181,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="walnut-lookalikes-") as folder:
         folder = Path(folder)
         bench, skills = train(str(Path(args.bin).resolve(strict=True)), folder)
-        missing = [name for name, skill in skills.items() if not skill]
+        missing = [name for name, skill in skills.items() if not skill and "skill" in FAMILIES[name]]
         if missing:
             raise RuntimeError(f"no skill for {missing}")
         items = tasks(bench, args.limit, wordings, args.values)

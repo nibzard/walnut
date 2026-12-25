@@ -24,7 +24,6 @@ count(*)
 [{"task": 3, "agent": "walnut-3", "reused": true}]
 [[3, "done", "quoted"]]
 [[4, "done", "quoted"]]
-error: spawn is removed. Use delegate with wait false for work in the background
 [{"task": 2, "agent": "walnut-2", "budget": 1}]
 "alpha\nbeta\n"
 "alpha\nbeta\n"
