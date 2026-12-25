@@ -38,6 +38,24 @@ Against the mock provider it passes 9 of 9 checks.
 The result of the tool call goes to the model provider, so use a dedicated
 account. The record holds the digest of the executable and no token.
 
+## v0.6.1, 2026-12-25
+
+Tag `v0.6.1` is commit `d14c3c6`. The archive is `8561e42c2a62eb1e` and the
+executable is `b13d66984e2ff9e4`. A copy is in
+`~/.cache/walnut/release-v0.6.1/`. It fixes the help requests that opened or
+changed a workspace.
+
+All offline checks passed on the packaged executable, and 173 of 173 smoke
+cases passed from a clean clone. `formal/` is unchanged since v0.6.0. On the
+installed file, help created no file, and a search at the MCP server of
+Parallel passed. It opened a copy of a workspace of v0.6.0.
+
+The missing results of v0.6.0 are still missing, with one exception. The
+owner had one short chat turn with `gpt-6.2-sol` on v0.6.0, and it worked.
+
+Lesson: the defect list named 5 commands, and a loop over all commands found
+21. Test each command when the defect is in a shared rule.
+
 ## v0.6.0, 2026-12-25
 
 Tag `v0.6.0` is commit `a107b63`. The archive is `e645c71b896e545f` and the
