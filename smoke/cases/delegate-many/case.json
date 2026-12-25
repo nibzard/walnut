@@ -1,0 +1,305 @@
+{
+ "config": {
+  "team_max_agents": "80",
+  "team_workers": "1"
+ },
+ "replies": [
+  {
+   "id": "many",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [\"Task 0\", \"Task 1\", \"Task 2\", \"Task 3\", \"Task 4\", \"Task 5\", \"Task 6\", \"Task 7\", \"Task 8\", \"Task 9\", \"Task 10\", \"Task 11\", \"Task 12\", \"Task 13\", \"Task 14\", \"Task 15\", \"Task 16\", \"Task 17\", \"Task 18\", \"Task 19\", \"Task 20\", \"Task 21\", \"Task 22\", \"Task 23\", \"Task 24\", \"Task 25\", \"Task 26\", \"Task 27\", \"Task 28\", \"Task 29\", \"Task 30\", \"Task 31\", \"Task 32\", \"Task 33\", \"Task 34\", \"Task 35\", \"Task 36\", \"Task 37\", \"Task 38\", \"Task 39\", \"Task 40\", \"Task 41\", \"Task 42\", \"Task 43\", \"Task 44\", \"Task 45\", \"Task 46\", \"Task 47\", \"Task 48\", \"Task 49\", \"Task 50\", \"Task 51\", \"Task 52\", \"Task 53\", \"Task 54\", \"Task 55\", \"Task 56\", \"Task 57\", \"Task 58\", \"Task 59\", \"Task 60\", \"Task 61\", \"Task 62\", \"Task 63\", \"Task 64\", \"Task 65\", \"Task 66\", \"Task 67\", \"Task 68\", \"Task 69\"]})"
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "text": "Result 0"
+  },
+  {
+   "for": "agent-team-2",
+   "text": "Result 1"
+  },
+  {
+   "for": "agent-team-3",
+   "text": "Result 2"
+  },
+  {
+   "for": "agent-team-4",
+   "text": "Result 3"
+  },
+  {
+   "for": "agent-team-5",
+   "text": "Result 4"
+  },
+  {
+   "for": "agent-team-6",
+   "text": "Result 5"
+  },
+  {
+   "for": "agent-team-7",
+   "text": "Result 6"
+  },
+  {
+   "for": "agent-team-8",
+   "text": "Result 7"
+  },
+  {
+   "for": "agent-team-9",
+   "text": "Result 8"
+  },
+  {
+   "for": "agent-team-10",
+   "text": "Result 9"
+  },
+  {
+   "for": "agent-team-11",
+   "text": "Result 10"
+  },
+  {
+   "for": "agent-team-12",
+   "text": "Result 11"
+  },
+  {
+   "for": "agent-team-13",
+   "text": "Result 12"
+  },
+  {
+   "for": "agent-team-14",
+   "text": "Result 13"
+  },
+  {
+   "for": "agent-team-15",
+   "text": "Result 14"
+  },
+  {
+   "for": "agent-team-16",
+   "text": "Result 15"
+  },
+  {
+   "for": "agent-team-17",
+   "text": "Result 16"
+  },
+  {
+   "for": "agent-team-18",
+   "text": "Result 17"
+  },
+  {
+   "for": "agent-team-19",
+   "text": "Result 18"
+  },
+  {
+   "for": "agent-team-20",
+   "text": "Result 19"
+  },
+  {
+   "for": "agent-team-21",
+   "text": "Result 20"
+  },
+  {
+   "for": "agent-team-22",
+   "text": "Result 21"
+  },
+  {
+   "for": "agent-team-23",
+   "text": "Result 22"
+  },
+  {
+   "for": "agent-team-24",
+   "text": "Result 23"
+  },
+  {
+   "for": "agent-team-25",
+   "text": "Result 24"
+  },
+  {
+   "for": "agent-team-26",
+   "text": "Result 25"
+  },
+  {
+   "for": "agent-team-27",
+   "text": "Result 26"
+  },
+  {
+   "for": "agent-team-28",
+   "text": "Result 27"
+  },
+  {
+   "for": "agent-team-29",
+   "text": "Result 28"
+  },
+  {
+   "for": "agent-team-30",
+   "text": "Result 29"
+  },
+  {
+   "for": "agent-team-31",
+   "text": "Result 30"
+  },
+  {
+   "for": "agent-team-32",
+   "text": "Result 31"
+  },
+  {
+   "for": "agent-team-33",
+   "text": "Result 32"
+  },
+  {
+   "for": "agent-team-34",
+   "text": "Result 33"
+  },
+  {
+   "for": "agent-team-35",
+   "text": "Result 34"
+  },
+  {
+   "for": "agent-team-36",
+   "text": "Result 35"
+  },
+  {
+   "for": "agent-team-37",
+   "text": "Result 36"
+  },
+  {
+   "for": "agent-team-38",
+   "text": "Result 37"
+  },
+  {
+   "for": "agent-team-39",
+   "text": "Result 38"
+  },
+  {
+   "for": "agent-team-40",
+   "text": "Result 39"
+  },
+  {
+   "for": "agent-team-41",
+   "text": "Result 40"
+  },
+  {
+   "for": "agent-team-42",
+   "text": "Result 41"
+  },
+  {
+   "for": "agent-team-43",
+   "text": "Result 42"
+  },
+  {
+   "for": "agent-team-44",
+   "text": "Result 43"
+  },
+  {
+   "for": "agent-team-45",
+   "text": "Result 44"
+  },
+  {
+   "for": "agent-team-46",
+   "text": "Result 45"
+  },
+  {
+   "for": "agent-team-47",
+   "text": "Result 46"
+  },
+  {
+   "for": "agent-team-48",
+   "text": "Result 47"
+  },
+  {
+   "for": "agent-team-49",
+   "text": "Result 48"
+  },
+  {
+   "for": "agent-team-50",
+   "text": "Result 49"
+  },
+  {
+   "for": "agent-team-51",
+   "text": "Result 50"
+  },
+  {
+   "for": "agent-team-52",
+   "text": "Result 51"
+  },
+  {
+   "for": "agent-team-53",
+   "text": "Result 52"
+  },
+  {
+   "for": "agent-team-54",
+   "text": "Result 53"
+  },
+  {
+   "for": "agent-team-55",
+   "text": "Result 54"
+  },
+  {
+   "for": "agent-team-56",
+   "text": "Result 55"
+  },
+  {
+   "for": "agent-team-57",
+   "text": "Result 56"
+  },
+  {
+   "for": "agent-team-58",
+   "text": "Result 57"
+  },
+  {
+   "for": "agent-team-59",
+   "text": "Result 58"
+  },
+  {
+   "for": "agent-team-60",
+   "text": "Result 59"
+  },
+  {
+   "for": "agent-team-61",
+   "text": "Result 60"
+  },
+  {
+   "for": "agent-team-62",
+   "text": "Result 61"
+  },
+  {
+   "for": "agent-team-63",
+   "text": "Result 62"
+  },
+  {
+   "for": "agent-team-64",
+   "text": "Result 63"
+  },
+  {
+   "for": "agent-team-65",
+   "text": "Result 64"
+  },
+  {
+   "for": "agent-team-66",
+   "text": "Result 65"
+  },
+  {
+   "for": "agent-team-67",
+   "text": "Result 66"
+  },
+  {
+   "for": "agent-team-68",
+   "text": "Result 67"
+  },
+  {
+   "for": "agent-team-69",
+   "text": "Result 68"
+  },
+  {
+   "for": "agent-team-70",
+   "text": "Result 69"
+  },
+  {
+   "for": "agent-parent",
+   "text": "All tasks ran."
+  }
+ ],
+ "turns": [
+  {
+   "session": "parent",
+   "prompt": "Delegate many tasks."
+  }
+ ]
+}

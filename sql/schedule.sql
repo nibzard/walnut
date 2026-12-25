@@ -41,3 +41,10 @@ CREATE TABLE IF NOT EXISTS _job_failures (
     at INTEGER NOT NULL DEFAULT (unixepoch()),
     PRIMARY KEY(job,attempt)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS _wakeup_retries (
+    turn INTEGER PRIMARY KEY REFERENCES _log(id) ON DELETE CASCADE,
+    due_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    retry_at INTEGER
+) STRICT;

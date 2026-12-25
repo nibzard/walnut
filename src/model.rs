@@ -59,12 +59,38 @@ pub fn reason(text: &str) -> String {
     }
 }
 
-fn failure(endpoint: &Endpoint, status: u16, text: &str) -> (String, bool) {
+fn short_wait(header: Option<&str>, text: &str) -> Option<Duration> {
+    static WAIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:retry|try again|reset|wait)\D{0,20}(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b",
+        )
+        .unwrap()
+    });
+    let seconds = header
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .or_else(|| {
+            let found = WAIT.captures(text)?;
+            let count: f64 = found[1].parse().ok()?;
+            Some(if found[2].to_ascii_lowercase().starts_with('m') {
+                count / 1000.0
+            } else {
+                count
+            })
+        })?;
+    (0.0..=60.0)
+        .contains(&seconds)
+        .then(|| Duration::from_secs_f64(seconds))
+}
+
+fn failure(endpoint: &Endpoint, status: u16, text: &str, wait: Option<Duration>) -> (String, bool) {
     static SPENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r"(?i)quota|credit|balance|usage limit|limit exhausted|will reset|expired",
         )
         .unwrap()
+    });
+    static PLAN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)insufficient_quota|credit|balance|billing").unwrap()
     });
     let (message, code) = details(text).unwrap_or_default();
     let message = crate::local::flat(message.as_deref().unwrap_or(text));
@@ -72,6 +98,7 @@ fn failure(endpoint: &Endpoint, status: u16, text: &str) -> (String, bool) {
         "" => "no details",
         message => message,
     };
+    let plan = status == 402 || code.as_deref().is_some_and(|code| PLAN.is_match(code));
     let mut line = match code.filter(|c| *c != status.to_string()) {
         Some(code) => format!("{message} (HTTP {status} · {code})"),
         None => format!("{message} (HTTP {status})"),
@@ -79,7 +106,7 @@ fn failure(endpoint: &Endpoint, status: u16, text: &str) -> (String, bool) {
     if !endpoint.provider.is_empty() {
         line = format!("{}: {line}", endpoint.provider);
     }
-    let spent = matches!(status, 402 | 429) && SPENT.is_match(&line);
+    let spent = matches!(status, 402 | 429) && (plan || wait.is_none()) && SPENT.is_match(&line);
     if spent {
         line = format!("{line}. {LIMIT}");
     }
@@ -97,7 +124,7 @@ pub fn models(endpoint: &Endpoint) -> Result<Vec<String>> {
     let text = response.body_mut().read_to_string()?;
     let status = outcome(status, &text);
     if !(200..300).contains(&status) {
-        return Err(failure(endpoint, status, &text).0.into());
+        return Err(failure(endpoint, status, &text, None).0.into());
     }
     #[derive(deser::Deserialize)]
     struct Model {
@@ -186,6 +213,7 @@ fn request(
         if cancelled() {
             return Err("interrupted".into());
         }
+        let mut pause = None;
         let mut request = agent.post(&url).content_type("application/json");
         if let Some(key) = &key {
             request = request.header("Authorization", format!("Bearer {key}"));
@@ -194,12 +222,18 @@ fn request(
         match response {
             Ok(mut response) => {
                 let status = response.status().as_u16();
+                let after = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
                 let text = response.body_mut().read_to_string()?;
                 let status = outcome(status, &text);
                 if (200..300).contains(&status) {
                     return Ok(text);
                 }
-                let (message, spent) = failure(endpoint, status, &text);
+                pause = short_wait(after.as_deref(), &text).filter(|_| status == 429);
+                let (message, spent) = failure(endpoint, status, &text, pause);
                 if spent
                     || attempt + 1 == tries
                     || (status < 500 && !matches!(status, 408 | 409 | 429))
@@ -210,7 +244,8 @@ fn request(
             Err(e) if attempt + 1 == tries => return Err(e.into()),
             Err(_) => (),
         }
-        let wake = Instant::now() + Duration::from_secs(1 << attempt);
+        let backoff = Duration::from_secs(1 << attempt);
+        let wake = Instant::now() + pause.map_or(backoff, |wait| wait.max(backoff));
         while Instant::now() < wake {
             if cancelled() {
                 return Err("interrupted".into());

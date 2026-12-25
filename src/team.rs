@@ -1271,8 +1271,13 @@ const WORKERS: &str = "SELECT min(32,max(1,max(?2,coalesce(max(w),0)))) FROM (SE
     FROM _log l WHERE l.turn=CAST(substr(b.scope,6) AS INTEGER) AND l.kind='route') AS INTEGER),0) AS w
     FROM _team_tasks t JOIN _team_budgets b ON b.id=t.budget WHERE t.state='queued' AND (?1 IS NULL OR t.budget=?1) AND b.scope LIKE 'turn:%')";
 
+const TASK_RUNS: usize = 64;
+
 pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
-    use std::{collections::HashSet, sync::mpsc};
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::mpsc,
+    };
     let path = db
         .path()
         .filter(|p| !p.is_empty())
@@ -1298,26 +1303,27 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
         ));
     }
     let mut count = 0;
-    let mut launched = 0usize;
-    let max_launches = 64 * workers;
     let mut waits = 0usize;
     let mut interrupted = false;
     std::thread::scope(|s| -> Result<()> {
         let (tx, rx) = mpsc::channel::<(i64, std::result::Result<Step, String>)>();
         let mut in_flight: HashSet<i64> = HashSet::new();
         let mut stalled: HashSet<i64> = HashSet::new();
+        let mut runs: HashMap<i64, usize> = HashMap::new();
         loop {
-            if !interrupted && in_flight.len() < workers && launched < max_launches {
+            if !interrupted && in_flight.len() < workers {
                 let candidates = ready(db, budget)?;
                 for task in candidates {
-                    if in_flight.len() >= workers || launched >= max_launches {
+                    if in_flight.len() >= workers {
                         break;
                     }
-                    if in_flight.contains(&task) || stalled.contains(&task) {
+                    if in_flight.contains(&task)
+                        || stalled.contains(&task)
+                        || runs.get(&task).is_some_and(|n| *n >= TASK_RUNS)
+                    {
                         continue;
                     }
                     in_flight.insert(task);
-                    launched += 1;
                     let tx = tx.clone();
                     let path = &path;
                     s.spawn(move || {
@@ -1358,6 +1364,9 @@ pub fn drain(db: &mut Connection, budget: Option<i64>) -> Result<usize> {
             let mut retry = false;
             let mut handle = |(task, outcome): (i64, std::result::Result<Step, String>)| {
                 in_flight.remove(&task);
+                if !matches!(outcome, Ok(Step::Skip)) {
+                    *runs.entry(task).or_default() += 1;
+                }
                 match outcome {
                     Ok(Step::Done) => {
                         count += 1;

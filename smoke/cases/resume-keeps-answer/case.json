@@ -1,0 +1,45 @@
+{
+ "config": {
+  "luna_review": "1"
+ },
+ "setup": "CREATE TABLE stock(item TEXT, units INTEGER); INSERT INTO stock VALUES ('bolt', 7);",
+ "replies": [
+  {
+   "id": "read",
+   "exec": {
+    "language": "sql",
+    "code": "select item, units from stock"
+   }
+  },
+  {
+   "text": "The stock holds 7 bolts."
+  },
+  {
+   "pause": 20
+  },
+  {
+   "answers": {
+    "unsupported": {
+     "choice": "supported",
+     "probability": 0.9
+    },
+    "continue": 0.1
+   }
+  },
+  {
+   "text": "A second answer."
+  }
+ ],
+ "turns": [
+  {
+   "session": "stock",
+   "prompt": "How many bolts are in the stock?",
+   "status": 130,
+   "interrupt": true
+  },
+  {
+   "session": "stock",
+   "resume": true
+  }
+ ]
+}

@@ -245,6 +245,46 @@ fn fail(db: &mut Connection, id: i64, error: &str) -> Result<()> {
     Ok(())
 }
 
+fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool> {
+    if db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM _wakeup_retries WHERE turn=? AND due_at=? AND (retry_at IS NULL OR retry_at>unixepoch()))",
+        [turn, due],
+    )? {
+        return Ok(true);
+    }
+    let error = match runtime::run(db, session, turn) {
+        Ok(answer) => {
+            if let Some(answer) = answer {
+                println!("{answer}");
+            }
+            db.execute("DELETE FROM _wakeup_retries WHERE turn=?", [turn])?;
+            return Ok(true);
+        }
+        Err(e) => e.to_string(),
+    };
+    if error == "session busy" {
+        return Ok(true);
+    }
+    eprintln!("{session}: {error}");
+    if error == "interrupted" {
+        return Ok(false);
+    }
+    let stopped: bool = db.scalar(
+        "INSERT INTO _wakeup_retries(turn,due_at,attempts,retry_at) VALUES(?,?,1,unixepoch()+30)
+         ON CONFLICT(turn) DO UPDATE SET due_at=excluded.due_at,
+           attempts=CASE WHEN due_at=excluded.due_at THEN attempts+1 ELSE 1 END,
+           retry_at=CASE WHEN due_at!=excluded.due_at THEN excluded.retry_at WHEN attempts=1 THEN unixepoch()+120 END
+         RETURNING retry_at IS NULL",
+        [turn, due],
+    )?;
+    if stopped {
+        eprintln!(
+            "{session}: the worker stopped after 3 failed attempts. Correct the problem, then run walnut resume"
+        );
+    }
+    Ok(false)
+}
+
 fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
     let (_, errors) = crate::peers::sync(db)?;
     for error in &errors {
@@ -266,8 +306,10 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
         eprintln!("team: {e}");
         failed = true;
     }
-    let awake=db.tuples::<(String, i64)>("SELECT l.session,w.turn_id FROM _wakeups w JOIN _log l ON l.id=w.turn_id WHERE w.due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) AND l.session NOT GLOB 'scheduled-*' ORDER BY w.due_at,w.turn_id",[now])?;
-    failed |= runtime::resume_turns(db, awake, false).is_err();
+    let awake=db.tuples::<(String, i64, i64)>("SELECT l.session,w.turn_id,w.due_at FROM _wakeups w JOIN _log l ON l.id=w.turn_id WHERE w.due_at<=? AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) AND l.session NOT GLOB 'scheduled-*' ORDER BY w.due_at,w.turn_id",[now])?;
+    for (session, turn, due) in awake {
+        failed |= !wake(db, &session, turn, due)?;
+    }
     if failed {
         return Err("scheduled work failed".into());
     }

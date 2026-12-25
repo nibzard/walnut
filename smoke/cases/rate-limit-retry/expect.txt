@@ -1,0 +1,3 @@
+3
+agent-short	end	{"answer":"The retry worked."}
+agent-plan	error	{"error":"You exceeded your current quota, retry in 1s (HTTP 429 · insufficient_quota). Add credits, wait for the reset or choose another model in /providers, then run /resume."}

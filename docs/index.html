@@ -2328,6 +2328,7 @@ print(db.execute("SELECT count(*) FROM notes").fetchone()[0])</code></pre>
 <tr><th scope="row">Replay</th><td>8 examples in one batch. A copy up to 128 MiB.</td></tr>
 <tr><th scope="row">Webhook</th><td>5 attempts.</td></tr>
 <tr><th scope="row">Scheduled job</th><td>3 attempts.</td></tr>
+<tr><th scope="row">Paused turn that wakes in <code>walnut worker</code></th><td>3 attempts. The turn then stays open for <code>walnut resume</code>.</td></tr>
 <tr><th scope="row">Repeating job</th><td>2,000 characters of the previous result.</td></tr>
 <tr><th scope="row">Session ID for <code>walnut run</code></th><td>1 to 56 letters, digits, dots, underscores, or hyphens.</td></tr>
 </tbody>

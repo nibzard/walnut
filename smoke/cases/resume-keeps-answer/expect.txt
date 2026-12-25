@@ -1,0 +1,6 @@
+/responses
+/responses
+/decisions
+/decisions
+error	{"error":"interrupted"}
+end	{"answer":"The stock holds 7 bolts."}

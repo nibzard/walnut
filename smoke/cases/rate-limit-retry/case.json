@@ -1,0 +1,39 @@
+{
+ "replies": [
+  {
+   "status": 429,
+   "body": {
+    "error": {
+     "code": 429,
+     "message": "You exceeded your current quota, retry in 1.5s."
+    }
+   }
+  },
+  {
+   "text": "The retry worked."
+  },
+  {
+   "status": 429,
+   "body": {
+    "error": {
+     "code": "insufficient_quota",
+     "message": "You exceeded your current quota, retry in 1s."
+    }
+   }
+  },
+  {
+   "text": "This reply stays unused."
+  }
+ ],
+ "turns": [
+  {
+   "session": "short",
+   "prompt": "Say something."
+  },
+  {
+   "session": "plan",
+   "prompt": "Say something.",
+   "status": 1
+  }
+ ]
+}

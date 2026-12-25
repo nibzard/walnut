@@ -833,6 +833,9 @@ walnut worker --once
 
 `tick` runs due jobs, wakes paused turns, and sends queued webhooks. To run
 it every minute on Linux, install the [systemd timer](../adapters/systemd/README.md).
+If a paused turn fails when it wakes, the worker tries it again after 30 seconds
+and then after two minutes. It stops after three failed attempts, and the turn
+stays open for `walnut resume`.
 Run `walnut resume` to recover unfinished turns by hand. It processes
 other sessions if one is busy. It exits with 3 if any turn remains
 paused or busy, or 1 on error. A live lease blocks a second owner.

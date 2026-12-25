@@ -1,0 +1,115 @@
+{
+ "replies": [
+  {
+   "id": "sleep",
+   "exec": {
+    "language": "python",
+    "code": "request('sleep_until', {'after': 1})"
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": {
+     "message": "The key is not valid."
+    }
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": {
+     "message": "The key is not valid."
+    }
+   }
+  },
+  {
+   "status": 400,
+   "body": {
+    "error": {
+     "message": "The key is not valid."
+    }
+   }
+  },
+  {
+   "text": "Awake."
+  }
+ ],
+ "turns": [
+  {
+   "session": "nap",
+   "prompt": "Sleep for one second.",
+   "status": 3
+  },
+  {
+   "args": [
+    "sql",
+    "UPDATE _wakeups SET due_at=1"
+   ]
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "status": 1
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "status": 0
+  },
+  {
+   "args": [
+    "sql",
+    "UPDATE _wakeup_retries SET retry_at=0"
+   ]
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "status": 1
+  },
+  {
+   "args": [
+    "sql",
+    "UPDATE _wakeup_retries SET retry_at=0"
+   ]
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "status": 1,
+   "error_contains": [
+    "the worker stopped after 3 failed attempts"
+   ]
+  },
+  {
+   "args": [
+    "worker",
+    "--once"
+   ],
+   "status": 0
+  },
+  {
+   "args": [
+    "sql",
+    "CREATE TABLE stopped AS SELECT attempts, retry_at IS NULL AS stopped, json_array_length(json_group_array(1)) AS rows FROM _wakeup_retries"
+   ]
+  },
+  {
+   "args": [
+    "resume"
+   ],
+   "contains": [
+    "Awake."
+   ]
+  }
+ ]
+}

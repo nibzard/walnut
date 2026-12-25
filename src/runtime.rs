@@ -267,11 +267,17 @@ fn step(
     AND NOT EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?2 AND kind='end')
     ORDER BY item.key LIMIT 1",params![session,turn]).optional()?;
     let settled: Option<String> = if last == "error" {
-        db.scalar(
-            "SELECT CASE WHEN kind='edits' THEN json_extract(body,'$.text') END FROM _log
+        let (kind, body): (String, String) = db.tuple(
+            "SELECT kind,body FROM _log
              WHERE session=?1 AND turn=?2 AND kind NOT IN ('decision','error') ORDER BY id DESC LIMIT 1",
             params![session, turn],
-        )?
+        )?;
+        match kind.as_str() {
+            "edits" => db.scalar("SELECT json_extract(?1,'$.text')", [&body])?,
+            "model" => Some(crate::model::output_text(db, &body, "$")?)
+                .filter(|text| !text.trim().is_empty()),
+            _ => None,
+        }
     } else if last == "edits" {
         db.scalar("SELECT json_extract(?1,'$.text')", [&body])?
     } else {
@@ -833,7 +839,6 @@ pub fn resume() -> Result<()> {
         turns
             .into_iter()
             .filter(|(session, _)| !crate::team::delegated(session)),
-        true,
     );
     crate::outbox::deliver(&db)?;
     if result? {
@@ -842,10 +847,9 @@ pub fn resume() -> Result<()> {
     Ok(())
 }
 
-pub fn resume_turns(
+fn resume_turns(
     db: &mut Connection,
     turns: impl IntoIterator<Item = (String, i64)>,
-    announce_pauses: bool,
 ) -> Result<bool> {
     let mut pending = false;
     let mut failure = None;
@@ -854,9 +858,7 @@ pub fn resume_turns(
             Ok(Some(answer)) => println!("{answer}"),
             Ok(None) => {
                 pending = true;
-                if announce_pauses {
-                    eprintln!("{session} paused");
-                }
+                eprintln!("{session} paused");
             }
             Err(e) if e.to_string() != "session busy" => {
                 eprintln!("{session}: {e}");
@@ -864,9 +866,7 @@ pub fn resume_turns(
             }
             Err(_) => {
                 pending = true;
-                if announce_pauses {
-                    eprintln!("{session}: {}", busy(db, &session));
-                }
+                eprintln!("{session}: {}", busy(db, &session));
             }
         }
     }
