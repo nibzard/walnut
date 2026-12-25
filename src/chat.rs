@@ -85,7 +85,6 @@ const MORE: &[(&str, &str)] = &[
     ("/results [ID]", "Read delegated results"),
     ("/events", "Show team events"),
     ("/evidence [ID]", "Inspect shared sources"),
-    ("/learn ID NAME", "Save a reviewed draft as a skill"),
 ];
 
 type Family = Vec<((u64, u64), String)>;
@@ -1318,7 +1317,7 @@ impl Chat<'_> {
                     self.watch(job)?;
                 }
             }
-            (_, "/spawn" | "/assign" | "/wait" | "/send" | "/learn") => {
+            (_, "/spawn" | "/assign" | "/wait" | "/send") => {
                 self.team(command, value)?
             }
             (_, c)
