@@ -3,7 +3,7 @@
     {"id": "plain", "exec": {"language": "python", "code": "request('command', {'argv': ['$BINARY', '--version']})"}},
     {"id": "fresh", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', '-c', '$BINARY --db new.db --version; code=$?; ls new.db; exit $code']})"}},
     {"id": "help", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', '-c', '$BINARY --help | grep version']})"}},
-    {"text": "This build is walnut 0.5.5. The flag made no workspace file. The help page lists the flag."}
+    {"text": "This build is walnut 0.6.0. The flag made no workspace file. The help page lists the flag."}
   ],
   "turns": [
     {"flags": ["--yolo"], "prompt": "Show the version of this Walnut build."}
