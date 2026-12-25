@@ -38,6 +38,32 @@ Against the mock provider it passes 9 of 9 checks.
 The result of the tool call goes to the model provider, so use a dedicated
 account. The record holds the digest of the executable and no token.
 
+## v0.6.0, 2026-12-25
+
+Tag `v0.6.0` is commit `a107b63`. The archive is `e645c71b896e545f` and the
+executable is `a99793e2dbdd72c5`. A copy is in
+`~/.cache/walnut/release-v0.6.0/`. It reads only schema 35.
+
+All offline checks passed on the packaged executable. The smoke suite passed
+173 of 173 on the installed file. These live checks passed on the installed
+file, without a model: a search at the MCP server of Parallel, the download
+of CPython and a Python program, a backup and a restore, and a chat in a
+terminal. It refused a workspace of schema 31 and left the file unchanged.
+
+These required results are missing:
+
+- **Every live turn of a model.** OpenAI returned `credit_balance_exhausted`.
+  Z.ai returned a limit that resets on 2026-12-30. In place of it, a local
+  server captured the requests of v0.5.5 and v0.6.0. The paths, headers, and
+  keys were identical. The content differed only in session IDs, times, one
+  example name, and the count of skills.
+- The live comparison of two builds, for the same reason.
+- The sign-in at a real provider.
+
+Lesson: two smoke cases passed in the worktree that made them and failed in
+another one. `.gitignore` hid their `.db` files. Run the suite from a clean
+clone before you tag.
+
 ## v0.5.5, 2026-12-24
 
 Tag `v0.5.5` is commit `5395f57`. The archive is `01a9be0aa47809e9` and the
