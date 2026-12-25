@@ -1232,7 +1232,7 @@ impl Chat<'_> {
                     [] => {
                         Output::Table.show(
                             &self.db,
-                            "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
+                            "SELECT name AS Module,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
                             [],
                         )?;
                         self.show_if_any("SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20")?;
@@ -1406,7 +1406,6 @@ impl Chat<'_> {
     }
 
     fn repl(&mut self) -> Result<bool> {
-        crate::schedule::install(&mut self.db)?;
         let mut last_job: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],

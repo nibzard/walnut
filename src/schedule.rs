@@ -43,22 +43,6 @@ impl Schedule {
     }
 }
 
-pub fn install(db: &mut Connection) -> Result<()> {
-    let tx = db.immediate()?;
-    install_in(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
-pub fn install_in(db: &Connection) -> Result<()> {
-    db.execute_batch(include_str!("../sql/schedule.sql"))?;
-    store::add_column(
-        db,
-        "_schedules",
-        "closed TEXT CHECK (closed IN ('finished','cancelled'))",
-    )
-}
-
 fn add(db: &Connection, args: &[String]) -> Result<i64> {
     let mut args = args.iter();
     let mut words = Vec::new();
@@ -329,7 +313,6 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
         return Ok(());
     }
     let mut db = store::open()?;
-    install(&mut db)?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
     match cmd {
         "schedule" if args.len() == 2 && args[0] == "retry" => {

@@ -21,8 +21,6 @@ results of each release and its open checks.
 | Path | Command or procedure and expected result |
 | --- | --- |
 | Source and archive | Run `bash benchmark/package.sh REVISION [FOLDER]` from a clean checkout. It refuses a dirty tree, builds with `cargo build --release --locked` and a remap of the build folder, compares the unpacked files with `sha256sum`, and copies the archive and the unpacked files to a new FOLDER. On one machine, a rebuild of the same revision has the same digest. Publish the archive that you check. |
-| Upgrade | Run `python3 benchmark/upgrade.py PATH NAME=OLD_BINARY`. Create a workspace with each prior tag. Upgrade twice. Compare user rows and edited skills. Check all previous seed hashes. |
-| Invalid old data | `upgrade.py` upgrades an outbox and a `_wasm_effects` table with bad rows. Check the notice and the unchanged rows. |
 | Backup and recovery | Run `python3 benchmark/backup.py PATH`. It exercises `backup`, `restore`, and `--fresh`, with cancellation, concurrent access, pending work, and invalid input. |
 | Folder, permission, and lease recovery | Run `python3 benchmark/recovery.py PATH`. Check journal results and contention. |
 | Parent and child completion | Run `python3 benchmark/team.py PATH`. Fail, cancel, and exhaust child budgets. Check one parent end and terminal records. |

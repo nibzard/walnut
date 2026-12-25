@@ -85,7 +85,7 @@
     "wasm",
     "list"
    ],
-   "reply": "name\tabi\tsource_lang\tbytes\tdigest\tschema"
+   "reply": "name\tbytes\tdigest"
   },
   {
    "args": [
@@ -96,7 +96,7 @@
    ],
    "contains": [
     "loaded rev (",
-    "bytes, udf-json-v1)"
+    "bytes)"
    ]
   },
   {
@@ -106,19 +106,18 @@
     "typedbin",
     "typed.wasm"
    ],
-   "reply": "loaded typedbin (144 bytes, udf-json-v1)"
+   "reply": "loaded typedbin (144 bytes)"
   },
   {
    "args": [
     "wasm",
     "load",
     "revv",
-    "rev2.wat",
-    "vtab-json-v1"
+    "rev2.wat"
    ],
    "contains": [
     "loaded revv (",
-    "bytes, vtab-json-v1)"
+    "bytes)"
    ]
   },
   {
@@ -150,18 +149,6 @@
     "load",
     "rev",
     "rev.wat",
-    "custom-abi"
-   ],
-   "status": 1,
-   "error": "Walnut \u00b7 CHECK constraint failed: abi IN ('udf-json-v1', 'vtab-json-v1', 'walnut-component-v1', 'wasi-cli-v2', 'cpython-wasi-v1')"
-  },
-  {
-   "args": [
-    "wasm",
-    "load",
-    "rev",
-    "rev.wat",
-    "udf-json-v1",
     "extra"
    ],
    "status": 1,
@@ -173,10 +160,10 @@
     "list"
    ],
    "contains": [
-    "name\tabi\tsource_lang\tbytes\tdigest\tschema\n",
-    "rev\tudf-json-v1\twat\t",
-    "revv\tvtab-json-v1\twat\t",
-    "typedbin\tudf-json-v1\twasm\t144\t"
+    "name\tbytes\tdigest\n",
+    "rev\t",
+    "revv\t",
+    "typedbin\t144\t"
    ]
   },
   {

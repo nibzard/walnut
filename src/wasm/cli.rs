@@ -127,35 +127,22 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
         "list" if rest.is_empty() => {
             Output::Table.show(
                 db,
-                "SELECT name, abi, source_lang, length(wasm) AS bytes, substr(digest,1,12) AS digest, substr(coalesce(schema_hash,''),1,12) AS schema FROM _wasm_artifacts ORDER BY created DESC, name",
+                "SELECT name, length(wasm) AS bytes, substr(digest,1,12) AS digest FROM _wasm_artifacts ORDER BY created DESC, name",
                 [],
             )?;
         }
-        "load" if matches!(rest.len(), 2 | 3) => {
+        "load" if rest.len() == 2 => {
             let name = &rest[0];
-            let file = &rest[1];
-            let abi = rest.get(2).map(String::as_str).unwrap_or("udf-json-v1");
-            let raw = std::fs::read(file)?;
-            let binary = raw.starts_with(b"\0asm");
-            let source_lang = if binary { "wasm" } else { "wat" };
-            let source = (!binary).then(|| String::from_utf8_lossy(&raw).into_owned());
+            let raw = std::fs::read(&rest[1])?;
+            let source =
+                (!raw.starts_with(b"\0asm")).then(|| String::from_utf8_lossy(&raw).into_owned());
             let wasm = compile_wat_or_wasm(&raw)?;
             db.execute(
-                "INSERT OR REPLACE INTO _wasm_artifacts(digest,name,abi,source_lang,source_sha256,source,wasm,schema_hash)
-                 VALUES(?,?,?,?,?,?,?,?)",
-                params![
-                    crate::sha256(&wasm),
-                    name,
-                    abi,
-                    source_lang,
-                    crate::sha256(&raw),
-                    source,
-                    wasm,
-                    crate::replay::schema(db)?,
-                ],
+                "INSERT OR REPLACE INTO _wasm_artifacts(name,digest,source,wasm) VALUES(?,?,?,?)",
+                params![name, crate::sha256(&wasm), source, wasm],
             )?;
             crate::wasm::sync_registry(db)?;
-            println!("loaded {name} ({} bytes, {abi})", wasm.len());
+            println!("loaded {name} ({} bytes)", wasm.len());
         }
         "run" if matches!(rest.len(), 2 | 3) => {
             let target = &rest[0];

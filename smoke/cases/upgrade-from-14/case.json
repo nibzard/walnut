@@ -1,5 +1,0 @@
-{
-  "workspace": "schema-14.db.gz",
-  "same_layout_as_new": true,
-  "extra_tables": ["ledger"]
-}

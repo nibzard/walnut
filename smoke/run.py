@@ -1,6 +1,5 @@
 import argparse
 import difflib
-import gzip
 import hashlib
 import json
 import os
@@ -61,29 +60,6 @@ def rows(path, sql, requests, routes=(), url=""):
         return "\n".join(out) + "\n"
     finally:
         con.close()
-
-
-def layout(path, skip=()):
-    con = connect(path)
-    try:
-        out = [f"user_version {con.execute('PRAGMA user_version').fetchone()[0]}"]
-        for kind, name in con.execute("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"):
-            if name in skip:
-                continue
-            out.append(f"{kind} {name}")
-            if kind in ("table", "view"):
-                for col in con.execute("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_xinfo(?) ORDER BY name", [name]):
-                    out.append(f"  {name}.{col[0]} {col[1]} notnull={col[2]} default={col[3]} pk={col[4]}")
-        return "\n".join(out) + "\n"
-    finally:
-        con.close()
-
-
-def fresh_layout(binary, tmp):
-    db = Path(tmp) / "fresh.db"
-    subprocess.run([binary, "sql", "select 1"], env=dict(os.environ, WALNUT_DB=str(db), HOME=tmp), cwd=tmp,
-                   check=True, capture_output=True, timeout=120)
-    return layout(db)
 
 
 def fill(value, marks):
@@ -157,8 +133,6 @@ def run_case(binary, case_dir, out_dir):
         else:
             work.mkdir()
         db = Path(tmp) / "workspace.db"
-        if case.get("workspace"):
-            db.write_bytes(gzip.decompress((ROOT / "fixtures" / case["workspace"]).read_bytes()))
         log = []
         with serve() as provider:
             marks = {"$BINARY": binary, "$URL": provider.url}
@@ -265,11 +239,6 @@ def run_case(binary, case_dir, out_dir):
                     raise RuntimeError(f"files beside the workspace differ from {case['files']}: {left}")
             routes = visits_of(provider.visits, provider.url)
             actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests, routes, provider.url)
-            if case.get("same_layout_as_new"):
-                upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
-                if upgraded != new:
-                    diff = "".join(difflib.unified_diff(new.splitlines(True), upgraded.splitlines(True), "new", "upgraded"))
-                    raise RuntimeError(f"upgraded layout differs from a new workspace\n{diff}")
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "requests.json").write_text(json.dumps(provider.requests, indent=1))
         (out_dir / "commands.json").write_text(json.dumps(log, indent=1))

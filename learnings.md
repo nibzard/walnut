@@ -9,9 +9,8 @@ known defects and questions.
 
 - Run a development binary only with `--db PATH` or `WALNUT_DB`, a scratch
   `HOME`, and no key of a provider in the environment. Without them, a
-  build upgrades `~/.walnut.db`, and the installed Walnut then refuses the
-  workspace. This happened four times. A call with `--help` is not safe
-  for each command.
+  build opens `~/.walnut.db`. A call with `--help` is not safe for each
+  command.
 - `walnut WORDS` starts a turn in the latest conversation. A command that
   Walnut does not know becomes a prompt. Redirect the input from
   `/dev/null` in each scripted call.
@@ -35,8 +34,7 @@ known defects and questions.
 - Look for use in the data before you keep a feature. On 2026-12-24, the
   workspace of the owner and three backups held about 141 turns and no row
   from peers, team reviews, facts, ratings, or compiled skills. One person
-  is a small sample, so an old workspace that has such rows keeps its
-  tables. `RETIRED` in `src/store.rs` drops only empty tables.
+  is a small sample.
 - Remove the caller, the setting, the documentation, the smoke case, and
   the script in `benchmark/` together. The setting `wasm_rustc` stayed
   after its last reader was gone. Search each key of `sql/seeds.json` in
@@ -46,31 +44,23 @@ known defects and questions.
   before you change its default.
 - rustfmt decides the line count. Run `cargo fmt`, then count. An estimate
   of a saving can have the wrong sign.
-- A fixture of a released schema comes from a released binary. A gzip file
-  of an empty workspace needs about 20 KB.
 - The two typed SQL paths in `src/sandbox.rs` (`walnut.query` and Python
   `sqlite3`) look alike. They differ in error text, blob encoding, budgets,
   and journal rows. Replay reads old rows of both.
 
 ## Workspace and schema
 
-- `seed()` in `src/store.rs` runs only when the version of the workspace
-  differs from `SCHEMA_VERSION`. A changed body of a shipped skill needs a
-  new version and the hash of its old body in `sql/previous-defaults.json`.
-  Build that list from each commit of `sql/seeds.json`, not from the tags.
-  `benchmark/upgrade.py` finds a missing hash.
-- `seed()` also ships two skills in code, `context_index` and
-  `recover_result`.
+- Walnut reads one schema. A change of `sql/schema.sql` or of a shipped
+  skill in `sql/seeds.json` needs a new `SCHEMA_VERSION`, and each older
+  workspace is then refused. There is no upgrade code. The owner decided
+  this on 2026-12-25.
 - `walnut config` accepts only the keys in `defaults` of `sql/seeds.json`.
   `store::cfg` has its own default in the code. Change both.
-- Check a new workspace, an unchanged one, a customized one, and one that
-  is already at the new version.
 - Do not rebuild a parent table with `ON DELETE CASCADE` children while
   foreign keys are on. `DROP TABLE` deletes the child rows.
 - Data that a person can copy is input from another person. Walnut
-  compiles each workspace module from its WASM, and ignores the column
-  `precompiled`. Native code from a workspace file would run outside the
-  sandbox.
+  compiles each workspace module from its WASM. Never store native code in
+  a workspace, because it would run outside the sandbox.
 - An install writes to a staging folder, checks the content, then renames.
 
 ## SQLite and rusqlite
@@ -244,8 +234,6 @@ known defects and questions.
   one machine.
 - A new version number changes four smoke cases: `version-flag`,
   `mcp-http`, `mcp-oauth`, and `mcp-oauth-refresh`.
-- `upgrade.py` reads the history with `git log --all`. Pass `--history`
-  with a clone of one branch when an unmerged branch exists.
 - The guide deploys from `main` at each push. Merge a new version number
   on the day of the tag.
 - A mock that always succeeds hides the errors of a real server. Give it a

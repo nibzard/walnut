@@ -1,6 +1,6 @@
-rev	udf-json-v1	wat	da1e1905603668f7462be073b8feab074cee5870ff13abb8c9d6b7168bc093d3	0	0
-revv	vtab-json-v1	wat	6444868580512cbf624c8e9befa96ec7ab02e748c30d6399bcb21ca0b5188ebe	0	0
-typedbin	udf-json-v1	wasm	f1dc91dec6a42a16a817fa3f7e7864543df4b2f4ac4dddc939f540bded5522ad	1	0
+rev	84a8696234ee101d0a1790cb8a80c9b4e2c4b30ee900b90d4b89b23ef25bbe5f	0
+revv	237eaa3267a3767b5e85997e70bc023c4ca117d4b01bfa0246693fc4dfdcd169	0
+typedbin	f1dc91dec6a42a16a817fa3f7e7864543df4b2f4ac4dddc939f540bded5522ad	1
 2	result	x
 2	end	NULL
 8	result	error: error while executing at wasm backtrace:

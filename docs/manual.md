@@ -48,13 +48,13 @@ To try a separate workspace, run
 `target/release/walnut run --db ./trial.db --session demo "Hello"`.
 See the [formal checks](../formal/README.md).
 
-### Upgrade a workspace
+### Workspace versions
 
-Walnut saves a backup and upgrades an older workspace in one transaction.
-It refreshes built-in views and recognizes shipped defaults by their content.
-It preserves edited skills and custom instructions. It removes tables that
-Walnut no longer uses only if they are empty. If a newer version created
-the workspace, use a Walnut release that supports that version.
+Each Walnut reads one workspace schema. It refuses a workspace with another
+schema and changes nothing in that file. Open the file with the Walnut that
+made it, or run `walnut --fresh` to save a backup and start again.
+If you open an ordinary SQLite database, Walnut saves a backup and adds its
+own tables to it.
 
 ## Quick start
 
@@ -458,8 +458,8 @@ Walnut saves the old workspace first. The new workspace uses the same path.
 Credentials from the environment still apply. The backup contains the
 old data, including any secrets stored in the workspace.
 
-1. Run `walnut info` to check the path and schema without creating or
-   upgrading a file. Use `walnut backup` to save a managed snapshot.
+1. Run `walnut info` to check the path and schema without creating a
+   file. Use `walnut backup` to save a managed snapshot.
 2. Close other chats and stop workers that use this file.
 3. Run `walnut --fresh`. Check the workspace and backup paths before
    you confirm in the terminal.
@@ -477,11 +477,7 @@ these snapshots newest first. Protect them like the original file.
 Walnut keeps them until you remove them. A backup at a custom path
 does not appear in this list.
 
-Walnut saves a managed snapshot before upgrading an older workspace.
-If the backup fails, the upgrade stops. Creation and upgrade notices
-go to standard error. Use `info` or `backup [PATH]` to inspect or save
-an old version before opening it. After restoring an older version,
-the next normal command upgrades it again.
+`walnut restore` accepts only a snapshot with the schema of this Walnut.
 
 ### Give extra permissions
 
@@ -1526,7 +1522,7 @@ full journal stays in `_log`. A new summary changes the prompt prefix.
 | `walnut artifacts [ID]` | List outputs or inspect their sources |
 | `walnut export ID PATH` | Write a saved output |
 | `walnut sql STATEMENT` | Run SQL as the owner outside the sandbox |
-| `walnut [--db PATH] info` | Inspect a workspace without upgrading it |
+| `walnut [--db PATH] info` | Inspect a workspace |
 | `walnut --version` | Print the version of Walnut |
 | `walnut --fresh` | Back up and start from defaults |
 | `walnut backup [PATH]` | Save a consistent SQLite snapshot |

@@ -1,4 +1,0 @@
-local_files	Search, read and edit local files or run commands, including documents	92855bd2928cbb9c166502c9579b6620a034c92d93b8445521f458c2f6c13278
-lua	Run embedded Lua 5.4.7 in WASM over SQLite and /workspace	e9566a9338bcf8d5a7de0cfff2e4e105f9309d0140c7d6f8d2f5ef6f014fbd2d
-research	Search the web, fetch sources and cite evidence	1789bb3770ec3f2d20bfaf4e1ce15be122dcd0bc72416709ec7a5960d4832937
-team	Delegate parallel tasks, collaborate and verify	4c9a11a3779c81ac3ae10784dd0e09cbdab5bf180e40fc0ba2e80d5f7826c917

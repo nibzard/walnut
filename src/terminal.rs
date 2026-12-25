@@ -47,7 +47,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("export ID PATH", "Write a saved file"),
             ("sql STATEMENT", "Run SQL as the owner outside the sandbox"),
             ("--db PATH", "Select a workspace before the command"),
-            ("info", "Inspect without upgrading"),
+            ("info", "Inspect the workspace"),
             ("--fresh", "Back up and start from defaults"),
             ("backup [PATH]", "Save a consistent SQLite snapshot"),
             ("backups", "List managed backups"),

@@ -16,8 +16,8 @@
    `/forget ID` removes a preference, not the conversation. `/new` keeps
    the workspace. `/fresh` backs up the old database before resetting it.
 4. **Copies.** [Managed backups](../src/workspace.rs) are beside the
-   database, for example `project.db.backups/`. Old versions can also be
-   saved before upgrades or restores. Custom snapshots, exports, SQLite
+   database, for example `project.db.backups/`. Walnut also saves one
+   before a restore or a fresh start. Custom snapshots, exports, SQLite
    sidecars, branch copies, terminal transcripts and system backups are not
    one retention unit. Protect them like the original.
 

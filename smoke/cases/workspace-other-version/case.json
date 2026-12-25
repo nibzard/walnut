@@ -1,0 +1,58 @@
+{
+ "setup": "INSERT INTO walnut_memory(fact) VALUES('kept'); PRAGMA user_version=33;",
+ "turns": [
+  {
+   "args": [
+    "sql",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "Walnut · the workspace has schema 33, and this Walnut reads only schema 35. Open it with the Walnut that made it, or run walnut --fresh to save a backup and start again"
+  },
+  {
+   "args": [
+    "run",
+    "Hello."
+   ],
+   "status": 1,
+   "contains": [
+    "\"status\":\"error\"",
+    "the workspace has schema 33"
+   ]
+  },
+  {
+   "args": [
+    "info"
+   ],
+   "contains": [
+    "Schema          33 (supported 35)"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "newer.db",
+    "sql",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "Walnut · the workspace has schema 99, and this Walnut reads only schema 35. Open it with the Walnut that made it, or run walnut --fresh to save a backup and start again"
+  },
+  {
+   "args": [
+    "restore",
+    "newer.db"
+   ],
+   "status": 1,
+   "error": "Walnut · the workspace has schema 99, and this Walnut reads only schema 35. Open it with the Walnut that made it, or run walnut --fresh to save a backup and start again"
+  },
+  {
+   "args": [
+    "sql",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "Walnut · the workspace has schema 33, and this Walnut reads only schema 35. Open it with the Walnut that made it, or run walnut --fresh to save a backup and start again"
+  }
+ ]
+}

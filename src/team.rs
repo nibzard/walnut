@@ -1457,7 +1457,6 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
     let joined = |from: usize| rest[from..].join(" ");
     let out = match (op, rest.len()) {
         ("schedule", 3..) => {
-            crate::schedule::install_in(&tx)?;
             if !registered(&tx, &rest[0])? {
                 return Err("unknown agent".into());
             }
@@ -1491,7 +1490,6 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
             "ok".into()
         }
         ("retire", 1) => {
-            crate::schedule::install_in(&tx)?;
             tx.execute("UPDATE _schedules SET due_at=NULL WHERE id IN (SELECT schedule FROM _team_schedules WHERE agent=?)", [&rest[0]])?;
             tx.execute("UPDATE _jobs SET done=1 WHERE turn_id IS NULL AND schedule_id IN (SELECT schedule FROM _team_schedules WHERE agent=?)", [&rest[0]])?;
             if tx.execute(

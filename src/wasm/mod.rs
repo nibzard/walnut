@@ -121,10 +121,7 @@ pub fn sync_registry(db: &Connection) -> Result<()> {
     if !db.table_exists(None, "_wasm_artifacts")? {
         return Ok(());
     }
-    let rows = db.tuples::<(String, Vec<u8>)>(
-        "SELECT name, wasm FROM _wasm_artifacts WHERE name IS NOT NULL",
-        [],
-    )?;
+    let rows = db.tuples::<(String, Vec<u8>)>("SELECT name, wasm FROM _wasm_artifacts", [])?;
     let mut guard = registry.write().unwrap_or_else(|e| e.into_inner());
     guard.clear();
     for (name, wasm) in rows {

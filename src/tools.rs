@@ -644,7 +644,6 @@ fn dispatch(
             let prepared = schedule(db, session, turn, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 let (due, prompt, every) = prepared?;
-                crate::schedule::install_in(tx)?;
                 tx.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (?,?,?)",
                     rusqlite::params![due, prompt, every],

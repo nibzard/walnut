@@ -1,0 +1,58 @@
+{
+ "commands": [
+  {
+   "args": [
+    "team",
+    "tree"
+   ],
+   "reply": "[]"
+  },
+  {
+   "args": [
+    "team",
+    "wait",
+    "7"
+   ],
+   "status": 1,
+   "error": "Walnut · unknown task"
+  },
+  {
+   "args": [
+    "team",
+    "schedule",
+    "ghost",
+    "3600",
+    "team scheduled job"
+   ],
+   "status": 1,
+   "error": "Walnut · unknown agent"
+  },
+  {
+   "args": [
+    "team",
+    "add",
+    "ghost",
+    "reads the mail"
+   ],
+   "reply": "ok"
+  },
+  {
+   "args": [
+    "team",
+    "schedule",
+    "ghost",
+    "3600",
+    "team scheduled job"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "team",
+    "retire",
+    "ghost"
+   ],
+   "reply": "ok"
+  }
+ ]
+}
