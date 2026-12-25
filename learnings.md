@@ -9,8 +9,7 @@ known defects and questions.
 
 - Run a development binary only with `--db PATH` or `WALNUT_DB`, a scratch
   `HOME`, and no key of a provider in the environment. Without them, a
-  build opens `~/.walnut.db`. A call with `--help` is not safe for each
-  command.
+  build opens `~/.walnut.db`.
 - `walnut WORDS` starts a turn in the latest conversation. A command that
   Walnut does not know becomes a prompt. Redirect the input from
   `/dev/null` in each scripted call.

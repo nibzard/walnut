@@ -22,7 +22,7 @@ const PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: u64 = 16 << 20;
 const MAX_BODY: u64 = 64 << 20;
 const OAUTH_HTTPS: &str = "MCP OAuth requires HTTPS";
-const USAGE: &str = "walnut mcp [list]
+pub const USAGE: &str = "walnut mcp [list]
 walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--env KEY=SECRET]... -- COMMAND [ARGS...]
 walnut mcp add NAME [--policy ask|reads|allow] [--auto] [--oauth] [--header 'Name=Value']... --url URL
 walnut mcp auth NAME [--scope SCOPE] [--client-id ID] [--no-browser] | logout NAME
@@ -1662,10 +1662,6 @@ fn add(db: &mut Connection, args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if matches!(words.as_slice(), ["-h" | "--help" | "help", ..]) {
-        println!("{USAGE}");
-        return Ok(());
-    }
     let mut db = crate::store::open()?;
     match words.as_slice() {
         [] | ["list"] => show(&db)?,

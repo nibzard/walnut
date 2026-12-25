@@ -58,6 +58,20 @@ fn permission(flag: &str, grants: &mut Vec<String>) -> bool {
     true
 }
 
+fn help(words: &[&str]) {
+    let usage = match words[0] {
+        "run" => run::USAGE,
+        "schedule" => schedule::USAGE,
+        "team" => team::HELP,
+        "mcp" => mcp::USAGE,
+        "provider" => provider::USAGE,
+        "fs" => wasm::cli::FS_USAGE,
+        "wasm" => wasm::cli::usage(words[1]),
+        name => return terminal::help(name),
+    };
+    println!("{usage}");
+}
+
 fn dispatch() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let mut grants = Vec::new();
@@ -102,8 +116,19 @@ fn dispatch() -> Result<()> {
     {
         return Err("--review requires interactive chat without a prompt".into());
     }
-    if matches!(cmd, Some("-h" | "--help" | "--help-all")) {
-        terminal::help_page(cmd == Some("--help-all"));
+    let words: Vec<_> = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|a| *a != "--")
+        .collect();
+    if words.contains(&"-h")
+        || words.contains(&"--help")
+        || matches!(
+            words.as_slice(),
+            ["--help-all", ..] | ["fs" | "mcp" | "provider" | "team" | "wasm", "help", ..]
+        )
+    {
+        help(&words);
         return Ok(());
     }
     if matches!(cmd, Some("--version")) {
@@ -136,10 +161,6 @@ fn dispatch() -> Result<()> {
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
         "fs" | "wasm" => {
-            if let Some(text) = wasm::cli::help(&args[0], &args[1..]) {
-                println!("{text}");
-                return Ok(());
-            }
             let mut db = store::open()?;
             wasm::cli::command(&mut db, &args[0], &args[1..])
         }

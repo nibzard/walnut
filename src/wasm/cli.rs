@@ -192,26 +192,17 @@ fn wasm_command(db: &mut Connection, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-const FS_USAGE: &str = "usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>";
+pub const FS_USAGE: &str = "usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>";
 const WASM_USAGE: &str =
     "usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...";
 
-fn usage(cmd: &str, sub: Option<&str>) -> &'static str {
-    match (cmd, sub) {
-        ("wasm", Some("branch")) => crate::wasm::branch::USAGE,
-        ("wasm", Some("install-cpython")) => crate::wasm::cpython::INSTALL_CPYTHON_USAGE,
-        ("wasm", Some("install-pkg")) => crate::wasm::cpython::INSTALL_PKG_USAGE,
-        ("wasm", _) => WASM_USAGE,
-        _ => FS_USAGE,
+pub fn usage(sub: &str) -> &'static str {
+    match sub {
+        "branch" => crate::wasm::branch::USAGE,
+        "install-cpython" => crate::wasm::cpython::INSTALL_CPYTHON_USAGE,
+        "install-pkg" => crate::wasm::cpython::INSTALL_PKG_USAGE,
+        _ => WASM_USAGE,
     }
-}
-
-pub fn help(cmd: &str, args: &[String]) -> Option<&'static str> {
-    let word = |i: usize| args.get(i).map(String::as_str);
-    if !matches!(word(1), Some("-h" | "--help" | "help")) {
-        return matches!(word(0), Some("-h" | "--help" | "help")).then(|| usage(cmd, None));
-    }
-    Some(usage(cmd, word(0)))
 }
 
 pub fn command(db: &mut Connection, cmd: &str, args: &[String]) -> Result<()> {

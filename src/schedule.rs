@@ -294,18 +294,9 @@ pub const JOBS: &str = "SELECT j.id AS Job,j.schedule_id AS Schedule,
     LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end'
     ORDER BY j.id DESC LIMIT 15";
 
+pub const USAGE: &str = "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT\nwalnut schedule list\nwalnut schedule cancel ID\nwalnut schedule retry ID";
+
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
-    if cmd == "schedule"
-        && args
-            .iter()
-            .take_while(|a| a.as_str() != "--")
-            .any(|a| matches!(a.as_str(), "-h" | "--help"))
-    {
-        println!(
-            "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT\nwalnut schedule list\nwalnut schedule cancel ID\nwalnut schedule retry ID"
-        );
-        return Ok(());
-    }
     let mut db = store::open()?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
     let words: Vec<_> = args.iter().map(String::as_str).collect();

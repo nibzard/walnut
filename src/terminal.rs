@@ -478,7 +478,22 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
     }
 }
 
-pub fn help_page(all: bool) {
+pub fn help(name: &str) {
+    let entries: Vec<_> = HELP
+        .iter()
+        .flat_map(|(_, entries)| *entries)
+        .map(|(usage, text)| (usage.strip_prefix("walnut ").unwrap_or(usage), text))
+        .filter(|(usage, _)| usage.split(' ').next() == Some(name))
+        .map(|(usage, text)| (format!("walnut {usage}"), text))
+        .collect();
+    if entries.is_empty() {
+        help_page(name == "--help-all");
+    } else {
+        listing(&entries);
+    }
+}
+
+fn help_page(all: bool) {
     heading("A durable agent that turns repeated work into code");
     listing(&[
         (

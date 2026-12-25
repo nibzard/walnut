@@ -4,11 +4,6 @@ Updated 2026-12-25.
 
 ## Defects
 
-- **A help request can open the workspace.** `walnut mcp add --help`,
-  `config --help`, `sql --help`, `skill --help`, and `chat --help` create
-  and open the default workspace. The last two then ask the model provider
-  for a route. Read the help before the workspace opens, and add a smoke
-  case for each command.
 - **`walnut sql` takes one statement and says so badly.**
   `walnut sql "create table t(x); insert into t values (1)"` gives
   `no such table: t` and creates nothing.

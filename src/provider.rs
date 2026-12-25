@@ -4,7 +4,7 @@ use crate::{Result, mcp};
 use rusqlite::{Connection, OptionalExtension};
 use std::env;
 
-const USAGE: &str = "usage: walnut provider [list]
+pub const USAGE: &str = "usage: walnut provider [list]
        walnut provider add NAME --url URL [--secret SECRET]
        walnut provider remove NAME
 
@@ -187,10 +187,6 @@ fn key(db: &Connection, name: &str, url: &str, secret: &str) -> Result<String> {
 
 pub fn command(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if matches!(words.as_slice(), ["-h" | "--help" | "help", ..]) {
-        println!("{USAGE}");
-        return Ok(());
-    }
     let (name, url, secret) = match words.as_slice() {
         [] | ["list"] => {
             return Output::Table.show(

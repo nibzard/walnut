@@ -1407,7 +1407,8 @@ const REPORTS: [(&str, &str); 8] = [
     ),
 ];
 
-const HELP: &str = "walnut team agents | tree | results [ID] | budget | board | messages | events
+pub const HELP: &str =
+    "walnut team agents | tree | results [ID] | budget | board | messages | events
 walnut team evidence
 walnut team add NAME ROLE | retire NAME | schedule NAME SECONDS PROMPT
 walnut team spawn PROMPT | assign NAME PROMPT | run | wait ID | cancel ID
@@ -1510,10 +1511,6 @@ fn owner_op(db: &mut Connection, op: &str, rest: &[String], owner: &str) -> Resu
 }
 
 pub fn command(args: &[String]) -> Result<()> {
-    if matches!(args.first().map(String::as_str), Some("help" | "--help")) {
-        println!("{HELP}");
-        return Ok(());
-    }
     let mut db = store::open()?;
     println!("{}", invoke(&mut db, args, "owner")?);
     Ok(())

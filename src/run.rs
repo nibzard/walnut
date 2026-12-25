@@ -199,14 +199,10 @@ fn execute(
     Ok(())
 }
 
+pub const USAGE: &str = "walnut run [--db PATH] [--session ID] [--attach PATH]... [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]\nOmit PROMPT to read standard input. Each task starts fresh unless you supply --session.\nAttachments persist in the workspace. Use --db for a separate workspace.";
+
 pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
     let flags = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
-    if flags.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
-        println!(
-            "walnut run [--db PATH] [--session ID] [--attach PATH]... [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]\nOmit PROMPT to read standard input. Each task starts fresh unless you supply --session.\nAttachments persist in the workspace. Use --db for a separate workspace."
-        );
-        return Ok(());
-    }
     let text_pos = flags.iter().position(|a| a == "--text");
     let json_pos = flags.iter().position(|a| a == "--json");
     let text = text_pos.is_some() && json_pos.is_none();

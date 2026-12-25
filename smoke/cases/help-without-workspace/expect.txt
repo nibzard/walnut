@@ -1,11 +1,52 @@
 Exit 0
-top: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
-wasm: exit 0 usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...
-branch: exit 0 usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...
-install-cpython: exit 0 usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]
-install-pkg: exit 0 usage: walnut wasm install-pkg <wheel_or_zip> ...
-fs: exit 0 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>
-mcp: exit 0 walnut mcp [list]
-team: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events
-ls: cannot access 'new.db': No such file or directory
+--help: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
+-h: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
+wasm --help: exit 0 usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...
+wasm help: exit 0 usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...
+wasm exec --help: exit 0 usage: walnut wasm <list|load|run|exec|replay|branch|install-cpython|install-pkg> ...
+wasm branch --help: exit 0 usage: walnut wasm branch <list|fork|exec|diff|commit|discard|race> ...
+wasm install-cpython --help: exit 0 usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]
+wasm install-pkg --help: exit 0 usage: walnut wasm install-pkg <wheel_or_zip> ...
+fs --help: exit 0 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>
+fs ls --help: exit 0 usage: walnut fs <usage|gc|ls [path]|cat <path>|write <path> [text|-]|rm [-r] <path>|import <host> [vfs]|export <vfs> <host>>
+mcp --help: exit 0 walnut mcp [list]
+mcp help: exit 0 walnut mcp [list]
+mcp add --help: exit 0 walnut mcp [list]
+mcp add files --policy ask --help: exit 0 walnut mcp [list]
+mcp call --help: exit 0 walnut mcp [list]
+provider --help: exit 0 usage: walnut provider [list]
+provider add --help: exit 0 usage: walnut provider [list]
+team --help: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events
+team help: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events
+team send --help: exit 0 walnut team agents | tree | results [ID] | budget | board | messages | events
+run --help: exit 0 walnut run [--db PATH] [--session ID] [--attach PATH]... [--text | --json] [--yolo] [--allow-local] [--allow-delivery] [--allow-destructive] [--resume | PROMPT]
+schedule --help: exit 0 walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT
+schedule list --help: exit 0 walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT
+worker --help: exit 0 walnut worker          Run scheduled and paused work every 10 seconds
+config --help: exit 0 walnut config [key [value]]   Read or change settings
+config model --help: exit 0 walnut config [key [value]]   Read or change settings
+sql --help: exit 0 walnut sql STATEMENT   Run SQL as the owner outside the sandbox
+sessions --help: exit 0 walnut sessions   Browse recent conversations
+show --help: exit 0 walnut show TURN   Inspect calls, results and usage
+log --help: exit 0 walnut log [session]   Read a transcript
+usage --help: exit 0 walnut usage [session]   Inspect tokens, cache hits and time
+undo --help: exit 0 walnut undo [turn]   Reverse tracked changes
+secret --help: exit 0 walnut secret NAME HOSTS   Read a secret from stdin for comma-separated hosts
+resume --help: exit 0 walnut resume   Recover open turns and send queued webhooks
+deliver --help: exit 0 walnut deliver   Send queued webhooks
+info --help: exit 0 walnut info   Inspect the workspace
+backup --help: exit 0 walnut backup [PATH]   Save a consistent SQLite snapshot
+backups --help: exit 0 walnut backups   List managed backups
+restore --help: exit 0 walnut restore ID_OR_PATH   Back up and restore a snapshot
+--fresh --help: exit 0 walnut --fresh   Back up and start from defaults
+import --help: exit 0 walnut import PATH   Save a file and load spreadsheet tables
+artifacts --help: exit 0 walnut artifacts [ID]   List files or inspect their sources
+export --help: exit 0 walnut export ID PATH   Write a saved file
+skill --help: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
+chat --help: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
+--new --help: exit 0 walnut --new [prompt]   Start a fresh conversation
+-c --help: exit 0 walnut -c [prompt]   Continue the latest conversation
+files: 
+Created workspace new.db
+Walnut · unknown MCP server server. Run walnut mcp list
 
