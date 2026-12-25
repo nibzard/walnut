@@ -132,6 +132,10 @@ def run_case(binary, case_dir, out_dir):
             shutil.copytree(case_dir / "files", work)
         else:
             work.mkdir()
+        for name, statements in case.get("databases", {}).items():
+            con = sqlite3.connect(work / name)
+            con.executescript(statements)
+            con.close()
         db = Path(tmp) / "workspace.db"
         log = []
         with serve() as provider:

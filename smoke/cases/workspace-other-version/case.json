@@ -1,4 +1,7 @@
 {
+ "databases": {
+  "newer.db": "CREATE TABLE _log(id INTEGER PRIMARY KEY); CREATE TABLE skills(skill TEXT); PRAGMA user_version=99;"
+ },
  "setup": "INSERT INTO walnut_memory(fact) VALUES('kept'); PRAGMA user_version=33;",
  "turns": [
   {
