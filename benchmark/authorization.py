@@ -514,7 +514,7 @@ def procedure(binary, url, tool, arguments, folder):
     print(f"Executable: {binary}\n  sha256 {digest}\nProvider: {url}\nPrivate folder: {folder}. The check does not open your own workspace.", flush=True)
     try:
         if not cpython:
-            raise Failure("the CPython runtime is not installed. See WALNUT_CPYTHON_WASM in the guide")
+            raise Failure("the CPython runtime is not installed. See WALNUT_CPYTHON_WASM in the manual")
         lab.run("sql", "select 1", status=0)
         for key, value in (("route", "0"), ("luna_review", "0"), ("team_max_tokens", "100000")):
             lab.run("config", key, value, status=0)

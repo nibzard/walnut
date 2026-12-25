@@ -2,32 +2,21 @@
 oak:
   kind: reference
   status: current
-  as_of: 2026-12-13
+  as_of: 2026-12-25
   sources:
-    - ../../notes/sqlite-runtime.md
     - ../../src/runtime.rs
     - ../../src/store.rs
+    - ../../src/sandbox.rs
     - ../../src/outbox.rs
     - ../../src/schedule.rs
 ---
-# SQLite runtime decisions
+# Rules of the runtime
 
-Keep the SQLite change and its result in one transaction so a restarted
-worker can tell whether it needs to repeat the action. Hold network calls
-outside that transaction so waiting on a response leaves the writer free.
+The code has no comments. This list keeps the rules that it does not state
+by name.
 
-Keep schedules in SQLite and let the host supply wakeups. Use the same
-journal for a newly due job and for a turn that resumes later.
-
-Use views and editable skills for reusable work. The model chooses when to
-read a skill. Luna can route turns or judge rows. Save batch inputs before
-calling Luna and journal each answer. See [both diagrams](../architecture.md).
-
-## Runtime invariants
-
-The code has no comments or docstrings. This list keeps the design rules
-that the code does not state by name.
-
+- Keep a network call outside a write transaction, so that a wait does not
+  hold the writer.
 - Tables without a leading underscore belong to the agent. Tables with
   one belong to the harness. The agent can read the tables in `READABLE`
   and write none of them.
@@ -51,5 +40,7 @@ that the code does not state by name.
   uses the row key as the idempotency key. It fills a `{{secret:NAME}}`
   only when the payload URL is on a host that the secret is bound to.
 - `fts5` reads `PRAGMA data_version` itself, so the sandbox allows it.
-
-Check the implementation cited above for current behavior.
+- The database uses write-ahead logging with `synchronous=NORMAL`. A
+  sudden loss of power can lose the last commits, but it does not corrupt
+  the file. Keep the file on a local disk. See
+  [the notes of SQLite](https://sqlite.org/wal.html).

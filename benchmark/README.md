@@ -8,15 +8,10 @@ change.
 
 ## Checks before a release
 
-Use a clean checkout and disposable workspaces. Record the date, revision,
-archive checksum, extracted binary checksum, host, command, and result in
-[the guide record](../notes/guide-checks.md). Use the packaged executable
-for each guide step. Keep benchmark builds separate. Record the executable
-digest with each result.
-Never tag a candidate with a missing required result.
-
-The [guide record](../notes/guide-checks.md#the-release-v055) holds the
-results of each release and its open checks.
+Use a clean checkout, disposable workspaces, and the packaged executable.
+Record the date, revision, digests, and results in the
+[release records](../notes/releases.md). Never tag a candidate with a
+missing required result.
 
 | Path | Command or procedure and expected result |
 | --- | --- |
@@ -33,7 +28,7 @@ results of each release and its open checks.
 | WebAssembly | Run `python3 benchmark/wasm_os.py --binary PATH`. Check branch outbox refusal and pending host recovery. |
 | Merge by primary key | Run `python3 benchmark/branch_keys.py --binary PATH` from the repository root. All six races must pass: a composite key, a binary key and a key of an unsupported type. |
 | Tool servers | Run `python3 benchmark/mcp.py PATH`. Check ordered replay, error results, interrupted calls and grant changes after detach. |
-| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account. Sign in in a browser on any computer. Paste the address of the last page of the sign-in. Type `1` at the question. The answer `2` fails the check. When the turn ends, type `/exit` and send no other message in that chat. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/guide-checks.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. |
+| Authorization | Run `python3 benchmark/authorization.py PATH`. A mock provider checks the client registration, the sign-in request, the token exchange, the refresh, a denied sign-in, a wrong state, the question for an agent, and the procedure for a person. For a real provider, run `python3 benchmark/authorization.py PATH --url URL` with a dedicated account. Sign in in a browser on any computer. Paste the address of the last page of the sign-in. Type `1` at the question. The answer `2` fails the check. When the turn ends, type `/exit` and send no other message in that chat. The record is in `~/.cache/walnut/authorization/result.txt`. [The steps for a person](../notes/releases.md#the-check-with-a-real-provider) name the kit with the candidate on the machine of the check. |
 | Skills | Run `python3 benchmark/skills.py PATH`. Run a learned tool call with new inputs. Check routing, verification, and review thresholds. |
 | SQL limits | `faults.py` triggers a query timeout. Check rollback and the next query. |
 | Search and imports | Run `python3 benchmark/sources.py PATH`. Verify a web result with a live model and compare it with an independent source. Import an invalid workbook and inspect the error. |
@@ -43,6 +38,7 @@ results of each release and its open checks.
 | Command input | Run `python3 benchmark/input.py PATH`. Redirect input to fresh, continued, paused, and nested calls. Check exit status and structured output. |
 | Formal models | Run [the model checks](../formal/README.md). Verify expected counterexamples separately. |
 | Live comparison | Run `bash benchmark/everyday.sh BASELINE CANDIDATE`. Read all answers and compare usage. |
+| Behavior for a user | Run `python3 benchmark/guide/all.py PATH`. Seven scripts run the documented commands, a chat in a pseudo-terminal, tool servers, interrupts, and a crash. |
 | Review | Verify each finding against the candidate. Record remaining limitations. |
 
 ## Track the premise on each major change
@@ -91,8 +87,8 @@ you edit the suite, run `--update` on the base commit first.
 
 ### Test Luna on lookalike requests
 
-The [lookalike test](lookalikes.py) trains ten skills and then sends 392
-requests: 280 lookalikes, 56 reworded requests, and 56 repeated requests.
+The [lookalike test](lookalikes.py) trains nine skills and then sends 378
+requests: 270 lookalikes, 54 reworded requests, and 54 repeated requests.
 
 ```sh
 python3 benchmark/lookalikes.py
@@ -122,19 +118,13 @@ failed with 2 wrong answers in 300 lookalikes that reached Luna.
 
 ## Measure the WebAssembly runtime
 
-Run the [WebAssembly benchmark](wasm_os.py) from the repository root. It
-uses temporary workspaces and a local model stub. It makes no provider
-calls. It needs the CPython interpreter that Walnut downloads on first
-use.
-
 ```sh
 cargo build --release --locked
 python3 benchmark/wasm_os.py
 ```
 
-Pass `--binary PATH` to test another executable. The script prints one
-JSON report with four suites. Each time includes the start of the
-command-line program.
+The script prints one JSON report. Each time includes the start of the
+program.
 
 | Suite | It measures |
 | --- | --- |
@@ -143,5 +133,4 @@ command-line program.
 | `cpython_wasi` | A Python script that reads a file and writes a table. It also measures the undo of that turn |
 
 The `cpython_wasi` suite reports an `error` when the interpreter is not
-installed. The [runtime note](../notes/wasm-runtime.md) holds recorded
-results.
+installed.

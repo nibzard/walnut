@@ -39,6 +39,12 @@ known defects and questions.
   the script in `benchmark/` together. The setting `wasm_rustc` stayed
   after its last reader was gone. Search each key of `sql/seeds.json` in
   `src/` and `sql/`.
+- Two texts about one fact disagree after some time. Two manuals and 25
+  notes had 600 KB on 2026-12-24, and each change needed an edit in up to
+  five files. The git history holds them.
+- After a cut, search for the name of each removed command in the lists of
+  the chat and of the help. `/learn` stayed in the list after its code was
+  gone.
 - A menu can write a setting. `/providers` wrote `1` to three settings and
   would have undone a default of `0`. Search for writers of a setting
   before you change its default.
@@ -88,7 +94,7 @@ known defects and questions.
 
 - Gate on the inverse, not on the name of a statement. The sandbox writes
   the inverse first and compares the plan of the statement with `_undo`.
-  See the [gate on reversibility](notes/2026-12-19-reversibility-gate.md).
+  See [the gate](notes/undo.md).
 - Use the SQLite authorizer, not a keyword test. Data such as "2 drops
   agave" contains keywords.
 - The authorizer sees tables, not values. It does not report the delete of
@@ -157,11 +163,11 @@ known defects and questions.
 - `gpt-6-luna` gives low confidence when a choice has many options.
 - Fix the test set and the limits before a live run. The first set for
   `direct` chose the limits and gave zero errors. The second set gave 2
-  wrong answers in 300, so `direct` is off by default. See
-  [direct dispatch](notes/2026-12-23-direct-dispatch.md).
-- Learned programs answered 68.2% of the repeats in the
+  wrong answers in 300, so `direct` is off by default.
+- Verified programs answered 51.2% of the repeats in the
   [premise benchmark](benchmark/premise.py), and none was wrong. Without
-  `direct`, each reuse still needs two model calls.
+  `direct`, each reuse still needs two model calls. See
+  [learned skills](notes/skills.md).
 
 ## Requests and providers
 
@@ -175,10 +181,10 @@ known defects and questions.
 - A change of the request layout needs a check of each path that builds a
   request. A compaction once failed because of a skipped SQL parameter.
 - Z.ai can return an error with HTTP 200 and `"success":false`. Check the
-  body. See the [provider notes](notes/openai-compatible-providers.md).
+  body. See [the servers](notes/servers.md).
 - A search result of an MCP server can have 31,000 characters, and
   `max_chars` is 8,000. Only code from the model can select fields before
-  the cut. See [the MCP client](notes/mcp-client.md).
+  the cut.
 
 ## Teams
 
@@ -188,7 +194,7 @@ known defects and questions.
   32.
 - Reuse read connections in a swarm and let one thread write. Direct
   writes from many threads stop at about 300 to 380 workers per second.
-  See the [swarm experiment](notes/swarm-io-experiment.md).
+  See [the measurement](notes/teams.md).
 - A third agent that resolves disagreements doubled the time and the
   tokens of a review.
 
@@ -234,8 +240,6 @@ known defects and questions.
   one machine.
 - A new version number changes four smoke cases: `version-flag`,
   `mcp-http`, `mcp-oauth`, and `mcp-oauth-refresh`.
-- The guide deploys from `main` at each push. Merge a new version number
-  on the day of the tag.
 - A mock that always succeeds hides the errors of a real server. Give it a
   mode that fails.
 - Write the record of a release in the session of the release.

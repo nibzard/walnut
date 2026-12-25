@@ -1,6 +1,5 @@
 import atexit
 import fcntl
-import html
 import http.server
 import json
 import os
@@ -137,10 +136,9 @@ for line in sys.stdin:
 
 
 def example_server():
-    guide = (ROOT / 'docs/index.html').read_text(encoding='utf-8')
-    block = guide[guide.index('This server offers one tool'):]
-    code = re.search(r'<pre data-lang="python"><code>(.*?)</code></pre>', block, flags=re.S).group(1)
-    return html.unescape(re.sub(r'<[^>]+>', '', code)) + '\n'
+    manual = (ROOT / 'docs/manual.md').read_text(encoding='utf-8')
+    block = manual[manual.index('This server offers one tool'):]
+    return re.search(r'```python\n(.*?)```', block, flags=re.S).group(1)
 
 
 def prepare():

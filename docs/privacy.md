@@ -1,29 +1,48 @@
 # Where your information goes
 
 A local SQLite file is **not** a local-only assistant. Use the fictional
-[examples](../examples/) if you cannot share the input with a provider.
-Before using a workspace, check its path with `walnut --db PATH info`.
+[examples](../examples/) if you cannot share an input with a provider.
 
-| Action | Local record | Possible disclosure |
-| --- | --- | --- |
-| Import a file | Original content, spreadsheet tables, headings, workspace file and journal | The import itself is local. Later questions can include these values or excerpts. |
-| Chat or run a prompt | Messages, context, calls, results, answers and usage | The configured model receives request context. It can include prior questions, schema, skills, relevant memory and tool output. |
-| Route or review with Luna | Decision inputs, questions and results | A separate model request can include parts of the task, evidence or draft. |
-| Save a rule | Skills, examples, query text and versions | A later request may include the procedure. Text and SQL literals may identify a person. |
-| Grant local access | Permission events and tool results | Excerpts can go to the model. Commands may use account credentials and the network. |
-| Delegate, research, connect tools or deliver | Tasks, evidence, responses or queued payloads | Workers, remote sources, MCP servers, or delivery endpoints can get inputs. Review each destination. |
-| Back up, export or schedule | Copies, prompts, results and job state | Export destinations and backup services have their own policies. A running worker can make further calls. |
+| Action | What can leave your machine |
+| --- | --- |
+| Import a file, run `walnut sql` | Nothing. A later question can include the content |
+| Ask a question | Your message, earlier turns, table headings, skills, preferences, and tool results go to the model provider |
+| Route or review with Luna | Parts of the task, the evidence, and the draft go to the provider of Luna |
+| Allow local access | File excerpts and command output go to the model. A command can use your accounts and the network |
+| Research, call a tool server, send a webhook | The inputs go to that service |
+| Schedule or start a worker | A worker can make all of these calls later |
 
-The [model payload](../sql/respond.sql) requests `store: false`. This is not
-an offline switch or a guarantee about provider retention. Review provider
-terms, endpoint settings and account policies separately. Do not paste keys
-into prompts. Avoid broad grants, including `--yolo`, on untrusted files.
+Requests to the model set `store: false`. This is not a promise of the
+provider about retention. Read its terms. Do not paste keys into prompts.
 
-**For a local check** inspect or import `examples/health/sleep.csv` with `walnut import` and `walnut sql`. This path runs
-owner imports and local read-only SQL. It does not start chat, research,
-connect a tool server, run a worker or make a model call. `--keep` retains
-the demo; it does not send a follow-up. Opening a chat and asking questions
-is a separate decision.
+## A record has more than one copy
 
-[Retention and recovery](data-lifecycle.md) · [Sensitive-data review](sensitive-data.md) ·
-[Health limits](health-safety.md) · [Permission reference](manual.md#give-extra-permissions)
+- **The workspace** keeps the original file, its tables, the text that
+  goes to the model, the results, and the earlier text of each edited local
+  file. It is not encrypted. It holds secrets as plain text.
+- **Undo** reverses changes. It does not erase the journal. `/forget`
+  removes a preference, not the conversation. `/new` keeps the workspace.
+- **Backups** are full copies in `PATH.backups/`. Walnut also makes one
+  before a restore or a fresh start.
+- Exports, SQLite side files, and system backups are more copies.
+
+No command erases all copies. Do not use Walnut where you must prove a
+deletion. To retire a workspace, stop its workers, then remove the file,
+its side files, its backups, and its exports.
+
+## Health and other sensitive records
+
+**Use synthetic health records only.** Nobody has reviewed Walnut for
+clinical use, compliance, or isolation between users. A different database
+file is not access control, because a command of the same user can open it.
+
+When you work with the [synthetic records](../examples/health/):
+
+- Show dates, units, sample counts, and missing days. A missing reading is
+  not zero, and silence is not health.
+- Keep different units apart, and flag a conflict. Do not overwrite the
+  original.
+- An association is not a cause.
+- Do not infer a diagnosis or change a treatment. Take the originals and
+  your questions to a clinician. Never use a scheduled chat for urgent
+  care.

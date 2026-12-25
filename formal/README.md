@@ -64,9 +64,8 @@ run only read-only tools, that prompts happen only in an interactive chat,
 and that a delegated agent calls only after the user grants access. `McpCallRetry` runs a pending call again without the marker check,
 as the WASM kernel does for other external calls. It breaks `AtMostOnce`.
 
-When a transaction boundary or retry rule changes, compare its source with
-the [guarantees](../notes/runtime-guarantees.md). Update the relevant actions
-and record the new [results](../notes/formal-verification.md).
+When a transaction boundary or retry rule changes, update the relevant
+actions and the [assumptions and results](../notes/verification.md).
 
 ## Check the Lean models
 
