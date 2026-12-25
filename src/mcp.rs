@@ -296,54 +296,108 @@ fn token_fields(
     ))
 }
 
+struct Grant {
+    token_url: String,
+    client_id: String,
+    client_secret: Option<String>,
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_at: Option<f64>,
+}
+
+impl Grant {
+    fn load(db: &Connection, name: &str) -> Result<Option<Self>> {
+        Ok(db
+            .tuple::<(String, String, Option<String>, String, Option<String>, Option<f64>)>(
+                "SELECT token_url,client_id,client_secret,access_token,refresh_token,expires_at FROM _mcp_oauth WHERE server=?",
+                [name],
+            )
+            .optional()?
+            .map(
+                |(token_url, client_id, client_secret, access_token, refresh_token, expires_at)| {
+                    Self {
+                        token_url,
+                        client_id,
+                        client_secret,
+                        access_token,
+                        refresh_token,
+                        expires_at,
+                    }
+                },
+            ))
+    }
+
+    fn due(&self, now: f64) -> bool {
+        self.expires_at.is_some_and(|exp| now + 60.0 >= exp)
+    }
+}
+
+static REFRESH: Mutex<()> = Mutex::new(());
+
 fn oauth_token(db: &Connection, name: &str, url: &str, seconds: u64) -> Result<Option<String>> {
-    let Some((token_url, client_id, client_secret, access_token, refresh_token, expires_at)) = db
-        .tuple::<(String, String, Option<String>, String, Option<String>, Option<f64>)>(
-            "SELECT token_url,client_id,client_secret,access_token,refresh_token,expires_at FROM _mcp_oauth WHERE server=?",
-            [name],
-        )
-        .optional()?
-    else {
+    let main = crate::wasm::branch::is_branch(db)
+        .then(store::open)
+        .transpose()?;
+    let db = main.as_ref().unwrap_or(db);
+    let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
+    let Some(grant) = Grant::load(db, name)? else {
         return Ok(None);
     };
     require_https(url, OAUTH_HTTPS)?;
-    let now: f64 = db.scalar("SELECT unixepoch('subsec')", [])?;
-    if expires_at.is_some_and(|exp| now + 60.0 >= exp) {
-        if let Some(rt) = refresh_token {
-            require_https(&token_url, OAUTH_HTTPS)?;
-            let mut form = vec![
-                ("grant_type", "refresh_token"),
-                ("refresh_token", rt.as_str()),
-                ("client_id", client_id.as_str()),
-                ("resource", url),
-            ];
-            if let Some(cs) = client_secret.as_deref() {
-                form.push(("client_secret", cs));
-            }
-            let body = form_post(&crate::tls::agent(seconds)?, &token_url, &form).map_err(|e| {
-                format!("MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}")
-            })?;
-            let (new_access, new_refresh, expires_in) = token_fields(
-                db,
-                &body,
-                &format!(
-                    "MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"
-                ),
-            )?;
-            let new_exp = expires_in.map(|sec| now + sec);
-            db.execute(
-                "UPDATE _mcp_oauth SET access_token=?,refresh_token=coalesce(?,refresh_token),expires_at=? WHERE server=?",
-                params![new_access, new_refresh, new_exp, name],
-            )?;
-            return Ok(Some(new_access));
-        }
-        if expires_at.is_some_and(|exp| now >= exp) {
+    if !grant.due(now) {
+        return Ok(Some(grant.access_token));
+    }
+    let _refresh = store::lock(&REFRESH);
+    let Some(grant) = Grant::load(db, name)? else {
+        return Ok(None);
+    };
+    if !grant.due(now) {
+        return Ok(Some(grant.access_token));
+    }
+    let Some(rt) = grant.refresh_token.as_deref() else {
+        if grant.expires_at.is_some_and(|exp| now >= exp) {
             return Err(
                 format!("MCP {name} OAuth token expired; run walnut mcp auth {name}").into(),
             );
         }
+        return Ok(Some(grant.access_token));
+    };
+    require_https(&grant.token_url, OAUTH_HTTPS)?;
+    let mut form = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", rt),
+        ("client_id", grant.client_id.as_str()),
+        ("resource", url),
+    ];
+    if let Some(cs) = grant.client_secret.as_deref() {
+        form.push(("client_secret", cs));
     }
-    Ok(Some(access_token))
+    let body = match form_post(&crate::tls::agent(seconds)?, &grant.token_url, &form) {
+        Ok(body) => body,
+        Err(e) => {
+            if let Some(other) = Grant::load(db, name)?
+                && other.access_token != grant.access_token
+                && !other.due(now)
+            {
+                return Ok(Some(other.access_token));
+            }
+            return Err(format!(
+                "MCP {name} OAuth refresh failed ({e}); run walnut mcp auth {name}"
+            )
+            .into());
+        }
+    };
+    let (new_access, new_refresh, expires_in) = token_fields(
+        db,
+        &body,
+        &format!("MCP {name} OAuth refresh returned no access_token; run walnut mcp auth {name}"),
+    )?;
+    let new_exp = expires_in.map(|sec| now + sec);
+    db.execute(
+        "UPDATE _mcp_oauth SET access_token=?,refresh_token=coalesce(?,refresh_token),expires_at=? WHERE server=? AND refresh_token=?",
+        params![new_access, new_refresh, new_exp, name, rt],
+    )?;
+    Ok(Some(new_access))
 }
 
 fn header<'a>(resp: &'a ureq::http::Response<ureq::Body>, key: &str) -> Option<&'a str> {
@@ -1309,6 +1363,26 @@ fn flag_value<'a>(
         .ok_or_else(|| format!("unknown option {flag}{usage}").into())
 }
 
+fn callback(query: &str, state: &str) -> Option<(Option<String>, Option<String>)> {
+    let value = |key: &str| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| urldecode(v))
+    };
+    (value("state").as_deref() == Some(state)).then(|| (value("code"), value("error")))
+}
+
+fn reply(stream: &mut std::net::TcpStream, status: &str, html: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+        html.len()
+    );
+    let _ = stream.flush();
+}
+
 fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let [name, rest @ ..] = args else {
         return Err(
@@ -1369,19 +1443,25 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let chosen_scope = scope.or(default_scope);
 
     let issuer_base = issuer.trim_end_matches('/');
-    let as_meta = match http_get_json(
-        db,
-        &agent,
-        &format!("{issuer_base}/.well-known/oauth-authorization-server"),
-    )? {
-        Some(meta) => meta,
-        None => http_get_json(
-            db,
-            &agent,
-            &format!("{issuer_base}/.well-known/openid-configuration"),
-        )?
-        .ok_or_else(|| format!("could not discover OAuth metadata at {issuer}"))?,
-    };
+    let issuer_origin = origin_of(&issuer)?;
+    let documents = ["oauth-authorization-server", "openid-configuration"];
+    let mut found = None;
+    if let Some(path) = issuer_base
+        .strip_prefix(&issuer_origin)
+        .filter(|path| !path.is_empty())
+    {
+        found = documents.iter().find_map(|document| {
+            let url = format!("{issuer_origin}/.well-known/{document}{path}");
+            http_get_json(db, &agent, &url).ok().flatten()
+        });
+    }
+    for document in documents {
+        if found.is_none() {
+            let url = format!("{issuer_base}/.well-known/{document}");
+            found = http_get_json(db, &agent, &url)?;
+        }
+    }
+    let as_meta = found.ok_or_else(|| format!("could not discover OAuth metadata at {issuer}"))?;
     let (auth_url, token_url, reg_url): (Option<String>, Option<String>, Option<String>) = db.tuple(
         "SELECT ?1->>'authorization_endpoint',?1->>'token_endpoint',?1->>'registration_endpoint'",
         [&as_meta],
@@ -1486,25 +1566,44 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(180))
         .filter(|_| !at_terminal);
-    let (mut stream, req_line) = loop {
+    let (mut stream, code, cb_error) = loop {
         if crate::runtime::interrupted() {
             return Err("OAuth authorization interrupted".into());
         }
         if let Ok(line) = rx.try_recv() {
-            match line.trim().strip_prefix(&format!("{redirect_uri}?")) {
-                Some(query) => break (None, format!("GET /callback?{query}")),
+            match line
+                .trim()
+                .strip_prefix(&format!("{redirect_uri}?"))
+                .and_then(|query| callback(query, &state))
+            {
+                Some((code, error)) => break (None, code, error),
                 None => println!(
                     "  That address is not the end of this sign-in. The address starts with {redirect_uri}? Copy it from the address bar of the browser, then paste it again."
                 ),
             }
         }
         match listener.accept() {
-            Ok((s, _)) => {
+            Ok((mut s, _)) => {
                 s.set_nonblocking(false)?;
-                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+                let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
                 let mut line = String::new();
-                let _ = BufReader::new(&s).read_line(&mut line);
-                break (Some(s), line);
+                let _ = BufReader::new((&s).take(65_536)).read_line(&mut line);
+                let target = line.split_whitespace().nth(1).unwrap_or("");
+                if let Some((code, error)) = target
+                    .strip_prefix("/callback?")
+                    .and_then(|query| callback(query, &state))
+                {
+                    break (Some(s), code, error);
+                }
+                if target.starts_with("/callback") {
+                    println!("  Ignored a callback that does not belong to this sign-in.");
+                }
+                reply(
+                    &mut s,
+                    "404 Not Found",
+                    "<html><body><h3>Not the end of this sign-in</h3><p>Walnut still waits for the sign-in.</p></body></html>",
+                );
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if deadline.is_some_and(|end| Instant::now() >= end) {
@@ -1515,40 +1614,17 @@ fn auth(db: &mut Connection, args: &[String]) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     };
-    let target = req_line.split_whitespace().nth(1).unwrap_or("");
-    let raw_qs = target.split_once('?').map_or("", |(_, q)| q);
-    let mut code: Option<String> = None;
-    let mut cb_state: Option<String> = None;
-    let mut cb_error: Option<String> = None;
-    for pair in raw_qs.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            match k {
-                "code" => code = Some(urldecode(v)),
-                "state" => cb_state = Some(urldecode(v)),
-                "error" => cb_error = Some(urldecode(v)),
-                _ => (),
-            }
-        }
-    }
-    let ok_cb = cb_error.is_none() && cb_state.as_deref() == Some(state.as_str()) && code.is_some();
+    let ok_cb = cb_error.is_none() && code.is_some();
     let html = if ok_cb {
         "<html><body><h3>Authorization complete</h3><p>You may close this tab and return to Walnut.</p></body></html>"
     } else {
         "<html><body><h3>Authorization failed</h3><p>Check the Walnut terminal for details.</p></body></html>"
     };
     if let Some(stream) = stream.as_mut() {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-            html.len()
-        );
-        let _ = stream.flush();
+        reply(stream, "200 OK", html);
     }
     if let Some(err) = cb_error {
         return Err(format!("OAuth authorization denied: {err}").into());
-    }
-    if cb_state.as_deref() != Some(state.as_str()) {
-        return Err("OAuth state mismatch".into());
     }
     let code = code.ok_or("OAuth callback missing code")?;
     if stream.is_none() {

@@ -1114,9 +1114,8 @@ impl<'a> Local<'a> {
             format!("read resource {target}")
         } else {
             format!(
-                "call {target}{} with {}",
-                if read_only { " (read-only hint)" } else { "" },
-                local::clip(&arguments, 600)
+                "call {target}{} with {arguments}",
+                if read_only { " (read-only hint)" } else { "" }
             )
         };
         let mut asked = false;

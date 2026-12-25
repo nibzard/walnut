@@ -1,0 +1,87 @@
+{
+ "routes": {
+  "/mcp": [
+   {
+    "status": 401
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "oauth",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "tools": []
+    }
+   }
+  ],
+  "/.well-known/oauth-protected-resource": [
+   {
+    "status": 404
+   }
+  ],
+  "/.well-known/oauth-authorization-server": [
+   {
+    "body": {
+     "issuer": "$URL",
+     "authorization_endpoint": "$URL/authorize",
+     "token_endpoint": "$URL/token"
+    }
+   }
+  ],
+  "/authorize": [
+   {
+    "text": "<html>consent</html>"
+   }
+  ],
+  "/token": [
+   {
+    "body": {
+     "access_token": "at-1",
+     "token_type": "Bearer",
+     "expires_in": 3600,
+     "refresh_token": "rt-1"
+    }
+   }
+  ]
+ },
+ "mask": [
+  "state",
+  "code_challenge",
+  "code_verifier",
+  "redirect_uri"
+ ],
+ "setup": "INSERT INTO _mcp_servers(name,url) VALUES('demo','$URL/mcp');\n",
+ "commands": [
+  {
+   "args": [
+    "mcp",
+    "auth",
+    "demo",
+    "--no-browser",
+    "--client-id",
+    "cid"
+   ],
+   "consent": [
+    "/favicon.ico",
+    null,
+    "code=c0&state=wrong",
+    "code=c1&state=$STATE"
+   ],
+   "reply": "demo: 0 tools, 0 resources, 0 prompts as skills",
+   "contains": [
+    "Ignored a callback that does not belong to this sign-in."
+   ]
+  }
+ ]
+}

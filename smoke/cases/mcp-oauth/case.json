@@ -136,7 +136,7 @@
     {"args": ["mcp", "call", "oauth", "add", "{\"a\":2,\"b\":3}"], "reply": "5"},
     {"args": ["mcp", "auth", "oauth", "--no-browser", "--client-id", "my id"], "consent": "code=%2F&state=$STATE", "reply": "oauth: 1 tools, 1 resources, 1 prompts as skills", "contains": ["Open to authorize oauth:\n  $URL/authorize?response_type=code&client_id=my%20id&redirect_uri="]},
     {"args": ["mcp", "auth", "oauth", "--no-browser", "--scope", "x y"], "consent": "error=access_denied&state=$STATE", "status": 1, "error": "Walnut · OAuth authorization denied: access_denied", "contains": ["&scope=x%20y"]},
-    {"args": ["mcp", "auth", "oauth", "--no-browser"], "consent": "code=c1&state=wrong", "status": 1, "error": "Walnut · OAuth state mismatch"},
+    {"args": ["mcp", "auth", "oauth", "--no-browser"], "consent": ["code=c1&state=wrong", "error=access_denied&state=$STATE"], "status": 1, "error": "Walnut · OAuth authorization denied: access_denied"},
     {"args": ["mcp", "auth", "oauth", "--no-browser"], "consent": "state=$STATE", "status": 1, "error": "Walnut · OAuth callback missing code"},
     {"args": ["mcp", "auth", "oauth", "--no-browser"], "consent": "code=c2&state=$STATE", "status": 0, "error": null, "contains": ["Open to authorize oauth:\n  $URL/authorize?response_type=code&client_id=my%20id&redirect_uri="], "reply": "oauth: 1 tools, 1 resources, 1 prompts as skills"},
     {"args": ["mcp", "auth", "oauth", "--no-browser"], "consent": "code=c1&state=$STATE", "status": 1, "error": "Walnut · OAuth token exchange failed: HTTP 400: {\"error\":\"invalid_grant\"}", "contains": ["Open to authorize oauth:\n  $URL/authorize?response_type=code&client_id=my%20id&redirect_uri="]},

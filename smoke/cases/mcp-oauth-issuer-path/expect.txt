@@ -1,0 +1,21 @@
+0	POST	/mcp1
+1	GET	/prm1
+2	GET	/.well-known/oauth-authorization-server/tenant
+3	GET	/authorize
+4	POST	/token
+5	POST	/mcp1
+6	POST	/mcp1
+7	POST	/mcp1
+8	POST	/mcp2
+9	GET	/prm2
+10	GET	/.well-known/oauth-authorization-server/old
+11	GET	/.well-known/openid-configuration/old
+12	GET	/old/.well-known/oauth-authorization-server
+13	GET	/old/.well-known/openid-configuration
+14	GET	/authorize
+15	POST	/token
+16	POST	/mcp2
+17	POST	/mcp2
+18	POST	/mcp2
+appended	at-1
+inserted	at-1

@@ -1,0 +1,114 @@
+{
+ "routes": {
+  "/mcp": [
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "oauth",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "5"
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "oauth",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "5"
+      }
+     ]
+    }
+   }
+  ],
+  "/token": [
+   {
+    "body": {
+     "access_token": "at-2",
+     "token_type": "Bearer",
+     "expires_in": 3600,
+     "refresh_token": "rt-2"
+    }
+   },
+   {
+    "status": 400,
+    "text": "{\"error\":\"invalid_grant\"}"
+   }
+  ]
+ },
+ "setup": "INSERT INTO _mcp_servers(name,url,policy) VALUES('oauth','$URL/mcp','allow');\nINSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('oauth','add',1,0,1);\nINSERT INTO _mcp_chats(session,server,attached) VALUES('agent-parent','oauth',1);\nINSERT INTO _mcp_oauth(server,issuer,auth_url,token_url,client_id,access_token,refresh_token,expires_at) VALUES('oauth','$URL','$URL/authorize','$URL/token','cid','at-1','rt-1',unixepoch('subsec')-10);\nINSERT INTO _mcp_delegates(session,server,agent,allowed) VALUES('agent-parent','oauth','*',1);\n",
+ "replies": [
+  {
+   "id": "delegate",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'task': 'Add in a branch', 'isolate': True}]})"
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "id": "add",
+   "exec": {
+    "language": "python",
+    "code": "request('mcp_call', {'server': 'oauth', 'tool': 'add', 'arguments': {'a': 2, 'b': 3}})"
+   }
+  },
+  {
+   "for": "agent-team-1",
+   "text": "5"
+  },
+  {
+   "for": "agent-parent",
+   "text": "The sum is 5."
+  }
+ ],
+ "turns": [
+  {
+   "session": "parent",
+   "prompt": "Delegate the sum."
+  }
+ ],
+ "commands": [
+  {
+   "args": [
+    "mcp",
+    "call",
+    "oauth",
+    "add",
+    "{\"a\":2,\"b\":3}"
+   ],
+   "reply": "5"
+  }
+ ]
+}

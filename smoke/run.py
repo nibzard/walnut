@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -112,6 +113,26 @@ def consent_url(stream):
     return head, None
 
 
+def visit(url, limit):
+    try:
+        urlopen(url, timeout=limit).close()
+    except OSError:
+        pass
+
+
+def consent_visits(url, consent, limit):
+    query = dict(parse_qsl(urlsplit(url).query))
+    callback = urlsplit(query["redirect_uri"])
+    visit(url, limit)
+    for step in consent if isinstance(consent, list) else [consent]:
+        if step is None:
+            socket.create_connection((callback.hostname, callback.port), limit).close()
+        elif step.startswith("/"):
+            visit(f"http://{callback.netloc}{step}", limit)
+        else:
+            visit(query["redirect_uri"] + "?" + step.replace("$STATE", query["state"]), limit)
+
+
 def talk(command, env, cwd, script, limit):
     master, slave = pty.openpty()
     proc = subprocess.Popen(command, env=dict(env, TERM="xterm-256color"), cwd=cwd, stdin=slave, stdout=slave,
@@ -191,14 +212,8 @@ def run_case(binary, case_dir, out_dir):
                     head = ""
                     if consent is not None:
                         head, url = consent_url(proc.stdout)
-                        query = url and dict(parse_qsl(urlsplit(url).query))
-                        consent = query and query["redirect_uri"] + "?" + consent.replace("$STATE", query["state"])
-                        for target in (url, consent):
-                            if target:
-                                try:
-                                    urlopen(target, timeout=limit).close()
-                                except OSError:
-                                    pass
+                        if url:
+                            consent_visits(url, consent, limit)
                     else:
                         if not provider.paused.wait(limit):
                             proc.kill()

@@ -1,0 +1,11 @@
+oauth	at-2	rt-2	1
+/token	NULL
+/mcp	Bearer at-2
+/mcp	Bearer at-2
+/mcp	Bearer at-2
+/mcp	Bearer at-2
+/mcp	Bearer at-2
+/mcp	Bearer at-2
+done	5
+NULL
+5

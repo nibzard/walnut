@@ -186,7 +186,10 @@ and Authorization Server Metadata (RFC 8414 / OpenID Configuration), registers
 a dynamic client (RFC 7591) when `--client-id` is omitted, runs Authorization
 Code + PKCE (`S256`) with `resource` (RFC 8707) over a loopback callback, and
 refreshes expiring tokens automatically via `refresh_token`. `walnut mcp logout NAME`
-clears stored tokens.
+clears stored tokens. For an issuer with a path, Walnut first puts the
+well-known name between the host and the path. The sign-in ignores requests
+without the correct `state`. The main workspace holds the tokens, also for a
+call from a branch.
 
 ### Warm stdio pool
 

@@ -1,0 +1,2 @@
+grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid&code_verifier=...&resource=$URL%2Fmcp
+demo	at-1

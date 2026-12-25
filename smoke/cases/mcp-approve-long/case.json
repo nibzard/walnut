@@ -1,0 +1,37 @@
+{
+ "setup": "INSERT INTO _mcp_servers(name,argv,policy,auto) VALUES('stub','[\"python3\",\"stub.py\"]','ask',0);\nINSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('stub','fail',0,1,0);",
+ "replies": [
+  {
+   "id": "long",
+   "exec": {
+    "language": "python",
+    "code": "request('mcp_call', {'server': 'stub', 'tool': 'fail', 'arguments': {'key': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'remove': 'everything-else'}})"
+   }
+  },
+  {
+   "text": "asked"
+  }
+ ],
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "/mcp stub"
+    ],
+    [
+     "MCP",
+     "go"
+    ],
+    [
+     "everything-else",
+     "n"
+    ],
+    [
+     "asked",
+     "/exit"
+    ]
+   ]
+  }
+ ]
+}

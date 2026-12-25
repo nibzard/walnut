@@ -1,0 +1,171 @@
+{
+ "routes": {
+  "/mcp1": [
+   {
+    "status": 401,
+    "headers": {
+     "WWW-Authenticate": "Bearer resource_metadata=\"$URL/prm1\""
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "oauth",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "tools": []
+    }
+   }
+  ],
+  "/mcp2": [
+   {
+    "status": 401,
+    "headers": {
+     "WWW-Authenticate": "Bearer resource_metadata=\"$URL/prm2\""
+    }
+   },
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "oauth",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "tools": []
+    }
+   }
+  ],
+  "/prm1": [
+   {
+    "body": {
+     "authorization_servers": [
+      "$URL/tenant/"
+     ],
+     "resource": "$URL/mcp1"
+    }
+   }
+  ],
+  "/prm2": [
+   {
+    "body": {
+     "authorization_servers": [
+      "$URL/old/"
+     ],
+     "resource": "$URL/mcp2"
+    }
+   }
+  ],
+  "/.well-known/oauth-authorization-server/tenant": [
+   {
+    "body": {
+     "issuer": "$URL/tenant",
+     "authorization_endpoint": "$URL/authorize",
+     "token_endpoint": "$URL/token"
+    }
+   }
+  ],
+  "/tenant/.well-known/oauth-authorization-server": [
+   {
+    "status": 404
+   }
+  ],
+  "/tenant/.well-known/openid-configuration": [
+   {
+    "status": 404
+   }
+  ],
+  "/.well-known/oauth-authorization-server/old": [
+   {
+    "text": "<html>any page</html>"
+   }
+  ],
+  "/.well-known/openid-configuration/old": [
+   {
+    "status": 404
+   }
+  ],
+  "/old/.well-known/oauth-authorization-server": [
+   {
+    "status": 404
+   }
+  ],
+  "/old/.well-known/openid-configuration": [
+   {
+    "body": {
+     "issuer": "$URL/old",
+     "authorization_endpoint": "$URL/authorize",
+     "token_endpoint": "$URL/token"
+    }
+   }
+  ],
+  "/authorize": [
+   {
+    "text": "<html>consent</html>"
+   }
+  ],
+  "/token": [
+   {
+    "body": {
+     "access_token": "at-1",
+     "token_type": "Bearer",
+     "expires_in": 3600,
+     "refresh_token": "rt-1"
+    }
+   }
+  ]
+ },
+ "mask": [
+  "state",
+  "code_challenge",
+  "code_verifier",
+  "redirect_uri"
+ ],
+ "setup": "INSERT INTO _mcp_servers(name,url) VALUES('inserted','$URL/mcp1'),('appended','$URL/mcp2');\n",
+ "commands": [
+  {
+   "args": [
+    "mcp",
+    "auth",
+    "inserted",
+    "--no-browser",
+    "--client-id",
+    "cid"
+   ],
+   "consent": "code=c1&state=$STATE",
+   "reply": "inserted: 0 tools, 0 resources, 0 prompts as skills"
+  },
+  {
+   "args": [
+    "mcp",
+    "auth",
+    "appended",
+    "--no-browser",
+    "--client-id",
+    "cid"
+   ],
+   "consent": "code=c2&state=$STATE",
+   "reply": "appended: 0 tools, 0 resources, 0 prompts as skills"
+  }
+ ]
+}
