@@ -1,5 +1,10 @@
 # Walnut learnings
 
+- 2026-12-25. `bool::then_some(value)` builds the value also when the
+  condition is false. A guard with `Drop` then releases a lock that it does
+  not hold. Use `then(|| value)` for a guard. See the
+  [code review fixes](notes/2026-12-25-code-review-fixes.md).
+
 - 2026-12-24. The Z.ai address `https://api.z.ai/api/v1` can return an
   error with HTTP 200 and `"success":false`. [The model client](src/model.rs)
   checks the body before it reads the output. See the
