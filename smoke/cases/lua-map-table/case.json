@@ -1,0 +1,64 @@
+{
+ "setup": "CREATE TABLE scores(idx INTEGER PRIMARY KEY, ok INTEGER, output TEXT); INSERT INTO scores VALUES (0,1,'old a'),(1,1,'old b'),(2,1,'old c'); CREATE TABLE notes(idx INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (0,'keep'); CREATE TABLE parents(idx INTEGER PRIMARY KEY, ok INTEGER, output TEXT); INSERT INTO parents VALUES (7,1,'keep'); CREATE TABLE children(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parents(idx) ON DELETE CASCADE); INSERT INTO children VALUES (1,7); CREATE VIEW seen AS SELECT 1 AS idx, 1 AS ok, '' AS output;",
+ "replies": [
+  {
+   "id": "replace",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [1, 2], 'table': 'SCORES', 'code': 'return INPUT * 10'})"
+   }
+  },
+  {
+   "id": "create",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [5], 'table': 'fresh', 'code': 'return INPUT'})"
+   }
+  },
+  {
+   "id": "other-shape",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [1], 'table': 'notes', 'code': 'return INPUT'})"
+   }
+  },
+  {
+   "id": "referenced",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [1], 'table': 'parents', 'code': 'return INPUT'})"
+   }
+  },
+  {
+   "id": "view",
+   "exec": {
+    "language": "python",
+    "code": "request('lua_map', {'items': [1], 'table': 'seen', 'code': 'return INPUT'})"
+   }
+  },
+  {
+   "text": "mapped"
+  }
+ ],
+ "turns": [
+  {
+   "session": "map",
+   "prompt": "Map the items."
+  },
+  {
+   "args": [
+    "sql",
+    "CREATE TABLE copy AS SELECT * FROM scores"
+   ]
+  },
+  {
+   "args": [
+    "undo",
+    "2"
+   ],
+   "contains": [
+    "undid turn 2"
+   ]
+  }
+ ]
+}

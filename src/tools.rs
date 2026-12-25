@@ -401,7 +401,7 @@ pub fn run_subcall(
         "lua_map" => {
             let prepared = prepare_lua_map(db, args)?;
             let tx = runtime::owned(db, session, owner)?;
-            let out = commit_lua_map(&tx, prepared)?;
+            let out = commit_lua_map(&tx, turn, prepared)?;
             tx.commit()?;
             Ok(out)
         }
@@ -710,7 +710,7 @@ fn dispatch(
         "lua_map" => {
             let prepared = prepare_lua_map(db, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
-                commit_lua_map(tx, prepared?).map(Some)
+                commit_lua_map(tx, turn, prepared?).map(Some)
             });
         }
         "wasm_compile" => {
@@ -1414,29 +1414,64 @@ fn prepare_lua_map(db: &mut Connection, args: &str) -> Result<LuaMapPrepared> {
     })
 }
 
-fn commit_lua_map(tx: &Connection, prepared: LuaMapPrepared) -> Result<String> {
-    let actors = prepared.results.len();
-    let mut ok_count = 0usize;
-    let mut err_count = 0usize;
-    if let Some(ref table) = prepared.table {
-        tx.execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS \"{table}\"(idx INTEGER PRIMARY KEY, ok INTEGER NOT NULL, output TEXT NOT NULL)"
-        ))?;
-        let mut stmt = tx.prepare(&format!(
-            "INSERT OR REPLACE INTO \"{table}\"(idx,ok,output) VALUES(?,?,?)"
-        ))?;
-        for (i, item) in prepared.results.iter().enumerate() {
-            match item {
-                Ok(out) => {
-                    ok_count += 1;
-                    stmt.execute(params![i as i64, 1i64, out])?;
-                }
-                Err(err) => {
-                    err_count += 1;
-                    stmt.execute(params![i as i64, 0i64, err])?;
-                }
-            }
+fn save_map(
+    tx: &Connection,
+    turn: i64,
+    table: &str,
+    results: &[std::result::Result<String, String>],
+) -> Result<Option<usize>> {
+    let name = crate::undo::ident(table);
+    let fill = |db: &Connection| -> Result<()> {
+        let mut stmt = db.prepare(&format!("INSERT INTO {name}(idx,ok,output) VALUES(?,?,?)"))?;
+        for (i, item) in results.iter().enumerate() {
+            let (Ok(text) | Err(text)) = item;
+            stmt.execute(params![i as i64, item.is_ok(), text])?;
         }
+        Ok(())
+    };
+    let found = tx
+        .tuple::<(String, Option<String>)>(
+            "SELECT type,(SELECT group_concat(lower(name)) FROM pragma_table_info(t.name))
+             FROM pragma_table_list t WHERE schema='main' AND name=? COLLATE NOCASE",
+            [table],
+        )
+        .optional()?;
+    let Some((kind, columns)) = found else {
+        tx.execute_batch(&format!(
+            "CREATE TABLE {name}(idx INTEGER PRIMARY KEY, ok INTEGER NOT NULL, output TEXT NOT NULL)"
+        ))?;
+        crate::undo::record(tx, turn, &format!("DROP TABLE IF EXISTS {name}"))?;
+        fill(tx)?;
+        return Ok(None);
+    };
+    if kind != "table"
+        || columns.as_deref() != Some("idx,ok,output")
+        || tx.scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_list t,pragma_foreign_key_list(t.name) f
+             WHERE t.schema='main' AND f.\"table\"=? COLLATE NOCASE)",
+            [table],
+        )?
+    {
+        return Err(format!(
+            "{table} exists and is not a lua_map output table. Choose a different table name"
+        )
+        .into());
+    }
+    crate::undo::track(tx, turn, &[table], |db| {
+        let old = db.execute(&format!("DELETE FROM {name}"), [])?;
+        fill(db)?;
+        Ok(Some(old))
+    })
+}
+
+fn commit_lua_map(tx: &Connection, turn: i64, prepared: LuaMapPrepared) -> Result<String> {
+    let actors = prepared.results.len();
+    let ok_count = prepared.results.iter().filter(|r| r.is_ok()).count();
+    let err_count = actors - ok_count;
+    if let Some(ref table) = prepared.table {
+        let replaced = save_map(tx, turn, table, &prepared.results)?
+            .map(|rows| format!(",\"replaced\":{rows}"))
+            .unwrap_or_default();
         let sample: Vec<String> = prepared
             .results
             .iter()
@@ -1450,7 +1485,7 @@ fn commit_lua_map(tx: &Connection, prepared: LuaMapPrepared) -> Result<String> {
             })
             .collect();
         return Ok(format!(
-            "{{\"actors\":{actors},\"ok\":{ok_count},\"errors\":{err_count},\"threads\":{},\"elapsed_ms\":{},\"table\":{},\"sample\":[{}]}}",
+            "{{\"actors\":{actors},\"ok\":{ok_count},\"errors\":{err_count},\"threads\":{},\"elapsed_ms\":{},\"table\":{}{replaced},\"sample\":[{}]}}",
             prepared.threads,
             prepared.elapsed_ms,
             deser_json::to_string(table)?,
@@ -1463,14 +1498,8 @@ fn commit_lua_map(tx: &Connection, prepared: LuaMapPrepared) -> Result<String> {
     let mut truncated = false;
     for item in &prepared.results {
         let entry = match item {
-            Ok(out) => {
-                ok_count += 1;
-                out.clone()
-            }
-            Err(err) => {
-                err_count += 1;
-                format!("{{\"error\":{}}}", deser_json::to_string(err)?)
-            }
+            Ok(out) => out.clone(),
+            Err(err) => format!("{{\"error\":{}}}", deser_json::to_string(err)?),
         };
         if !truncated && total_len + entry.len() + 2 <= max_chars.saturating_sub(200) {
             total_len += entry.len() + 2;

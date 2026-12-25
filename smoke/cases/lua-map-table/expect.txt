@@ -1,0 +1,12 @@
+0	1	10
+1	1	20
+replace	{"actors":2,"ok":2,"errors":0,"threads":2,"table":"SCORES","replaced":3,"sample":[10,20]}
+create	{"actors":1,"ok":1,"errors":0,"threads":1,"table":"fresh","sample":[5]}
+other-shape	error: notes exists and is not a lua_map output table. Choose a different table name
+referenced	error: parents exists and is not a lua_map output table. Choose a different table name
+view	error: seen exists and is not a lua_map output table. Choose a different table name
+after undo	0	old a
+after undo	1	old b
+after undo	2	old c
+0	keep
+1	7

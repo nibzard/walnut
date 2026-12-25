@@ -1,0 +1,3 @@
+stop	Exit 0
+
+map	error: interrupted

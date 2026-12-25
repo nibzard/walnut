@@ -480,6 +480,9 @@ pub fn run_map(
         let conn = owned.as_mut().unwrap_or(db);
         let mut out = Vec::with_capacity(total);
         for item in inputs {
+            if crate::runtime::interrupted() {
+                return Err("interrupted".into());
+            }
             let res = run_replay(
                 conn,
                 code,
@@ -515,7 +518,7 @@ pub fn run_map(
                         return;
                     }
                 };
-                loop {
+                while !crate::runtime::interrupted() {
                     let idx = next.fetch_add(1, Ordering::Relaxed);
                     if idx >= total {
                         break;
@@ -534,6 +537,9 @@ pub fn run_map(
             });
         }
     });
+    if crate::runtime::interrupted() {
+        return Err("interrupted".into());
+    }
     if let Some(err) = init_err.into_inner().unwrap_or(None) {
         return Err(err.into());
     }
