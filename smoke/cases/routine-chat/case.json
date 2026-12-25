@@ -1,0 +1,16 @@
+{
+  "replies": [
+    {"id":"save","exec":{"language":"sql","code":"INSERT INTO skills VALUES ('check','routine','SELECT CASE WHEN answer IS NULL THEN ''Which page?'' END AS question, c1 FROM input, response WHERE answer IS NULL OR c1=answer')"}},
+    {"text":"Saved the check."}
+  ],
+  "turns": [
+    {"args":["import","sample.csv"]},
+    {"session":"train","prompt":"Save the page check as an import routine."},
+    {"chat":[["exit","/routine preview check 1"],["Which page?","/routine enable check 1 week-*.csv"],["Which page?","/exit"]]},
+    {"args":["import","week-01.csv"]},
+    {"args":["worker","--once"],"contains":["Which page?"]},
+    {"args":["answer","1","/docs"]},
+    {"args":["worker","--once"],"contains":["/docs"],"excludes":["/small"]},
+    {"args":["worker","--once"],"excludes":["/docs"]}
+  ]
+}

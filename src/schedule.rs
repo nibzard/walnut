@@ -268,6 +268,7 @@ fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool>
 
 fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
     let now = Timestamp::now().as_second();
+    crate::routine::tick(db)?;
     let mut failed = enqueue(db, now)?;
     let pending=db.column::<i64>("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", [now])?;
     for id in pending {

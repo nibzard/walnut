@@ -97,6 +97,12 @@ fn table(
     Ok(name)
 }
 
+pub fn routine_input(db: &Connection, bytes: &[u8]) -> Result<()> {
+    table(db, 1, 1, csv(bytes))?;
+    db.execute_batch("ALTER TABLE input_1_1 RENAME TO input")?;
+    Ok(())
+}
+
 fn csv(data: &[u8]) -> impl Iterator<Item = Result<Vec<Value>>> + '_ {
     use csv_core::ReadRecordResult::*;
     let mut reader = csv_core::Reader::new();
@@ -343,6 +349,7 @@ impl Attachment {
             )?;
             record(tx, turn, &format!("DROP TABLE IF EXISTS {}", ident(tbl)))?;
         }
+        crate::routine::imported(tx, id)?;
         Ok(Saved { id, path, tables })
     }
 }
@@ -952,5 +959,17 @@ pub fn command(cmd: &str, args: &[String]) -> Result<()> {
         }
         _ => return Err("usage: walnut <import PATH...|artifacts [ID]|export ID PATH>".into()),
     }
+    Ok(())
+}
+
+pub fn copy_selected(source: &Connection, dest: &Connection, id: i64) -> Result<()> {
+    let (name, format, data): (String, String, Vec<u8>) = source.tuple(
+        "SELECT name,format,content FROM _artifacts WHERE id=?",
+        [id],
+    )?;
+    if Path::new(&name).file_name().and_then(|s| s.to_str()) != Some(name.as_str()) {
+        return Err("use a plain filename".into());
+    }
+    Attachment { name, format, data }.save(dest)?;
     Ok(())
 }

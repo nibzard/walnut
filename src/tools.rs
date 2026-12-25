@@ -171,7 +171,9 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             let id=Artifact{name:&name,format:&format,content:content.as_bytes(),source:None,inputs:&inputs}.save(db,Some(session),Some(turn))?;
             Ok(format!("Saved artifact {id}"))
         }
+        "ask_user"=>crate::questions::ask(db,session,turn,args),
         "sleep_until"=>{
+            if crate::questions::pending(db,turn)?.is_some(){return Err("answer the pending question first".into())}
             let when=when(db,turn,args)?.ok_or("choose a wake time")?;
             let due=when.parse::<jiff::Timestamp>().map_err(|_|"the due time must include a UTC offset")?.as_second();
             if due as f64<=jiff::Timestamp::now().as_duration().as_secs_f64(){return Err("choose a future wake time".into())}
@@ -315,8 +317,10 @@ pub fn prepare_subcall(
     args: &str,
 ) -> Option<Result<Prepared>> {
     match op {
-        "list_artifacts" | "read_artifact" | "save_artifact" | "sleep_until" | "fs_list"
-        | "fs_read" | "fs_write" | "fs_delete" => Some(Ok(Prepared::Apply(op.into(), args.into()))),
+        "list_artifacts" | "read_artifact" | "save_artifact" | "ask_user" | "sleep_until"
+        | "fs_list" | "fs_read" | "fs_write" | "fs_delete" => {
+            Some(Ok(Prepared::Apply(op.into(), args.into())))
+        }
         _ => prepare_network(db, session, op, args),
     }
 }

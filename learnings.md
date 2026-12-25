@@ -112,6 +112,12 @@ known defects and questions.
 
 ## Journal and recovery
 
+- An import routine reads the original artifact bytes. An editable input
+  table can change after the import. Keep the approved query and the
+  file digest with each [run](notes/recurring-analyst.md).
+- A question uses the wake queue. Save both the reply and the time to wake
+  in one transaction so a second answer cannot resume the turn twice.
+
 - Write the journal row of an effect in the transaction of the effect,
   also for a refused effect.
 - Count a delivery attempt when you claim it. A crash during the send must

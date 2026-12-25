@@ -1,0 +1,13 @@
+alert	3
+quiet	5
+skipped	1
+traffic	quiet
+traffic	quiet
+traffic	alert
+traffic	skipped
+traffic	quiet
+traffic	alert
+traffic	quiet
+traffic	alert
+traffic	quiet
+0

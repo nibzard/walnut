@@ -21,7 +21,7 @@ WITH summary AS (
   FROM summary WHERE json_type(body,'$.request')='text'
   UNION ALL
   SELECT id,0,json_object('role','user','content',json_extract(body,'$'))
-  FROM records WHERE kind='user'
+  FROM records WHERE kind IN ('user','clarification')
   UNION ALL
   SELECT r.id,i.key,CASE WHEN r.turn IN (SELECT turn FROM switched) THEN json_remove(i.value,'$.id') ELSE i.value END
   FROM records r,json_each(r.body) i WHERE r.kind='model'

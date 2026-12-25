@@ -1,0 +1,5 @@
+agent-research	2	question	"Which Acme?"
+agent-research	2	clarification	"Answer to Q6: Croatia"
+agent-research	2	end	{"answer":"Croatia selected."}
+0
+1

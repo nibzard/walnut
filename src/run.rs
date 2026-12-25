@@ -170,6 +170,7 @@ fn execute(
             reply.status = "ok";
             *code = 0
         } else {
+            reply.answer = crate::questions::pending(&db, turn)?;
             reply.status = "paused";
             *code = 3
         }
@@ -237,7 +238,7 @@ pub fn command(args: &[String], grants: Vec<String>) -> Result<()> {
         }
     }
     if text {
-        if code == 0 {
+        if code == 0 || (code == 3 && reply.answer.is_some()) {
             println!("{}", reply.answer.unwrap_or_default())
         } else if let Some(error) = reply.error {
             eprintln!("{error}")

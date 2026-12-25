@@ -8,7 +8,9 @@ mod model;
 mod outbox;
 mod owner;
 mod provider;
+mod questions;
 mod replay;
+mod routine;
 mod run;
 mod runtime;
 mod sandbox;
@@ -60,6 +62,14 @@ fn permission(flag: &str, grants: &mut Vec<String>) -> bool {
 
 fn help(words: &[&str]) {
     let usage = match words[0] {
+        "export" => {
+            terminal::help("export");
+            println!(
+                "walnut export PATH --template skill:NAME [soul]\nwalnut export PATH --share skill:NAME [file:ID] [schedule:ID] [soul]"
+            );
+            return;
+        }
+        "routine" => routine::USAGE,
         "run" => run::USAGE,
         "schedule" => schedule::USAGE,
         "team" => team::HELP,
@@ -150,13 +160,28 @@ fn dispatch() -> Result<()> {
     if args == ["resume"] {
         return runtime::resume();
     }
+    if let [cmd, path, profile, items @ ..] = args
+        && cmd == "export"
+        && matches!(profile.as_str(), "--share" | "--template")
+    {
+        return workspace::portable(path, profile, items);
+    }
     match args[0].as_str() {
+        "questions" => questions::list(&store::open()?),
+        "answer" if args.len() >= 3 => {
+            questions::answer(&mut store::open()?, &args[1], &args[2..].join(" "))
+        }
+        "answer" => Err("use walnut answer ID TEXT".into()),
         "show" | "sql" | "config" | "sessions" | "log" | "usage" | "undo" | "secret" | "resume" => {
             owner::run(&args[0], &args[1..])
         }
         "info" | "backup" | "backups" | "restore" | "--fresh" => {
             workspace::command(&args[0], &args[1..], &grants)
         }
+        "routine" => routine::command(
+            &mut store::open()?,
+            &args[1..].iter().map(String::as_str).collect::<Vec<_>>(),
+        ),
         "schedule" | "worker" => schedule::command(&args[0], &args[1..], &grants),
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),

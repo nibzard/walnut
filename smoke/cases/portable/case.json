@@ -1,0 +1,107 @@
+{
+  "setup": "INSERT INTO _secrets VALUES('private','sentinel','example.org'); INSERT INTO skills VALUES('chosen','routine','SELECT c1 FROM input'),('private','routine','sentinel'); INSERT INTO walnut_memory(fact) VALUES('sentinel'); UPDATE soul SET text='sample voice';",
+  "commands": [
+    {
+      "args": [
+        "import",
+        "w0.csv"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "preview",
+        "chosen",
+        "1"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "enable",
+        "chosen",
+        "1",
+        "*.csv"
+      ]
+    },
+    {
+      "args": [
+        "schedule",
+        "2001-01-01T00:00:00Z",
+        "example",
+        "--every",
+        "3600"
+      ]
+    },
+    {
+      "args": [
+        "export",
+        "shared.db",
+        "--share",
+        "file:1",
+        "skill:chosen",
+        "schedule:1"
+      ]
+    },
+    {
+      "args": [
+        "export",
+        "template.db",
+        "--template",
+        "soul",
+        "skill:chosen"
+      ]
+    },
+    {
+      "args": [
+        "export",
+        "denied.db",
+        "--template",
+        "file:1"
+      ],
+      "status": 1,
+      "error_contains": [
+        "select skill"
+      ]
+    },
+    {
+      "args": [
+        "export",
+        "shared.db",
+        "--share",
+        "soul"
+      ],
+      "status": 1,
+      "error_contains": [
+        "exists"
+      ]
+    },
+    {
+      "args": [
+        "--db",
+        "shared.db",
+        "sql",
+        "select (select count(*) from _secrets),(select count(*) from walnut_memory),(select count(*) from skills where skill='private'),(select count(*) from _artifacts),(select count(*) from skills where skill='chosen'),(select count(*) from sqlite_schema where name='_routines')"
+      ],
+      "reply": "0\t0\t0\t1\t1\t0"
+    },
+    {
+      "args": [
+        "--db",
+        "template.db",
+        "sql",
+        "select text,(select count(*) from _artifacts),(select count(*) from _secrets) from soul"
+      ],
+      "reply": "sample voice\t0\t0"
+    },
+    {
+      "args": [
+        "--db",
+        "shared.db",
+        "sql",
+        "SELECT prompt,due_at IS NULL FROM _schedules"
+      ],
+      "reply": "example\t1"
+    }
+  ]
+}

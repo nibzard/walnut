@@ -256,3 +256,57 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
         _ => Err("usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh".into()),
     }
 }
+
+pub fn portable(path: &str, profile: &str, items: &[String]) -> Result<()> {
+    let source = store::open()?;
+    let _snapshot = source.unchecked_transaction()?;
+    let target = store::expand(path)?;
+    if items.is_empty() {
+        return Err("select skill:NAME, soul or, with --share, file:ID or schedule:ID".into());
+    }
+    let (file, parent) = staged(&target, |file| {
+        let mut dest = store::initialize(
+            store::connect(file.path().to_str().ok_or("invalid path")?)?,
+            None,
+        )?;
+        let tx = dest.immediate()?;
+        for item in items {
+            if item == "soul" {
+                let text: String = source.scalar("SELECT text FROM soul", [])?;
+                tx.execute("UPDATE soul SET text=?", [text])?;
+            } else if let Some(name) = item.strip_prefix("skill:") {
+                let rows = source.tuples::<(String, String)>(
+                    "SELECT section,body FROM skills WHERE skill=?",
+                    [name],
+                )?;
+                if rows.is_empty() {
+                    return Err(format!("unknown skill {name}").into());
+                }
+                tx.execute("DELETE FROM skills WHERE skill=?", [name])?;
+                for (section, body) in rows {
+                    tx.execute("INSERT INTO skills VALUES(?,?,?)", [name, &section, &body])?;
+                }
+            } else if let Some(id) = item.strip_prefix("schedule:")
+                && profile == "--share"
+            {
+                let (prompt,repeat,cadence,zone,wall):(String,Option<i64>,Option<String>,Option<String>,Option<String>)=source.tuple("SELECT prompt,repeat_seconds,cadence,zone,wall FROM _schedules WHERE id=? AND id NOT IN (SELECT schedule FROM _team_schedules)",[id.parse::<i64>()?])?;
+                tx.execute("INSERT INTO _schedules(prompt,repeat_seconds,cadence,zone,wall) VALUES(?,?,?,?,?)",rusqlite::params![prompt,repeat,cadence,zone,wall])?;
+            } else if let Some(id) = item.strip_prefix("file:")
+                && profile == "--share"
+            {
+                crate::artifact::copy_selected(&source, &tx, id.parse()?)?;
+            } else {
+                return Err(
+                    "select skill:NAME, soul or, with --share, file:ID or schedule:ID".into(),
+                );
+            }
+        }
+        tx.commit()?;
+        dest.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        Ok(())
+    })?;
+    file.persist_noclobber(&target).map_err(|e| e.error)?;
+    fs::File::open(parent)?.sync_all()?;
+    eprintln!("Review selected content for private text before sharing.");
+    Ok(())
+}

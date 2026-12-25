@@ -66,6 +66,8 @@ const MORE: &[(&str, &str)] = &[
     ("/mcp NAME", "Attach or detach one MCP server"),
     ("/task PROMPT", "Queue a background task"),
     ("/watch SECONDS PROMPT", "Repeat a task"),
+    ("/routine", "Preview or manage import routines"),
+    ("/answer ID TEXT", "Answer a waiting routine"),
     ("/tasks", "Show schedules and recent results"),
     ("/cancel ID", "Stop a schedule"),
     ("/result JOB", "Read a job result"),
@@ -675,6 +677,13 @@ impl Chat<'_> {
                 say(GOLD, "  No unfinished work.");
                 return Ok(0);
             };
+            if let Some(q) = crate::questions::pending(&self.db, turn)? {
+                say(
+                    GOLD,
+                    &format!("  {} · /answer QID TEXT", terminal::show(&q)),
+                );
+                return Ok(3);
+            }
             let waiting: bool = self.db.scalar(
                 "SELECT EXISTS(SELECT 1 FROM _team_waits WHERE turn=?)",
                 [turn],
@@ -1347,7 +1356,14 @@ impl Chat<'_> {
                 crate::schedule::cancel(&mut self.db, value.parse()?)?;
                 println!("  Schedule stopped. Started jobs can finish.");
             }
+            (_, "/routine") => crate::routine::command(&mut self.db,&value.split_whitespace().collect::<Vec<_>>())?,
+            (_, "/answer") => {
+                let (id,text)=value.split_once(' ').ok_or("use /answer ID TEXT")?;
+                crate::questions::answer(&mut self.db,id,text)?;
+            }
             ("/tasks", _) => {
+                crate::questions::list(&self.db)?;
+                if crate::routine::installed(&self.db)? {crate::routine::command(&mut self.db,&["list"])?;}
                 Output::Table.show(&self.db, crate::schedule::LIST, [])?;
                 Output::Table.show(&self.db, crate::schedule::JOBS, [])?;
                 Output::Table.show(&self.db, runtime::OPEN, [])?;

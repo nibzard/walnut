@@ -1,0 +1,16 @@
+{
+  "replies": [
+    {"id":"ask","exec":{"language":"lua","code":"return walnut.host('ask_user',{question='Which Acme?'})"}},
+    {"text":"Croatia selected."}
+  ],
+  "turns": [
+    {"session":"research","prompt":"Check Acme. Ask which one.","status":3},
+    {"args":["worker","--once"]},
+    {"args":["questions"],"contains":["Which Acme?"]},
+    {"args":["sql","SELECT 'Q'||id FROM _log WHERE kind='question'"],"save":"QUESTION"},
+    {"args":["answer","$QUESTION","Croatia"]},
+    {"args":["answer","$QUESTION","duplicate"],"status":1,"error_contains":["no such pending"]},
+    {"args":["worker","--once"],"contains":["Croatia selected."]},
+    {"args":["worker","--once"]}
+  ]
+}

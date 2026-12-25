@@ -1,0 +1,236 @@
+{
+  "setup": "INSERT INTO skills VALUES ('traffic','routine','SELECT c1 AS page FROM input WHERE (c2-c3)*5>c2*1 AND c2-c3>=100'),('bad','routine','SELECT * FROM _secrets');",
+  "commands": [
+    {
+      "args": [
+        "import",
+        "w0.csv"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "preview",
+        "traffic",
+        "1"
+      ],
+      "contains": [
+        "\"rows\":[]"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "enable",
+        "traffic",
+        "1",
+        "w*.csv"
+      ]
+    },
+    {
+      "args": [
+        "sql",
+        "update skills set body='select 0' where skill='traffic'"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "enable",
+        "traffic",
+        "1",
+        "w*.csv"
+      ],
+      "status": 1,
+      "error_contains": [
+        "preview this revision"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w0.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w1.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w2.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w2.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w4.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w5.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w6.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w7.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w8.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w9.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "list"
+      ],
+      "contains": [
+        "waiting",
+        "traffic"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "answer",
+        "4",
+        "skip"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "receipt",
+        "3"
+      ],
+      "contains": [
+        "/docs",
+        "w2.csv"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "pause",
+        "traffic"
+      ]
+    },
+    {
+      "args": [
+        "import",
+        "w0.csv"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    },
+    {
+      "args": [
+        "routine",
+        "preview",
+        "bad",
+        "1"
+      ],
+      "status": 1,
+      "error_contains": [
+        "_secrets"
+      ]
+    }
+  ]
+}

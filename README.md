@@ -146,6 +146,8 @@ Walnut uses `WALNUT_DB` or defaults to `~/.walnut.db`.
 
 ## Try the examples
 
+[Teach the recurring analyst](examples/recurring/README.md) to flag traffic losses on each import.
+
 Explore the [fictional datasets](examples/README.md) with worked answers.
 Trace a [claim through conflicting sources](examples/research/), build a
 [study plan](examples/learning/), or check [missing nights in a sleep log](examples/health/).

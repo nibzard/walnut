@@ -216,6 +216,78 @@ walnut worker
 - A paused turn that fails when it wakes gets two more attempts, after 30
   seconds and after two minutes. It then stays open for `walnut resume`.
 
+### Import routines
+
+Use the [recurring analyst](../examples/recurring/README.md) to try a
+rule without a model. A routine is a skill section named `routine`. Its
+body is one read-only SQL query. The worker runs it in a separate database
+with the imported CSV as `input` and one row in `response(answer)`. It
+reads the original bytes. Edits to the imported table do not affect it.
+Columns `c1`, `c2` and so on contain text in file order. Check numeric
+values before you cast them.
+
+1. Ask Walnut to save a rule, or use `walnut routine load NAME PATH.sql`.
+2. Run `walnut routine preview NAME SAMPLE_ID` on an imported CSV. Review
+   the headings, query and result. Test quiet and alert cases.
+3. Run `walnut routine enable NAME SAMPLE_ID 'week-*.csv'` with the last
+   sample you checked. This pins the query and headings. Preview again
+   after edits. Enable the edited skill to replace the active rule.
+4. Import matching files and run `walnut worker`. A file import and its
+   queue entries commit together. The worker handles up to 32 entries
+   per pass. It runs each distinct file digest once per active rule,
+   even if the filename changes. Include a period or an event ID in the
+   content if identical values represent different events.
+5. Check `walnut routine list` or `/tasks`. Use `walnut routine receipt ID`
+   for the file, query digest, attempts and result. The worker prints
+   alerts locally. Check receipts after a crash because a process can
+   exit after the commit and before it prints.
+6. Use `walnut routine pause NAME` to stop the rule. Pausing or replacing
+   a rule cancels queued and waiting work. Re-enable it to start a
+   separate subscription for future imports.
+
+Zero rows mean quiet. Any other result raises a local alert unless the
+first column is named `question` and its first value is nonempty text.
+That pauses the run. Use `walnut answer ID TEXT` and run the worker.
+The query receives the text in `response.answer`. The word `skip` closes
+the task. If the headings differ, import a corrected file and use
+`walnut routine replace ID FILE_ID` or skip the task. Corrected imports
+can already have a run. Replacement reuses that run. Use
+`walnut routine retry ID` for a failed query, up to three attempts total.
+
+The first routine command installs the views `walnut_tasks`, `walnut_events`,
+`walnut_runs`, `walnut_attempts`, `walnut_capabilities` and
+`walnut_skill_usage` for import routines. The `walnut_context` view gives
+journal entry lengths in characters. Use `walnut show TURN` for model use
+on other turns. The [event adapter](../adapters/events/README.md) accepts
+JSON from local programs.
+
+### Answer a delegated turn
+
+The agent can pause with a Lua call such as
+`return walnut.host('ask_user',{question='Which Acme?'})`.
+Use `walnut questions` or `/tasks` to find the question ID.
+Use `walnut answer Q6 Croatia` or `/answer Q6 Croatia` with that ID.
+A worker continues the same turn with your reply. An answer does not
+grant access. For a paused `walnut run`, exit code 3 can mean a question
+or a timer. The answer field shows the pending question when there is one.
+
+### Share selected content
+
+Start with a fresh workspace and copy only named items.
+
+```sh
+walnut export analyst.db --template skill:traffic soul
+walnut export review.db --share skill:traffic file:2 schedule:1
+```
+
+Templates accept named skills and optional `soul`. A shared workspace
+also accepts selected files and ordinary schedules. Schedules have no due
+time. Review their prompts and create a schedule to run them. Preview
+and enable routines separately. Neither command overwrites a file or
+copies the source secret store, providers, permissions, memory, or chat log.
+Files, skills, prompts and personality text can themselves contain secrets.
+Review every selected item before sharing. A full backup keeps private data.
+
 ### Webhooks and secrets
 
 The model adds a row to `outbox` with `--allow-delivery`. A chat,
@@ -257,7 +329,7 @@ files even if the turn fails. The journal of `--session review` is
 | 0 | Turn finished |
 | 1 | Runtime error |
 | 2 | Invalid input, or no open turn to resume |
-| 3 | Turn paused until its wake time |
+| 3 | Turn paused for a timer or an answer |
 | 4 | Session busy or unfinished |
 | 130 | Interrupted. The turn stays open for `--resume` |
 

@@ -472,6 +472,7 @@ impl Kernel {
                     let declined = local::with(|a| a.declined);
                     let remote = op.as_deref().is_some_and(|op| op.starts_with("mcp_"));
                     if !remote
+                        && op.as_deref() != Some("ask_user")
                         && (declined || !(grants.contains("local") || grants.contains("ask")))
                     {
                         return Err(if declined {
