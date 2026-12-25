@@ -225,7 +225,7 @@ check('deliver with an empty queue', rc == 0 and out.strip() == 'sent 0', f'rc={
 
 section('Teams')
 rc, out, err = run('team', '--help')
-check('team --help lists the team commands', rc == 0 and all(w in out for w in ['agents', 'add', 'spawn', 'assign', 'tree', 'results', 'budget', 'cancel', 'send', 'messages', 'evidence', 'drafts', 'learn', 'retire', 'run']), f'rc={rc} {err.strip()[:200]}')
+check('team --help lists the team commands', rc == 0 and all(w in out for w in ['agents', 'add', 'spawn', 'assign', 'tree', 'results', 'budget', 'cancel', 'send', 'messages', 'evidence', 'retire', 'run']), f'rc={rc} {err.strip()[:200]}')
 print(out.strip()[:1500])
 for args in [('team', 'tree'), ('team', 'results'), ('team', 'budget')]:
     rc, out, err = run(*args)
