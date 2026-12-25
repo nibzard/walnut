@@ -1,5 +1,6 @@
 Count the claims above 150 cents.	2
 Count the claims above 250 cents.	1
+Count the claims above 350 cents.	0
 Count the claims above .50 cents.	model-decimal
 Count the claims above 180 cents.	model-str-conf
 Count the claims above 181 cents.	model-bool-conf
@@ -8,11 +9,11 @@ Count the claims above 183 cents.	model-bool-prob
 Count the claims above 184 cents.	model-neg-prob
 Count the claims above 185 cents.	[1] n
 2
-22	escalated	match unavailable
-29	escalated	match unavailable
-36	escalated	match unavailable
-43	escalated	fit unavailable
-51	escalated	fit unavailable
-59	answered	NULL
+17	escalated	match unavailable
+24	escalated	match unavailable
+31	escalated	match unavailable
+38	escalated	fit unavailable
+46	escalated	fit unavailable
+54	answered	NULL
 6
 3

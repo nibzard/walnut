@@ -1,5 +1,6 @@
-Count the claims above 150 cents.	["route","model","result","model","end"]	2
-Count the claims above 250 cents.	["route","model","result","model","end"]	1
+Count the claims above 150 cents.	["result","end"]	2
+Count the claims above 250 cents.	["result","end"]	1
+Count the claims above 350 cents.	["result","end"]	0
 Count the claims above 180 cents.	["decision","direct","route","model","end"]	model
 Count the claims above 181 cents.	["decision","direct","route","model","end"]	model
 Count the claims above 182 cents.	["decision","direct","route","model","end"]	model
@@ -18,36 +19,34 @@ Count the claims above 1,500 cents.	["route","model","end"]	model
 Count the claims above 2k cents.	["route","model","end"]	model
 Count the claims above two hundred cents.	["route","model","end"]	model
 Count the claims above 200 cents, not 200 exactly.	["route","model","end"]	model
-16	escalated	NULL	NULL	NULL	no match
-24	escalated	NULL	NULL	NULL	match uncertain
-32	escalated	NULL	NULL	NULL	no match
-40	escalated	NULL	NULL	NULL	match unavailable
-47	escalated	NULL	NULL	NULL	does not fit
-56	escalated	NULL	NULL	NULL	does not fit
-65	escalated	NULL	NULL	NULL	does not fit
-74	escalated	NULL	NULL	NULL	does not fit
-83	escalated	NULL	NULL	NULL	argument uncertain
-92	escalated	NULL	NULL	NULL	argument uncertain
-101	escalated	NULL	NULL	NULL	argument uncertain
-110	escalated	NULL	NULL	NULL	fit unavailable
-2	["model","model"]
-9	["model","model"]
-16	["luna:direct-match","model"]
-24	["luna:direct-match","model"]
-32	["luna:direct-match","model"]
-40	["luna:direct-match","model"]
-47	["luna:direct-match","luna:direct-fit","model"]
-56	["luna:direct-match","luna:direct-fit","model"]
-65	["luna:direct-match","luna:direct-fit","model"]
-74	["luna:direct-match","luna:direct-fit","model"]
-83	["luna:direct-match","luna:direct-fit","model"]
-92	["luna:direct-match","luna:direct-fit","model"]
-101	["luna:direct-match","luna:direct-fit","model"]
-110	["luna:direct-match","luna:direct-fit","model"]
-118	["model"]
-124	["model"]
-130	["model"]
-136	["model"]
-142	["model"]
-148	["model"]
-42
+11	escalated	NULL	NULL	NULL	no match
+19	escalated	NULL	NULL	NULL	match uncertain
+27	escalated	NULL	NULL	NULL	no match
+35	escalated	NULL	NULL	NULL	match unavailable
+42	escalated	NULL	NULL	NULL	does not fit
+51	escalated	NULL	NULL	NULL	does not fit
+60	escalated	NULL	NULL	NULL	does not fit
+69	escalated	NULL	NULL	NULL	does not fit
+78	escalated	NULL	NULL	NULL	argument uncertain
+87	escalated	NULL	NULL	NULL	argument uncertain
+96	escalated	NULL	NULL	NULL	argument uncertain
+105	escalated	NULL	NULL	NULL	fit unavailable
+11	["luna:direct-match","model"]
+19	["luna:direct-match","model"]
+27	["luna:direct-match","model"]
+35	["luna:direct-match","model"]
+42	["luna:direct-match","luna:direct-fit","model"]
+51	["luna:direct-match","luna:direct-fit","model"]
+60	["luna:direct-match","luna:direct-fit","model"]
+69	["luna:direct-match","luna:direct-fit","model"]
+78	["luna:direct-match","luna:direct-fit","model"]
+87	["luna:direct-match","luna:direct-fit","model"]
+96	["luna:direct-match","luna:direct-fit","model"]
+105	["luna:direct-match","luna:direct-fit","model"]
+113	["model"]
+119	["model"]
+125	["model"]
+131	["model"]
+137	["model"]
+143	["model"]
+38

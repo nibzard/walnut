@@ -9,12 +9,12 @@
 0
 0
 6
-0	2823
-1	3624
-2	3158
-3	3845
-4	2405
-5	2833
+0	2816
+1	3617
+2	3151
+3	3838
+4	2398
+5	2826
 1	agent-s	2	meals.csv	csv	4641	1	/meals.csv
 2	agent-s	11	meals.csv	csv	4641	1	/meals-2.csv
 /	0	NULL

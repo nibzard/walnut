@@ -101,12 +101,6 @@ CREATE TABLE _team_evidence (
  id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, source TEXT, sha256 TEXT, excerpt TEXT,
  UNIQUE(turn,source,sha256)
 ) STRICT;
-CREATE TABLE _team_drafts (
- id INTEGER PRIMARY KEY, turn INTEGER, result INTEGER REFERENCES _log, query TEXT UNIQUE, promoted TEXT
-) STRICT;
-CREATE TABLE _team_reuse (
- draft INTEGER REFERENCES _team_drafts, turn INTEGER REFERENCES _log, PRIMARY KEY(draft,turn)
-) STRICT;
 CREATE TABLE _usage_turns (
  usage INTEGER PRIMARY KEY REFERENCES _usage, turn INTEGER
 ) STRICT;
@@ -116,19 +110,6 @@ CREATE TABLE _skill_inputs (
  turn INTEGER, call_id TEXT, value INTEGER NOT NULL,
  PRIMARY KEY(turn,call_id), FOREIGN KEY(turn,call_id) REFERENCES _skill_runs
 ) STRICT;
-CREATE TABLE _read_examples (
- draft INTEGER REFERENCES _team_drafts, turn INTEGER REFERENCES _log, template TEXT NOT NULL, value INTEGER NOT NULL,
- source TEXT NOT NULL, ddl TEXT NOT NULL, PRIMARY KEY(draft,turn)
-) STRICT;
-CREATE INDEX _read_turn ON _read_examples(turn);
-CREATE INDEX _read_template ON _read_examples(template,ddl);
-CREATE TABLE _specializations (
- skill TEXT PRIMARY KEY, template TEXT NOT NULL, source TEXT NOT NULL, ddl TEXT NOT NULL,
- first_draft INTEGER, second_draft INTEGER, checked_turn INTEGER, checks INTEGER, seconds REAL,
- retired TEXT
-) STRICT;
-
-CREATE TABLE _query_checks (skill TEXT PRIMARY KEY, schema_hash TEXT NOT NULL) STRICT;
 
 CREATE TABLE _proposals (
  id INTEGER PRIMARY KEY, skill TEXT NOT NULL, spec TEXT NOT NULL, schema_hash TEXT NOT NULL,
@@ -150,9 +131,7 @@ WITH settings AS (
   SELECT CASE WHEN json_valid(body) THEN body END AS doc
   FROM skills WHERE skill='learning_policy' AND section='policy'
 )
-SELECT CASE WHEN json_type(doc,'$.filter')='text' AND length(doc->>'filter')<=1024 THEN doc->>'filter' END AS pattern,
-       max(2,coalesce(CAST(doc->>'reuses' AS INTEGER),2)) AS reuses,
-       max(2,coalesce(CAST(doc->>'training' AS INTEGER),2)) AS training,
+SELECT max(2,coalesce(CAST(doc->>'training' AS INTEGER),2)) AS training,
        max(1,coalesce(CAST(doc->>'holdout' AS INTEGER),1)) AS holdout,
        max(2,coalesce(CAST(doc->>'outputs' AS INTEGER),2)) AS outputs
 FROM (SELECT (SELECT doc FROM settings) AS doc);
@@ -184,8 +163,7 @@ CREATE VIEW _proposal_states AS
 SELECT p.id,p.skill,p.turn,p.frozen,p.schema_hash,p.verified,
        CASE WHEN p.verified IS NOT NULL AND NOT EXISTS(SELECT 1 FROM skills WHERE skill=p.skill) THEN 'reserved'
             WHEN p.verified IS NOT NULL THEN 'verified'
-            WHEN EXISTS(SELECT 1 FROM skills WHERE skill=p.skill) OR EXISTS(SELECT 1 FROM _specializations WHERE skill=p.skill)
-              OR EXISTS(SELECT 1 FROM _proposals v WHERE v.skill=p.skill AND v.verified IS NOT NULL) THEN 'name taken'
+            WHEN EXISTS(SELECT 1 FROM skills WHERE skill=p.skill) OR EXISTS(SELECT 1 FROM _proposals v WHERE v.skill=p.skill AND v.verified IS NOT NULL) THEN 'name taken'
             WHEN p.schema_hash=(SELECT digest FROM _replay_schema) THEN 'pending'
             ELSE 'stale' END AS state
 FROM _proposals p;

@@ -10,7 +10,6 @@ const ARGUMENT: f64 = 0.5;
 
 struct Skill {
     name: String,
-    json: bool,
     language: String,
     code: String,
     about: String,
@@ -24,12 +23,12 @@ struct Pick {
 }
 
 fn offered(db: &Connection, turn: i64) -> Result<Vec<Skill>> {
-    let rows = db.tuples::<(String, bool, String, String, String, String, String)>(
+    let rows = db.tuples::<(String, String, String, String, String, String)>(
         include_str!("../sql/direct.sql"),
         [turn],
     )?;
     let mut skills = Vec::new();
-    for (name, json, language, code, about, examples, shape) in rows {
+    for (name, language, code, about, examples, shape) in rows {
         let mut slots: Vec<(String, String)> = deser_json::from_str(&shape)?;
         slots.retain(|(path, kind)| {
             !matches!(kind.as_str(), "array" | "object") && (path != "$" || kind != "null")
@@ -43,7 +42,6 @@ fn offered(db: &Connection, turn: i64) -> Result<Vec<Skill>> {
         }
         skills.push(Skill {
             name,
-            json,
             language,
             code,
             about,
@@ -290,33 +288,12 @@ fn compute(
     };
     let tx = runtime::owned(db, session, owner)?;
     tools::program(&tx, session, turn, CALL, &call)?;
-    let saved = tools::saved_program(&tx, turn, CALL)?.ok_or("missing skill snapshot")??;
+    let saved = tools::saved_program(&tx, turn, CALL)?.ok_or("missing skill snapshot")?;
     if saved != (skill.language.clone(), skill.code.clone()) {
         return Err("the skill changed".into());
     }
     tx.commit()?;
-    if skill.json {
-        return replay::execute(db, session, owner, turn, CALL);
-    }
-    let value = if skill.slots.is_empty() {
-        None
-    } else {
-        Some(pick.input.parse::<i64>()?)
-    };
-    db.execute_batch("BEGIN DEFERRED")?;
-    let result = (|| {
-        if !offered(db, turn)?
-            .iter()
-            .any(|s| s.name == skill.name && s.code == skill.code)
-        {
-            return Err("stale verified skill".into());
-        }
-        replay::query(db, &skill.code, value)
-    })();
-    if !db.is_autocommit() {
-        db.execute_batch("ROLLBACK")?;
-    }
-    result
+    replay::execute(db, session, owner, turn, CALL)
 }
 
 fn usable(output: &str) -> bool {

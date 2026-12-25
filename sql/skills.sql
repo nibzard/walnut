@@ -3,11 +3,8 @@ WITH catalog AS (
     CASE WHEN s.section IN ('python','lua','reads','sql','wasm','wat','wasi') THEN substr(d.body,1,160) END AS description,
     lower(replace(replace(s.skill,'-',' '),'_',' ')) AS name
   FROM skills s LEFT JOIN skills d ON d.skill=s.skill AND d.section='description'
-  LEFT JOIN _specializations x ON x.skill=s.skill
   LEFT JOIN _verified_programs p ON p.skill=s.skill
   WHERE (p.id IS NULL OR (p.current AND s.section=p.language AND p.schema_hash=(SELECT digest FROM _replay_schema)))
-    AND (x.skill IS NULL OR (x.retired IS NULL AND s.section='reads' AND x.template=s.body
-      AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))
     AND (s.skill NOT IN ('recover_result','context_index') OR EXISTS(
       SELECT 1 FROM json_each(?1) WHERE value IN (s.skill,'compaction','compacted')
         OR (s.skill='recover_result' AND value='recover')

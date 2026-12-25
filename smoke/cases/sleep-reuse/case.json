@@ -1,21 +1,47 @@
 {
-  "setup": "CREATE TABLE nights(day TEXT PRIMARY KEY, minutes INTEGER) STRICT; INSERT INTO nights VALUES ('2026-07-01',NULL),('2026-07-02',390),('2026-07-03',420);",
-  "turns": [
-    {"session":"a", "prompt":"Count nights with less than 420 recorded minutes."},
-    {"session":"b", "prompt":"Count nights with less than 450 recorded minutes."},
-    {"args":["sql", "UPDATE nights SET minutes=400 WHERE day='2026-07-01'"]},
-    {"session":"c", "prompt":"Count nights with less than 420 recorded minutes again."},
-    {"args":["sql", "ALTER TABLE nights RENAME COLUMN minutes TO hours"]},
-    {"session":"d", "prompt":"Test whether the old 420 minute skill still applies."}
-  ],
-  "replies": [
-    {"id":"one", "exec":{"language":"reads", "code":"SELECT count(*) FROM nights WHERE minutes < 420"}},
-    {"text":"One."},
-    {"id":"two", "exec":{"language":"reads", "code":"SELECT count(*) FROM nights WHERE minutes < 450"}},
-    {"text":"Two."},
-    {"id":"reuse", "exec":{"language":"skill", "code":"nights-filter-d7764465c629 420"}},
-    {"text":"Two after correction."},
-    {"id":"changed", "exec":{"language":"skill", "code":"nights-filter-d7764465c629 420"}},
-    {"text":"Cannot reuse after the schema change."}
-  ]
+ "setup": "CREATE TABLE nights(day TEXT PRIMARY KEY, minutes INTEGER) STRICT; INSERT INTO nights VALUES ('2026-07-01',NULL),('2026-07-02',390),('2026-07-03',420); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(1,'past',1,'user','\"Count nights with less than 420 recorded minutes.\"',1),(2,'past',1,'result','{}',1),(3,'past',1,'end','{\"answer\":\"1\"}',1); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(4,'past',4,'user','\"Count nights with less than 450 recorded minutes.\"',4),(5,'past',4,'result','{}',4),(6,'past',4,'end','{\"answer\":\"2\"}',4); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(7,'past',7,'user','\"Count nights with less than 500 recorded minutes.\"',7),(8,'past',7,'result','{}',7),(9,'past',7,'end','{\"answer\":\"2\"}',7); INSERT INTO skills VALUES('nights-below','reads','SELECT count(*) FROM nights WHERE minutes < json_extract(:input,''$'')'),('nights-below','description','Count nights with less than some recorded minutes. Append the minutes.'); INSERT INTO _proposals(skill,spec,schema_hash,turn,frozen,seconds,verified,holdout) SELECT 'nights-below',json_object('skill','nights-below','language','reads','code','SELECT count(*) FROM nights WHERE minutes < json_extract(:input,''$'')','description','Count nights with less than some recorded minutes. Append the minutes.','cases',json('[[2, 420], [5, 450]]')),digest,1,6,0,7,'{\"cases\": [[8, 500]]}' FROM _replay_schema;",
+ "turns": [
+  {
+   "args": [
+    "sql",
+    "UPDATE nights SET minutes=400 WHERE day='2026-07-01'"
+   ]
+  },
+  {
+   "session": "c",
+   "prompt": "Count nights with less than 420 recorded minutes again."
+  },
+  {
+   "args": [
+    "sql",
+    "ALTER TABLE nights RENAME COLUMN minutes TO hours"
+   ]
+  },
+  {
+   "session": "d",
+   "prompt": "Test whether the old 420 minute skill still applies."
+  }
+ ],
+ "replies": [
+  {
+   "id": "reuse",
+   "exec": {
+    "language": "skill",
+    "code": "nights-below 420"
+   }
+  },
+  {
+   "text": "Two after correction."
+  },
+  {
+   "id": "changed",
+   "exec": {
+    "language": "skill",
+    "code": "nights-below 420"
+   }
+  },
+  {
+   "text": "Cannot reuse after the schema change."
+  }
+ ]
 }

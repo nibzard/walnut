@@ -14,7 +14,7 @@
     [
       "learning_policy",
       "policy",
-      "{\"filter\":\"(?ix)^select\\\\s+(?:count\\\\s*\\\\(\\\\s*\\\\*\\\\s*\\\\)|(?:sum|min|max|avg)\\\\s*\\\\(\\\\s*[a-z]\\\\w*\\\\s*\\\\)|[a-z]\\\\w*)(?:\\\\s+as\\\\s+[a-z]\\\\w*)?\\\\s+from\\\\s+([a-z]\\\\w*)\\\\s+where\\\\s+[a-z]\\\\w*\\\\s*(?:<=|>=|<>|!=|=|<|>)\\\\s*(-?[0-9]+)\\\\s*$\",\"reuses\":2,\"training\":2,\"holdout\":1,\"outputs\":2}"
+      "{\"training\":2,\"holdout\":1,\"outputs\":2}"
     ],
     [
       "specialize",
@@ -32,14 +32,9 @@
       "SELECT p.id AS proposal,p.skill,p.turn,p.frozen,p.verified,json_extract(p.spec,'$.cases') AS training,p.holdout,round(p.seconds+coalesce(p.verification_seconds,0),4) AS check_seconds,(SELECT coalesce(sum(u.tok_in+u.tok_out),0) FROM _usage_turns t JOIN _usage u ON u.id=t.usage WHERE t.turn IN (p.turn,p.verified)) AS training_turn_tokens,count(r.result_id) AS runs,sum(r.ok) AS successes,round(sum(r.seconds),4) AS run_seconds FROM _proposals p LEFT JOIN _bindings b ON b.proposal=p.id LEFT JOIN _skill_runs r ON r.turn=b.turn AND r.call_id=b.call_id GROUP BY p.id ORDER BY p.id DESC LIMIT 20"
     ],
     [
-      "learning_report",
-      "reads",
-      "WITH calls AS ( SELECT m.turn,sum(coalesce(u.tok_in,0)+coalesce(u.tok_out,0)) tokens FROM _usage_turns m JOIN _usage u ON u.id=m.usage GROUP BY m.turn ), runs AS ( SELECT skill,turn,count(*) uses,sum(ok) succeeded,sum(seconds) elapsed FROM _skill_runs WHERE result_id IS NOT NULL GROUP BY skill,turn ), turns AS ( SELECT r.*,c.tokens,e.at-q.at duration FROM runs r JOIN _log q ON q.id=r.turn JOIN _log e ON e.turn=r.turn AND e.kind='end' LEFT JOIN calls c ON c.turn=r.turn ) SELECT x.skill,x.retired,x.checks AS replay_matches,round(x.seconds,4) AS check_seconds, coalesce(sum(t.uses),0) AS uses,sum(t.succeeded) AS succeeded, round(sum(t.elapsed),4) AS run_seconds,round(avg(t.tokens)) AS mean_turn_tokens, round(avg(t.duration),3) AS mean_turn_seconds FROM _specializations x LEFT JOIN turns t ON t.skill=x.skill GROUP BY x.skill ORDER BY x.checked_turn DESC LIMIT 50"
-    ],
-    [
       "improve_learning",
       "Review learned skills and improve the learning procedure",
-      "Run learning_report. Inspect _skill_runs, _skill_inputs and the linked _log results for failed or frequently corrected turns. Compare task checks from evaluation and matched turns with similar data and intent. Include verification costs and count each turn once. Separate replay matches from task correctness. Propose a small change to specialize, check it on unseen inputs and retain it only if quality holds and measured costs improve. Respect edit permissions."
+      "Run replay_report. Inspect _skill_runs, _bindings and the linked _log results for failed or frequently corrected turns. Compare task checks from evaluation and matched turns with similar data and intent. Include verification costs and count each turn once. Separate replay matches from task correctness. Propose a small change to specialize, check it on unseen inputs and retain it only if quality holds and measured costs improve. Respect edit permissions."
     ],
     [
       "performance_audit",

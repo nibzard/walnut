@@ -1,27 +1,9 @@
-Count the claims above 150 cents.	["route","model","result","model","end"]	2
-Count the claims above 250 cents.	["route","model","result","model","end"]	1
-Total the claims for each region.	["route","model","result","model","end"]	r
-Total the claims for each region.	["route","model","result","model","end"]	r
+Count the claims above 150 cents.	["result","end"]	2
+Count the claims above 250 cents.	["result","end"]	1
+Count the claims above 350 cents.	["result","end"]	0
 Change the table.	["route","model","result","model","end"]	altered
 Count the claims above 180 cents.	["route","model","end"]	model
-Total the claims for each region.	["route","model","end"]	model
-Total the claims for each region.	["route","model","result","model","end"]	r
-Total the claims for each region.	["decision","decision","direct","result","end"]	[1] region	total
-east	400
-west	200
-60	answered	claims-query-ebb216b73500	NULL	NULL	NULL
-2	["model","model"]
-9	["model","model"]
-16	["model","model"]
-24	["model","model"]
-32	["model","model"]
-40	["model"]
-46	["model"]
-52	["model","model"]
-60	["luna:direct-match","luna:direct-fit"]
-60	internal:direct	claims-query-ebb216b73500	NULL	1	1
-60	skill	claims-query-ebb216b73500	claims-query-ebb216b73500	NULL	[1] region	total
-east	400
-west	200	1
-16
-claims-query-ebb216b73500	1
+11	["model","model"]
+19	["model"]
+3
+claims-above	1	0

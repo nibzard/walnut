@@ -1,14 +1,14 @@
 {
-  "avoided": 5.3,
-  "direct": 60.0,
-  "coded": 68.2,
+  "avoided": 0.0,
+  "direct": 40.6,
+  "coded": 51.2,
   "wrong": 0,
   "learn": 4.0,
   "learn_by_family": {
-    "over": 2,
-    "customer": 2,
-    "before": 2,
-    "regions": 2,
+    "over": 4,
+    "customer": 4,
+    "before": 4,
+    "regions": null,
     "regional": 4,
     "window": 4,
     "top": 4,
@@ -16,23 +16,22 @@
     "median": 4,
     "gap": 4
   },
-  "instructions": 39940114,
+  "instructions": 33498183,
   "instructions_by_family": {
-    "over": 41838829,
-    "customer": 41062246,
-    "before": 42511642,
-    "regions": 42372761,
-    "regional": 38792935,
-    "window": 37832213,
-    "top": 36996743,
-    "tier": 38817983
+    "over": 33086289,
+    "customer": 32767347,
+    "before": 33765595,
+    "regional": 34140439,
+    "window": 33498183,
+    "top": 32307585,
+    "tier": 34210904
   },
-  "calls_per_repeat": 2.25,
-  "luna_per_repeat": 1.31,
+  "calls_per_repeat": 2.32,
+  "luna_per_repeat": 0.91,
   "direct_traps": 0,
-  "luna_on_traps": 17,
-  "missed_discovery": 3,
+  "luna_on_traps": 10,
+  "missed_discovery": 0,
   "tasks": 200,
   "repeats": 170,
-  "suite_sha256": "b0e517dcd7ca19238f1e2f073b089d441ed1395fb9c00fedaa693b82718cb3d7"
+  "suite_sha256": "c924f56f1e09f8ce4e733dea3011749b15050eb5574e2f39f3ddeec379c1449a"
 }

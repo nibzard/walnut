@@ -7,35 +7,13 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Instant;
 
-fn check_skill(db: &Connection, name: &str, language: &str, code: &str) -> Result<()> {
-    if db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _specializations x WHERE skill=? AND
-         (retired IS NOT NULL OR template<>? OR ?<>'reads' OR NOT EXISTS(
-           SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))",
-        params![name, code, language],
-    )? {
-        return Err("stale learned skill, inspect the schema and run a fresh read".into());
-    }
-    Ok(())
-}
-
-pub fn saved_program(
-    db: &Connection,
-    turn: i64,
-    id: &str,
-) -> Result<Option<Result<(String, String)>>> {
-    let saved: Option<(String, String, String)> = db
+pub fn saved_program(db: &Connection, turn: i64, id: &str) -> Result<Option<(String, String)>> {
+    Ok(db
         .tuple(
-            "SELECT skill,language,code FROM _skill_runs WHERE turn=? AND call_id=?",
+            "SELECT language,code FROM _skill_runs WHERE turn=? AND call_id=?",
             params![turn, id],
         )
-        .optional()?;
-    let Some((name, language, code)) = saved else {
-        return Ok(None);
-    };
-    Ok(Some(
-        check_skill(db, &name, &language, &code).map(|()| (language, code)),
-    ))
+        .optional()?)
 }
 
 pub fn program(
@@ -46,7 +24,7 @@ pub fn program(
     name: &str,
 ) -> Result<Option<(String, String)>> {
     if let Some(saved) = saved_program(db, turn, id)? {
-        return saved.map(Some);
+        return Ok(Some(saved));
     }
     let call = name.trim();
     let (first, json) = call.split_once(char::is_whitespace).unwrap_or((call, ""));
@@ -95,7 +73,6 @@ pub fn program(
     } else {
         None
     };
-    check_skill(db, &name, &language, &code)?;
     let version = crate::sha256(format!("{language}\0{code}"));
     if db.execute(
         "INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id)

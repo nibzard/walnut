@@ -1,6 +1,6 @@
 use crate::store::Query;
 use crate::{
-    Result, local,
+    Result,
     sandbox::{self, Binding, Policy},
     store,
 };
@@ -393,7 +393,6 @@ impl Evaluation {
         }
         if db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1
-             UNION ALL SELECT 1 FROM _specializations WHERE skill=?1
              UNION ALL SELECT 1 FROM _proposals WHERE skill=?1 AND verified IS NOT NULL)",
             [&c.skill],
         )? {
@@ -467,155 +466,4 @@ pub fn execute(
         db.execute_batch("ROLLBACK")?;
     }
     result
-}
-
-pub fn query(db: &mut Connection, sql: &str, value: Option<i64>) -> Result<String> {
-    let p = policy(db)?;
-    let deadline = Instant::now() + p.timeout;
-    read(db, sql, value.map(Binding::Integer), p, deadline)
-}
-
-pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<()> {
-    let sql = query.trim();
-    let sql = sql.strip_suffix(';').unwrap_or(sql);
-    static DRAFT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?is)^select\b.*\bfrom\s+[a-zA-Z]").unwrap()
-    });
-    if sql.chars().count() > 4000
-        || [";", "'", "\"", "--", "/*"].iter().any(|m| sql.contains(m))
-        || !DRAFT.is_match(sql)
-    {
-        return Ok(());
-    }
-    let draft: i64 = db.scalar(
-        "INSERT INTO _team_drafts(turn,result,query) VALUES (?,?,?)
-         ON CONFLICT(query) DO UPDATE SET result=excluded.result,turn=excluded.turn RETURNING id",
-        params![turn, result, sql],
-    )?;
-    db.execute(
-        "INSERT OR IGNORE INTO _team_reuse VALUES (?,?)",
-        [draft, turn],
-    )?;
-    static POLICY_REGEX: std::sync::Mutex<Option<(String, Option<regex::Regex>)>> =
-        std::sync::Mutex::new(None);
-    let pattern: Option<String> = db.scalar("SELECT pattern FROM _learning_policy", [])?;
-    let rule = pattern.and_then(|pattern| {
-        let mut cache = crate::store::lock(&POLICY_REGEX);
-        if let Some((cached, compiled)) = cache.as_ref()
-            && *cached == pattern
-        {
-            return compiled.clone();
-        }
-        let compiled = regex::RegexBuilder::new(&pattern)
-            .size_limit(1 << 20)
-            .build()
-            .ok();
-        *cache = Some((pattern, compiled.clone()));
-        compiled
-    });
-    if let Some(rule) = rule
-        && let Some(c) = rule.captures(sql)
-        && let (Some(table), Some(number)) = (c.get(1), c.get(2))
-        && sql[number.end()..].trim().is_empty()
-        && let Ok(value) = number.as_str().parse::<i64>()
-    {
-        let prefix = sql[..number.start()]
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        db.execute(
-            "INSERT OR REPLACE INTO _read_examples SELECT ?,?,?,?,name,sql FROM sqlite_schema
-             WHERE name=? COLLATE NOCASE AND type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'",
-            params![
-                draft,
-                turn,
-                format!("{prefix} :value"),
-                value,
-                table.as_str()
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-fn finished(text: &str) -> String {
-    text.replace("{finished}", include_str!("../sql/finished.sql"))
-}
-
-pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
-    db.execute(include_str!("../sql/retire.sql"), [])?;
-    let pair: Option<(String, String, String, i64, i64, String, i64, String, i64)> = db
-        .tuple(&finished(include_str!("../sql/examples.sql")), [turn])
-        .optional()?;
-    if let Some((template, source, ddl, first, second, original, a, other, b)) = pair {
-        let digest = crate::sha256(format!("{template}\0{ddl}"));
-        let base = format!("{}-filter-{digest:.12}", local::clip(&source, 30));
-        let name: String = db.scalar(include_str!("../sql/available.sql"), [base])?;
-        let fresh = [0, 1, -1].into_iter().find(|v| *v != a && *v != b).unwrap();
-        let prefix = original
-            .trim_end()
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .trim_end_matches('-');
-        let alternate = format!("{prefix}{fresh}");
-        let start = Instant::now();
-        let deadline = start + Duration::from_millis(200);
-        let p = policy(db)?;
-        let matches = [(original, a), (other, b), (alternate, fresh)]
-            .into_iter()
-            .all(|(query, value)| {
-                let expected = read(db, &query, None, p, deadline);
-                let actual = read(db, &template, Some(Binding::Integer(value)), p, deadline);
-                matches!((expected,actual),(Ok(x),Ok(y)) if x==y)
-            });
-        if matches {
-            db.execute(
-                "INSERT INTO skills VALUES (?1,'reads',?2),(?1,'description',?3)",
-                params![
-                    name,
-                    template,
-                    format!("Append one integer to the skill name for :value. {template}")
-                ],
-            )?;
-            db.execute(
-                "INSERT INTO _specializations VALUES(?,?,?,?,?,?,?,3,?,NULL)",
-                params![
-                    name,
-                    template,
-                    source,
-                    ddl,
-                    first,
-                    second,
-                    turn,
-                    start.elapsed().as_secs_f64()
-                ],
-            )?;
-            db.execute(
-                "UPDATE _team_drafts SET promoted=? WHERE id IN
-                 (SELECT draft FROM _read_examples WHERE template=? AND ddl=?) AND promoted IS NULL",
-                params![name,template,ddl],
-            )?;
-        }
-    }
-    static FROM: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)").unwrap());
-    let drafts =
-        db.tuples::<(i64, String)>(&finished(include_str!("../sql/repeated.sql")), [turn])?;
-    for (id, query) in drafts {
-        let Some(table) = FROM.captures(&query).map(|c| c[1].to_lowercase()) else {
-            continue;
-        };
-        let name = format!(
-            "{}-query-{:.12}",
-            local::clip(&table, 30),
-            crate::sha256(&query)
-        );
-        if db.execute(
-            "INSERT INTO skills SELECT ?1,'reads',?2 WHERE NOT EXISTS(SELECT 1 FROM skills WHERE skill=?1)",
-            params![name,query],
-        )?==1 {
-            db.execute("UPDATE _team_drafts SET promoted=? WHERE id=?",params![name,id])?;
-        }
-    }
-    db.execute(include_str!("../sql/query-checks.sql"), [turn])?;
-    Ok(())
 }

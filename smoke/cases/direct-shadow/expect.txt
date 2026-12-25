@@ -1,12 +1,11 @@
-Count the claims above 150 cents.	["route","model","result","model","end"]	2
-Count the claims above 250 cents.	["route","model","result","model","end"]	1
+Count the claims above 150 cents.	["result","end"]	2
+Count the claims above 250 cents.	["result","end"]	1
+Count the claims above 350 cents.	["result","end"]	0
 Count the claims above 180 cents.	["decision","decision","direct","route","model","result","model","end"]	2
-16	shadow	claims-filter-6f9de00851b9	180	[1] n
+11	shadow	claims-above	180	[1] n
 2	NULL
-2	["model","model"]
-9	["model","model"]
-16	["luna:direct-match","luna:direct-fit","model","model"]
-16	internal:direct	claims-filter-6f9de00851b9	NULL	0	NULL
-8
-16	1
+11	["luna:direct-match","luna:direct-fit","model","model"]
+11	internal:direct	claims-above	NULL	0	NULL
+4
+11	1
 0

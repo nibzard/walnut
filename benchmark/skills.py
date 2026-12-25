@@ -167,12 +167,6 @@ class Lab:
     def turn(self, session=SESSION):
         return self.one("SELECT max(turn) FROM _log WHERE session=?", [session])
 
-    def skills(self, prefix):
-        return self.rows("SELECT section,body FROM skills WHERE skill LIKE ? ORDER BY skill,section", [prefix + "%"])
-
-    def specs(self):
-        return self.rows("SELECT skill,template,source,checked_turn,checks,retired FROM _specializations ORDER BY skill")
-
     def inputs(self, call):
         return self.rows("SELECT turn,call_id,value FROM _skill_inputs WHERE call_id=?", [call])
 
@@ -212,63 +206,43 @@ def snapshot(body):
 INVOICES = ("CREATE TABLE invoices(id INTEGER PRIMARY KEY, days INTEGER); "
             "INSERT INTO invoices(days) VALUES (5),(25),(35),(45),(65),(95);")
 FILTER = "SELECT count(*) FROM invoices WHERE days > :value"
-STALE = "error: stale learned skill, inspect the schema and run a fresh read"
+ABOUT = "Count the invoices older than some days. Append the days."
 
 
-def older(days):
-    return call("reads", f"SELECT count(*) FROM invoices WHERE days > {days}")
+def saved(lab):
+    lab.write(INVOICES)
+    lab.write(f"INSERT INTO skills VALUES ('late','reads','{FILTER}'),('late','description','{ABOUT}')")
 
 
-def learned():
+def reuse():
     with Lab({"route": 0, "luna_review": 0}) as lab:
-        lab.write(INVOICES)
-        done = lab.ask("count the invoices older than 30 days", older(30), text("4 invoices"))
-        check("a first read of a filter shape is one recorded example and no skill",
-              done[0] == 0 and lab.rows("SELECT template,value,source FROM _read_examples") == [(FILTER, 30, "invoices")]
-              and lab.specs() == [] and lab.skills("invoices") == [],
-              (done[1][-200:], lab.rows("SELECT * FROM _read_examples"), lab.specs()))
-        done = lab.ask("count the invoices older than 60 days", older(60), text("2 invoices"))
-        specs, rows = lab.specs(), lab.skills("invoices-filter-%")
-        check("the same read with one other integer teaches a filter skill",
-              done[0] == 0 and len(specs) == 1
-              and (specs[0][0][:16], specs[0][1], specs[0][2], specs[0][4], specs[0][5]) == ("invoices-filter-", FILTER, "invoices", 3, None), specs)
-        if not specs:
-            return
-        name = specs[0][0]
-        check("the learned skill has one program section and one description",
-              rows == [("description", f"Append one integer to the skill name for :value. {FILTER}"), ("reads", FILTER)]
-              and name.startswith("invoices-filter-") and lab.one("SELECT count(*) FROM _team_drafts WHERE promoted=?", [name]) == 2, rows)
+        saved(lab)
         lab.write("INSERT INTO invoices(days) VALUES (100)")
-        done = lab.ask(f"Use {name} to count the invoices older than 45 days",
-                       call("skill", f"{name} 45", "d"), text("3 invoices"))
+        done = lab.ask("Use late to count the invoices older than 45 days", call("skill", "late 45", "d"), text("3 invoices"))
         turn = lab.turn()
         ctx = lab.context(turn)
         bodies = lab.model_requests()
         run, inputs = lab.runs("d"), lab.inputs("d")
         version = sha256(f"reads\0{FILTER}".encode())
-        check("a later request that names the skill offers it first in the context",
-              list(ctx) == ["matching skills"] and ctx["matching skills"][0][:2] == [name, "reads"]
-              and ctx["matching skills"][0][2] == f"Append one integer to the skill name for :value. {FILTER}"
+        check("a request that names the skill offers it first in the context",
+              list(ctx) == ["matching skills"] and ctx["matching skills"][0] == ["late", "reads", ABOUT]
               and len(ctx["matching skills"]) <= 8, ctx)
         check("without routing the model reads the list of candidates",
-              len(bodies) == 2 and lab.paths() == ["/responses", "/responses"] and name in snapshot(bodies[0])
+              len(bodies) == 2 and lab.paths() == ["/responses", "/responses"] and "late" in snapshot(bodies[0])
               and "Current workspace snapshot" in snapshot(bodies[0]), lab.paths())
-        check("the call runs the saved code with the new integer on the current rows",
+        check("the call runs the saved code with the integer on the current rows",
               done[0] == 0 and lab.output("d") == "[1] count(*)\n3"
-              and run == [(name, "reads", FILTER, version, 1, 1, 1)] and inputs == [(turn, "d", 45)],
+              and run == [("late", "reads", FILTER, version, 1, 1, 1)] and inputs == [(turn, "d", 45)],
               (run, inputs, repr(lab.output("d"))))
         check("the run points to its result and to the model call that requested it",
               lab.rows("SELECT r.result_id=l.id AND l.body->>'call_id'='d' AND r.usage_id=u.id AND u.session=? AND u.kind='model' "
                        "FROM _skill_runs r JOIN _log l ON l.id=r.result_id JOIN _usage u ON u.id=r.usage_id WHERE r.call_id='d'", [SESSION]) == [(1,)]
-              and lab.rows("SELECT skill,input,output,ok FROM _executions WHERE skill=?", [name]) == [(name, "45", "[1] count(*)\n3", 1)],
-              lab.rows("SELECT * FROM _executions WHERE skill=?", [name]))
+              and lab.rows("SELECT skill,input,output,ok FROM _executions WHERE skill='late'") == [("late", "45", "[1] count(*)\n3", 1)],
+              lab.rows("SELECT * FROM _executions WHERE skill='late'"))
         report = lab.seeds("skill_report")
-        learned_report = lab.seeds("learning_report")
-        check("skill_report and learning_report show one successful run of the learned skill",
-              [(r[0], r[2], r[3]) for r in report if r[0] == name] == [(name, 1, 1.0)]
-              and [(r[0], r[2], r[4], r[5]) for r in learned_report if r[0] == name] == [(name, 3, 1, 1)],
-              (report, learned_report))
-        done = lab.ask(f"Use {name} with a negative number", call("skill", f"{name} -5", "e"), text("7 invoices"))
+        check("skill_report shows one successful run of the skill",
+              [(r[0], r[2], r[3]) for r in report if r[0] == "late"] == [("late", 1, 1.0)], report)
+        lab.ask("Use late with a negative number", call("skill", "late -5", "e"), text("7 invoices"))
         check("a read skill accepts one signed integer", lab.output("e") == "[1] count(*)\n7" and lab.inputs("e")[0][2] == -5,
               (repr(lab.output("e")), lab.inputs("e")))
         lab.write("INSERT INTO skills VALUES ('two_code','sql','SELECT 1 AS one'),('two_code','python','2'),"
@@ -281,57 +255,7 @@ def learned():
                   "error: skill local_files has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='local_files'",
                   "error: skill two_code has no single executable section. Read it with SELECT section,body FROM skills WHERE skill='two_code'"]
               and lab.runs("f") == [] and lab.runs("h") == [], [repr(lab.output(c)) for c in "fgh"])
-        lab.change("UPDATE skills SET body=replace(body,'>','>=') WHERE skill=? AND section='reads'", [name])
-        done = lab.ask(f"Use {name} after an edit of its code", call("skill", f"{name} 45", "i"), text("nothing ran"))
-        check("an edited learned skill is stale and leaves discovery",
-              lab.output("i") == STALE and all(c[0] != name for c in lab.context(lab.turn()).get("matching skills", []))
-              and lab.runs("i") == [], (repr(lab.output("i")), lab.context(lab.turn())))
-        lab.change("UPDATE skills SET body=? WHERE skill=? AND section='reads'", [FILTER, name])
-        lab.write("ALTER TABLE invoices ADD COLUMN note TEXT")
-        done = lab.ask(f"Use {name} after a change of its table", call("skill", f"{name} 45", "j"), text("nothing ran"))
-        check("a changed table makes the learned skill stale and removes it from discovery",
-              lab.output("j") == STALE and all(c[0] != name for c in lab.context(lab.turn()).get("matching skills", [])),
-              (repr(lab.output("j")), lab.context(lab.turn())))
-        lab.ask("count the invoices older than 20 days", older(20), text("5 invoices"))
-        check("one new example after the change teaches nothing", [s[0] for s in lab.specs()] == [name], lab.specs())
-        lab.ask("count the invoices older than 70 days", older(70), text("1 invoice"))
-        specs = lab.specs()
-        check("two new examples after the change teach a replacement and keep the original for inspection",
-              len(specs) == 2 and (specs[0][0], specs[0][1], specs[0][5]) == (name, FILTER, "schema changed")
-              and specs[1][0].startswith("invoices-filter-") and specs[1][0] != name
-              and (specs[1][1], specs[1][5]) == (FILTER, None)
-              and lab.skills(name) == [("description", f"Append one integer to the skill name for :value. {FILTER}"), ("reads", FILTER)]
-              and len(lab.skills(specs[1][0])) == 2, specs)
-        lab.run("config", "auto_skills", "0")
-        lab.ask("count the invoices younger than 10 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 10", "l"), text("1 invoice"))
-        lab.ask("count the invoices younger than 15 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 15", "m"), text("1 invoice"))
-        check("auto_skills 0 stops learning and keeps the saved skills",
-              len(lab.specs()) == 2 and lab.one("SELECT count(*) FROM _read_examples WHERE value IN (10,15)") == 0
-              and len(lab.skills("invoices-filter-%")) == 4, (lab.specs(), lab.skills("invoices-filter-%")))
-        lab.run("config", "auto_skills", "2")
-        lab.ask("count the invoices younger than 11 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 11", "n"), text("1 invoice"))
-        lab.ask("count the invoices younger than 16 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 16", "o"), text("1 invoice"))
-        check("auto_skills 2 stops the learner for simple reads",
-              len(lab.specs()) == 2 and lab.one("SELECT count(*) FROM _read_examples WHERE value IN (11,16)") == 0, lab.specs())
-        lab.run("config", "auto_skills", "1")
-        lab.ask("count the invoices younger than 12 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 12", "p"), text("1 invoice"))
-        lab.ask("count the invoices younger than 18 days", call("reads", "SELECT count(*) FROM invoices WHERE days < 18", "q"), text("1 invoice"))
-        check("auto_skills 1 starts the learner again",
-              len(lab.specs()) == 3 and lab.specs()[2][1] == "SELECT count(*) FROM invoices WHERE days < :value", lab.specs())
-        listing = "SELECT id,days FROM invoices ORDER BY id"
-        lab.write("UPDATE skills SET body=json_set(body,'$.reuses',3) WHERE skill='learning_policy' AND section='policy'")
-        lab.ask("list the invoice days", call("reads", listing, "r"), text("listed"))
-        lab.ask("list the invoice days again", call("reads", listing, "s"), text("listed again"))
-        query_name = f"invoices-query-{sha256(listing.encode())[:12]}"
-        check("a raised reuse limit holds an identical read for three completed turns",
-              lab.skills(query_name) == [] and lab.one("SELECT count(*) FROM _team_reuse u JOIN _team_drafts d ON d.id=u.draft WHERE d.query=? AND d.promoted IS NULL", [listing]) == 2,
-              lab.skills("invoices-query-%"))
-        lab.ask("list the invoice days a third time", call("reads", listing, "t"), text("listed a third time"))
-        done = lab.ask(f"Use {query_name}", call("skill", query_name, "u"), text("listed by skill"))
-        check("the third completed turn saves the identical read as a skill and the skill runs it",
-              lab.skills(query_name) == [("reads", listing)]
-              and lab.output("u") == lab.output("t") and lab.runs("u")[:1] == [(query_name, "reads", listing, sha256(f"reads\0{listing}".encode()), 1, 1, 1)]
-              and lab.inputs("u") == [], (lab.skills(query_name), repr(lab.output("u")), lab.runs("u")))
+
 
 STOCK = "CREATE TABLE stock(item TEXT, units INTEGER); INSERT INTO stock VALUES ('bolt', 7);"
 COUNT = "select item, units from stock"
@@ -382,21 +306,19 @@ def routing():
               lab.paths() == ["/responses", "/responses"] and lab.route(lab.turn())["effort"] == "medium"
               and lab.model_requests()[0]["reasoning"]["effort"] == "medium", (lab.paths(), lab.route(lab.turn())))
     with Lab({"luna_review": 0}) as lab:
-        lab.write(INVOICES)
-        lab.ask("count the invoices older than 30 days", older(30), text("4 invoices"), decisions=[effort("low")])
-        done = lab.ask("count the invoices older than 60 days", older(60), text("2 invoices"), decisions=[effort("low")])
-        name = lab.specs()[0][0]
+        saved(lab)
+        name = "late"
         done = lab.ask(f"Use {name} to count the invoices older than 45 days", call("skill", f"{name} 45", "d"), text("3 invoices"),
                        decisions=[effort("low", skill={"choice": "0", "probability": 0.9})])
         route = lab.route(lab.turn())
-        check("a learned skill adds a skill question and a selection makes it the executable skill",
+        check("a matching skill adds a skill question and a selection makes it the executable skill",
               "skill" in questions(lab.decision_requests()[0]) and "matching skills" not in route["context"]
               and route["context"]["executable skill"] == {"language": "skill", "code": name, "description": route["context"]["executable skill"]["description"]}
               and lab.runs("d")[0][0] == name, route["context"])
         done = lab.ask(f"Use {name} to count the invoices older than 35 days", call("reads", "SELECT count(*) FROM invoices WHERE days > 35", "e"), text("4 invoices"),
                        decisions=[effort("low", skill={"choice": "none", "probability": 0.9})])
         route = lab.route(lab.turn())
-        check("the choice none removes the learned skills from the context",
+        check("the choice none removes the matching skills from the context",
               "matching skills" not in route["context"] and "executable skill" not in route["context"]
               and name in json.dumps(lab.decision_requests()[0])
               and name not in snapshot(lab.model_requests()[0]), (route["context"], snapshot(lab.model_requests()[0])[:300]))
@@ -476,7 +398,7 @@ def review_thresholds():
 
 if __name__ == "__main__":
     BINARY = str(Path(sys.argv[1]).resolve())
-    for scenario in [learned, routing, verification, review_thresholds]:
+    for scenario in [reuse, routing, verification, review_thresholds]:
         try:
             scenario()
         except Exception as error:

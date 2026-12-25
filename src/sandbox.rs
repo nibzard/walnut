@@ -231,7 +231,6 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                         | "_skill_runs"
                         | "_skill_inputs"
                         | "_usage_turns"
-                        | "_specializations"
                         | "_proposals"
                         | "_proposal_states"
                         | "_replay_schema"

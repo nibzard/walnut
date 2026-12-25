@@ -85,7 +85,6 @@ const MORE: &[(&str, &str)] = &[
     ("/results [ID]", "Read delegated results"),
     ("/events", "Show team events"),
     ("/evidence [ID]", "Inspect shared sources"),
-    ("/drafts [ID]", "Inspect reusable queries"),
     ("/learn ID NAME", "Save a reviewed draft as a skill"),
 ];
 

@@ -39,8 +39,8 @@ def runtime():
 RUNTIME = runtime()
 
 
-def connect(path):
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+def connect(path, mode="ro"):
+    con = sqlite3.connect(f"file:{path}?mode={mode}", uri=True)
     con.create_function("walnut_sha256", 1, lambda v: None if v is None else hashlib.sha256(
         v if isinstance(v, bytes) else str(v).encode()).hexdigest(), deterministic=True)
     return con
@@ -194,7 +194,7 @@ def run_case(binary, case_dir, out_dir):
             for key, value in {**DEFAULT_CONFIG, **case.get("config", {})}.items():
                 walnut("config", key, str(value))
             if case.get("setup"):
-                con = sqlite3.connect(db)
+                con = connect(db, "rw")
                 con.executescript(fill(case["setup"], marks))
                 con.commit()
                 con.close()

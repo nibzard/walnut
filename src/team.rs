@@ -1372,13 +1372,7 @@ pub fn experience(db: &Connection, prompt: &str) -> Result<Option<String>> {
     Ok((rows != "[]").then_some(rows))
 }
 
-const DRAFTS: &str = concat!(
-    "SELECT e.id,e.turn,e.query,e.promoted FROM _team_drafts e ",
-    include_str!("../sql/finished.sql"),
-    " ORDER BY e.id DESC"
-);
-
-const REPORTS: [(&str, &str); 9] = [
+const REPORTS: [(&str, &str); 8] = [
     (
         "board",
         "SELECT budget,created,kind,author,substr(text,1,300) text,ref FROM _team_board ORDER BY created DESC, ref DESC",
@@ -1387,7 +1381,6 @@ const REPORTS: [(&str, &str); 9] = [
         "evidence",
         "SELECT id,turn,source,substr(excerpt,1,160) preview FROM _team_evidence ORDER BY id DESC",
     ),
-    ("drafts", DRAFTS),
     (
         "agents",
         "SELECT name,kind,role,active,(SELECT count(*) FROM _team_tasks WHERE agent=name AND state='running') running FROM _team_agents UNION ALL SELECT session,CASE WHEN session GLOB 'scheduled-*' THEN 'scheduled' ELSE 'session' END,'',1,EXISTS(SELECT 1 FROM _runs r WHERE r.session=l.session AND r.until>unixepoch()) FROM _log l WHERE kind='user' AND NOT EXISTS(SELECT 1 FROM _team_tasks WHERE session=l.session) GROUP BY session ORDER BY running DESC,active DESC",
@@ -1415,7 +1408,7 @@ const REPORTS: [(&str, &str); 9] = [
 ];
 
 const HELP: &str = "walnut team agents | tree | results [ID] | budget | board | messages | events
-walnut team evidence | drafts | learn ID NAME
+walnut team evidence
 walnut team add NAME ROLE | retire NAME | schedule NAME SECONDS PROMPT
 walnut team spawn PROMPT | assign NAME PROMPT | run | wait ID | cancel ID
 walnut team send RECIPIENT BODY";
@@ -1537,7 +1530,7 @@ pub fn query(name: &str, rest: &[String]) -> Result<(String, Option<i64>)> {
     } else {
         sql
     };
-    if !rest.is_empty() && matches!(name, "tree" | "results" | "budget" | "drafts" | "evidence") {
+    if !rest.is_empty() && matches!(name, "tree" | "results" | "budget" | "evidence") {
         let id = parse_id(&rest[0])?;
         Ok((format!("SELECT * FROM ({sql}) WHERE id=?"), Some(id)))
     } else {
@@ -1568,38 +1561,6 @@ pub fn invoke(db: &mut Connection, args: &[String], owner: &str) -> Result<Strin
         return Ok(HELP.into());
     };
     let out = match op.as_str() {
-        "learn" if rest.len() == 2 => {
-            let name = &rest[1];
-            if !is_ident(name, 64) {
-                return Err("use a short skill name".into());
-            }
-            let tx = db.immediate()?;
-            let id = parse_id(&rest[0])?;
-            let query: Option<String> = tx
-                .scalar(
-                    &format!("SELECT query FROM ({DRAFTS}) WHERE id=? AND promoted IS NULL"),
-                    [id],
-                )
-                .optional()?;
-            let taken: bool =
-                tx.scalar("SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?)", [name])?;
-            let Some(query) = query.filter(|_| !taken) else {
-                return Err("choose a completed draft and a new skill name".into());
-            };
-            if !tx.prepare(&query)?.readonly() {
-                return Err("choose a completed draft and a new skill name".into());
-            }
-            tx.execute(
-                "INSERT INTO skills VALUES (?,'reads',?)",
-                params![name, query],
-            )?;
-            tx.execute(
-                "UPDATE _team_drafts SET promoted=? WHERE id=?",
-                params![name, id],
-            )?;
-            tx.commit()?;
-            format!("Saved skill {name}")
-        }
         "run" => format!("{{\n  \"processed\": {}\n}}", run_due(db)?),
         "wait" if !rest.is_empty() => match wait(db, &rest[0])? {
             Some((id, state, result)) => format!(
