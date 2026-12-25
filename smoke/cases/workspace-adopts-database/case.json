@@ -1,0 +1,52 @@
+{
+ "databases": {
+  "finds.db": "CREATE TABLE finds(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO finds(name) VALUES ('brass key'),('red thread');",
+  "clash.db": "CREATE TABLE skills(mine TEXT); INSERT INTO skills VALUES ('juggling');"
+ },
+ "turns": [
+  {
+   "args": [
+    "--db",
+    "finds.db",
+    "sql",
+    "SELECT name FROM finds"
+   ],
+   "contains": [
+    "brass key",
+    "red thread"
+   ],
+   "error_contains": [
+    "Added Walnut to finds.db · backup finds.db.backups/"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "finds.db",
+    "sql",
+    "SELECT count(*) > 20 FROM skills"
+   ],
+   "reply": "1"
+  },
+  {
+   "args": [
+    "--db",
+    "clash.db",
+    "sql",
+    "SELECT 1"
+   ],
+   "status": 1,
+   "error": "Walnut · cannot add Walnut to this database: table skills already exists"
+  },
+  {
+   "args": [
+    "--db",
+    "clash.db",
+    "info"
+   ],
+   "contains": [
+    "Schema          0 (supported 35)"
+   ]
+  }
+ ]
+}

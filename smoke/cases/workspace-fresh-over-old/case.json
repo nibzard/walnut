@@ -1,0 +1,31 @@
+{
+ "setup": "INSERT INTO walnut_memory(fact) VALUES('kept'); PRAGMA user_version=33;",
+ "turns": [
+  {
+   "flags": [
+    "--fresh"
+   ],
+   "chat": [
+    [
+     "[y/N]",
+     "y"
+    ],
+    [
+     "Walnut",
+     "/exit"
+    ]
+   ],
+   "contains": [
+    "Saved "
+   ]
+  },
+  {
+   "args": [
+    "backups"
+   ],
+   "contains": [
+    "workspace.db.backups"
+   ]
+  }
+ ]
+}

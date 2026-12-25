@@ -1,7 +1,4 @@
-mod approval;
 mod artifact;
-#[cfg(feature = "benchmark")]
-mod benchmark;
 mod chat;
 mod decisions;
 mod direct;
@@ -10,25 +7,21 @@ mod mcp;
 mod model;
 mod outbox;
 mod owner;
-mod peers;
-mod permission;
 mod provider;
-mod recovery;
 mod replay;
-mod retry;
 mod run;
 mod runtime;
 mod sandbox;
 mod schedule;
 mod sources;
 mod store;
+mod syntax;
 mod team;
 mod terminal;
 mod tls;
 mod tools;
 mod undo;
 mod wasm;
-mod wasm_policy;
 mod workspace;
 use std::{env, error::Error};
 
@@ -65,14 +58,22 @@ fn permission(flag: &str, grants: &mut Vec<String>) -> bool {
     true
 }
 
+fn help(words: &[&str]) {
+    let usage = match words[0] {
+        "run" => run::USAGE,
+        "schedule" => schedule::USAGE,
+        "team" => team::HELP,
+        "mcp" => mcp::USAGE,
+        "provider" => provider::USAGE,
+        "fs" => wasm::cli::FS_USAGE,
+        "wasm" => wasm::cli::usage(words[1]),
+        name => return terminal::help(name),
+    };
+    println!("{usage}");
+}
+
 fn dispatch() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    #[cfg(feature = "benchmark")]
-    if let [cmd, mode, prompt] = args.as_slice()
-        && cmd == "--benchmark"
-    {
-        return benchmark::run(mode, prompt);
-    }
     let mut grants = Vec::new();
     let mut args = args.as_slice();
     while let Some((flag, rest)) = args.split_first() {
@@ -105,7 +106,7 @@ fn dispatch() -> Result<()> {
     if has("yolo") && has("review") {
         return Err("choose either --review or --yolo".into());
     }
-    if has("yolo") && matches!(cmd, Some("worker" | "tick" | "resume")) {
+    if has("yolo") && matches!(cmd, Some("worker" | "resume")) {
         return Err("--yolo applies only to new requests".into());
     }
     if has("review")
@@ -115,15 +116,26 @@ fn dispatch() -> Result<()> {
     {
         return Err("--review requires interactive chat without a prompt".into());
     }
-    if matches!(cmd, Some("-h" | "--help" | "--help-all")) {
-        terminal::help_page(cmd == Some("--help-all"));
+    let words: Vec<_> = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|a| *a != "--")
+        .collect();
+    if words.contains(&"-h")
+        || words.contains(&"--help")
+        || matches!(
+            words.as_slice(),
+            ["--help-all", ..] | ["fs" | "mcp" | "provider" | "team" | "wasm", "help", ..]
+        )
+    {
+        help(&words);
         return Ok(());
     }
     if matches!(cmd, Some("--version")) {
         println!("walnut {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if matches!(cmd, Some("run" | "--json" | "--non-interactive")) {
+    if matches!(cmd, Some("run")) {
         return run::command(&args[1..], grants);
     }
     local::configure(&grants, None);
@@ -145,16 +157,10 @@ fn dispatch() -> Result<()> {
         "info" | "backup" | "backups" | "restore" | "--fresh" => {
             workspace::command(&args[0], &args[1..], &grants)
         }
-        "schedule" | "schedules" | "cancel-schedule" | "worker" | "tick" => {
-            schedule::command(&args[0], &args[1..], &grants)
-        }
+        "schedule" | "worker" => schedule::command(&args[0], &args[1..], &grants),
         "deliver" => Err("usage: walnut deliver".into()),
         "import" | "artifacts" | "export" => artifact::command(&args[0], &args[1..]),
         "fs" | "wasm" => {
-            if let Some(text) = wasm::cli::help(&args[0], &args[1..]) {
-                println!("{text}");
-                return Ok(());
-            }
             let mut db = store::open()?;
             wasm::cli::command(&mut db, &args[0], &args[1..])
         }

@@ -190,7 +190,7 @@ def failing_job(server):
     check("a one-time schedule in the past prints its ID", done.returncode == 0 and done.stdout.strip() == "1", describe(done))
     sent = len(server.requests)
     before = int(time.time())
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     after = time.time()
     check("the first failed pass exits with 1 and names the job and the error",
           done.returncode == 1 and f"job 1: {ERROR}" in done.stderr and FAILED in done.stderr, describe(done))
@@ -205,7 +205,7 @@ def failing_job(server):
     check("walnut worker --once reports the second failure", done.returncode == 1 and f"job 1: {ERROR}" in done.stderr
           and jobs(space) == [(2, ERROR, 0)] and failures(space) == [(1, 1, ERROR), (1, 2, ERROR)], describe(done))
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("the third failure closes the job and says that it stopped",
           done.returncode == 1 and "job 1 stopped after 3 failed attempts" in done.stderr and jobs(space) == [(3, ERROR, 1)],
           describe(done))
@@ -214,7 +214,7 @@ def failing_job(server):
           and ends(space, 1) == [f"Job failed after 3 attempts: {ERROR}"]
           and space.rows("SELECT count(*) FROM _log WHERE session='scheduled-1' AND kind='model'") == [(0,)])
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a later pass sends no request and changes nothing",
           done.returncode == 0 and len(server.requests) == sent and jobs(space) == [(3, ERROR, 1)], describe(done))
     done = space.run(env, "schedule", "retry", "1")
@@ -237,21 +237,21 @@ def model_error(server):
     section("The model returns an error")
     space.run(env, "schedule", PAST, "Say hello")
     server.replies.append({"status": 400})
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     state = jobs(space)
     error = state[0][1] if state else ""
     check("a reply with status 400 fails the pass and keeps the job open with the error",
-          done.returncode == 1 and state == [(1, error, 0)] and error.startswith("400 ") and f"job 1: {error}" in done.stderr
+          done.returncode == 1 and state == [(1, error, 0)] and error.endswith("(HTTP 400)") and f"job 1: {error}" in done.stderr
           and failures(space) == [(1, 1, error)], (state, describe(done)))
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("the next pass sends the request again and closes the job",
           done.returncode == 0 and done.stdout.strip() == "after the error" and len(server.requests) == sent + 1
           and jobs(space) == [(1, None, 1)] and ends(space, 1) == ["after the error"], describe(done))
     space.run(env, "schedule", PAST, "Say hi")
     server.replies.extend([{"status": 500}, {"text": "after the server error"}])
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a reply with status 500 is sent again in the same turn and counts no failure",
           done.returncode == 0 and done.stdout.strip() == "after the server error" and len(server.requests) == sent + 2
           and jobs(space)[1:] == [(0, None, 1)] and failures(space) == [(1, 1, error)]
@@ -264,9 +264,9 @@ def one_run(server):
     space.run(env, "schedule", PAST, "--every", "3600", "Repeat")
     sent = len(server.requests)
     gate = hold(server, "one run")
-    first = space.start(env, "tick")
+    first = space.start(env, "worker", "--once")
     arrived = wait(lambda: len(server.requests) == sent + 1)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a second pass during a model call exits with 0 and sends no request",
           arrived and done.returncode == 0 and len(server.requests) == sent + 1, describe(done))
     check("the second pass counts no failure", jobs(space) == [(0, None, 0)] and space.rows("SELECT count(*) FROM _job_failures") == [(0,)])
@@ -289,21 +289,21 @@ def one_run(server):
     check("schedule list shows the schedule as waiting with the next wake time",
           row[1:5] == ["waiting", utc(due[0][1]), "3600", "NULL"], row)
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a third pass sends no request for the same occurrence",
           done.returncode == 0 and len(server.requests) == sent and space.rows("SELECT count(*) FROM _jobs") == [(1,)], describe(done))
     space.run(env, "schedule", PAST, "--every", "60", "Count")
     start = int(time.time()) - 200
     space.run(env, "sql", f"UPDATE _schedules SET due_at={start} WHERE id=2")
     server.final = "first answer"
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     merged = space.rows("SELECT j.id,j.due_at,s.due_at FROM _jobs j JOIN _schedules s ON s.id=j.schedule_id WHERE j.schedule_id=2")
     check("missed runs of an interval merge into one job for the latest time",
           done.returncode == 0 and len(merged) == 1 and merged[0][1] % 60 == start % 60
           and 0 <= time.time() - merged[0][1] < 60 and merged[0][2] == merged[0][1] + 60, (merged, describe(done)))
     space.run(env, "sql", "UPDATE _schedules SET due_at=unixepoch()-1 WHERE id=2")
     server.final = "second answer"
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     runs = space.rows("SELECT id,due_at FROM _jobs WHERE schedule_id=2 ORDER BY id")
     context = space.rows("SELECT json_extract(body,'$.\"previous run (job, due UTC, result)\"') FROM _log "
                          "WHERE session=? AND kind='context'", [f"scheduled-{runs[-1][0]}"])
@@ -314,7 +314,7 @@ def one_run(server):
     space.run(env, "schedule", PAST, "Say hi")
     sent = len(server.requests)
     gate = hold(server, "together")
-    pair = [space.start(env, "tick"), space.start(env, "tick")]
+    pair = [space.start(env, "worker", "--once"), space.start(env, "worker", "--once")]
     arrived = wait(lambda: len(server.requests) == sent + 1)
     gate.set()
     results = [process.communicate(timeout=60) for process in pair]
@@ -338,14 +338,14 @@ def retry_then_success(server):
     space, env = open_space(server, "retry", "")
     section("A job that succeeds after one failure")
     space.run(env, "schedule", PAST, "Say hello")
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("the first pass fails and counts one attempt",
           done.returncode == 1 and jobs(space) == [(1, ERROR, 0)], describe(done))
     _, tasks = chat(space, env, "/tasks")
     check("/tasks shows the job as retrying with one failure",
           re.search(r"\b1 1 retrying 1 " + re.escape(ERROR), tasks) is not None, tasks[-500:])
     server.replies.append({"text": "hello from the job"})
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("the next pass prints the answer and closes the job",
           done.returncode == 0 and done.stdout.strip() == "hello from the job" and jobs(space) == [(1, None, 1)], describe(done))
     check("the history keeps the failed attempt and the journal has one end row",
@@ -360,7 +360,7 @@ def stopped_pass(server):
     section("A pass that stops during a model call")
     space.run(env, "schedule", PAST, "Say hello")
     server.replies.append({"pause": 30})
-    first = space.start(env, "tick")
+    first = space.start(env, "worker", "--once")
     paused = server.paused.wait(30)
     first.kill()
     first.communicate(timeout=30)
@@ -370,7 +370,7 @@ def stopped_pass(server):
     server.final = "after the stop"
     sent = len(server.requests)
     started = time.time()
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("the next pass takes the open turn over and finishes the job without a wait for the lease",
           done.returncode == 0 and done.stdout.strip() == "after the stop" and jobs(space) == [(0, None, 1)]
           and ends(space, 1) == ["after the stop"] and time.time() - started < 20, describe(done))
@@ -395,7 +395,7 @@ def cancel(server):
           done.returncode == 1 and "unknown schedule 99" in done.stderr, describe(done))
     space.run(env, "schedule", PAST, "Say hello")
     gate = hold(server, "late answer")
-    first = space.start(env, "tick")
+    first = space.start(env, "worker", "--once")
     wait(lambda: space.rows("SELECT turn_id IS NOT NULL FROM _jobs WHERE id=1") == [(1,)])
     done = space.run(env, "schedule", "cancel", "2")
     check("a started job stays open when a command cancels its schedule",
@@ -413,7 +413,7 @@ def cancel(server):
           first.returncode == 0 and out.strip() == "late answer" and ends(space, 1) == ["late answer"],
           f"exit {first.returncode}, output {out.strip()!r}, error {err.strip()!r}")
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a pass after the cancel sends no request",
           done.returncode == 0 and len(server.requests) == sent
           and space.rows("SELECT done FROM _jobs ORDER BY id") == [(1,), (1,)], describe(done))
@@ -442,7 +442,7 @@ def queue_chat(server):
           and space.rows("SELECT due_at,repeat_seconds,closed FROM _schedules WHERE id=2") == [(None, 60, "cancelled")], stopped[-300:])
     check("/tasks shows the cancelled schedule", re.search(r"\b2 cancelled — 60 — — Count saved artifacts", after) is not None, after[-400:])
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a pass runs the schedule of /task and not the cancelled schedule",
           done.returncode == 0 and done.stdout.strip() == "queued answer" and len(server.requests) == sent + 1
           and space.rows("SELECT schedule_id,done FROM _jobs") == [(1, 1)], describe(done))
@@ -480,7 +480,7 @@ def disabled(server):
           done.returncode == 0 and done.stdout.strip() == "1"
           and row[1:6] == ["waiting", "2020-01-01 08:00:00", "NULL", "daily", "Europe/Zagreb"], (describe(done), row))
     space.run(env, "sql", "UPDATE _schedules SET wall='not-a-time' WHERE id=1")
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a pass that cannot compute the next time exits with 1 and names the cause",
           done.returncode == 1 and f"schedule 1 disabled: {cause}" in done.stderr and FAILED in done.stderr
           and space.rows("SELECT due_at,closed,error FROM _schedules WHERE id=1") == [(None, None, cause)]
@@ -488,7 +488,7 @@ def disabled(server):
     row = listed(space, env, 1)
     check("schedule list shows the schedule as disabled with the error", row[1:3] == ["disabled", "NULL"] and row[7] == cause, row)
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a later pass makes no request for a disabled schedule",
           done.returncode == 0 and len(server.requests) == sent and space.rows("SELECT count(*) FROM _jobs") == [(0,)], describe(done))
     done = space.run(env, "schedule", "cancel", "1")
@@ -510,7 +510,7 @@ def team_retries(server):
     space.run(env, "sql", "UPDATE _team_agents SET active=0 WHERE name='helper'")
     sent = len(server.requests)
     before = time.time()
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     after = time.time()
     check("a failed assignment exits with 1 and names the schedule and the cause",
           done.returncode == 1 and f"team schedule {number} failed: {CAUSE}" in done.stderr and FAILED in done.stderr, describe(done))
@@ -524,7 +524,7 @@ def team_retries(server):
     row = listed(space, env, number)
     check("schedule list shows the state retrying with the retry time",
           row[1:3] == ["retrying", utc(due)] and row[7:9] == [CAUSE, utc(retry[0][1])], row)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a pass before the retry time skips the assignment",
           done.returncode == 0 and space.rows("SELECT attempts,retry_at FROM _schedule_retries WHERE schedule=?", [number]) == retry,
           describe(done))
@@ -532,7 +532,7 @@ def team_retries(server):
                                          (3, None, "suspended", "the third failure suspends the assignment")):
         space.run(env, "sql", "UPDATE _schedule_retries SET retry_at=unixepoch()-1")
         before = time.time()
-        done = space.run(env, "tick")
+        done = space.run(env, "worker", "--once")
         after = time.time()
         retry = space.rows("SELECT attempts,retry_at FROM _schedule_retries WHERE schedule=?", [number])
         good = len(retry) == 1 and retry[0][0] == attempt and done.returncode == 1
@@ -542,7 +542,7 @@ def team_retries(server):
         check(f"schedule list shows the state {state} and the due time of the assignment",
               row[1:3] == [state, utc(due)] and row[8] == ("NULL" if delay is None else utc(retry[0][1])), row)
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a later pass skips a suspended assignment",
           done.returncode == 0 and len(server.requests) == sent
           and space.rows("SELECT attempts,retry_at FROM _schedule_retries WHERE schedule=?", [number]) == [(3, None)], describe(done))
@@ -564,7 +564,7 @@ def team_retries(server):
     check("a second retry request is refused",
           done.returncode == 1 and "no failed team schedule with that ID" in done.stderr, describe(done))
     before = time.time()
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     after = time.time()
     retry = space.rows("SELECT attempts,retry_at FROM _schedule_retries WHERE schedule=?", [number])
     check("the next pass fails again and starts the retries anew",
@@ -572,7 +572,7 @@ def team_retries(server):
     space.run(env, "sql", "UPDATE _team_agents SET active=1 WHERE name='helper'")
     space.run(env, "sql", f"UPDATE _schedule_retries SET retry_at=unixepoch()-1 WHERE schedule={number}")
     sent = len(server.requests)
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("a fixed cause lets the next pass start the assignment",
           done.returncode == 0 and space.rows("SELECT count(*) FROM _schedule_retries") == [(0,)]
           and space.rows("SELECT due_at,error FROM _schedules WHERE id=?", [number]) == [(due + 3600, None)]
@@ -591,7 +591,7 @@ def team_retries(server):
     sent = len(server.requests)
     done = space.run(env, "team", "retire", "helper")
     retired = space.rows("SELECT due_at FROM _schedules WHERE id=3")
-    done = space.run(env, "tick")
+    done = space.run(env, "worker", "--once")
     check("walnut team retire closes the schedules of the agent and a pass starts nothing",
           done.returncode == 0 and retired == [(None,)] and len(server.requests) == sent
           and space.rows("SELECT count(*) FROM _team_tasks") == [(1,)] and listed(space, env, 3)[1] == "closed",

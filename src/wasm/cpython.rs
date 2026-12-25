@@ -9,12 +9,8 @@ use std::{
     env,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, Write},
-    os::fd::{AsRawFd, OwnedFd},
-    os::unix::fs::PermissionsExt,
-    os::unix::net::{UnixListener, UnixStream},
-    os::unix::process::CommandExt,
+    os::{fd::OwnedFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -985,9 +981,6 @@ fn install_bundle(fill: impl FnOnce(&Path) -> Result<()>) -> Result<(PathBuf, St
     fs::create_dir(&stage)?;
     fill(&stage)?;
     let sha = finalize_bundle(&stage)?;
-    if let Ok(sock) = daemon_sock_path() {
-        stop_daemon(&sock);
-    }
     let old = holder.path().join("old");
     if target.exists() {
         fs::rename(&target, &old)?;
@@ -1196,10 +1189,6 @@ struct WorkerCtrl {
     start_fuel: AtomicU64,
     last_spent: AtomicU64,
     stop: AtomicBool,
-    #[cfg(feature = "benchmark")]
-    bench_mem_bytes: std::sync::atomic::AtomicUsize,
-    #[cfg(feature = "benchmark")]
-    bench_fuel_end: AtomicU64,
 }
 
 struct WarmWorker {
@@ -1275,10 +1264,6 @@ impl WarmWorker {
             start_fuel: AtomicU64::new(WORKER_BOOT_FUEL),
             last_spent: AtomicU64::new(0),
             stop: AtomicBool::new(false),
-            #[cfg(feature = "benchmark")]
-            bench_mem_bytes: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(feature = "benchmark")]
-            bench_fuel_end: AtomicU64::new(WORKER_BOOT_FUEL),
         });
         let ctrl_cb = Arc::clone(&ctrl);
         store.epoch_deadline_callback(move |cx| {
@@ -1318,24 +1303,10 @@ impl WarmWorker {
         });
 
         let module_owned = module.clone();
-        #[cfg(feature = "benchmark")]
-        let ctrl_thread = Arc::clone(&ctrl);
         let handle = std::thread::spawn(move || -> wasmtime::Result<()> {
             let instance = linker.instantiate(&mut store, &module_owned)?;
             let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
-            let res = start.call(&mut store, ());
-            #[cfg(feature = "benchmark")]
-            {
-                if let Some(mem) = instance.get_memory(&mut store, "memory") {
-                    ctrl_thread
-                        .bench_mem_bytes
-                        .store(mem.data_size(&store), Ordering::Release);
-                }
-                if let Ok(rem) = store.get_fuel() {
-                    ctrl_thread.bench_fuel_end.store(rem, Ordering::Release);
-                }
-            }
-            res
+            start.call(&mut store, ())
         });
 
         let mut reader = BufReader::new(host_read);
@@ -1610,51 +1581,6 @@ fn run_with_pool_local(
     }
 }
 
-#[derive(deser::Deserialize, Serialize, Default)]
-struct DaemonReq {
-    op: String,
-    #[deser(skip_serializing_if = Option::is_none)]
-    bundle: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    mem_limit: Option<usize>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    rw: Option<bool>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    has_files: Option<bool>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    code: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    input: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    fuel_limit: Option<u64>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    timeout_ms: Option<u64>,
-}
-
-#[derive(deser::Deserialize, Serialize, Default)]
-struct DaemonMsg {
-    #[deser(skip_serializing_if = Option::is_none)]
-    ws: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    rpc: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    resp: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    fatal: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    done: Option<bool>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    ok: Option<bool>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    stdout: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    result: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    error: Option<String>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    fuel_used: Option<u64>,
-}
-
 fn send_json(writer: &mut impl Write, msg: &impl Serialize) -> std::io::Result<()> {
     writeln!(
         writer,
@@ -1664,487 +1590,6 @@ fn send_json(writer: &mut impl Write, msg: &impl Serialize) -> std::io::Result<(
     writer.flush()
 }
 
-impl DaemonMsg {
-    fn failed(error: impl Into<String>) -> Self {
-        Self {
-            done: Some(true),
-            ok: Some(false),
-            error: Some(error.into()),
-            ..Default::default()
-        }
-    }
-}
-
-fn daemon_sock_path() -> Result<PathBuf> {
-    if let Ok(val) = env::var("WALNUT_CPYTHON_SOCK")
-        && !val.trim().is_empty()
-    {
-        return Ok(PathBuf::from(val.trim()));
-    }
-    let dir = cache_dir()?;
-    Ok(dir.join(format!("cpython-daemon-{}.sock", unsafe {
-        libc::geteuid()
-    })))
-}
-
-#[cfg(target_os = "linux")]
-fn peer_uid_ok(stream: &UnixStream) -> bool {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: u32::MAX,
-        gid: u32::MAX,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    let rc = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            &mut cred as *mut libc::ucred as *mut libc::c_void,
-            &mut len,
-        )
-    };
-    rc == 0 && cred.uid == unsafe { libc::geteuid() }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn peer_uid_ok(stream: &UnixStream) -> bool {
-    let mut uid: libc::uid_t = 0;
-    let mut gid: libc::gid_t = 0;
-    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
-    rc == 0 && uid == unsafe { libc::geteuid() }
-}
-
-fn daemon_ping(sock: &Path) -> bool {
-    let Ok(mut stream) = UnixStream::connect(sock) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    if stream.write_all(b"{\"op\":\"ping\"}\n").is_err() || stream.flush().is_err() {
-        return false;
-    }
-    let mut r = BufReader::new(stream);
-    let mut line = String::new();
-    r.read_line(&mut line).is_ok()
-        && deser_json::from_str::<DaemonMsg>(line.trim()).is_ok_and(|m| m.ok == Some(true))
-}
-
-fn ensure_sock_dir(sock: &Path) -> Result<()> {
-    if let Some(parent) = sock.parent() {
-        fs::create_dir_all(parent)?;
-        let _ = fs::set_permissions(parent, PermissionsExt::from_mode(0o700));
-    }
-    Ok(())
-}
-
-fn stop_daemon(sock: &Path) {
-    if let Ok(mut stream) = UnixStream::connect(sock) {
-        let _ = stream.write_all(b"{\"op\":\"stop\"}\n");
-        let _ = stream.flush();
-        for _ in 0..30 {
-            if !sock.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-fn spawn_daemon_detached(sock: &Path) -> Result<()> {
-    let exe = env::current_exe()?;
-    ensure_sock_dir(sock)?;
-    let mut cmd = Command::new(exe);
-    cmd.args(["wasm", "daemon", "serve"])
-        .env("WALNUT_DB", crate::store::location()?)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let _ = cmd.spawn()?;
-    for _ in 0..50 {
-        if daemon_ping(sock) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    Err("CPython daemon did not become ready".into())
-}
-
-enum DaemonMode {
-    Off,
-    Connect,
-    AutoStart,
-}
-
-fn daemon_mode(db: Option<&Connection>, sock: &Path) -> DaemonMode {
-    let flag = |value: &str| env::var("WALNUT_CPYTHON_DAEMON").is_ok_and(|v| v.trim() == value);
-    let setting = |db| store::cfg(db, "cpython_daemon", 0).ok().unwrap_or(0) != 0;
-    let config = db.is_some_and(setting);
-    if flag("0") {
-        DaemonMode::Off
-    } else if flag("1") || config {
-        DaemonMode::AutoStart
-    } else if sock.exists() {
-        DaemonMode::Connect
-    } else {
-        DaemonMode::Off
-    }
-}
-
-static DAEMON_IN_USE: AtomicBool = AtomicBool::new(false);
-
-struct DaemonTurn;
-
-impl DaemonTurn {
-    fn take() -> Option<Self> {
-        (!DAEMON_IN_USE.swap(true, Ordering::AcqRel)).then(|| Self)
-    }
-}
-
-impl Drop for DaemonTurn {
-    fn drop(&mut self) {
-        DAEMON_IN_USE.store(false, Ordering::Release);
-    }
-}
-
-fn try_run_via_daemon(
-    job: &PythonJob,
-    mut on_rpc: impl FnMut(&str) -> Result<String>,
-) -> Option<Result<(CpythonOutcome, Option<vfs::VfsDiff>, u64)>> {
-    let Ok(sock) = daemon_sock_path() else {
-        return None;
-    };
-    let auto_start = match daemon_mode(job.db, &sock) {
-        DaemonMode::Off => return None,
-        DaemonMode::Connect => false,
-        DaemonMode::AutoStart => true,
-    };
-    let _turn = DaemonTurn::take()?;
-    let mut stream = match UnixStream::connect(&sock) {
-        Ok(s) => s,
-        Err(_) if auto_start => {
-            if spawn_daemon_detached(&sock).is_err() {
-                return None;
-            }
-            UnixStream::connect(&sock).ok()?
-        }
-        Err(_) => return None,
-    };
-    let _ = stream.set_read_timeout(Some(job.timeout + Duration::from_secs(120)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    let has_files = job.db.is_some();
-    let req = DaemonReq {
-        op: "run".into(),
-        bundle: Some(job.bundle.to_string_lossy().into_owned()),
-        mem_limit: Some(job.mem_limit),
-        rw: Some(job.rw_workspace),
-        has_files: Some(has_files),
-        code: Some(job.code.to_owned()),
-        input: job.input_json.map(str::to_owned),
-        fuel_limit: Some(job.fuel_limit),
-        timeout_ms: Some(job.timeout.as_millis() as u64),
-    };
-    send_json(&mut stream, &req).ok()?;
-    let mut writer = match stream.try_clone() {
-        Ok(w) => w,
-        Err(_) => return None,
-    };
-    let mut reader = BufReader::new(stream);
-    let mut ws_path: Option<PathBuf> = None;
-    let mut snap = None;
-    let mut line = String::new();
-    let mut called = false;
-    loop {
-        line.clear();
-        let read = match reader.read_line(&mut line) {
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Ok(0),
-            read => read,
-        };
-        match read {
-            Ok(0) if called => {
-                return Some(Err("The Python daemon stopped during the run. Effects before the stop stay. Check them before you run the code again".into()));
-            }
-            Ok(0) => return None,
-            Ok(_) => {
-                let Ok(msg) = deser_json::from_str::<DaemonMsg>(line.trim()) else {
-                    return Some(Err("invalid daemon message".into()));
-                };
-                if let Some(ws) = msg.ws {
-                    let wp = PathBuf::from(&ws);
-                    if let Some(conn) = job.db {
-                        match vfs::populate_dir(conn, &wp) {
-                            Ok(s) => snap = Some(s),
-                            Err(e) => {
-                                let _ = writer.write_all(b"{\"ack\":true}\n");
-                                let _ = writer.flush();
-                                return Some(Err(e));
-                            }
-                        }
-                    }
-                    ws_path = Some(wp);
-                    if writer.write_all(b"{\"ready\":true}\n").is_err() || writer.flush().is_err() {
-                        return Some(Err("daemon ready write failed".into()));
-                    }
-                } else if let Some(req_json) = msg.rpc {
-                    called = true;
-                    let reply = match on_rpc(&req_json) {
-                        Ok(resp) => DaemonMsg {
-                            resp: Some(resp),
-                            ..Default::default()
-                        },
-                        Err(e) => DaemonMsg {
-                            fatal: Some(e.to_string()),
-                            ..Default::default()
-                        },
-                    };
-                    if send_json(&mut writer, &reply).is_err() {
-                        return Some(Err("daemon RPC reply failed".into()));
-                    }
-                } else if msg.done == Some(true) {
-                    if !msg.ok.unwrap_or(false) {
-                        if has_files {
-                            let _ = writer.write_all(b"{\"ack\":true}\n");
-                            let _ = writer.flush();
-                        }
-                        return Some(Err(msg
-                            .error
-                            .unwrap_or_else(|| "CPython daemon failed".into())
-                            .into()));
-                    }
-                    let diff = match (ws_path.as_ref(), snap.as_ref()) {
-                        (Some(wp), Some(snap)) => Some(snap.diff(wp)),
-                        _ => None,
-                    };
-                    if has_files {
-                        let _ = writer.write_all(b"{\"ack\":true}\n");
-                        let _ = writer.flush();
-                    }
-                    let out = CpythonOutcome {
-                        stdout: msg.stdout.unwrap_or_default(),
-                        result_json: msg.result,
-                    };
-                    let fuel = msg.fuel_used.unwrap_or(0);
-                    return Some(match diff {
-                        Some(Ok(d)) => Ok((out, Some(d), fuel)),
-                        Some(Err(e)) => Err(e),
-                        None => Ok((out, None, fuel)),
-                    });
-                }
-            }
-            Err(e) => return Some(Err(format!("daemon read failed: {e}").into())),
-        }
-    }
-}
-
-fn handle_daemon_client(stream: UnixStream) -> bool {
-    if !peer_uid_ok(&stream) {
-        return true;
-    }
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    let Ok(mut writer) = stream.try_clone() else {
-        return true;
-    };
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    if reader.read_line(&mut line).unwrap_or(0) == 0 {
-        return true;
-    }
-    let Ok(req) = deser_json::from_str::<DaemonReq>(line.trim()) else {
-        let _ = send_json(&mut writer, &DaemonMsg::failed("invalid request"));
-        return true;
-    };
-    match req.op.as_str() {
-        "ping" | "stop" => {
-            let _ = send_json(
-                &mut writer,
-                &DaemonMsg {
-                    ok: Some(true),
-                    ..Default::default()
-                },
-            );
-            req.op != "stop"
-        }
-        "run" => {
-            let Some(bundle_s) = req.bundle else {
-                let _ = send_json(&mut writer, &DaemonMsg::failed("missing bundle"));
-                return true;
-            };
-            let bundle = PathBuf::from(bundle_s);
-            let (pool, mut worker) = match load_cpython_module(&bundle).and_then(|module| {
-                let rw = req.rw.unwrap_or(false);
-                let pool = if rw { &WORKSPACE_POOL } else { &REPLAY_POOL };
-                let mem_limit = req
-                    .mem_limit
-                    .unwrap_or(DEFAULT_CPYTHON_MEMORY)
-                    .clamp(16 << 20, MAX_MEMORY);
-                take_worker(pool, &bundle, &module, mem_limit, rw).map(|worker| (pool, worker))
-            }) {
-                Ok(found) => found,
-                Err(e) => {
-                    let _ = send_json(&mut writer, &DaemonMsg::failed(e.to_string()));
-                    return true;
-                }
-            };
-            let _ = vfs::clear_dir(worker.workspace.path());
-            let has_files = req.has_files.unwrap_or(false);
-            if has_files {
-                let ws = worker.workspace.path().to_string_lossy().into_owned();
-                let msg = DaemonMsg {
-                    ws: Some(ws),
-                    ..Default::default()
-                };
-                let ready = send_json(&mut writer, &msg).is_ok()
-                    && reader.read_line(&mut String::new()).unwrap_or(0) > 0;
-                if !ready {
-                    recycle(pool, worker);
-                    return true;
-                }
-            }
-            let code = req.code.unwrap_or_default();
-            let fuel_limit = req.fuel_limit.unwrap_or(DEFAULT_CPYTHON_FUEL).max(100_000);
-            let timeout =
-                Duration::from_millis(req.timeout_ms.unwrap_or(30_000).clamp(100, 120_000));
-            let res = worker.run_job(
-                &code,
-                req.input.as_deref(),
-                fuel_limit,
-                timeout,
-                |rpc_json| {
-                    let msg = DaemonMsg {
-                        rpc: Some(rpc_json.to_owned()),
-                        ..Default::default()
-                    };
-                    send_json(&mut writer, &msg)?;
-                    let mut rline = String::new();
-                    let _ = reader.get_ref().set_read_timeout(None);
-                    let read_res = reader.read_line(&mut rline);
-                    let _ = reader
-                        .get_ref()
-                        .set_read_timeout(Some(Duration::from_secs(60)));
-                    if read_res? == 0 {
-                        return Err("daemon client closed during RPC".into());
-                    }
-                    let reply: DaemonMsg = deser_json::from_str(rline.trim())?;
-                    if let Some(fatal) = reply.fatal {
-                        return Err(fatal.into());
-                    }
-                    Ok(reply.resp.unwrap_or_else(|| "null".into()))
-                },
-            );
-            let (msg, reusable) = match res {
-                Ok(outcome) => {
-                    let fuel_used = worker.ctrl.last_spent.load(Ordering::Acquire);
-                    (
-                        DaemonMsg {
-                            done: Some(true),
-                            ok: Some(true),
-                            stdout: Some(outcome.stdout),
-                            result: outcome.result_json,
-                            fuel_used: Some(fuel_used),
-                            ..Default::default()
-                        },
-                        true,
-                    )
-                }
-                Err((error, reusable)) => (DaemonMsg::failed(error), reusable),
-            };
-            let _ = send_json(&mut writer, &msg);
-            if has_files {
-                let _ = reader.read_line(&mut String::new());
-            }
-            if reusable {
-                recycle(pool, worker);
-            }
-            true
-        }
-        _ => true,
-    }
-}
-
-fn serve_daemon(db: &Connection) -> Result<()> {
-    let sock = daemon_sock_path()?;
-    if sock.exists() {
-        if daemon_ping(&sock) {
-            return Ok(());
-        }
-        let _ = fs::remove_file(&sock);
-    }
-    ensure_sock_dir(&sock)?;
-    if let Some(bundle) = find_bundle(db)?
-        && let Ok(module) = load_cpython_module(&bundle)
-    {
-        let mem = cpython_limits(db)?.1;
-        if let Ok(w) = WarmWorker::spawn(&bundle, &module, mem, true) {
-            return_worker(&WORKSPACE_POOL, w);
-        }
-    }
-    let listener = UnixListener::bind(&sock)?;
-    let _ = fs::set_permissions(&sock, PermissionsExt::from_mode(0o600));
-    listener.set_nonblocking(true)?;
-    let idle_secs = env::var("WALNUT_CPYTHON_DAEMON_IDLE")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(120)
-        .clamp(5, 86400);
-    let idle_dur = Duration::from_secs(idle_secs);
-    let mut last_active = Instant::now();
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let _ = stream.set_nonblocking(false);
-                if !handle_daemon_client(stream) {
-                    break;
-                }
-                last_active = Instant::now();
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if runtime::interrupted() || last_active.elapsed() >= idle_dur {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => break,
-        }
-    }
-    let _ = fs::remove_file(&sock);
-    Ok(())
-}
-
-pub fn daemon_cli(db: &Connection, args: &[String]) -> Result<()> {
-    let sock = daemon_sock_path()?;
-    match args.first().map(String::as_str) {
-        Some("start") => {
-            if !daemon_ping(&sock) {
-                spawn_daemon_detached(&sock)?;
-            }
-            println!("cpython-daemon running at {}", sock.display());
-        }
-        Some("stop") => {
-            stop_daemon(&sock);
-            let _ = fs::remove_file(&sock);
-            println!("cpython-daemon stopped");
-        }
-        Some("status") => {
-            if daemon_ping(&sock) {
-                println!("cpython-daemon running at {}", sock.display());
-            } else {
-                println!("cpython-daemon stopped ({})", sock.display());
-            }
-        }
-        Some("serve") => serve_daemon(db)?,
-        _ => return Err(DAEMON_USAGE.into()),
-    }
-    Ok(())
-}
-
-pub const DAEMON_USAGE: &str = "usage: walnut wasm daemon <start|stop|status>";
 pub const INSTALL_CPYTHON_USAGE: &str =
     "usage: walnut wasm install-cpython [--path DIR_OR_ZIP | --url URL] [--sha256 HEX]";
 pub const INSTALL_PKG_USAGE: &str = "usage: walnut wasm install-pkg <wheel_or_zip> ...";
@@ -2152,13 +1597,10 @@ pub const INSTALL_PKG_USAGE: &str = "usage: walnut wasm install-pkg <wheel_or_zi
 fn run_with_pool(
     pool: &Mutex<Option<WarmWorker>>,
     job: &PythonJob,
-    mut on_rpc: impl FnMut(&str) -> Result<String>,
+    on_rpc: impl FnMut(&str) -> Result<String>,
 ) -> Result<(CpythonOutcome, Option<vfs::VfsDiff>, u64)> {
     if job.code.chars().count() > 32000 {
         return Err("Python code exceeds 32000 characters".into());
-    }
-    if let Some(res) = try_run_via_daemon(job, &mut on_rpc) {
-        return res;
     }
     run_with_pool_local(pool, job, on_rpc)
 }
@@ -2282,102 +1724,6 @@ pub fn replay_logged_call(
     }
     let (outcome, _, _, _) = run_kernel_python(db, session, turn, "replay", call_id, code, true)?;
     format_outcome(db, outcome)
-}
-
-#[cfg(feature = "benchmark")]
-pub struct CpythonBenchMetrics {
-    pub output: String,
-    pub fuel_used: u64,
-    pub peak_memory_bytes: usize,
-    pub elapsed_ns: u64,
-}
-
-#[cfg(feature = "benchmark")]
-pub fn bench_run_python_fresh(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    call_id: &str,
-    code: &str,
-) -> Result<CpythonBenchMetrics> {
-    let _ = bench_drain_pool();
-    let t0 = Instant::now();
-    let (outcome, diff, _fuel_used, seq) =
-        run_kernel_python(db, session, turn, owner, call_id, code, false)?;
-    let (fuel_used, peak_memory_bytes) = bench_drain_pool();
-    let elapsed_ns = t0.elapsed().as_nanos() as u64;
-    if let Some(diff) = diff {
-        vfs::commit_diff(
-            db,
-            session,
-            owner,
-            turn,
-            call_id,
-            seq + 1,
-            &diff,
-            fuel_used as i64,
-        )?;
-    }
-    let output = format_outcome(db, outcome)?;
-    Ok(CpythonBenchMetrics {
-        output,
-        fuel_used,
-        peak_memory_bytes,
-        elapsed_ns,
-    })
-}
-
-#[cfg(feature = "benchmark")]
-pub fn bench_warm_cpython_metrics(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    call_id: &str,
-    code: &str,
-) -> Result<CpythonBenchMetrics> {
-    let t0 = Instant::now();
-    let (outcome, diff, fuel_used, seq) =
-        run_kernel_python(db, session, turn, owner, call_id, code, false)?;
-    if let Some(diff) = diff {
-        vfs::commit_diff(
-            db,
-            session,
-            owner,
-            turn,
-            call_id,
-            seq + 1,
-            &diff,
-            fuel_used as i64,
-        )?;
-    }
-    let elapsed_ns = t0.elapsed().as_nanos() as u64;
-    let output = format_outcome(db, outcome)?;
-    let peak_memory_bytes = store::lock(&WORKSPACE_POOL)
-        .as_ref()
-        .map(|w| w.ctrl.bench_mem_bytes.load(Ordering::Acquire))
-        .unwrap_or(0);
-    Ok(CpythonBenchMetrics {
-        output,
-        fuel_used,
-        peak_memory_bytes,
-        elapsed_ns,
-    })
-}
-
-#[cfg(feature = "benchmark")]
-pub fn bench_drain_pool() -> (u64, usize) {
-    let w = store::lock(&WORKSPACE_POOL).take();
-    if let Some(worker) = w {
-        let ctrl = Arc::clone(&worker.ctrl);
-        drop(worker);
-        let fuel = WORKER_BOOT_FUEL.saturating_sub(ctrl.bench_fuel_end.load(Ordering::Acquire));
-        let mem = ctrl.bench_mem_bytes.load(Ordering::Acquire);
-        (fuel, mem)
-    } else {
-        (0, 0)
-    }
 }
 
 pub fn run_replay(

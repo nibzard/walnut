@@ -1,0 +1,14 @@
+long	6030	Exit 3
+first
+1	[17917 bytes omitted]
+4
+	error: at the end
+
+color	6030	Exit 0
+[31m"x	[31m"x"
+[31m"x"
+[31m"x	error: at the end
+
+exact	6007	Exit 0
+       	Exit 0
+                	               end

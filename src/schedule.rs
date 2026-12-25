@@ -43,22 +43,6 @@ impl Schedule {
     }
 }
 
-pub fn install(db: &mut Connection) -> Result<()> {
-    let tx = db.immediate()?;
-    install_in(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
-pub fn install_in(db: &Connection) -> Result<()> {
-    db.execute_batch(include_str!("../sql/schedule.sql"))?;
-    store::add_column(
-        db,
-        "_schedules",
-        "closed TEXT CHECK (closed IN ('finished','cancelled'))",
-    )
-}
-
 fn add(db: &Connection, args: &[String]) -> Result<i64> {
     let mut args = args.iter();
     let mut words = Vec::new();
@@ -245,11 +229,20 @@ fn fail(db: &mut Connection, id: i64, error: &str) -> Result<()> {
     Ok(())
 }
 
-fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool> {
-    if db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _wakeup_retries WHERE turn=? AND due_at=? AND (retry_at IS NULL OR retry_at>unixepoch()))",
+const WAKE_PAUSES: [f64; 2] = [30.0, 120.0];
+
+fn wake_failures(db: &Connection, turn: i64, due: i64) -> Result<(usize, f64)> {
+    let (count, age): (i64, f64) = db.tuple(
+        "SELECT count(*),coalesce(unixepoch('subsec')-max(at),0.0) FROM _log
+         WHERE turn=? AND kind='error' AND at>=? AND body->>'error' IS NOT 'interrupted'",
         [turn, due],
-    )? {
+    )?;
+    Ok((count as usize, age))
+}
+
+fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool> {
+    let (count, age) = wake_failures(db, turn, due)?;
+    if count > 0 && WAKE_PAUSES.get(count - 1).is_none_or(|pause| age < *pause) {
         return Ok(true);
     }
     let error = match runtime::run(db, session, turn) {
@@ -257,7 +250,6 @@ fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool>
             if let Some(answer) = answer {
                 println!("{answer}");
             }
-            db.execute("DELETE FROM _wakeup_retries WHERE turn=?", [turn])?;
             return Ok(true);
         }
         Err(e) => e.to_string(),
@@ -266,18 +258,7 @@ fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool>
         return Ok(true);
     }
     eprintln!("{session}: {error}");
-    if error == "interrupted" {
-        return Ok(false);
-    }
-    let stopped: bool = db.scalar(
-        "INSERT INTO _wakeup_retries(turn,due_at,attempts,retry_at) VALUES(?,?,1,unixepoch()+30)
-         ON CONFLICT(turn) DO UPDATE SET due_at=excluded.due_at,
-           attempts=CASE WHEN due_at=excluded.due_at THEN attempts+1 ELSE 1 END,
-           retry_at=CASE WHEN due_at!=excluded.due_at THEN excluded.retry_at WHEN attempts=1 THEN unixepoch()+120 END
-         RETURNING retry_at IS NULL",
-        [turn, due],
-    )?;
-    if stopped {
+    if wake_failures(db, turn, due)?.0 > WAKE_PAUSES.len() {
         eprintln!(
             "{session}: the worker stopped after 3 failed attempts. Correct the problem, then run walnut resume"
         );
@@ -286,12 +267,8 @@ fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool>
 }
 
 fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
-    let (_, errors) = crate::peers::sync(db)?;
-    for error in &errors {
-        eprintln!("{error}");
-    }
     let now = Timestamp::now().as_second();
-    let mut failed = enqueue(db, now)? || !errors.is_empty();
+    let mut failed = enqueue(db, now)?;
     let pending=db.column::<i64>("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", [now])?;
     for id in pending {
         if let Err(e) = job(db, id, permissions)
@@ -356,30 +333,17 @@ pub const JOBS: &str = "SELECT j.id AS Job,j.schedule_id AS Schedule,
     LEFT JOIN _log l ON l.session='scheduled-'||j.id AND l.turn=j.turn_id AND l.kind='end'
     ORDER BY j.id DESC LIMIT 15";
 
+pub const USAGE: &str = "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT\nwalnut schedule list\nwalnut schedule cancel ID\nwalnut schedule retry ID";
+
 pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
-    let (cmd, args) = match (cmd, args) {
-        ("schedule", [op, rest @ ..]) if op == "list" => ("schedules", rest),
-        ("schedule", [op, rest @ ..]) if op == "cancel" => ("cancel-schedule", rest),
-        ("worker", [op]) if op == "--once" => ("tick", &args[..0]),
-        _ => (cmd, args),
-    };
-    if cmd == "schedule"
-        && args
-            .iter()
-            .take_while(|a| a.as_str() != "--")
-            .any(|a| matches!(a.as_str(), "-h" | "--help"))
-    {
-        println!(
-            "walnut schedule WHEN [--every SECONDS | --calendar daily|weekly --zone ZONE] PROMPT\nwalnut schedule list\nwalnut schedule cancel ID\nwalnut schedule retry ID"
-        );
-        return Ok(());
-    }
     let mut db = store::open()?;
-    install(&mut db)?;
     let permissions: Vec<_> = grants.iter().filter(|s| *s == "local").cloned().collect();
-    match cmd {
-        "schedule" if args.len() == 2 && args[0] == "retry" => {
-            let id = args[1].parse::<i64>()?;
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    match (cmd, words.as_slice()) {
+        ("schedule", ["list"]) => Output::Table.show(&db, LIST, [])?,
+        ("schedule", ["cancel", id]) => cancel(&mut db, id.parse()?)?,
+        ("schedule", ["retry", id]) => {
+            let id: i64 = id.parse()?;
             if db.execute("DELETE FROM _schedule_retries WHERE schedule=? AND EXISTS(SELECT 1 FROM _schedules WHERE id=schedule AND due_at IS NOT NULL)", [id])? == 0 {
                 return Err("no failed team schedule with that ID".into());
             }
@@ -391,15 +355,13 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
                     .unwrap_or_default()
             );
         }
-        "schedule" => println!("{}", add(&db, args)?),
-        "schedules" if args.is_empty() => Output::Table.show(&db, LIST, [])?,
-        "cancel-schedule" if args.len() == 1 => cancel(&mut db, args[0].parse::<i64>()?)?,
-        "tick" if args.is_empty() => {
+        ("schedule", _) => println!("{}", add(&db, args)?),
+        ("worker", ["--once"]) => {
             let result = tick(&mut db, &permissions);
             outbox::deliver(&db)?;
             result?;
         }
-        "worker" if args.is_empty() => {
+        ("worker", []) => {
             println!("Watching scheduled work every 10 seconds. Press Ctrl+C to stop.");
             loop {
                 if let Err(e) = tick(&mut db, &permissions) {
@@ -411,7 +373,7 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
                 std::thread::sleep(Duration::from_secs(10));
             }
         }
-        _ => return Err("invalid schedule arguments".into()),
+        _ => return Err("usage: walnut worker [--once]".into()),
     }
     Ok(())
 }

@@ -1,6 +1,0 @@
-Exit 0
-Created workspace d.db
-cpython-daemon running at WORK/d.sock
-cpython-daemon stopped
-the daemon used the workspace of --db
-

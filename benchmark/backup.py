@@ -21,8 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "smoke"))
 from fake_provider import serve
 
-FIXTURE = ROOT / "smoke" / "fixtures" / "schema-9.db"
-CODE_SKILLS = (("context_index", "context-index.sql"), ("recover_result", "recover-result.sql"))
 ASK = b"[y/N] "
 USAGE = "Walnut · usage: walnut [--db PATH] info | backup [PATH] | backups | restore ID_OR_PATH | --fresh"
 FRESH = "Start from defaults without previous chats, memory, custom skills, files or schedules."
@@ -450,24 +448,6 @@ def check_missing(report, binary, work, extra, copy):
                  content(db) == content(copy) and len(backups(work)) == count)
 
 
-def check_old(report, binary, work, extra, supported):
-    db = work / "state.db"
-    old = work / "old.db"
-    shutil.copyfile(FIXTURE, old)
-    version = rows(old, "PRAGMA user_version")[0][0]
-    code, shown = prompt(binary, work, extra, ["restore", str(old)], [(ASK, b"y\n")])
-    _, fields = info(binary, work, extra)
-    report.check("a restore accepts a backup of an older schema",
-                 code == 0 and fields.get("Schema") == f"{version} (supported {supported})",
-                 f"{code} {fields.get('Schema')}")
-    done = call(binary, work, extra, "sql", "select 1")
-    files = backups(work)
-    report.check("the next command upgrades the restored workspace with a managed backup",
-                 done.returncode == 0 and done.stderr.strip() == f"Upgraded {db} from schema {version} to {supported}"
-                 f" · backup {files[-1]}" and rows(db, "PRAGMA integrity_check") == [("ok",)]
-                 and rows(db, "PRAGMA user_version") == [(supported,)], f"{done.returncode} {done.stderr.strip()[:200]}")
-
-
 def damaged(source, target, mode):
     shutil.copyfile(source, target)
     size = rows(target, "PRAGMA page_size")[0][0]
@@ -510,7 +490,7 @@ def check_invalid(report, binary, work, extra, first, supported):
     invalid_files(report, work, first, supported)
     cases = [("not a workspace", str(work / "empty.db"), "expected a Walnut workspace"),
              ("not a database", str(work / "plain.db"), "file is not a database"),
-             ("a newer workspace version", str(work / "newer.db"), "workspace requires a newer Walnut"),
+             ("another workspace version", str(work / "newer.db"), "this Walnut reads only schema"),
              ("a backup with a damaged page", str(work / "page.db"), "backup failed SQLite checks"),
              ("a truncated backup", str(work / "truncated.db"), "database disk image is malformed"),
              ("the workspace itself", str(db), "choose a different file to restore"),
@@ -530,9 +510,7 @@ def check_invalid(report, binary, work, extra, first, supported):
 
 
 def shipped():
-    skills = {name: [section, body] for name, section, body in json.loads((ROOT / "sql/seeds.json").read_text())["skills"]}
-    skills.update({name: ["reads", (ROOT / "sql" / path).read_text()] for name, path in CODE_SKILLS})
-    return skills
+    return sorted(json.loads((ROOT / "sql/seeds.json").read_text())["skills"])
 
 
 def defaults(report, binary, work, extra, supported, skills, label):
@@ -545,8 +523,7 @@ def defaults(report, binary, work, extra, supported, skills, label):
                  counts(fields) == ZERO and empty == [0] * 6, f"{counts(fields)} {empty}")
     report.check(f"{label}: the workspace is at the supported version with the shipped skills",
                  fields.get("Schema") == f"{supported} (supported {supported})"
-                 and {name: [section, body] for name, section, body in rows(db, "SELECT skill,section,body FROM skills")}
-                 == skills, fields.get("Schema", ""))
+                 and sorted(map(list, rows(db, "SELECT skill,section,body FROM skills"))) == skills, fields.get("Schema", ""))
 
 
 def check_fresh(report, binary, work, extra, supported, skills):
@@ -603,11 +580,6 @@ def main():
             check_running(report, binary, work, extra, provider, first)
             check_missing(report, binary, work, extra, copy)
             if supported is not None:
-                if FIXTURE.is_file():
-                    check_old(report, binary, work, extra, supported)
-                    restore_ok(report, binary, work, extra, "restore after an old backup", ["restore", first.stem], first)
-                else:
-                    report.check("the schema-9 fixture is present", False, str(FIXTURE))
                 check_invalid(report, binary, work, extra, first, supported)
                 saved = check_fresh(report, binary, work, extra, supported, skills)
                 if saved:

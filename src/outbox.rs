@@ -125,7 +125,7 @@ pub fn deliver(db: &Connection) -> Result<usize> {
         .err()
         .map(|e| e.to_string());
         let recorded = db.execute("UPDATE outbox SET
-        status=CASE WHEN walnut_retry(status='sent',?1 IS NULL,attempts>=5) THEN 'pending' WHEN status='sent' OR ?1 IS NULL THEN 'sent' ELSE 'failed' END,
+        status=CASE WHEN status='sent' OR ?1 IS NULL THEN 'sent' WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,
         error=CASE WHEN status='sent' THEN NULL ELSE ?1 END,claim=NULL,claimed_until=NULL WHERE id=?2 AND claim=?3",params![error,id,claim])?;
         match (&error, recorded) {
             (_, 0) => eprintln!(

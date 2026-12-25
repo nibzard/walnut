@@ -9,7 +9,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     fs::File,
-    io::{Read, Seek, Write},
+    io::{Read, Write},
     os::{
         fd::OwnedFd,
         unix::{fs::FileExt, process::ExitStatusExt},
@@ -172,11 +172,8 @@ pub fn grants(db: &rusqlite::Connection, session: &str, turn: i64) -> Result<BTr
             Some((t, ask)) if t == turn => Some(ask),
             _ => a.children.contains(&turn).then_some(false),
         };
-        let automatic = crate::approval::automatic(
-            owned.is_some(),
-            grants.contains("yolo"),
-            a.permissions.contains("yolo"),
-        );
+        let automatic =
+            owned.is_some() && grants.contains("yolo") && a.permissions.contains("yolo");
         if owned.is_some() && !a.children.contains(&turn) {
             for key in ["local", "repository", "review"] {
                 if !a.permissions.contains(key) {
@@ -412,9 +409,13 @@ fn safe_read() -> OFlags {
 }
 
 fn open_parts(parts: &[&str]) -> Result<OwnedFd> {
+    open_from(".", parts)
+}
+
+fn open_from(root: &str, parts: &[&str]) -> Result<OwnedFd> {
     let mut fd = fs::openat(
         CWD,
-        ".",
+        root,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -922,13 +923,125 @@ fn current(parent: &OwnedFd, name: &str) -> Result<(Option<String>, u32)> {
     Ok((Some(String::from_utf8(data)?), info.st_mode as u32 & 0o777))
 }
 
-pub fn edit_local(
-    approve: &mut dyn FnMut(&str) -> Result<bool>,
-    path: &str,
-    old: &str,
-    new: &str,
+struct Edit {
+    root: String,
+    file: String,
+    parent: OwnedFd,
+    mode: u32,
+    before: Option<String>,
+    after: String,
+}
+
+fn record(db: &mut rusqlite::Connection, turn: i64, edits: &[Edit]) -> Result<Vec<i64>> {
+    let tx = db.immediate()?;
+    let mut ids = Vec::new();
+    for edit in edits {
+        tx.execute(
+            "INSERT INTO _local_edits(turn,root,file,before,after_sha256) VALUES(?,?,?,?,?)",
+            rusqlite::params![
+                turn,
+                edit.root,
+                edit.file,
+                edit.before,
+                crate::sha256(edit.after.as_bytes())
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        crate::undo::record(&tx, turn, &inverse(id))?;
+        ids.push(id);
+    }
+    tx.commit()?;
+    Ok(ids)
+}
+
+fn inverse(id: i64) -> String {
+    format!("DELETE FROM \"_local_edits\" WHERE id = {id}")
+}
+
+fn forget_edit(db: &mut rusqlite::Connection, id: i64) -> Result<()> {
+    let tx = db.immediate()?;
+    tx.execute("DELETE FROM _undo WHERE sql=?", [inverse(id)])?;
+    tx.execute(&inverse(id), [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn revert(db: &rusqlite::Connection, id: i64) -> Result<()> {
+    let (root, file, before, after) = db.tuple::<(String, String, Option<String>, String)>(
+        "SELECT root,file,before,after_sha256 FROM _local_edits WHERE id=?",
+        [id],
+    )?;
+    (|| -> Result<()> {
+        let all = parts(&file)?;
+        let (name, folders) = all.split_last().ok_or("missing file name")?;
+        let parent = open_from(&root, folders)?;
+        let (now, mode) = current(&parent, name)?;
+        if now.as_ref().map(|text| crate::sha256(text.as_bytes())) != Some(after) {
+            return if now == before {
+                Ok(())
+            } else {
+                Err("the file changed after the edit".into())
+            };
+        }
+        match &before {
+            Some(text) => {
+                let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
+                replace(&parent, name, &token, &now, text, mode)
+            }
+            None => fs::unlinkat(&parent, *name, AtFlags::empty())
+                .map_err(|e| std::io::Error::from(e).into()),
+        }
+    })()
+    .map_err(|e| format!("{root}/{file}: {e}").into())
+}
+
+fn replace(
+    parent: &OwnedFd,
+    name: &str,
     token: &str,
-) -> Result<String> {
+    before: &Option<String>,
+    after: &str,
+    mode: u32,
+) -> Result<()> {
+    let tmp = format!(".walnut-{token}");
+    let fd = fs::openat(
+        parent,
+        tmp.as_str(),
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(std::io::Error::from)?;
+    let result = (|| -> Result<()> {
+        let mut file = File::from(fd);
+        file.write_all(after.as_bytes())?;
+        fs::fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(std::io::Error::from)?;
+        fs::fsync(&file).map_err(std::io::Error::from)?;
+        if current(parent, name)? != (before.clone(), mode) {
+            return Err("file changed during approval".into());
+        }
+        if before.is_none() {
+            fs::linkat(parent, tmp.as_str(), parent, name, AtFlags::empty())
+        } else {
+            fs::renameat(parent, tmp.as_str(), parent, name)
+        }
+        .map_err(std::io::Error::from)?;
+        Ok(())
+    })();
+    match fs::unlinkat(parent, tmp.as_str(), AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => (),
+        Err(e) => return Err(std::io::Error::from(e).into()),
+    }
+    result
+}
+
+pub struct Change {
+    pub path: String,
+    pub old: String,
+    pub new: String,
+}
+
+fn plan(edits: &mut Vec<Edit>, root: &str, change: &Change) -> Result<()> {
+    let Change { path, old, new } = change;
     if path.starts_with('/') {
         return Err("use a relative path without hidden names or parent traversal".into());
     }
@@ -940,59 +1053,137 @@ pub fn edit_local(
         return Err("give a visible filename and text".into());
     }
     let all = parts(path)?;
-    let parent = open_parts(&all[..all.len() - 1])?;
-    let (before, mode) = current(&parent, name)?;
-    if before.is_none() && !old.is_empty() {
+    let file = all.join("/");
+    let earlier = edits.iter().position(|edit| edit.file == file);
+    let mut edit = match earlier {
+        Some(index) => edits.remove(index),
+        None => {
+            let parent = open_parts(&all[..all.len() - 1])?;
+            let (before, mode) = current(&parent, name)?;
+            Edit {
+                root: root.into(),
+                file,
+                parent,
+                mode,
+                after: before.clone().unwrap_or_default(),
+                before,
+            }
+        }
+    };
+    let exists = earlier.is_some() || edit.before.is_some();
+    if !exists && !old.is_empty() {
         return Err("file missing".into());
     }
-    if let Some(text) = &before
-        && (old.is_empty() || text.matches(old).count() != 1)
-    {
+    if exists && (old.is_empty() || edit.after.matches(old.as_str()).count() != 1) {
         return Err("old must match exactly once in an existing file".into());
     }
-    let after = match &before {
-        None => new.to_string(),
-        Some(text) => text.replacen(old, new, 1),
+    let after = if exists {
+        edit.after.replacen(old.as_str(), new, 1)
+    } else {
+        new.clone()
     };
-    if before.as_deref() == Some(after.as_str()) || after.contains('\0') {
+    if exists && edit.after == after || after.contains('\0') {
         return Err("give a text change".into());
     }
-    let cwd = std::env::current_dir()?;
-    if !approve(&format!(
-        "Write {path:?} in {cwd:?}\nReplace {old:?}\nWith {new:?}"
-    ))? {
+    if after.len() > 1_000_000 {
+        return Err("keep the file within 1 MB".into());
+    }
+    edit.after = after;
+    edits.insert(earlier.unwrap_or(edits.len()), edit);
+    Ok(())
+}
+
+fn restore(db: &mut rusqlite::Connection, ids: &[i64], written: usize) -> Result<Vec<String>> {
+    let mut left = Vec::new();
+    for (index, id) in ids.iter().enumerate().rev() {
+        if index < written
+            && let Err(e) = revert(db, *id)
+        {
+            left.push(e.to_string());
+            continue;
+        }
+        forget_edit(db, *id)?;
+    }
+    Ok(left)
+}
+
+pub fn edit_local(
+    db: &mut rusqlite::Connection,
+    turn: i64,
+    approve: &mut dyn FnMut(&mut rusqlite::Connection, &str) -> Result<bool>,
+    changes: &[Change],
+) -> Result<String> {
+    let (root, _, _) = self::root()?;
+    let several = changes.len() > 1;
+    let mut edits = Vec::new();
+    for change in changes {
+        plan(&mut edits, &root, change).map_err(|e| {
+            if several {
+                format!("{}: {e}. No file changed", change.path).into()
+            } else {
+                e
+            }
+        })?;
+    }
+    if edits
+        .iter()
+        .any(|e| e.before.as_deref() == Some(e.after.as_str()))
+    {
+        return Err("give a text change".into());
+    }
+    let text = changes
+        .iter()
+        .map(|Change { path, old, new }| {
+            format!("Write {path:?} in {root:?}\nReplace {old:?}\nWith {new:?}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !approve(db, &text)? {
         return denied("edit declined");
     }
-    let tmp = format!(".walnut-{token}");
-    let fd = fs::openat(
-        &parent,
-        tmp.as_str(),
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )
-    .map_err(std::io::Error::from)?;
-    let result = (|| -> Result<()> {
-        let mut file = File::from(fd);
-        file.write_all(after.as_bytes())?;
-        fs::fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(std::io::Error::from)?;
-        fs::fsync(&file).map_err(std::io::Error::from)?;
-        if current(&parent, name)? != (before.clone(), mode) {
-            return Err("file changed during approval".into());
+    let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
+    let ids = record(db, turn, &edits)?;
+    for (index, edit) in edits.iter().enumerate() {
+        let name = edit.file.rsplit('/').next().unwrap_or(&edit.file);
+        if let Err(e) = replace(
+            &edit.parent,
+            name,
+            &token,
+            &edit.before,
+            &edit.after,
+            edit.mode,
+        ) {
+            let left = restore(db, &ids, index)?;
+            return Err(if !several {
+                e
+            } else if left.is_empty() {
+                format!("{}: {e}. No file changed", edit.file).into()
+            } else {
+                format!(
+                    "{}: {e}. These edits stay, and undo can reverse them: {}",
+                    edit.file,
+                    left.join("; ")
+                )
+                .into()
+            });
         }
-        if before.is_none() {
-            fs::linkat(&parent, tmp.as_str(), &parent, name, AtFlags::empty())
-        } else {
-            fs::renameat(&parent, tmp.as_str(), &parent, name)
-        }
-        .map_err(std::io::Error::from)?;
-        Ok(())
-    })();
-    match fs::unlinkat(&parent, tmp.as_str(), AtFlags::empty()) {
-        Ok(()) | Err(Errno::NOENT) => (),
-        Err(e) => return Err(std::io::Error::from(e).into()),
     }
-    result?;
-    Ok(format!("Saved {path}"))
+    Ok(edits
+        .iter()
+        .map(|edit| {
+            let name = edit.file.rsplit('/').next().unwrap_or(&edit.file);
+            let path = if several {
+                &edit.file
+            } else {
+                &changes[0].path
+            };
+            format!(
+                "Saved {path}{}",
+                crate::syntax::note(name, edit.before.as_deref(), &edit.after)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 pub fn repository_available() -> bool {
@@ -1068,10 +1259,16 @@ pub fn repository(view: &str, path: Option<&str>) -> Result<String> {
         parts(path)?;
         command.arg(path);
     }
-    output(command)
+    output(command, 20)
 }
 
-pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -> Result<String> {
+pub const MAX_COMMAND_SECONDS: i64 = 1800;
+
+pub fn command(
+    approve: &mut dyn FnMut(&str) -> Result<bool>,
+    argv: &[String],
+    seconds: u64,
+) -> Result<String> {
     if argv.is_empty() {
         return Err("give a list of command arguments".into());
     }
@@ -1092,38 +1289,54 @@ pub fn command(approve: &mut dyn FnMut(&str) -> Result<bool>, argv: &[String]) -
         .collect::<Vec<_>>()
         .join(" ");
     if !approve(&format!(
-        "Run in {cwd:?}\n  {command}\nFull account access, including other folders and the network. Output goes to the model."
+        "Run in {cwd:?}\n  {command}\nTime limit {seconds} seconds. Full account access, including other folders and the network. Output goes to the model."
     ))? {
         return denied("command declined");
     }
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
     cmd.env("WALNUT_DB", crate::store::location()?);
-    output(cmd)
+    output(cmd, seconds)
 }
 
-fn output(mut cmd: Command) -> Result<String> {
-    let mut output = tempfile::tempfile()?;
+fn output(mut cmd: Command, seconds: u64) -> Result<String> {
+    let output = tempfile::tempfile()?;
     let mut child = cmd
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(output.try_clone()?)
         .spawn()?;
-    let status = crate::runtime::wait_child(&mut child, 20, "command")?;
-    output.rewind()?;
-    let mut data = Vec::new();
-    output.take(6001).read_to_end(&mut data)?;
+    let status = match crate::runtime::wait_child(&mut child, seconds, "command") {
+        Ok(status) => status,
+        Err(e) => {
+            let start = output.metadata()?.len().saturating_sub(2000);
+            let tail = read_upto(&output, start, 2000)?;
+            let tail = String::from_utf8_lossy(&tail);
+            return Err(if tail.trim().is_empty() {
+                e
+            } else {
+                format!("{e}. Last output:\n{tail}").into()
+            });
+        }
+    };
+    let size = output.metadata()?.len();
+    let text = if size <= 6000 {
+        String::from_utf8_lossy(&read_upto(&output, 0, 6000)?).into_owned()
+    } else {
+        let (start, end) = (
+            read_upto(&output, 0, 2000)?,
+            read_upto(&output, size - 4000, 4000)?,
+        );
+        format!(
+            "{}\n[{} bytes omitted]\n{}",
+            String::from_utf8_lossy(&start),
+            size - 6000,
+            String::from_utf8_lossy(&end)
+        )
+    };
     let code = status
         .code()
         .unwrap_or_else(|| -status.signal().unwrap_or(0));
-    Ok(format!(
-        "Exit {code}\n{}{}",
-        String::from_utf8_lossy(&data[..data.len().min(6000)]),
-        if data.len() > 6000 {
-            "\n[truncated]"
-        } else {
-            ""
-        }
-    ))
+    Ok(format!("Exit {code}\n{text}"))
 }

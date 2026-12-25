@@ -19,7 +19,7 @@ Use `--release` only for a release or a benchmark.
 
 ```sh
 cargo fmt --check
-cargo clippy --profile ci --locked --all-features -- -D warnings
+cargo clippy --profile ci --locked -- -D warnings
 cargo build --profile ci --locked
 python3 smoke/run.py --bin target/ci/walnut
 ```
@@ -39,5 +39,9 @@ the case where the runtime is not installed.
   outside write transactions.
 - Enforce permissions in the runtime. Preserve existing data.
 - Add no code comments, docstrings, or Rust unit tests. Add a smoke case.
+- Run a binary from a worktree only with `--db PATH` or `WALNUT_DB`. A bare
+  run opens `~/.walnut.db`.
+- Do not write in a document what the code, `--help`, or a shipped skill
+  says. Write each other fact in one place.
 - Keep TLA+ specs and Lean proofs under `formal/`. Keep `learnings.md`
   current.

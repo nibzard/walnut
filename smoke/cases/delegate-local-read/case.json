@@ -20,7 +20,6 @@
   {"for": "agent-parent", "id": "d4", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt with an explicit wait.'], 'wait': True})"}},
   {"for": "agent-team-4", "id": "r1", "exec": {"language": "python", "code": "host('read_local', {'path': 'notes.txt'})"}},
   {"for": "agent-team-4", "text": "quoted"},
-  {"for": "agent-parent", "id": "s2", "exec": {"language": "python", "code": "request('spawn', {'task': 'Read notes.txt the old way.'})"}},
   {"for": "agent-parent", "text": "The readers quoted the notes."},
   {"id": "d1", "exec": {"language": "python", "code": "request('delegate', {'tasks': ['Read notes.txt without local reads.'], 'local': False, 'wait': False})"}},
   {"id": "w1", "exec": {"language": "python", "code": "request('wait', {'tasks': [5]})"}},

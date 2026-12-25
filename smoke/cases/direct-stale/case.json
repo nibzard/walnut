@@ -1,45 +1,9 @@
 {
- "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300);",
+ "setup": "CREATE TABLE claims(id INTEGER PRIMARY KEY, region TEXT, cents INTEGER); INSERT INTO claims VALUES(1,'east',100),(2,'west',200),(3,'east',300); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(1,'past',1,'user','\"Count the claims above 150 cents.\"',1),(2,'past',1,'result','{}',1),(3,'past',1,'end','{\"answer\":\"2\"}',1); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(4,'past',4,'user','\"Count the claims above 250 cents.\"',4),(5,'past',4,'result','{}',4),(6,'past',4,'end','{\"answer\":\"1\"}',4); INSERT INTO _log(id,session,turn,kind,body,at) VALUES(7,'past',7,'user','\"Count the claims above 350 cents.\"',7),(8,'past',7,'result','{}',7),(9,'past',7,'end','{\"answer\":\"0\"}',7); INSERT INTO skills VALUES('claims-above','reads','SELECT count(*) AS n FROM claims WHERE cents > json_extract(:input,''$'')'),('claims-above','description','Count the claims above some cents. Append the cents.'); INSERT INTO _proposals(skill,spec,schema_hash,turn,frozen,seconds,verified,holdout) SELECT 'claims-above',json_object('skill','claims-above','language','reads','code','SELECT count(*) AS n FROM claims WHERE cents > json_extract(:input,''$'')','description','Count the claims above some cents. Append the cents.','cases',json('[[2, 150], [5, 250]]')),digest,1,6,0,7,'{\"cases\": [[8, 350]]}' FROM _replay_schema;",
  "config": {
   "direct": 2
  },
  "replies": [
-  {
-   "exec": {
-    "language": "reads",
-    "code": "SELECT count(*) AS n FROM claims WHERE cents > 150"
-   }
-  },
-  {
-   "text": "2"
-  },
-  {
-   "exec": {
-    "language": "reads",
-    "code": "SELECT count(*) AS n FROM claims WHERE cents > 250"
-   }
-  },
-  {
-   "text": "1"
-  },
-  {
-   "exec": {
-    "language": "reads",
-    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
-   }
-  },
-  {
-   "text": "r"
-  },
-  {
-   "exec": {
-    "language": "reads",
-    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
-   }
-  },
-  {
-   "text": "r"
-  },
   {
    "exec": {
     "language": "sql",
@@ -51,63 +15,14 @@
   },
   {
    "text": "model"
-  },
-  {
-   "text": "model"
-  },
-  {
-   "exec": {
-    "language": "reads",
-    "code": "SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region"
-   }
-  },
-  {
-   "text": "r"
-  },
-  {
-   "answers": {
-    "skill": {
-     "choice": "claims-query-ebb216b73500",
-     "probability": 0.99
-    }
-   }
-  },
-  {
-   "answers": {
-    "other": 0.01,
-    "unmet": 0.01,
-    "unstated": 0.01,
-    "more": 0.01
-   }
   }
  ],
  "turns": [
-  {
-   "prompt": "Count the claims above 150 cents."
-  },
-  {
-   "prompt": "Count the claims above 250 cents."
-  },
-  {
-   "prompt": "Total the claims for each region."
-  },
-  {
-   "prompt": "Total the claims for each region."
-  },
   {
    "prompt": "Change the table."
   },
   {
    "prompt": "Count the claims above 180 cents."
-  },
-  {
-   "prompt": "Total the claims for each region."
-  },
-  {
-   "prompt": "Total the claims for each region."
-  },
-  {
-   "prompt": "Total the claims for each region."
   }
  ]
 }

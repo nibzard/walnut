@@ -1,6 +1,5 @@
 import atexit
 import fcntl
-import html
 import http.server
 import json
 import os
@@ -137,10 +136,9 @@ for line in sys.stdin:
 
 
 def example_server():
-    guide = (ROOT / 'docs/index.html').read_text(encoding='utf-8')
-    block = guide[guide.index('This server offers one tool'):]
-    code = re.search(r'<pre data-lang="python"><code>(.*?)</code></pre>', block, flags=re.S).group(1)
-    return html.unescape(re.sub(r'<[^>]+>', '', code)) + '\n'
+    manual = (ROOT / 'docs/manual.md').read_text(encoding='utf-8')
+    block = manual[manual.index('This server offers one tool'):]
+    return re.search(r'```python\n(.*?)```', block, flags=re.S).group(1)
 
 
 def prepare():
@@ -157,8 +155,7 @@ def prepare():
 
 def private(db, port, **extra):
     e = {'HOME': str(HOME), 'WALNUT_DB': str(db), 'PATH': os.environ['PATH'], 'LANG': 'C.UTF-8',
-         'TMPDIR': str(HOME / 'tmp'), 'OPENAI_BASE_URL': f'http://127.0.0.1:{port}/v1', 'OPENAI_API_KEY': 'offline',
-         'WALNUT_CPYTHON_SOCK': str(HOME / 'cpython.sock')}
+         'TMPDIR': str(HOME / 'tmp'), 'OPENAI_BASE_URL': f'http://127.0.0.1:{port}/v1', 'OPENAI_API_KEY': 'offline'}
     e.update(extra)
     return e
 

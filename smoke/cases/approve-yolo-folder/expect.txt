@@ -1,6 +1,6 @@
 read	alpha
 
-schedule	Queued schedule 1. Run walnut worker or tick. Check /tasks and stop with /cancel 1.
+schedule	Queued schedule 1. Run walnut worker. Check /tasks and stop with /cancel 1.
 edit	Saved notes.txt
 permissions	["local","yolo"]
 approved	"edit"

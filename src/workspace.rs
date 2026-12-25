@@ -126,28 +126,24 @@ pub fn info(path: &Path) -> Result<()> {
     );
     if version == store::SCHEMA_VERSION {
         let chats = format!("SELECT count(DISTINCT session) FROM _log WHERE {CHAT_USER}");
+        let custom = format!(
+            "SELECT count(DISTINCT skill) FROM skills WHERE skill NOT IN (SELECT value FROM json_each('{}'))",
+            store::shipped_skills()?
+        );
         for (label, sql) in [
             ("Conversations", chats.as_str()),
-            (
-                "Custom skills",
-                "SELECT count(DISTINCT skill) FROM skills WHERE skill NOT IN (SELECT skill FROM _skill_seeds)",
-            ),
+            ("Custom skills", custom.as_str()),
             ("Memories", "SELECT count(*) FROM walnut_memory"),
             ("Imports", "SELECT count(*) FROM _artifacts"),
             ("Files", "SELECT count(*) FROM fs_entries WHERE kind='file'"),
+            (
+                "Schedules",
+                "SELECT count(*) FROM _schedules WHERE due_at IS NOT NULL",
+            ),
         ] {
             let count = db.scalar::<i64>(sql, [])?;
             println!("{label:16}{count}");
         }
-        let schedules = if db.table_exists(None, "_schedules")? {
-            db.scalar::<i64>(
-                "SELECT count(*) FROM _schedules WHERE due_at IS NOT NULL",
-                [],
-            )?
-        } else {
-            0
-        };
-        println!("Schedules       {schedules}");
     }
     match backups(path) {
         Ok(files) => match files.last() {
@@ -162,9 +158,6 @@ pub fn info(path: &Path) -> Result<()> {
 fn validate(db: &Connection) -> Result<()> {
     if !db.table_exists(None, "_log")? || !db.table_exists(None, "skills")? {
         return Err("expected a Walnut workspace".into());
-    }
-    if db.scalar::<i64>("PRAGMA user_version", [])? > store::SCHEMA_VERSION {
-        return Err("workspace requires a newer Walnut".into());
     }
     Ok(())
 }
@@ -183,6 +176,7 @@ pub fn replace(path: &Path, restore: Option<&str>) -> Result<()> {
         }
         db.execute_batch("BEGIN")?;
         validate(&db)?;
+        store::is_new(&db)?;
         if db.scalar::<String>("PRAGMA quick_check", [])? != "ok" {
             return Err("backup failed SQLite checks".into());
         }

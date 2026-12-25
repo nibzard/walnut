@@ -83,14 +83,8 @@ const MORE: &[(&str, &str)] = &[
     ("/watch task ID", "Follow a delegated task"),
     ("/cancel task ID", "Stop a task tree"),
     ("/results [ID]", "Read delegated results"),
-    ("/events", "Show published events"),
-    ("/subscribe NAME TOPIC", "Wake an agent on events"),
-    ("/facts", "Read current attributed facts"),
+    ("/events", "Show team events"),
     ("/evidence [ID]", "Inspect shared sources"),
-    ("/lessons", "Review past teams"),
-    ("/rate ID good|bad LESSON", "Rate a team budget"),
-    ("/drafts [ID]", "Inspect reusable queries"),
-    ("/learn ID NAME", "Save a reviewed draft as a skill"),
 ];
 
 type Family = Vec<((u64, u64), String)>;
@@ -1236,7 +1230,7 @@ impl Chat<'_> {
                     [] => {
                         Output::Table.show(
                             &self.db,
-                            "SELECT name AS Module,abi AS ABI,source_lang AS Lang,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
+                            "SELECT name AS Module,length(wasm) AS Bytes,substr(digest,1,12) AS Digest FROM _wasm_artifacts ORDER BY created DESC, name LIMIT 50",
                             [],
                         )?;
                         self.show_if_any("SELECT id AS Branch,label AS Label,state AS State,parent_turn AS Turn FROM _wasm_branches ORDER BY rowid DESC LIMIT 20")?;
@@ -1285,12 +1279,16 @@ impl Chat<'_> {
                 let changes: i64 = self
                     .db
                     .scalar("SELECT count(*) FROM _undo WHERE turn=?", [turn])?;
+                let files: String = self.db.scalar(
+                    "SELECT coalesce(', including local files: '||group_concat(DISTINCT root||'/'||file),'') FROM _local_edits WHERE turn=?",
+                    [turn],
+                )?;
                 if changes == 0 {
                     println!("  Nothing to undo.");
                 } else if local::with(|a| a.permissions.contains("yolo"))
                     || answer(
                         &format!(
-                            "  Undo {changes} SQLite and /workspace changes from turn {}? [Y/n/yolo] > ",
+                            "  Undo {changes} changes from turn {}{files}? [Y/n/yolo] > ",
                             turn.unwrap_or_default()
                         ),
                         &[],
@@ -1319,7 +1317,7 @@ impl Chat<'_> {
                     self.watch(job)?;
                 }
             }
-            (_, "/spawn" | "/assign" | "/wait" | "/send" | "/subscribe" | "/rate" | "/learn") => {
+            (_, "/spawn" | "/assign" | "/wait" | "/send") => {
                 self.team(command, value)?
             }
             (_, c)
@@ -1406,7 +1404,6 @@ impl Chat<'_> {
     }
 
     fn repl(&mut self) -> Result<bool> {
-        crate::schedule::install(&mut self.db)?;
         let mut last_job: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],

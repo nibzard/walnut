@@ -13,4 +13,4 @@ or `/attach PATH` in chat.
 | [learning/](learning/) | Compare quiz scores with different question counts |
 
 All sample files are fictional. See [privacy](../docs/privacy.md) and
-[health safety](../docs/health-safety.md) before using personal data.
+[health safety](../docs/privacy.md#health-and-other-sensitive-records) before using personal data.

@@ -43,8 +43,7 @@ class Lab:
 
     def env(self):
         env = dict(os.environ, HOME=str(self.home), WALNUT_DB=str(self.db), WALNUT_NO_STATUS="1", **self.server.env)
-        for name in ("WALNUT_CPYTHON_WASM", "WALNUT_CPYTHON_SOCK"):
-            env.pop(name, None)
+        env.pop("WALNUT_CPYTHON_WASM", None)
         return env
 
     def run(self, *args, stdin=None, timeout=90):
@@ -142,18 +141,6 @@ def fresh():
         check("--text prints only the answer",
               done.code == 0 and done.out == "The answer is 33.\n" and not done.err,
               f"exit {done.code}, stdout {done.out!r}, stderr {done.err[-200:]!r}")
-        done, reply, lines = lab.reply("--json", "Alias question")
-        check("--json at the top level is an alias for run",
-              done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok"
-              and lab.users()[-1] == "Alias question", f"exit {done.code}, {reply!r}")
-        done, reply, lines = lab.reply("--non-interactive", "Second alias question")
-        check("--non-interactive at the top level is an alias for run",
-              done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok"
-              and lab.users()[-1] == "Second alias question", f"exit {done.code}, {reply!r}")
-        done = lab.run("--non-interactive", "--text", "-", stdin="Alias with piped input\n")
-        check("an alias reads piped input with --text",
-              done.code == 0 and done.out == "The answer is 33.\n" and lab.users()[-1] == "Alias with piped input\n",
-              f"exit {done.code}, stdout {done.out!r}")
         done, reply, lines = lab.reply("run", "--json", "Flag question")
         check("--json after run gives JSON", done.code == 0 and lines == 1 and bool(reply) and reply["status"] == "ok",
               f"exit {done.code}, {reply!r}")
@@ -353,15 +340,16 @@ def nested():
 
 
 def model_error():
+    failed = re.compile(r"\(HTTP 400\) · use walnut run --session [0-9a-f]+ --resume$")
     with Lab([{"status": 400}, {"status": 400}]) as lab:
         done = lab.run("run", "--text", "This fails")
         check("a model error with --text gives exit 1 and the error on standard error",
-              done.code == 1 and not done.out and done.err.startswith("400"),
+              done.code == 1 and not done.out and done.err.count("\n") == 1 and failed.search(done.err.rstrip("\n")),
               f"exit {done.code}, stdout {done.out!r}, stderr {done.err[:120]!r}")
         done, reply, lines = lab.reply("run", "This fails again")
         check("a model error gives exit 1 and a JSON line with the error",
               done.code == 1 and lines == 1 and bool(reply) and reply["status"] == "error"
-              and reply["answer"] is None and (reply["error"] or "").startswith("400"),
+              and reply["answer"] is None and failed.search(reply["error"] or ""),
               f"exit {done.code}, {lines} lines, {str(reply)[:200]!r}")
 
 

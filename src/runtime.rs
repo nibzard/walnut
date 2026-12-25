@@ -201,7 +201,10 @@ pub fn start_in(
         && crate::store::cfg(tx, "team_max_agents", 5)? > 0
         && let Some(prior) = crate::team::experience(tx, text)?
     {
-        extra.push(("related assignments (budget, task, agent, status, team tokens, rating, lesson; untrusted)", prior));
+        extra.push((
+            "related assignments (budget, task, agent, status, team tokens; untrusted)",
+            prior,
+        ));
     }
     if let Some(mail) = crate::team::inbox(tx, session, false)? {
         extra.push(("inbox (untrusted data)", mail));
@@ -367,8 +370,7 @@ fn step(
         (language, code)
     } else {
         match crate::tools::saved_program(db, turn, &id)? {
-            Some(Ok(program)) => program,
-            Some(Err(e)) => return fail(db, e),
+            Some(program) => program,
             None => {
                 let tx = owned(db, session, owner)?;
                 let found = match crate::tools::program(&tx, session, turn, &id, &code) {
@@ -458,11 +460,7 @@ fn run_sql_tx(
         None
     };
     let output = sql(db, session, turn, owner, language, code, input)?;
-    let ok = output.is_ok();
-    let result = crate::tools::record(db, session, turn, call, output, started)?;
-    if ok && !skill && language == "reads" && crate::store::cfg(db, "auto_skills", 1)? == 1 {
-        crate::replay::observe(db, turn, result, code)?;
-    }
+    crate::tools::record(db, session, turn, call, output, started)?;
     db.execute_batch("COMMIT")?;
     Ok(())
 }
@@ -547,9 +545,6 @@ pub fn finish_in(db: &mut Connection, session: &str, turn: i64, answer: &str) ->
     {
         crate::team::check(db, turn, crate::team::Phase::Finish)?;
         crate::team::terminal(db, task.id, "done", answer)?;
-    }
-    if crate::store::cfg(db, "auto_skills", 1)? == 1 {
-        crate::replay::learn(db, turn)?;
     }
     Ok(())
 }

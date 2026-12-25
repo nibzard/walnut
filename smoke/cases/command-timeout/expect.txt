@@ -1,0 +1,12 @@
+default	error: command timed out after 1 seconds. Last output:
+started
+
+silent	error: command timed out after 1 seconds
+longer	Exit 0
+built
+
+host	"Exit 0\nbuilt\n"
+zero	error: use a timeout from 1 to 1800 seconds
+above	error: use a timeout from 1 to 1800 seconds
+text	error: use integer for timeout
+4

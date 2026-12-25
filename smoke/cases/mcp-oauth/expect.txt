@@ -29,14 +29,14 @@
 28	GET	/.well-known/oauth-authorization-server			NULL
 29	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
 31	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-1&code_verifier=...&resource=$URL%2Fres&client_secret=csec-1	NULL
-32	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-authorization_code
+32	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-authorization_code
 33	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
 34	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
 35	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
 36	POST	/mcp		{"jsonrpc":"2.0","id":4,"method":"prompts/list","params":{}}	Bearer at-authorization_code
 37	POST	/mcp		{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"review","arguments":{}}}	Bearer at-authorization_code
 38	DELETE	/mcp			Bearer at-authorization_code
-39	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-authorization_code
+39	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-authorization_code
 40	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
 41	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}	Bearer at-authorization_code
 42	DELETE	/mcp			Bearer at-authorization_code
@@ -44,7 +44,7 @@
 44	GET	/prm			NULL
 45	GET	/.well-known/oauth-authorization-server			NULL
 47	POST	/token		grant_type=authorization_code&code=%2F&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
-48	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-2
+48	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-2
 49	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-2
 50	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-2
 51	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-2
@@ -65,7 +65,7 @@
 69	GET	/.well-known/oauth-authorization-server			NULL
 70	GET	/.well-known/openid-configuration			NULL
 72	POST	/token		grant_type=authorization_code&code=c2&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fres	NULL
-73	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-authorization_code
+73	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-authorization_code
 74	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
 75	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
 76	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
@@ -83,7 +83,7 @@
 90	POST	/mcp		{}	NULL
 91	GET	/.well-known/oauth-authorization-server			NULL
 93	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=my%20id&code_verifier=...&resource=$URL%2Fmcp	NULL
-94	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-authorization_code
+94	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-authorization_code
 95	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
 96	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
 97	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code
@@ -95,7 +95,7 @@
 103	GET	/.well-known/oauth-authorization-server			NULL
 104	POST	/register		{"client_name":"walnut","redirect_uris":["$CALLBACK"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}	NULL
 106	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-5&code_verifier=...&resource=$URL%2Fres	NULL
-107	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-5
+107	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-5
 108	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-5
 109	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-5
 110	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-5
@@ -106,7 +106,7 @@
 115	GET	/.well-known/oauth-protected-resource			NULL
 116	GET	/.well-known/oauth-authorization-server			NULL
 118	POST	/token		grant_type=authorization_code&code=c1&redirect_uri=...&client_id=cid-5&code_verifier=...&resource=$URL%2Fmcp	NULL
-119	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.5.4"}}}	Bearer at-authorization_code
+119	POST	/mcp		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walnut","version":"0.6.1"}}}	Bearer at-authorization_code
 120	POST	/mcp		{"jsonrpc":"2.0","method":"notifications/initialized"}	Bearer at-authorization_code
 121	POST	/mcp		{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}	Bearer at-authorization_code
 122	POST	/mcp		{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}	Bearer at-authorization_code

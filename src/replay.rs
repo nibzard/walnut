@@ -1,9 +1,8 @@
 use crate::store::Query;
 use crate::{
-    Result, local,
+    Result,
     sandbox::{self, Binding, Policy},
     store,
-    wasm::compile::{compile_candidate, execute_artifact_cached},
 };
 use rusqlite::{
     Connection, OptionalExtension,
@@ -118,23 +117,6 @@ fn read(
         .timeout
         .min(deadline.saturating_duration_since(Instant::now()));
     sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)
-}
-
-fn accel_payload(
-    db: &mut Connection,
-    sql: Option<&str>,
-    input: &str,
-    p: Policy,
-    deadline: Instant,
-) -> Result<String> {
-    let Some(q) = sql else {
-        return Ok(input.to_owned());
-    };
-    let rows = read(db, q, None, p, deadline)?;
-    Ok(db.scalar(
-        "SELECT json_object('input', json(?1), 'rows', ?2)",
-        params![input, rows],
-    )?)
 }
 
 fn compute(
@@ -293,7 +275,6 @@ pub enum Evaluation {
         spec: String,
         schema: String,
         verification: Option<(i64, String)>,
-        wasm: Option<crate::wasm::compile::CompiledArtifact>,
         candidate: Candidate,
     },
 }
@@ -388,63 +369,30 @@ pub fn evaluate(source: &Connection, args: &str) -> Result<Evaluation> {
     if proposal.is_some() && (outputs.len() as i64) < minimum {
         return Err(format!("use examples with at least {minimum} different outputs").into());
     }
-    let wasm = if proposal.is_some() && !used.get() && !crate::mcp::calls(&candidate.code) {
-        (|| -> Result<_> {
-            let Some(artifact) = compile_candidate(&candidate.language, &candidate.code)? else {
-                return Ok(None);
-            };
-            let p = policy(&db)?;
-            for ((_, input, _), expected) in cases.iter().zip(&cached_expected) {
-                let rows_out = artifact
-                    .sql
-                    .as_deref()
-                    .map(|sql| read(&mut db, sql, None, p, deadline.get()))
-                    .transpose()?;
-                if !matches!(
-                    execute_artifact_cached(
-                        &artifact.wasm,
-                        artifact.sql.as_deref(),
-                        artifact.has_filter,
-                        rows_out.as_deref(),
-                        input
-                    ),
-                    Ok(ref out) if out == expected
-                ) {
-                    return Ok(None);
-                }
-            }
-            Ok(Some(artifact))
-        })()?
-    } else {
-        None
-    };
     Ok(Evaluation::Checked {
         spec,
         schema: hash,
         verification: proposal.map(|id| (id, args.to_owned())),
-        wasm,
         candidate,
     })
 }
 
 impl Evaluation {
     pub fn save(self, db: &Connection, turn: i64, started: Instant) -> Result<String> {
-        let (spec, hash, verification, wasm, c) = match self {
+        let (spec, hash, verification, c) = match self {
             Self::Output(output) => return Ok(output),
             Self::Checked {
                 spec,
                 schema,
                 verification,
-                wasm,
                 candidate,
-            } => (spec, schema, verification, wasm, candidate),
+            } => (spec, schema, verification, candidate),
         };
         if schema(db)? != hash || store::cfg(db, "auto_skills", 1)? == 0 {
             return Err("workspace changed, repeat evaluation".into());
         }
         if db.scalar::<bool>(
             "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=?1
-             UNION ALL SELECT 1 FROM _specializations WHERE skill=?1
              UNION ALL SELECT 1 FROM _proposals WHERE skill=?1 AND verified IS NOT NULL)",
             [&c.skill],
         )? {
@@ -464,10 +412,6 @@ impl Evaluation {
             {
                 return Err("proposal changed, repeat evaluation".into());
             }
-            if let Some(artifact) = wasm {
-                let _ =
-                    crate::wasm::compile::save_artifact(db, &c.skill, &c.code, &hash, &artifact);
-            }
             Ok(format!("Verified skill {}", c.skill))
         } else {
             db.execute(
@@ -483,94 +427,6 @@ impl Evaluation {
     }
 }
 
-pub fn accelerate_skill(
-    source: &Connection,
-    skill: &str,
-    language: &str,
-    code: &str,
-    sql: Option<&str>,
-    compiled: Option<crate::wasm::compile::CompiledArtifact>,
-) -> Result<String> {
-    if !matches!(language, "wat" | "wasm" | "rust") {
-        return Err("synthesize accelerator in wat, wasm, or rust".into());
-    }
-    let hash = schema(source)?;
-    let (skill_lang, skill_code): (String, String) = source
-        .tuple(
-            "SELECT section, body FROM skills WHERE skill=? AND section IN ('reads','sql','python','lua','wat','wasm') LIMIT 1",
-            [skill],
-        )
-        .optional()?
-        .ok_or("unknown verified skill")?;
-    if crate::mcp::calls(&skill_code) {
-        return Err("skills that call MCP tools need live data and cannot be accelerated".into());
-    }
-    let (spec, holdout): (String, Option<String>) = source
-        .tuple(
-            "SELECT spec, holdout FROM _proposals WHERE skill=? AND verified IS NOT NULL AND schema_hash=? ORDER BY id DESC LIMIT 1",
-            params![skill, hash],
-        )
-        .optional()?
-        .ok_or("skill must be verified on the current workspace schema before acceleration")?;
-    let Some(artifact) = (match compiled {
-        Some(artifact) => Some(artifact),
-        None => compile_candidate(language, code)?,
-    }) else {
-        return Err(format!("could not compile {language} accelerator for {skill}").into());
-    };
-    let deadline = Cell::new(Instant::now() + Duration::from_secs(15));
-    let mut db = snapshot(source)?;
-    let cases = db.tuples::<(i64, String, bool)>(
-        include_str!("../sql/cases.sql"),
-        params![spec, holdout.as_deref()],
-    )?;
-    if cases.is_empty() {
-        return Err("missing verification cases for skill".into());
-    }
-    let p = policy(&db)?;
-    for (i, (_, input, _)) in cases.iter().enumerate() {
-        let expected = compute(
-            &mut db,
-            &skill_lang,
-            &skill_code,
-            Some(input),
-            &deadline,
-            &Mcp::Recorded(0, String::new()),
-            &Cell::new(false),
-        )?;
-        let payload = accel_payload(&mut db, sql, input, p, deadline.get())?;
-        let actual = crate::wasm::run_pure_json(&artifact.wasm, "run", &payload)
-            .map_err(|e| format!("WASM accelerator failed parity case {}: {e}", i + 1))?;
-        if actual != expected {
-            return Err(format!(
-                "WASM accelerator parity mismatch on case {}: got {actual}, expected {expected}",
-                i + 1
-            )
-            .into());
-        }
-    }
-    let stored_source = match sql {
-        Some(q) => source.scalar::<String>(
-            "SELECT json_object('sql', ?1, 'code', ?2)",
-            params![q, code],
-        )?,
-        None => code.to_string(),
-    };
-    let accel_lang = format!("accel-{language}");
-    let skill_sha = crate::sha256(&skill_code);
-    let digest = crate::wasm::compile::save_entry(
-        source,
-        skill,
-        "udf-json-v1",
-        &accel_lang,
-        &skill_sha,
-        Some(&stored_source),
-        &hash,
-        &artifact.wasm,
-    )?;
-    Ok(format!("accelerated {skill} ({accel_lang}) -> {digest}"))
-}
-
 pub fn execute(
     db: &mut Connection,
     session: &str,
@@ -580,8 +436,8 @@ pub fn execute(
 ) -> Result<String> {
     db.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
-        let (skill, lang, code, input, hash): (String, String, String, String, String) = db.tuple(
-            "SELECT r.skill,r.language,r.code,b.input,p.schema_hash FROM _bindings b
+        let (lang, code, input, hash): (String, String, String, String) = db.tuple(
+            "SELECT r.language,r.code,b.input,p.schema_hash FROM _bindings b
              JOIN _skill_runs r USING(turn,call_id) JOIN _proposals p ON p.id=b.proposal
              WHERE b.turn=? AND b.call_id=?",
             params![turn, id],
@@ -590,58 +446,6 @@ pub fn execute(
             return Err("stale verified skill".into());
         }
         let deadline = Cell::new(Instant::now() + Duration::from_secs(10));
-        let source_sha = crate::sha256(&code);
-        let compiled: Option<(Vec<u8>, String, Option<String>)> = db
-            .tuple(
-                "SELECT wasm, source_lang, source FROM _wasm_artifacts
-                 WHERE name=? AND schema_hash=? AND source_sha256=?",
-                params![skill, hash, source_sha],
-            )
-            .optional()?;
-        if let Some((wasm, source_lang, stored_source)) =
-            compiled.filter(|_| !crate::mcp::calls(&code))
-        {
-            if source_lang.starts_with("accel-") {
-                let sql_opt = stored_source
-                    .as_deref()
-                    .and_then(|s| crate::store::json_text(db, s, "$.sql").ok().flatten());
-                let payload = match sql_opt.as_deref() {
-                    Some(q) => {
-                        let p = policy(db)?;
-                        accel_payload(db, Some(q), &input, p, deadline.get()).ok()
-                    }
-                    None => Some(input.clone()),
-                };
-                if let Some(p) = payload
-                    && let Ok(out) = crate::wasm::run_pure_json(&wasm, "run", &p)
-                {
-                    return Ok(out);
-                }
-            } else {
-                let plan = if source_lang == "python-tier2" {
-                    crate::wasm::compile::parse_python_sql_tier2(&code)
-                } else {
-                    None
-                };
-                let has_filter = plan
-                    .as_ref()
-                    .is_some_and(crate::wasm::compile::Tier2Plan::has_filter);
-                let sql = plan.as_ref().map(|p| p.sql.as_str());
-                let rows_out = match sql {
-                    Some(q) => Some(read(db, q, None, policy(db)?, deadline.get())?),
-                    None => None,
-                };
-                if let Ok(out) = crate::wasm::compile::execute_artifact_cached(
-                    &wasm,
-                    sql,
-                    has_filter,
-                    rows_out.as_deref(),
-                    &input,
-                ) {
-                    return Ok(out);
-                }
-            }
-        }
         let mcp = Mcp::Live {
             session,
             owner,
@@ -662,155 +466,4 @@ pub fn execute(
         db.execute_batch("ROLLBACK")?;
     }
     result
-}
-
-pub fn query(db: &mut Connection, sql: &str, value: Option<i64>) -> Result<String> {
-    let p = policy(db)?;
-    let deadline = Instant::now() + p.timeout;
-    read(db, sql, value.map(Binding::Integer), p, deadline)
-}
-
-pub fn observe(db: &Connection, turn: i64, result: i64, query: &str) -> Result<()> {
-    let sql = query.trim();
-    let sql = sql.strip_suffix(';').unwrap_or(sql);
-    static DRAFT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?is)^select\b.*\bfrom\s+[a-zA-Z]").unwrap()
-    });
-    if sql.chars().count() > 4000
-        || [";", "'", "\"", "--", "/*"].iter().any(|m| sql.contains(m))
-        || !DRAFT.is_match(sql)
-    {
-        return Ok(());
-    }
-    let draft: i64 = db.scalar(
-        "INSERT INTO _team_drafts(turn,result,query) VALUES (?,?,?)
-         ON CONFLICT(query) DO UPDATE SET result=excluded.result,turn=excluded.turn RETURNING id",
-        params![turn, result, sql],
-    )?;
-    db.execute(
-        "INSERT OR IGNORE INTO _team_reuse VALUES (?,?)",
-        [draft, turn],
-    )?;
-    static POLICY_REGEX: std::sync::Mutex<Option<(String, Option<regex::Regex>)>> =
-        std::sync::Mutex::new(None);
-    let pattern: Option<String> = db.scalar("SELECT pattern FROM _learning_policy", [])?;
-    let rule = pattern.and_then(|pattern| {
-        let mut cache = crate::store::lock(&POLICY_REGEX);
-        if let Some((cached, compiled)) = cache.as_ref()
-            && *cached == pattern
-        {
-            return compiled.clone();
-        }
-        let compiled = regex::RegexBuilder::new(&pattern)
-            .size_limit(1 << 20)
-            .build()
-            .ok();
-        *cache = Some((pattern, compiled.clone()));
-        compiled
-    });
-    if let Some(rule) = rule
-        && let Some(c) = rule.captures(sql)
-        && let (Some(table), Some(number)) = (c.get(1), c.get(2))
-        && sql[number.end()..].trim().is_empty()
-        && let Ok(value) = number.as_str().parse::<i64>()
-    {
-        let prefix = sql[..number.start()]
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        db.execute(
-            "INSERT OR REPLACE INTO _read_examples SELECT ?,?,?,?,name,sql FROM sqlite_schema
-             WHERE name=? COLLATE NOCASE AND type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'",
-            params![
-                draft,
-                turn,
-                format!("{prefix} :value"),
-                value,
-                table.as_str()
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-fn finished(text: &str) -> String {
-    text.replace("{finished}", include_str!("../sql/finished.sql"))
-}
-
-pub fn learn(db: &mut Connection, turn: i64) -> Result<()> {
-    db.execute(include_str!("../sql/retire.sql"), [])?;
-    let pair: Option<(String, String, String, i64, i64, String, i64, String, i64)> = db
-        .tuple(&finished(include_str!("../sql/examples.sql")), [turn])
-        .optional()?;
-    if let Some((template, source, ddl, first, second, original, a, other, b)) = pair {
-        let digest = crate::sha256(format!("{template}\0{ddl}"));
-        let base = format!("{}-filter-{digest:.12}", local::clip(&source, 30));
-        let name: String = db.scalar(include_str!("../sql/available.sql"), [base])?;
-        let fresh = [0, 1, -1].into_iter().find(|v| *v != a && *v != b).unwrap();
-        let prefix = original
-            .trim_end()
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .trim_end_matches('-');
-        let alternate = format!("{prefix}{fresh}");
-        let start = Instant::now();
-        let deadline = start + Duration::from_millis(200);
-        let p = policy(db)?;
-        let matches = [(original, a), (other, b), (alternate, fresh)]
-            .into_iter()
-            .all(|(query, value)| {
-                let expected = read(db, &query, None, p, deadline);
-                let actual = read(db, &template, Some(Binding::Integer(value)), p, deadline);
-                matches!((expected,actual),(Ok(x),Ok(y)) if x==y)
-            });
-        if matches {
-            db.execute(
-                "INSERT INTO skills VALUES (?1,'reads',?2),(?1,'description',?3)",
-                params![
-                    name,
-                    template,
-                    format!("Append one integer to the skill name for :value. {template}")
-                ],
-            )?;
-            db.execute(
-                "INSERT INTO _specializations VALUES(?,?,?,?,?,?,?,3,?,NULL)",
-                params![
-                    name,
-                    template,
-                    source,
-                    ddl,
-                    first,
-                    second,
-                    turn,
-                    start.elapsed().as_secs_f64()
-                ],
-            )?;
-            db.execute(
-                "UPDATE _team_drafts SET promoted=? WHERE id IN
-                 (SELECT draft FROM _read_examples WHERE template=? AND ddl=?) AND promoted IS NULL",
-                params![name,template,ddl],
-            )?;
-        }
-    }
-    static FROM: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bfrom\s+([a-z][a-z0-9_]*)").unwrap());
-    let drafts =
-        db.tuples::<(i64, String)>(&finished(include_str!("../sql/repeated.sql")), [turn])?;
-    for (id, query) in drafts {
-        let Some(table) = FROM.captures(&query).map(|c| c[1].to_lowercase()) else {
-            continue;
-        };
-        let name = format!(
-            "{}-query-{:.12}",
-            local::clip(&table, 30),
-            crate::sha256(&query)
-        );
-        if db.execute(
-            "INSERT INTO skills SELECT ?1,'reads',?2 WHERE NOT EXISTS(SELECT 1 FROM skills WHERE skill=?1)",
-            params![name,query],
-        )?==1 {
-            db.execute("UPDATE _team_drafts SET promoted=? WHERE id=?",params![name,id])?;
-        }
-    }
-    db.execute(include_str!("../sql/query-checks.sql"), [turn])?;
-    Ok(())
 }

@@ -64,7 +64,7 @@
   {
    "args": [
     "sql",
-    "UPDATE _wakeup_retries SET retry_at=0"
+    "UPDATE _log SET at=at-200 WHERE kind='error'"
    ]
   },
   {
@@ -77,7 +77,7 @@
   {
    "args": [
     "sql",
-    "UPDATE _wakeup_retries SET retry_at=0"
+    "UPDATE _log SET at=at-200 WHERE kind='error'"
    ]
   },
   {
@@ -100,7 +100,7 @@
   {
    "args": [
     "sql",
-    "CREATE TABLE stopped AS SELECT attempts, retry_at IS NULL AS stopped, json_array_length(json_group_array(1)) AS rows FROM _wakeup_retries"
+    "CREATE TABLE stopped AS SELECT count(*) AS attempts, (SELECT count(*) FROM _wakeups) AS waiting FROM _log WHERE kind='error'"
    ]
   },
   {

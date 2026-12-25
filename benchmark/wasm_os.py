@@ -130,88 +130,6 @@ def bench_effects_and_branch(binary, root):
     )
 
 
-def bench_tier2_squares(binary, root):
-    with serve() as server:
-        try:
-            db_path = Path(root) / "tier2.db"
-            env = dict(
-                os.environ,
-                WALNUT_DB=str(db_path),
-                OPENAI_API_KEY="offline",
-                OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
-            )
-            run_cmd(binary, env, "config", "auto_skills", "2")
-            run_cmd(binary, env, "config", "route", "0")
-            run_cmd(binary, env, "config", "luna_review", "0")
-            con = sqlite3.connect(db_path)
-            con.execute("CREATE TABLE claims(region TEXT, cents INTEGER)")
-            rows = [("west", 10), ("east", 25), ("west", 40), ("west", 60), ("east", 80)]
-            con.executemany("INSERT INTO claims VALUES(?,?)", rows)
-            con.commit()
-
-            def turn(lang, code):
-                server.replies.append(dict(exec=dict(language=lang, code=code)))
-                dt, out = run_cmd(binary, env, "run", "Compute squares")
-                res = json.loads(out)
-                row = con.execute(
-                    "SELECT id, body->>'output' FROM _log WHERE turn=? AND kind='result'",
-                    [res["turn"]],
-                ).fetchone()
-                return dt, row[0], row[1]
-
-            src = "host('reads', {'code':'SELECT cents FROM claims ORDER BY rowid'}).splitlines()[1:]"
-            python_times = []
-            examples = []
-            for n in (10, 55):
-                dt, rid, out = turn(
-                    "python", f"sum(int(x)**2 for x in {src} if int(x)>{n})"
-                )
-                assert out == str(sum(c * c for _, c in rows if c > n))
-                python_times.append(dt)
-                examples.append([rid, n])
-            cand = dict(
-                skill="claims-squares",
-                language="python",
-                description="Sum squared cents above threshold",
-                code=f"sum(int(x)**2 for x in {src} if int(x)>value)",
-                cases=examples,
-            )
-            _, _, p_out = turn("python", f"request('replay', {cand!r})")
-            assert "Proposal 1 saved" in p_out
-            _, rid_hold, out_hold = turn(
-                "python", f"sum(int(x)**2 for x in {src} if int(x)>40)"
-            )
-            assert out_hold == str(sum(c * c for _, c in rows if c > 40))
-            _, _, v_out = turn(
-                "python",
-                f"request('replay', {dict(proposal=1, cases=[[rid_hold, 40]])!r})",
-            )
-            assert v_out == "Verified skill claims-squares"
-            art = con.execute(
-                "SELECT source_lang, length(wasm) FROM _wasm_artifacts WHERE name='claims-squares'"
-            ).fetchone()
-            assert art and art[0] == "python-tier2"
-
-            rows.extend([("west", 35), ("east", 100)])
-            con.executemany("INSERT INTO claims VALUES(?,?)", [("west", 35), ("east", 100)])
-            con.commit()
-            wasm_times = []
-            for n in (10, 25, 35, 50, 75, 90):
-                dt, _, out = turn("skill", f"claims-squares {n}")
-                expected = str(sum(c * c for _, c in rows if c > n))
-                assert out == expected, f"mismatch for {n}: {out} != {expected}"
-                wasm_times.append(dt)
-            con.close()
-            return dict(
-                tier2_compiled_bytes=art[1],
-                python_avg_turn_seconds=round(sum(python_times) / len(python_times), 4),
-                tier2_wasm_avg_turn_seconds=round(sum(wasm_times) / len(wasm_times), 4),
-                parity_reuses=f"{len(wasm_times)}/{len(wasm_times)}",
-            )
-        finally:
-            server.shutdown()
-
-
 def bench_cpython_wasi(binary, root):
     db_path = Path(root) / "cpython.db"
     env = dict(os.environ, WALNUT_DB=str(db_path))
@@ -251,7 +169,6 @@ def main():
         report = dict(
             udf_vtab=bench_udf_and_vtab(args.binary, root),
             effects_branch=bench_effects_and_branch(args.binary, root),
-            tier2_futamura=bench_tier2_squares(args.binary, root),
         )
         try:
             report["cpython_wasi"] = bench_cpython_wasi(args.binary, root)

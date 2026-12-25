@@ -1,12 +1,11 @@
-Count the claims above 150 cents.	["route","model","result","model","end"]	2
-Count the claims above 250 cents.	["route","model","result","model","end"]	1
+Count the claims above 150 cents.	["result","end"]	2
+Count the claims above 250 cents.	["result","end"]	1
+Count the claims above 350 cents.	["result","end"]	0
 Count the claims above 180 cents.	["decision","error","decision","direct","result","end"]	[1] n
 2
-16	answered	claims-filter-6f9de00851b9	180	NULL	NULL
-2	["model","model"]
-9	["model","model"]
-16	["luna:direct-match","luna:direct-fit"]
-16	internal:direct	claims-filter-6f9de00851b9	NULL	1	1
-16	skill	claims-filter-6f9de00851b9 180	claims-filter-6f9de00851b9	180	[1] n
+11	answered	claims-above	180	NULL	NULL
+11	["luna:direct-match","luna:direct-fit"]
+11	internal:direct	claims-above	NULL	1	1
+11	skill	claims-above 180	claims-above	180	[1] n
 2	1
-7
+3

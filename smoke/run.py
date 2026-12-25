@@ -40,8 +40,8 @@ def runtime():
 RUNTIME = runtime()
 
 
-def connect(path):
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+def connect(path, mode="ro"):
+    con = sqlite3.connect(f"file:{path}?mode={mode}", uri=True)
     con.create_function("walnut_sha256", 1, lambda v: None if v is None else hashlib.sha256(
         v if isinstance(v, bytes) else str(v).encode()).hexdigest(), deterministic=True)
     return con
@@ -61,29 +61,6 @@ def rows(path, sql, requests, routes=(), url=""):
         return "\n".join(out) + "\n"
     finally:
         con.close()
-
-
-def layout(path, skip=()):
-    con = connect(path)
-    try:
-        out = [f"user_version {con.execute('PRAGMA user_version').fetchone()[0]}"]
-        for kind, name in con.execute("SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"):
-            if name in skip:
-                continue
-            out.append(f"{kind} {name}")
-            if kind in ("table", "view"):
-                for col in con.execute("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_xinfo(?) ORDER BY name", [name]):
-                    out.append(f"  {name}.{col[0]} {col[1]} notnull={col[2]} default={col[3]} pk={col[4]}")
-        return "\n".join(out) + "\n"
-    finally:
-        con.close()
-
-
-def fresh_layout(binary, tmp):
-    db = Path(tmp) / "fresh.db"
-    subprocess.run([binary, "sql", "select 1"], env=dict(os.environ, WALNUT_DB=str(db), HOME=tmp), cwd=tmp,
-                   check=True, capture_output=True, timeout=120)
-    return layout(db)
 
 
 def fill(value, marks):
@@ -176,9 +153,11 @@ def run_case(binary, case_dir, out_dir):
             shutil.copytree(case_dir / "files", work)
         else:
             work.mkdir()
+        for name, statements in case.get("databases", {}).items():
+            con = sqlite3.connect(work / name)
+            con.executescript(statements)
+            con.close()
         db = Path(tmp) / "workspace.db"
-        if case.get("workspace"):
-            shutil.copyfile(ROOT / "fixtures" / case["workspace"], db)
         log = []
         with serve() as provider:
             marks = {"$BINARY": binary, "$URL": provider.url}
@@ -199,9 +178,6 @@ def run_case(binary, case_dir, out_dir):
                     env.pop("WALNUT_CPYTHON_WASM", None)
                 else:
                     env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
-            if case.get("daemon"):
-                env["WALNUT_CPYTHON_DAEMON"] = "1"
-                env["WALNUT_CPYTHON_SOCK"] = str(Path(tmp) / "daemon.sock")
 
             def walnut(*args, status=0, interrupt=False, reply=None, error=None, consent=None):
                 command = [binary, *selected, *args]
@@ -237,7 +213,7 @@ def run_case(binary, case_dir, out_dir):
             for key, value in {**DEFAULT_CONFIG, **case.get("config", {})}.items():
                 walnut("config", key, str(value))
             if case.get("setup"):
-                con = sqlite3.connect(db)
+                con = connect(db, "rw")
                 con.executescript(fill(case["setup"], marks))
                 con.commit()
                 con.close()
@@ -282,11 +258,6 @@ def run_case(binary, case_dir, out_dir):
                     raise RuntimeError(f"files beside the workspace differ from {case['files']}: {left}")
             routes = visits_of(provider.visits, provider.url)
             actual = rows(db, (case_dir / "expect.sql").read_text(), provider.requests, routes, provider.url)
-            if case.get("same_layout_as_new"):
-                upgraded, new = layout(db, case.get("extra_tables", [])), fresh_layout(binary, tmp)
-                if upgraded != new:
-                    diff = "".join(difflib.unified_diff(new.splitlines(True), upgraded.splitlines(True), "new", "upgraded"))
-                    raise RuntimeError(f"upgraded layout differs from a new workspace\n{diff}")
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "requests.json").write_text(json.dumps(provider.requests, indent=1))
         (out_dir / "commands.json").write_text(json.dumps(log, indent=1))

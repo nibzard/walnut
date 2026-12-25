@@ -4,4 +4,4 @@ SELECT t.turn,json_group_array(u.kind ORDER BY u.id) FROM _usage_turns t JOIN _u
 SELECT turn,call_id,skill,usage_id,result_id IS NOT NULL,ok FROM _skill_runs ORDER BY turn,call_id;
 SELECT turn,language,code,skill,input,output,ok FROM _executions WHERE skill IS NOT NULL ORDER BY id;
 SELECT json_array_length(walnut_requests());
-SELECT k.skill,k.schema_hash=(SELECT digest FROM _replay_schema) FROM _query_checks k;
+SELECT skill,language IS NOT NULL,schema_hash=(SELECT digest FROM _replay_schema) FROM _verified_programs;

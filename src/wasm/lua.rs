@@ -1,30 +1,19 @@
 use crate::Result;
-#[cfg(feature = "lua")]
 use crate::wasm::{
     DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi, configure_deadline,
     engine,
     runtime::{Kernel, link_effect},
 };
 use rusqlite::Connection;
-#[cfg(feature = "lua")]
-use std::{
-    cell::RefCell,
-    sync::LazyLock,
-    time::{Duration, Instant},
-};
-#[cfg(feature = "lua")]
+use std::{cell::RefCell, sync::LazyLock, time::Duration};
 use wasmtime::{
     Caller, Extern, Func, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
-#[cfg(feature = "lua")]
 use wasmtime_wasi::WasiCtxBuilder;
-#[cfg(feature = "lua")]
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 
-#[cfg(feature = "lua")]
 pub const LUA_WASM: &[u8] = include_bytes!("../../wasm/lua/lua.wasm");
 
-#[cfg(feature = "lua")]
 fn load_lua_module() -> Module {
     if let Some(dir) =
         std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache/walnut"))
@@ -52,7 +41,6 @@ fn load_lua_module() -> Module {
     Module::new(engine(), LUA_WASM).expect("embedded lua.wasm")
 }
 
-#[cfg(feature = "lua")]
 const LUA_EH_WAT: &[u8] = br#"(module
   (type $cb_t (func (param i32 i32 i32)))
   (table $cbs 1 funcref)
@@ -73,16 +61,13 @@ const LUA_EH_WAT: &[u8] = br#"(module
         (then (throw $lua_exn (local.get $caught))))))
 )"#;
 
-#[cfg(feature = "lua")]
 static LUA_EH_MODULE: LazyLock<Module> = LazyLock::new(|| {
     let wasm = wat::parse_bytes(LUA_EH_WAT).expect("parse lua eh wat");
     Module::new(engine(), &wasm).expect("compile lua eh module")
 });
 
-#[cfg(feature = "lua")]
 static LUA_MODULE: LazyLock<Module> = LazyLock::new(load_lua_module);
 
-#[cfg(feature = "lua")]
 static LUA_LINKER: LazyLock<Linker<LuaHostState>> = LazyLock::new(|| {
     let mut linker: Linker<LuaHostState> = Linker::new(engine());
     p1::add_to_linker_sync(&mut linker, |s| &mut s.wasi).expect("wasi p1 linker");
@@ -90,38 +75,20 @@ static LUA_LINKER: LazyLock<Linker<LuaHostState>> = LazyLock::new(|| {
     linker
 });
 
-#[cfg(feature = "lua")]
 struct LuaHostState {
     limits: StoreLimits,
     wasi: WasiP1Ctx,
     kernel: RefCell<Kernel>,
 }
 
-#[cfg(feature = "lua")]
 unsafe impl Send for LuaHostState {}
 
-#[cfg_attr(not(feature = "benchmark"), allow(dead_code))]
-pub struct LuaRunMetrics {
-    pub output: String,
-    pub fuel_used: u64,
-    pub peak_memory_bytes: usize,
-    pub instantiate_ns: u64,
-    pub exec_ns: u64,
-}
-
-#[cfg(feature = "lua")]
-#[cfg_attr(not(feature = "benchmark"), allow(dead_code))]
-pub fn warm_module() {
+fn warm_module() {
     LazyLock::force(&LUA_EH_MODULE);
     LazyLock::force(&LUA_MODULE);
     LazyLock::force(&LUA_LINKER);
 }
 
-#[cfg(not(feature = "lua"))]
-#[cfg_attr(not(feature = "benchmark"), allow(dead_code))]
-pub fn warm_module() {}
-
-#[cfg(feature = "lua")]
 fn instantiate_lua<T: 'static>(store: &mut Store<T>, linker: &Linker<T>) -> Result<Instance> {
     let eh_instance = Instance::new(&mut *store, &LUA_EH_MODULE, &[])
         .map_err(|e| format!("Lua EH instantiate failed: {e:#}"))?;
@@ -149,13 +116,12 @@ fn instantiate_lua<T: 'static>(store: &mut Store<T>, linker: &Linker<T>) -> Resu
     Ok(instance)
 }
 
-#[cfg(feature = "lua")]
 fn invoke_lua<T>(
     store: &mut Store<T>,
     instance: &Instance,
     code: &str,
     input_json: Option<&str>,
-) -> Result<(String, usize)> {
+) -> Result<String> {
     let memory = instance
         .get_memory(&mut *store, "memory")
         .ok_or("Lua WASM missing exported memory")?;
@@ -180,9 +146,8 @@ fn invoke_lua<T>(
         run,
         payload.as_bytes(),
     );
-    let peak_memory_bytes = memory.data_size(&*store);
     match call_res {
-        Ok(output) => Ok((output, peak_memory_bytes)),
+        Ok(output) => Ok(output),
         Err(err) => {
             if let (Ok(ptr_fn), Ok(len_fn)) = (
                 instance.get_typed_func::<(), i32>(&mut *store, "last_error_ptr"),
@@ -204,8 +169,7 @@ fn invoke_lua<T>(
     }
 }
 
-#[cfg(feature = "lua")]
-pub fn run_lua_measured(
+pub fn run_lua(
     db: &mut Connection,
     session: &str,
     turn: i64,
@@ -214,7 +178,7 @@ pub fn run_lua_measured(
     code: &str,
     input_json: Option<&str>,
     replay_only: bool,
-) -> Result<LuaRunMetrics> {
+) -> Result<String> {
     let kernel = Kernel::new(db, session, turn, owner, call_id, replay_only, DEFAULT_FUEL)?;
     let wasi = WasiCtxBuilder::new().build_p1();
     let state = LuaHostState {
@@ -231,39 +195,10 @@ pub fn run_lua_measured(
     store.set_fuel(DEFAULT_FUEL)?;
     configure_deadline(&mut store, Duration::from_secs(30));
 
-    let t_inst = Instant::now();
     let instance = instantiate_lua(&mut store, &LUA_LINKER)?;
-    let instantiate_ns = t_inst.elapsed().as_nanos() as u64;
-
-    let t_exec = Instant::now();
-    let (output, peak_memory_bytes) = invoke_lua(&mut store, &instance, code, input_json)?;
-    let exec_ns = t_exec.elapsed().as_nanos() as u64;
-    let fuel_used = DEFAULT_FUEL.saturating_sub(store.get_fuel().unwrap_or(0));
-
-    Ok(LuaRunMetrics {
-        output,
-        fuel_used,
-        peak_memory_bytes,
-        instantiate_ns,
-        exec_ns,
-    })
+    invoke_lua(&mut store, &instance, code, input_json)
 }
 
-#[cfg(not(feature = "lua"))]
-pub fn run_lua_measured(
-    _db: &mut Connection,
-    _session: &str,
-    _turn: i64,
-    _owner: &str,
-    _call_id: &str,
-    _code: &str,
-    _input_json: Option<&str>,
-    _replay_only: bool,
-) -> Result<LuaRunMetrics> {
-    Err("walnut was built without the lua feature".into())
-}
-
-#[cfg(feature = "lua")]
 struct LuaReplayState {
     limits: StoreLimits,
     wasi: WasiP1Ctx,
@@ -274,10 +209,8 @@ struct LuaReplayState {
     replay_error: Option<String>,
 }
 
-#[cfg(feature = "lua")]
 unsafe impl Send for LuaReplayState {}
 
-#[cfg(feature = "lua")]
 pub fn run_replay(
     db: &mut Connection,
     code: &str,
@@ -376,7 +309,7 @@ pub fn run_replay(
         },
     )?;
     let instance = instantiate_lua(&mut store, &linker)?;
-    let (output, _) = match invoke_lua(&mut store, &instance, code, input_json) {
+    let output = match invoke_lua(&mut store, &instance, code, input_json) {
         Ok(out) => out,
         Err(err) => {
             if let Some(msg) = store.data_mut().replay_error.take() {
@@ -391,42 +324,6 @@ pub fn run_replay(
     Ok(output)
 }
 
-#[cfg(not(feature = "lua"))]
-pub fn run_replay(
-    _db: &mut Connection,
-    _code: &str,
-    _input_json: Option<&str>,
-    _max_chars: usize,
-    _timeout: std::time::Duration,
-    _effect: impl FnMut(&mut Connection, &str) -> Result<String>,
-) -> Result<String> {
-    Err("walnut was built without the lua feature".into())
-}
-
-pub fn run_lua(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    call_id: &str,
-    code: &str,
-    input_json: Option<&str>,
-    replay_only: bool,
-) -> Result<String> {
-    Ok(run_lua_measured(
-        db,
-        session,
-        turn,
-        owner,
-        call_id,
-        code,
-        input_json,
-        replay_only,
-    )?
-    .output)
-}
-
-#[cfg(feature = "lua")]
 fn map_effect(conn: &mut Connection, request: &str, budget: usize) -> Result<String> {
     use crate::store::Query;
     let kind: Option<String> = conn.scalar("SELECT ?1->>'kind'", [request])?;
@@ -440,7 +337,6 @@ fn map_effect(conn: &mut Connection, request: &str, budget: usize) -> Result<Str
     }
 }
 
-#[cfg(feature = "lua")]
 fn open_map_ro(path: &str) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
@@ -452,7 +348,6 @@ fn open_map_ro(path: &str) -> Result<Connection> {
     Ok(conn)
 }
 
-#[cfg(feature = "lua")]
 pub fn run_map(
     db: &mut Connection,
     code: &str,
@@ -549,14 +444,4 @@ pub fn run_map(
         .into_iter()
         .map(|slot| slot.unwrap_or_else(|| Err("actor did not run".into())))
         .collect())
-}
-
-#[cfg(not(feature = "lua"))]
-pub fn run_map(
-    _db: &mut Connection,
-    _code: &str,
-    _inputs: &[String],
-    _workers: usize,
-) -> Result<Vec<std::result::Result<String, String>>> {
-    Err("walnut was built without the lua feature".into())
 }

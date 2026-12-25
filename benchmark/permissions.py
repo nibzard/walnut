@@ -105,7 +105,7 @@ class Lab:
         env = dict(PATH=os.environ.get("PATH", os.defpath), LANG="C.UTF-8", HOME=str(self.home), WALNUT_DB=str(self.db),
                    WALNUT_NO_STATUS="1", **self.server.env)
         if self.python:
-            env.update(WALNUT_CPYTHON_WASM=str(RUNTIME), WALNUT_CPYTHON_SOCK=str(self.tmp / "python.sock"), WALNUT_CPYTHON_DAEMON="0")
+            env.update(WALNUT_CPYTHON_WASM=str(RUNTIME))
         env.update(extra)
         return env
 
@@ -245,7 +245,6 @@ def delivery():
         ("an outbox insert in SQL is refused under --yolo", ["--yolo"], call(insert, "sql", "sql"), f"error: batch rolled back: {NO_DELIVERY}", False),
         ("host('sql') with an outbox insert is refused under --yolo", ["--yolo"], call(f"host('sql', {{'code': {insert!r}}})", "sql"), json.dumps(f"error: {NO_DELIVERY}"), True),
         ("a webhook through walnut.outbox is refused under --yolo", ["--yolo"], call(f"import walnut; walnut.outbox({{'url': {url!r}, 'body': 'Ready'}}, 'report-42')", "outbox"), "RuntimeError: outbox emit requires --allow-delivery", True),
-        ("a message to a peer is refused under --yolo", ["--yolo"], call("request('send', {'recipient': 'other:agent-x', 'body': 'Ready'})", "send"), "error: cross-workspace sends require --allow-delivery", False),
         ("an outbox insert in SQL is refused without a flag", [], call(insert, "sql", "sql"), f"error: batch rolled back: {NO_DELIVERY}", False),
     ]
     try:

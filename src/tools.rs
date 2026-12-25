@@ -7,35 +7,13 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Instant;
 
-fn check_skill(db: &Connection, name: &str, language: &str, code: &str) -> Result<()> {
-    if db.scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM _specializations x WHERE skill=? AND
-         (retired IS NOT NULL OR template<>? OR ?<>'reads' OR NOT EXISTS(
-           SELECT 1 FROM sqlite_schema WHERE name=x.source AND sql=x.ddl)))",
-        params![name, code, language],
-    )? {
-        return Err("stale learned skill, inspect the schema and run a fresh read".into());
-    }
-    Ok(())
-}
-
-pub fn saved_program(
-    db: &Connection,
-    turn: i64,
-    id: &str,
-) -> Result<Option<Result<(String, String)>>> {
-    let saved: Option<(String, String, String)> = db
+pub fn saved_program(db: &Connection, turn: i64, id: &str) -> Result<Option<(String, String)>> {
+    Ok(db
         .tuple(
-            "SELECT skill,language,code FROM _skill_runs WHERE turn=? AND call_id=?",
+            "SELECT language,code FROM _skill_runs WHERE turn=? AND call_id=?",
             params![turn, id],
         )
-        .optional()?;
-    let Some((name, language, code)) = saved else {
-        return Ok(None);
-    };
-    Ok(Some(
-        check_skill(db, &name, &language, &code).map(|()| (language, code)),
-    ))
+        .optional()?)
 }
 
 pub fn program(
@@ -46,7 +24,7 @@ pub fn program(
     name: &str,
 ) -> Result<Option<(String, String)>> {
     if let Some(saved) = saved_program(db, turn, id)? {
-        return saved.map(Some);
+        return Ok(Some(saved));
     }
     let call = name.trim();
     let (first, json) = call.split_once(char::is_whitespace).unwrap_or((call, ""));
@@ -95,7 +73,6 @@ pub fn program(
     } else {
         None
     };
-    check_skill(db, &name, &language, &code)?;
     let version = crate::sha256(format!("{language}\0{code}"));
     if db.execute(
         "INSERT INTO _skill_runs(turn,call_id,skill,language,code,version,usage_id)
@@ -132,6 +109,22 @@ pub fn last_ok() -> bool {
     LAST_OK.with(|c| c.get())
 }
 
+fn cut_note(db: &Connection, output: String) -> Result<String> {
+    let limit = store::cfg(db, "max_chars", 8000)?.max(0) as usize;
+    let total = output.chars().count();
+    let width = format!("\n[Cut: {limit} of {total} characters. Narrow the output.]")
+        .chars()
+        .count();
+    let keep = limit.saturating_sub(width);
+    if total <= limit || keep < 100 {
+        return Ok(output);
+    }
+    Ok(format!(
+        "{}\n[Cut: {keep} of {total} characters. Narrow the output.]",
+        local::clip(&output, keep)
+    ))
+}
+
 pub fn record(
     db: &Connection,
     session: &str,
@@ -142,7 +135,7 @@ pub fn record(
 ) -> Result<i64> {
     let ok = result.is_ok();
     set_last_ok(ok);
-    let output = result.unwrap_or_else(|e| format!("error: {e}"));
+    let output = cut_note(db, result.unwrap_or_else(|e| format!("error: {e}")))?;
     let body:String=db.scalar("SELECT json_object('type','function_call_output','call_id',?,'output',substr(?,1,coalesce((SELECT v FROM _config WHERE k='max_chars'),8000)))",params![id,output])?;
     let row = runtime::log(db, session, turn, "result", &body)?;
     db.execute(
@@ -154,107 +147,6 @@ pub fn record(
         params![row, ok, started.elapsed().as_secs_f64(), turn, id],
     )?;
     Ok(row)
-}
-
-pub(crate) struct Compilation {
-    skill: String,
-    language: String,
-    code: String,
-    explicit: bool,
-    sql: Option<String>,
-    hash: String,
-    compiled: Option<crate::wasm::compile::CompiledArtifact>,
-}
-
-impl Compilation {
-    fn prepare(db: &mut Connection, call: &Local, args: &str) -> Result<Self> {
-        let skill = crate::store::json_text(db, args, "$.skill")?.ok_or("missing skill")?;
-        let (language, code, explicit) = match (
-            crate::store::json_text(db, args, "$.language")?,
-            crate::store::json_text(db, args, "$.code")?,
-        ) {
-            (Some(lang), Some(code)) => (lang, code, true),
-            (None, None) => {
-                let (lang,code) = db.tuple::<(String,String)>("SELECT section,body FROM skills WHERE skill=? AND section IN ('python','wat','wasm','reads','rust') LIMIT 1",[&skill])?;
-                (lang, code, false)
-            }
-            _ => return Err("supply both language and code".into()),
-        };
-        let sql = crate::store::json_text(db, args, "$.sql")?;
-        let hash = crate::replay::schema(db)?;
-        let compiled = if language == "rust" {
-            let grants = local::grants(db, call.session, call.turn)?;
-            if store::cfg(db, "wasm_rustc", 0)? == 0 || !db.is_autocommit() {
-                return Err("Rust compilation requires wasm_rustc and a standalone request".into());
-            }
-            if db.scalar::<bool>("SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='approved' AND body->>'$'=?)",params![call.turn,call.id])? {
-                return local::denied("interrupted after compiler approval; inspect the outcome before retrying");
-            }
-            if !grants.contains("yolo")
-                && !((grants.contains("ask") || grants.contains("review"))
-                    && local::with(|a| a.approve).is_some_and(|approve| {
-                        approve(&format!(
-                            "Run host rustc with full local file access on this source? {}",
-                            local::repr(&code)
-                        ))
-                    }))
-            {
-                return local::denied("host Rust compilation requires command approval");
-            }
-            call.owned(db, "approved", &deser_json::to_string(call.id)?)?;
-            Some(crate::wasm::compile::compile_rustc(&code)?)
-        } else {
-            None
-        };
-        Ok(Self {
-            skill,
-            language,
-            code,
-            explicit,
-            sql,
-            hash,
-            compiled,
-        })
-    }
-
-    pub(crate) fn save(self, db: &Connection) -> Result<String> {
-        let Self {
-            skill,
-            language,
-            code,
-            explicit,
-            sql,
-            hash,
-            compiled,
-        } = self;
-        if hash != crate::replay::schema(db)?
-            || (!explicit
-                && !db.scalar::<bool>(
-                    "SELECT EXISTS(SELECT 1 FROM skills WHERE skill=? AND section=? AND body=?)",
-                    [&skill, &language, &code],
-                )?)
-            || (compiled.is_some() && store::cfg(db, "wasm_rustc", 0)? == 0)
-        {
-            return Err("compilation inputs changed".into());
-        }
-        if explicit {
-            return crate::replay::accelerate_skill(
-                db,
-                &skill,
-                &language,
-                &code,
-                sql.as_deref(),
-                compiled,
-            );
-        }
-        let artifact = match compiled {
-            Some(artifact) => Some(artifact),
-            None => crate::wasm::compile::compile_candidate(&language, &code)?,
-        }
-        .ok_or("skill is not eligible for WASM compilation")?;
-        let digest = crate::wasm::compile::save_artifact(db, &skill, &code, &hash, &artifact)?;
-        Ok(format!("compiled {skill} -> {digest}"))
-    }
 }
 
 fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Result<String> {
@@ -306,7 +198,6 @@ fn apply(db: &Connection, session: &str, turn: i64, op: &str, args: &str) -> Res
             let n=crate::undo::track(db,turn,&["fs_entries"],|db| crate::wasm::vfs::delete_path(db,&path,recursive))?;
             Ok(format!("removed {n} entries"))
         }
-        "spawn"=>Err("spawn is removed. Use delegate with wait false for work in the background".into()),
         _=>Err(format!("unknown tool {op}").into())
     }
 }
@@ -372,17 +263,6 @@ fn schedule(
         return Err("schedule declined".into());
     }
     Ok((due, prompt, every))
-}
-
-pub(crate) fn prepare_compilation(
-    db: &mut Connection,
-    session: &str,
-    turn: i64,
-    owner: &str,
-    id: &str,
-    args: &str,
-) -> Result<Compilation> {
-    Compilation::prepare(db, &Local::new(session, turn, owner, id), args)
 }
 
 pub fn run_subcall(
@@ -713,12 +593,6 @@ fn dispatch(
                 commit_lua_map(tx, turn, prepared?).map(Some)
             });
         }
-        "wasm_compile" => {
-            let prepared = Compilation::prepare(db, &call, args);
-            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
-                prepared?.save(tx).map(Some)
-            });
-        }
         name if team::OPERATIONS.contains(&name) => {
             if name == "delegate"
                 && db.scalar::<bool>("SELECT json_type(?,'$.local') IS 'true'", [args])?
@@ -746,14 +620,13 @@ fn dispatch(
             let prepared = schedule(db, session, turn, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
                 let (due, prompt, every) = prepared?;
-                crate::schedule::install_in(tx)?;
                 tx.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (?,?,?)",
                     rusqlite::params![due, prompt, every],
                 )?;
                 let n = tx.last_insert_rowid();
                 Ok(Some(format!(
-                    "Queued schedule {n}. Run walnut worker or tick. Check /tasks and stop with /cancel {n}."
+                    "Queued schedule {n}. Run walnut worker. Check /tasks and stop with /cancel {n}."
                 )))
             });
         }
@@ -793,6 +666,13 @@ const LOCAL: [&str; 6] = [
     "edit_local",
     "command",
 ];
+
+pub const BRANCH_LOCAL: &str =
+    "branches cannot edit local files or run commands. Do this after the branch commits";
+
+pub fn changes_files(operation: &str) -> bool {
+    matches!(operation, "edit_local" | "command")
+}
 
 struct Local<'a> {
     session: &'a str,
@@ -886,6 +766,12 @@ impl<'a> Local<'a> {
         self.owned(db, "permissions", &deser_json::to_string(&granted)?)
     }
 
+    fn in_branch(&self, db: &Connection) -> bool {
+        self.owner == "branch"
+            || self.id.starts_with(&format!("wasm-{}-race-", self.turn))
+            || crate::wasm::branch::is_branch(db)
+    }
+
     fn may_start(&self, db: &Connection) -> Result<bool> {
         let (owned, approved, recorded): (bool, bool, bool) = db.tuple(
             "SELECT EXISTS(SELECT 1 FROM _runs WHERE session=?1 AND owner=?2 AND until>unixepoch('subsec')),
@@ -893,7 +779,7 @@ impl<'a> Local<'a> {
              EXISTS(SELECT 1 FROM _log WHERE session=?1 AND turn=?3 AND kind='result' AND body->>'call_id'=?4)",
             params![self.session, self.owner, self.turn, self.id],
         )?;
-        Ok(crate::recovery::may_start(owned, approved, recorded))
+        Ok(owned && !approved && !recorded)
     }
 
     fn run(
@@ -905,11 +791,7 @@ impl<'a> Local<'a> {
     ) -> Result<String> {
         let mut grants = local::grants(db, self.session, self.turn)?;
         let declined = local::with(|a| a.declined);
-        if !crate::permission::may_access(
-            grants.contains("local"),
-            grants.contains("ask"),
-            declined,
-        ) {
+        if declined || !(grants.contains("local") || grants.contains("ask")) {
             return local::denied(if declined {
                 "local access declined for this turn"
             } else {
@@ -984,6 +866,9 @@ impl<'a> Local<'a> {
                 .push((source(db, name, args)?, result.clone()));
             return Ok(result);
         }
+        if self.in_branch(db) {
+            return local::denied(BRANCH_LOCAL);
+        }
         if !self.may_start(db)? {
             return local::denied(
                 "interrupted after approval, verify the outcome before requesting another action",
@@ -1021,17 +906,50 @@ impl<'a> Local<'a> {
         };
         match name {
             "edit_local" => {
-                fields(db, args, &["path", "old", "new"], &[])?;
-                let text = |key| -> Result<String> {
-                    field(db, args, key, "text")?
-                        .ok_or_else(|| "give a visible filename and text".into())
+                let several =
+                    db.scalar::<bool>("SELECT json_type(?,'$.edits') IS NOT NULL", [args])?;
+                let changes = if several {
+                    fields(db, args, &["edits"], &[])?;
+                    let valid: bool = db.scalar(
+                        "SELECT json_type(?1,'$.edits')='array' AND json_array_length(?1,'$.edits') BETWEEN 1 AND 50
+                         AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.edits') e WHERE e.type!='object'
+                            OR (SELECT count(*)!=3 OR count(DISTINCT key)!=3 OR sum(type='text' AND key IN ('path','old','new'))!=3 FROM json_each(?1,e.fullkey)))",
+                        [args],
+                    )?;
+                    if !valid {
+                        return Err(
+                            "use a list of 1 to 50 edits. Each edit has path, old and new as text"
+                                .into(),
+                        );
+                    }
+                    db.tuples::<(String, String, String)>(
+                        "SELECT value->>'path',value->>'old',value->>'new' FROM json_each(?,'$.edits') ORDER BY key",
+                        [args],
+                    )?
+                } else {
+                    fields(db, args, &["path", "old", "new"], &[])?;
+                    let text = |key| -> Result<String> {
+                        field(db, args, key, "text")?
+                            .ok_or_else(|| "give a visible filename and text".into())
+                    };
+                    vec![(text("path")?, text("old")?, text("new")?)]
                 };
-                let (path, old, new) = (text("path")?, text("old")?, text("new")?);
-                let token: String = db.scalar("SELECT lower(hex(randomblob(12)))", [])?;
-                local::edit_local(&mut |text| approve(db, text), &path, &old, &new, &token)
+                let changes: Vec<_> = changes
+                    .into_iter()
+                    .map(|(path, old, new)| local::Change { path, old, new })
+                    .collect();
+                local::edit_local(db, self.turn, &mut |db, text| approve(db, text), &changes)
             }
             "command" => {
-                fields(db, args, &["argv"], &[])?;
+                fields(db, args, &["argv"], &["timeout"])?;
+                let limit = local::MAX_COMMAND_SECONDS;
+                let seconds = match field::<i64>(db, args, "timeout", "integer")? {
+                    Some(n) if (1..=limit).contains(&n) => n,
+                    Some(_) => {
+                        return Err(format!("use a timeout from 1 to {limit} seconds").into());
+                    }
+                    None => store::cfg(db, "command_timeout", 120)?.clamp(1, limit),
+                };
                 let argv = db
                     .scalar::<bool>("SELECT json_type(?1,'$.argv')='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.argv') WHERE type!='text')", [args])?
                     .then(|| {
@@ -1039,7 +957,7 @@ impl<'a> Local<'a> {
                     })
                     .transpose()?
                     .ok_or("give a list of command arguments")?;
-                local::command(&mut |text| approve(db, text), &argv)
+                local::command(&mut |text| approve(db, text), &argv, seconds as u64)
             }
             _ => Err(format!("unknown tool {name}").into()),
         }
@@ -1100,8 +1018,7 @@ impl<'a> Local<'a> {
         let policy: String =
             db.scalar("SELECT policy FROM _mcp_servers WHERE name=?", [&server])?;
         let grants = local::grants(db, self.session, self.turn)?;
-        let branch =
-            self.owner == "branch" || self.id.starts_with(&format!("wasm-{}-race-", self.turn));
+        let branch = self.in_branch(db);
         if branch && !read_only {
             return local::denied("branches run only read-only MCP tools");
         }

@@ -119,8 +119,10 @@ listed = run('fs', 'ls', '/examples')[1]
 check('fs import copies a folder', rc == 0 and all(n in listed for n in ['expenses.csv', 'expenses.xlsx', 'invoices.json', 'meeting-notes.txt', 'travel-policy.md']), f'rc={rc} out={out!r} err={err.strip()[:200]}')
 print(f'  fs import: {out.strip()[:120]!r}')
 rc, out, err = run('fs', 'export', '/examples', 'copies/example')
-copied = sorted(p.name for p in (WORK / 'copies/example').rglob('*') if p.is_file()) if (WORK / 'copies/example').exists() else []
-check('fs export copies out', rc == 0 and len(copied) == 5, f'rc={rc} copied={copied} err={err.strip()[:200]}')
+target = WORK / 'copies/example'
+copied = {str(p.relative_to(target)): p.read_bytes() for p in target.rglob('*') if p.is_file()} if target.exists() else {}
+expected = {str(p.relative_to(WORK / 'examples')): p.read_bytes() for p in (WORK / 'examples').rglob('*') if p.is_file()}
+check('fs export copies out', rc == 0 and copied == expected, f'rc={rc} files={len(copied)} of {len(expected)} err={err.strip()[:200]}')
 print(f'  fs export: {out.strip()[:120]!r}')
 rc, out, err = run('fs', 'write', '/notes/plan.txt', 'Second step')
 rc, out, err = run('fs', 'usage')
@@ -209,7 +211,7 @@ after = run('schedule', 'list')[1]
 check('the cancelled schedule stays in the list as cancelled', 'Check the inbox' in after and after.count('cancelled') == 1, after[:300])
 
 section('Run due work')
-for args in [('worker', '--once'), ('tick',), ('resume',)]:
+for args in [('worker', '--once'), ('resume',)]:
     rc, out, err = run(*args)
     check(f'{" ".join(args)} exits with code 0', rc == 0, f'rc={rc} out={out.strip()[:200]!r} err={err.strip()[:200]}')
     print(f'  {" ".join(args)}: {out.strip()[:160]!r}')
@@ -223,32 +225,22 @@ check('deliver with an empty queue', rc == 0 and out.strip() == 'sent 0', f'rc={
 
 section('Teams')
 rc, out, err = run('team', '--help')
-check('team --help lists the team commands', rc == 0 and all(w in out for w in ['agents', 'add', 'spawn', 'assign', 'tree', 'results', 'budget', 'cancel', 'send', 'messages', 'evidence', 'facts', 'lessons', 'rate', 'drafts', 'learn', 'retire', 'run', 'subscribe', 'publish']), f'rc={rc} {err.strip()[:200]}')
+check('team --help lists the team commands', rc == 0 and all(w in out for w in ['agents', 'add', 'spawn', 'assign', 'tree', 'results', 'budget', 'cancel', 'send', 'messages', 'evidence', 'retire', 'run']), f'rc={rc} {err.strip()[:200]}')
 print(out.strip()[:1500])
 for args in [('team', 'tree'), ('team', 'results'), ('team', 'budget')]:
     rc, out, err = run(*args)
     check(f'{" ".join(args)} on an empty team', rc == 0, f'rc={rc} out={out.strip()[:200]!r} err={err.strip()[:200]}')
     print(f'  {" ".join(args)}: {out.strip()[:160]!r}')
 for args in [('team', 'add', 'reviewer', 'Check reports and cite the source rows.'),
-             ('team', 'send', 'reviewer', 'Check the total in input_1_1.'),
-             ('team', 'subscribe', 'reviewer', 'report.ready'),
-             ('team', 'publish', 'report.ready', 'The expense report is available.')]:
+             ('team', 'send', 'reviewer', 'Check the total in input_1_1.')]:
     rc, out, err = run(*args)
     check(f'{" ".join(args[:2])}', rc == 0, f'rc={rc} out={out.strip()[:200]!r} err={err.strip()[:200]}')
     print(f'  {" ".join(args[:2])}: {out.strip()[:200]!r}')
 rc, out, err = run('team', 'agents')
 check('team agents shows the new agent', rc == 0 and 'reviewer' in out, f'rc={rc} out={out.strip()[:300]!r} err={err.strip()[:200]}')
 print(out.strip()[:300])
-rc, out, err = run('team', 'subscriptions')
-check('team subscriptions shows the link to the topic', rc == 0 and 'report.ready' in out, f'rc={rc} out={out!r} err={err.strip()[:200]}')
-print(out.strip()[:300])
-rc, out, err = run('team', 'events')
-check('team events shows the published event', rc == 0 and 'report.ready' in out and 'The expense report is available.' in out, f'rc={rc} out={out!r} err={err.strip()[:200]}')
-print(out.strip()[:300])
 rc, out, err = run('team', 'schedule', 'reviewer', '3600', 'Check for new reports')
 check('team schedule prints the ID of a new schedule', rc == 0 and out.strip().isdigit() and 'Check for new reports' in run('schedule', 'list')[1], f'rc={rc} out={out!r} err={err.strip()[:200]}')
-rc, out, err = run('team', 'unsubscribe', 'reviewer', 'report.ready')
-check('team unsubscribe removes the link', rc == 0 and 'report.ready' not in run('team', 'subscriptions')[1], f'rc={rc} out={out!r} err={err.strip()[:200]}')
 
 section('Sessions, log, usage')
 for args in [('sessions',), ('log',), ('usage',)]:

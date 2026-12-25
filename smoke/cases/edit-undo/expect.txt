@@ -1,0 +1,29 @@
+table	ok, 1 rows changed
+first	Saved sub/notes.txt
+second	Saved sub/notes.txt
+create	Saved fresh.txt
+reverted	Exit 0
+alpha
+sub
+0
+
+older	Saved sub/notes.txt
+newer	Saved sub/notes.txt
+order	Exit 0
+Walnut · turn 40 changed sub/notes.txt after turn 30. Undo turn 40 first.
+gamma
+640
+undid turn 40: 1 changes
+undid turn 30: 1 changes
+alpha
+640
+
+mine	Saved sub/notes.txt
+yours	Exit 0
+
+private	error: batch rolled back: cannot read _local_edits.before in this SQL scope. Use a permitted table
+declined	error: Local files are read only. Use read_local and search_local. Do not retry commands or edits.
+missing	error: Local files are read only. Use read_local and search_local. Do not retry commands or edits.
+59	sub/notes.txt	alpha
+
+59	DELETE FROM "_local_edits" WHERE id = 1

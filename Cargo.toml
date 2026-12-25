@@ -1,13 +1,8 @@
 [package]
 name = "walnut"
-version = "0.5.4"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.97"
-
-[features]
-default = ["lua"]
-lua = []
-benchmark = []
 
 [dependencies]
 base64 = "0.23.1"

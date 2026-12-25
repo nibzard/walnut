@@ -47,7 +47,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("export ID PATH", "Write a saved file"),
             ("sql STATEMENT", "Run SQL as the owner outside the sandbox"),
             ("--db PATH", "Select a workspace before the command"),
-            ("info", "Inspect without upgrading"),
+            ("info", "Inspect the workspace"),
             ("--fresh", "Back up and start from defaults"),
             ("backup [PATH]", "Save a consistent SQLite snapshot"),
             ("backups", "List managed backups"),
@@ -76,10 +76,7 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ),
             ("schedule list", "List upcoming work"),
             ("schedule cancel ID", "Cancel a schedule and unstarted jobs"),
-            (
-                "team --help",
-                "Delegate tasks, send messages and manage peers",
-            ),
+            ("team --help", "Delegate tasks and send messages"),
             ("worker", "Run scheduled and paused work every 10 seconds"),
             ("worker --once", "Run due jobs and send queued webhooks"),
             ("resume", "Recover open turns and send queued webhooks"),
@@ -481,7 +478,22 @@ pub fn listing(entries: &[(impl AsRef<str>, impl AsRef<str>)]) {
     }
 }
 
-pub fn help_page(all: bool) {
+pub fn help(name: &str) {
+    let entries: Vec<_> = HELP
+        .iter()
+        .flat_map(|(_, entries)| *entries)
+        .map(|(usage, text)| (usage.strip_prefix("walnut ").unwrap_or(usage), text))
+        .filter(|(usage, _)| usage.split(' ').next() == Some(name))
+        .map(|(usage, text)| (format!("walnut {usage}"), text))
+        .collect();
+    if entries.is_empty() {
+        help_page(name == "--help-all");
+    } else {
+        listing(&entries);
+    }
+}
+
+fn help_page(all: bool) {
     heading("A durable agent that turns repeated work into code");
     listing(&[
         (

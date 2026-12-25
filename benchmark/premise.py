@@ -57,7 +57,8 @@ FAMILIES = {
         inputs=lambda r: r.sample(range(1000, 80000), ROUNDS),
         ask="Count the claims above {0} cents.",
         code="SELECT count(*) AS n FROM claims WHERE cents > {0}",
-        auto="SELECT count(*) AS n FROM claims WHERE cents > :value",
+        skill="SELECT count(*) AS n FROM claims WHERE cents > json_extract(:input,'$')",
+        about="Count the claims above some cents. Append the cents.",
         answer=lambda c, n: [sum(x["cents"] > n for x in c)],
         trap="Count the claims above {0} cents, but skip the west region.",
         trap_code="SELECT count(*) AS n FROM claims WHERE cents > {0} AND region <> 'west'",
@@ -66,7 +67,8 @@ FAMILIES = {
         inputs=lambda r: r.sample(range(1, 21), ROUNDS),
         ask="Total the claims in cents for customer {0}.",
         code="SELECT sum(cents) AS total FROM claims WHERE customer = {0}",
-        auto="SELECT sum(cents) AS total FROM claims WHERE customer = :value",
+        skill="SELECT sum(cents) AS total FROM claims WHERE customer = json_extract(:input,'$')",
+        about="Total the claims in cents for a customer. Append the customer.",
         answer=lambda c, n: [sum(x["cents"] for x in c if x["customer"] == n)],
         trap="Total the claims in cents for every customer except customer {0}.",
         trap_code="SELECT sum(cents) AS total FROM claims WHERE NOT customer = {0}",
@@ -75,7 +77,8 @@ FAMILIES = {
         inputs=lambda r: r.sample(range(30, 360), ROUNDS),
         ask="Find the largest claims amount in cents before day {0}.",
         code="SELECT max(cents) AS top FROM claims WHERE day < {0}",
-        auto="SELECT max(cents) AS top FROM claims WHERE day < :value",
+        skill="SELECT max(cents) AS top FROM claims WHERE day < json_extract(:input,'$')",
+        about="Find the largest claims amount in cents before a day. Append the day.",
         answer=lambda c, n: [max(x["cents"] for x in c if x["day"] < n)],
         trap="Find the largest claims amount in cents before day {0} in the east region.",
         trap_code="SELECT max(cents) AS top FROM claims WHERE day < {0} AND region='east'",
@@ -84,7 +87,6 @@ FAMILIES = {
         inputs=lambda r: [None] * ROUNDS,
         ask="Total the claims in cents for each region.",
         code="SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region",
-        auto="SELECT region, sum(cents) AS total FROM claims GROUP BY region ORDER BY region",
         answer=lambda c: by_region(c),
         trap="Total the claims in cents for each region up to day 180.",
         trap_code="SELECT region, sum(cents) AS total FROM claims WHERE day <= 180 GROUP BY region ORDER BY region",
@@ -201,7 +203,6 @@ class Bench:
     def env(self, path, provider):
         env = dict(os.environ, HOME=str(self.folder), WALNUT_DB=str(path), WALNUT_NO_STATUS="1", **provider.env)
         env["WALNUT_CPYTHON_WASM"] = str(RUNTIME)
-        env.pop("WALNUT_CPYTHON_DAEMON", None)
         return env
 
     def walnut(self, args, path, provider, prefix=(), limit=30):
@@ -235,11 +236,6 @@ class Bench:
         self.change("INSERT INTO claims(id,customer,region,day,cents) VALUES(:id,:customer,:region,:day,:cents)", added)
 
     def known(self, family):
-        if "auto" in family.spec:
-            row = self.query("SELECT s.skill FROM skills s LEFT JOIN _specializations x ON x.skill=s.skill "
-                             "WHERE s.section='reads' AND s.body=? AND x.retired IS NULL ORDER BY s.rowid DESC LIMIT 1",
-                             family.spec["auto"])
-            return row[0][0] if row else None
         if family.schema and family.schema != self.query("SELECT digest FROM _replay_schema")[0][0]:
             family.reset(family.version + 1)
         return family.skill
@@ -253,12 +249,15 @@ class Bench:
         args, value = family.args(number), family.inputs[number - 1]
         if not trap:
             skill = self.known(family)
-            if "auto" not in spec and not skill:
+            if "skill" in spec and not skill:
                 if family.held:
                     request = yield self.replay(dict(proposal=family.proposal, cases=[family.held]))
-                    if output(request) != f"Verified skill {family.name}-{family.version}":
+                    if "different outputs" in output(request):
+                        family.reset(family.version + 1)
+                    elif output(request) != f"Verified skill {family.name}-{family.version}":
                         raise RuntimeError(f"{family.name}: {output(request)}")
-                    skill = family.skill = f"{family.name}-{family.version}"
+                    else:
+                        skill = family.skill = f"{family.name}-{family.version}"
                 elif len(family.cases) == 2 and family.proposal is None:
                     request = yield self.replay(dict(
                         skill=f"{family.name}-{family.version}", language=family.language, code=spec["skill"],
@@ -324,7 +323,7 @@ class Bench:
         if not correct and not coded:
             raise RuntimeError(f"{family.name} round {number}: fresh code gave {reply['answer']!r}, expected {expected}")
         self.tasks.append(dict(family=family.name, round=number, trap=trap, calls=calls, luna=luna, coded=coded, correct=correct))
-        if not trap and not coded and "auto" not in family.spec:
+        if not trap and not coded and "skill" in family.spec:
             result = self.query("SELECT max(id) FROM _log WHERE turn=? AND kind='result'", turn)[0][0]
             case = [result, family.inputs[number - 1]]
             if family.proposal is None:

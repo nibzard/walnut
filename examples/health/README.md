@@ -32,4 +32,4 @@ nights follows from those observations.
 > question. Do not diagnose or recommend treatment.
 
 Check the [note](appointment-notes.txt) and [journal](symptoms.csv). No journal entry means
-unknown, not symptom-free. [Health boundaries](../../docs/health-safety.md).
+unknown, not symptom-free. [Health boundaries](../../docs/privacy.md#health-and-other-sensitive-records).

@@ -19,8 +19,7 @@ That's the idea behind Walnut. **The software you use every day should be
 yours to reshape.**
 
 [Quick start](#quick-start) · [Take it with you](#take-it-with-you) ·
-[How it works](#how-it-works) · [Manual](docs/manual.md) ·
-[HTML guide](https://nibzard.github.io/walnut/)
+[How it works](#how-it-works) · [Manual](docs/manual.md)
 
 ## Quick start
 
@@ -96,7 +95,7 @@ Give me the tour again.
 The original curator is still at work in `museum.db`.
 
 Keep snapshots private. They include other conversations in the same
-workspace and a [history of changes](docs/data-lifecycle.md), even after
+workspace and a [history of changes](docs/privacy.md#a-record-has-more-than-one-copy), even after
 undo. Use a separate database when you want a separate Walnut.
 
 ## How it works
@@ -114,17 +113,17 @@ The Rust binary includes SQLite, Lua 5.4, and Wasmtime. Python runs in a
 [WebAssembly sandbox](docs/manual.md#python-in-the-sandbox). Walnut downloads
 CPython on first use. The model runs separately.
 
-### Learn from repeated reads
+### Turn repeated work into code
 
-Some skills start with a request like “save this procedure.” Others can
-come from the work itself. Suppose you ask for objects found in the last
-30 days, then try 90 days. If the queries differ only in that number,
-Walnut can turn it into a parameter and check the resulting query against
-both originals and a third value.
+Some skills start with a request like "save this procedure." Others come
+from the work itself. Ask for the objects found in the last 30 days, then
+in the last 90. Walnut can propose one program with the number of days as
+its input. It keeps the program only if it gives the same answers as the
+original work, also for an input that it did not see before.
 
-You still get to decide whether the query makes sense. For the museum,
+You still get to decide whether the program makes sense. For the museum,
 the date you found a key and the date you cataloged it could be years apart.
-[How Walnut checks reusable queries](docs/manual.md#learn-from-repeated-reads).
+[How Walnut checks a program](docs/manual.md#learn-a-calculation).
 
 ## Work in chat
 
@@ -137,7 +136,7 @@ Walnut uses `WALNUT_DB` or defaults to `~/.walnut.db`.
 | `/memory`, `/remember TEXT` | Inspect or save preferences. |
 | `/overview` | Review saved files and recent skill runs. |
 | `/attach PATH` | Import one file. |
-| `/drafts`, `/skills` | Review proposed and saved procedures. |
+| `/skills` | Browse saved procedures. |
 | `/providers` | Add providers and keys, and choose the model of each role. |
 | `/model`, `/team` | Choose the main model and configure workers. |
 | `/board` | Read the team's findings. |
@@ -150,28 +149,18 @@ Walnut uses `WALNUT_DB` or defaults to `~/.walnut.db`.
 Explore the [fictional datasets](examples/README.md) with worked answers.
 Trace a [claim through conflicting sources](examples/research/), build a
 [study plan](examples/learning/), or check [missing nights in a sleep log](examples/health/).
-Use only [synthetic health records](docs/health-safety.md).
+Use only [synthetic health records](docs/privacy.md#health-and-other-sensitive-records).
 
 ## Go deeper
 
 - [Run a team](knowledge/teams.md) to review files in parallel and compare findings.
 - [Schedule a check](docs/manual.md#automate) with `walnut worker`. A schedule reads the data you supply. It cannot refresh a static file on its own.
-- <a name="call-walnut-from-another-agent"></a>[Call Walnut from another agent](docs/manual.md#call-walnut-from-another-agent). Omit `--text` for JSON output.
-- Explore the [architecture](knowledge/architecture.md) and [knowledge index](knowledge/index.md).
+- <a name="call-walnut-from-another-agent"></a>[Call Walnut from another agent](docs/manual.md#call-walnut-from-a-program). Omit `--text` for JSON output.
+- Read the [design principles](knowledge/projects/walnut/intent.md) and the [research notes](knowledge/index.md).
 
 ## Development
 
-Read [AGENTS.md](AGENTS.md) before changing the runtime. Run the verification
-checks before committing:
-
-```sh
-cargo fmt --check
-cargo clippy --profile ci --locked --all-features -- -D warnings
-cargo build --profile ci --locked
-python3 smoke/run.py --bin target/ci/walnut
-```
-
-See [formal checks](formal/README.md) and [implementation learnings](learnings.md).
+[AGENTS.md](AGENTS.md) has the rules and the checks to run before a commit.
 
 ## License
 
