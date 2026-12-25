@@ -1,0 +1,2 @@
+1	once
+dies	error: The Python daemon stopped during the run. Effects before the stop stay. Check them before you run the code again

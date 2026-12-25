@@ -861,6 +861,16 @@ fn meta_fingerprint(wasm_path: &Path) -> Result<String> {
     ))
 }
 
+fn replace_file(path: &Path, data: &[u8]) -> Result<()> {
+    let mut file = tempfile::Builder::new()
+        .prefix(".python-")
+        .permissions(PermissionsExt::from_mode(0o666))
+        .tempfile_in(path.parent().ok_or("the file has no folder")?)?;
+    file.write_all(data)?;
+    file.persist(path)?;
+    Ok(())
+}
+
 fn precompile_bundle(dir: &Path) -> Result<(String, Module)> {
     let wasm_path = dir.join("python.wasm");
     let fp = meta_fingerprint(&wasm_path)?;
@@ -877,8 +887,8 @@ fn precompile_bundle(dir: &Path) -> Result<(String, Module)> {
     let compiled = engine()
         .precompile_module(&wasm_bytes)
         .map_err(|e| format!("CPython WASI precompile failed: {e:#}"))?;
-    fs::write(&cwasm_path, &compiled)?;
-    fs::write(&meta_path, &fp)?;
+    replace_file(&cwasm_path, &compiled)?;
+    replace_file(&meta_path, fp.as_bytes())?;
     let module = unsafe { Module::deserialize(engine(), &compiled) }
         .map_err(|e| format!("CPython WASI load failed: {e:#}"))?;
     Ok((fp, module))
@@ -1787,6 +1797,22 @@ fn daemon_mode(db: Option<&Connection>, sock: &Path) -> DaemonMode {
     }
 }
 
+static DAEMON_IN_USE: AtomicBool = AtomicBool::new(false);
+
+struct DaemonTurn;
+
+impl DaemonTurn {
+    fn take() -> Option<Self> {
+        (!DAEMON_IN_USE.swap(true, Ordering::AcqRel)).then(|| Self)
+    }
+}
+
+impl Drop for DaemonTurn {
+    fn drop(&mut self) {
+        DAEMON_IN_USE.store(false, Ordering::Release);
+    }
+}
+
 fn try_run_via_daemon(
     job: &PythonJob,
     mut on_rpc: impl FnMut(&str) -> Result<String>,
@@ -1799,6 +1825,7 @@ fn try_run_via_daemon(
         DaemonMode::Connect => false,
         DaemonMode::AutoStart => true,
     };
+    let _turn = DaemonTurn::take()?;
     let mut stream = match UnixStream::connect(&sock) {
         Ok(s) => s,
         Err(_) if auto_start => {
@@ -1832,9 +1859,17 @@ fn try_run_via_daemon(
     let mut ws_path: Option<PathBuf> = None;
     let mut snap = None;
     let mut line = String::new();
+    let mut called = false;
     loop {
         line.clear();
-        match reader.read_line(&mut line) {
+        let read = match reader.read_line(&mut line) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Ok(0),
+            read => read,
+        };
+        match read {
+            Ok(0) if called => {
+                return Some(Err("The Python daemon stopped during the run. Effects before the stop stay. Check them before you run the code again".into()));
+            }
             Ok(0) => return None,
             Ok(_) => {
                 let Ok(msg) = deser_json::from_str::<DaemonMsg>(line.trim()) else {
@@ -1857,6 +1892,7 @@ fn try_run_via_daemon(
                         return Some(Err("daemon ready write failed".into()));
                     }
                 } else if let Some(req_json) = msg.rpc {
+                    called = true;
                     let reply = match on_rpc(&req_json) {
                         Ok(resp) => DaemonMsg {
                             resp: Some(resp),

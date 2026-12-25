@@ -1,0 +1,7 @@
+link	Exit 0
+
+run	6
+check	Exit 0
+same file: False
+left over: []
+

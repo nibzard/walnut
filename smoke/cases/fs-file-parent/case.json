@@ -1,0 +1,51 @@
+{
+ "python": true,
+ "replies": [
+  {
+   "id": "file",
+   "exec": {
+    "language": "python",
+    "code": "request('fs_write', {'path': '/a', 'content': 'file'})"
+   }
+  },
+  {
+   "id": "under-file",
+   "exec": {
+    "language": "python",
+    "code": "request('fs_write', {'path': '/a/b/c', 'content': 'child'})"
+   }
+  },
+  {
+   "id": "child",
+   "exec": {
+    "language": "python",
+    "code": "request('fs_write', {'path': '/d/x', 'content': 'child'})"
+   }
+  },
+  {
+   "id": "over-folder",
+   "exec": {
+    "language": "python",
+    "code": "request('fs_write', {'path': '/d', 'content': 'file'})"
+   }
+  },
+  {
+   "id": "swap",
+   "exec": {
+    "language": "python",
+    "code": "import os, shutil\nprint(sorted(os.listdir('/workspace')))\nos.remove('/workspace/a')\nos.mkdir('/workspace/a')\nopen('/workspace/a/b', 'w').write('now a folder')\nshutil.rmtree('/workspace/d')\nopen('/workspace/d', 'w').write('now a file')"
+   }
+  },
+  {
+   "id": "after",
+   "exec": {
+    "language": "python",
+    "code": "import os\nprint(sorted(os.listdir('/workspace')), open('/workspace/a/b').read(), open('/workspace/d').read())"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ],
+ "prompt": "Write the files."
+}

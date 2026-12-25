@@ -33,19 +33,42 @@ pub fn normalize_path(path: &str) -> Result<String> {
 
 const DIR_ROW: &str = "INSERT OR IGNORE INTO fs_entries(path,kind,blob_sha256,mode,size,mtime,target) VALUES(?1,'dir',NULL,493,0,unixepoch(),NULL)";
 
+fn parents(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .filter(|parent| !parent.is_empty())
+}
+
+pub fn check_place(db: &Connection, path: &str, dir: bool) -> Result<()> {
+    let mut kind = db.prepare_cached("SELECT kind FROM fs_entries WHERE path=? AND kind!='dir'")?;
+    for place in parents(path).chain(dir.then_some(path)) {
+        if kind.exists([place])? {
+            return Err(format!("{place} is a file, so {path} cannot be created").into());
+        }
+    }
+    let filled = !dir
+        && db
+            .prepare_cached(
+                "SELECT 1 FROM fs_entries WHERE path=?1 AND kind='dir'
+                 UNION ALL SELECT 1 FROM fs_entries WHERE path>?1||'/' AND path<?1||'0' LIMIT 1",
+            )?
+            .exists([path])?;
+    if filled {
+        return Err(format!("path is a directory: {path}").into());
+    }
+    Ok(())
+}
+
 fn ensure_parents(db: &Connection, path: &str) -> Result<()> {
     db.execute(DIR_ROW, ["/"])?;
-    let mut cur = String::new();
-    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    for seg in &parts[..parts.len().saturating_sub(1)] {
-        cur.push('/');
-        cur.push_str(seg);
-        db.execute(DIR_ROW, [&cur])?;
+    for parent in parents(path) {
+        db.execute(DIR_ROW, [parent])?;
     }
     Ok(())
 }
 
 fn make_dir(db: &Connection, path: &str) -> Result<()> {
+    check_place(db, path, true)?;
     ensure_parents(db, path)?;
     db.execute(DIR_ROW, [path])?;
     Ok(())
@@ -64,6 +87,7 @@ pub fn write_bytes(db: &Connection, raw_path: &str, data: &[u8]) -> Result<usize
     if path == "/" {
         return Err("cannot overwrite root directory".into());
     }
+    check_place(db, &path, false)?;
     ensure_parents(db, &path)?;
     let digest = crate::sha256(data);
     let size = data.len() as i64;
@@ -323,7 +347,7 @@ impl VfsSnap {
         }
         for dir_path in &self.dirs {
             let rel = dir_path.trim_start_matches('/');
-            if !rel.is_empty() && !root.join(rel).exists() {
+            if !rel.is_empty() && !root.join(rel).is_dir() {
                 deletes.push(dir_path.clone());
             }
         }

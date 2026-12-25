@@ -1063,6 +1063,12 @@ fn merge_changes(
             tx.execute("DELETE FROM fs_entries WHERE path=?", [p])?;
             fs_ops += 1;
         }
+        for p in &changed_paths {
+            if let Some((kind, ..)) = branch_fs.get(p) {
+                crate::wasm::vfs::check_place(&tx, p, kind == "dir")
+                    .map_err(|e| format!("branch merge conflict on path {p}: {e}"))?;
+            }
+        }
     }
     u.reset(&tx)?;
     let summary = format!("sql:{sql_ops} fs:{fs_ops}");

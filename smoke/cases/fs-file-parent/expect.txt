@@ -1,0 +1,11 @@
+file	wrote 4 bytes to /a
+under-file	error: /a is a file, so /a/b/c cannot be created
+child	wrote 5 bytes to /d/x
+over-folder	error: path is a directory: /d
+swap	['a', 'd']
+10
+after	['a', 'd'] now a folder now a file
+/	dir	0
+/a	dir	0
+/a/b	file	12
+/d	file	10

@@ -1,0 +1,54 @@
+{
+ "python": "cache",
+ "flags": [
+  "--yolo"
+ ],
+ "config": {
+  "cpython_auto_install": "0"
+ },
+ "turns": [
+  {
+   "args": [
+    "wasm",
+    "install-cpython",
+    "--path",
+    "$RUNTIME"
+   ],
+   "contains": [
+    "installed CPython-WASI at"
+   ]
+  },
+  {
+   "flags": [
+    "--yolo"
+   ],
+   "prompt": "Compile the runtime again."
+  }
+ ],
+ "replies": [
+  {
+   "id": "link",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {'argv': ['python3', 'stale.py']})"
+   }
+  },
+  {
+   "id": "run",
+   "exec": {
+    "language": "python",
+    "code": "sum(range(4))"
+   }
+  },
+  {
+   "id": "check",
+   "exec": {
+    "language": "python",
+    "code": "request('command', {'argv': ['python3', 'check.py']})"
+   }
+  },
+  {
+   "text": "The old module stays."
+  }
+ ]
+}
