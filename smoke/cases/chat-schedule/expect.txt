@@ -1,0 +1,5 @@
+Count the open tasks	1	finished
+1	0	NULL
+user	"Count the open tasks"
+end	{"answer":"There are no open tasks."}
+3

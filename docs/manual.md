@@ -198,7 +198,13 @@ Ignore the turns in which `fresh` is `0`.
 
 ## Automate
 
-A schedule stores a prompt and a due time. A worker runs it.
+A schedule stores a prompt and a due time. An open chat runs it on time.
+When no chat is open, `walnut worker` runs it.
+
+Ask in chat for a reminder, for example "remind me at 13:00 to close the
+window". The message appears above your prompt, and it uses no tokens. A
+reminder that comes due while Walnut is closed appears when you open a
+chat.
 
 ```sh
 walnut schedule 2027-01-15T09:00:00+01:00 "Summarize my open tasks"
@@ -211,6 +217,8 @@ walnut worker
 - After downtime, missed runs of one schedule become one run. A calendar
   schedule keeps the local time at a clock change.
 - `/tasks` and `/result JOB` show the results.
+- Team tasks, team schedules, import routines, and paused turns always need
+  a worker.
 - `walnut worker --once` makes one pass. The
   [systemd timer](../adapters/systemd/README.md) runs it each minute.
 - A paused turn that fails when it wakes gets two more attempts, after 30

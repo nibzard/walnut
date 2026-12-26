@@ -291,6 +291,9 @@ pub fn portable(path: &str, profile: &str, items: &[String]) -> Result<()> {
             {
                 let (prompt,repeat,cadence,zone,wall):(String,Option<i64>,Option<String>,Option<String>,Option<String>)=source.tuple("SELECT prompt,repeat_seconds,cadence,zone,wall FROM _schedules WHERE id=? AND id NOT IN (SELECT schedule FROM _team_schedules)",[id.parse::<i64>()?])?;
                 tx.execute("INSERT INTO _schedules(prompt,repeat_seconds,cadence,zone,wall) VALUES(?,?,?,?,?)",rusqlite::params![prompt,repeat,cadence,zone,wall])?;
+                if crate::schedule::is_reminder(&source, id.parse()?)? {
+                    crate::schedule::mark_reminder(&tx, tx.last_insert_rowid())?;
+                }
             } else if let Some(id) = item.strip_prefix("file:")
                 && profile == "--share"
             {

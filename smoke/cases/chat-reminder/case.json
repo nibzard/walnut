@@ -1,0 +1,49 @@
+{
+  "timeout": 20,
+  "replies": [
+    {
+      "id": "remind",
+      "exec": {
+        "language": "python",
+        "code": "request('schedule', {'message': 'Close the window', 'after': 3})"
+      }
+    },
+    {
+      "text": "The reminder is set."
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "Remind me in three seconds to close the window."
+        ],
+        [
+          "once: 'Close the window'\r\n\r  Approve? [Y/n/yolo] > ",
+          "y"
+        ],
+        [
+          "The reminder is set.",
+          "half a line",
+          ""
+        ],
+        [
+          "Reminder · Close the window",
+          "\u0015/tasks"
+        ],
+        [
+          "finished",
+          "/exit"
+        ]
+      ],
+      "contains": [
+        "\u0007"
+      ],
+      "excludes": [
+        "tokens.",
+        "walnut worker"
+      ]
+    }
+  ]
+}

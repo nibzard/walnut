@@ -157,7 +157,7 @@ Use only [synthetic health records](docs/privacy.md#health-and-other-sensitive-r
 ## Go deeper
 
 - [Run a team](knowledge/teams.md) to review files in parallel and compare findings.
-- [Schedule a check](docs/manual.md#automate) with `walnut worker`. A schedule reads the data you supply. It cannot refresh a static file on its own.
+- [Schedule a check or a reminder](docs/manual.md#automate). A schedule reads the data you supply. It cannot refresh a static file on its own.
 - <a name="call-walnut-from-another-agent"></a>[Call Walnut from another agent](docs/manual.md#call-walnut-from-a-program). Omit `--text` for JSON output.
 - Read the [design principles](knowledge/projects/walnut/intent.md) and the [research notes](knowledge/index.md).
 

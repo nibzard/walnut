@@ -1,0 +1,5 @@
+Close the window	1	finished
+1	0	NULL
+scheduled-1	user	"Close the window"
+scheduled-1	end	{"answer":"Close the window"}
+2

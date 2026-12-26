@@ -1,3 +1,4 @@
+mod attend;
 mod providers;
 mod recall;
 use crate::store::{CHAT_USER, Query};
@@ -274,14 +275,17 @@ impl Completer for Slash {
 }
 
 fn readline(mut editor: Editor<(), DefaultHistory>, prompt: &str) -> Result<Option<String>> {
-    editor.readline(prompt).map(Some).or_else(|e| match e {
-        ReadlineError::Interrupted => {
-            runtime::INTERRUPT.store(false, Ordering::SeqCst);
-            Ok(None)
-        }
-        ReadlineError::Eof => Ok(None),
-        other => Err(other.into()),
-    })
+    let printer = editor.create_external_printer();
+    terminal::reading(printer, || editor.readline(prompt))
+        .map(Some)
+        .or_else(|e| match e {
+            ReadlineError::Interrupted => {
+                runtime::INTERRUPT.store(false, Ordering::SeqCst);
+                Ok(None)
+            }
+            ReadlineError::Eof => Ok(None),
+            other => Err(other.into()),
+        })
 }
 
 fn ask(prompt: &str) -> Result<Option<String>> {
@@ -1355,7 +1359,7 @@ impl Chat<'_> {
                     params![prompt, interval],
                 )?;
                 println!(
-                    "  Schedule {} queued. Run walnut worker in another terminal.",
+                    "  Schedule {} queued. It runs while a chat or walnut worker is open.",
                     self.db.last_insert_rowid()
                 );
             }
@@ -1427,10 +1431,12 @@ impl Chat<'_> {
     }
 
     fn repl(&mut self) -> Result<bool> {
-        let mut last_job: i64 = self.db.scalar(
+        let last: i64 = self.db.scalar(
             &format!("SELECT coalesce(max(id),0) FROM _log WHERE {CHAT_USER}"),
             [],
         )?;
+        let last = last.max(crate::schedule::seen(&self.db)?);
+        let _attendant = attend::Attendant::start(&self.path, last);
         let config = rustyline::Config::builder()
             .completion_type(rustyline::CompletionType::List)
             .auto_add_history(true)
@@ -1443,31 +1449,22 @@ impl Chat<'_> {
         let mut prefill = String::new();
         let mut hinted = String::new();
         loop {
-            let completed: Option<(i64, i64)> = self
-                .db
-                .tuple("SELECT l.id,j.id FROM _log l JOIN _jobs j ON j.turn_id=l.turn WHERE l.kind='end' AND l.id>? ORDER BY l.id DESC LIMIT 1",
-                    [last_job])
-                .optional()?;
-            if let Some((id, job)) = completed {
-                last_job = id;
-                say(
-                    GOLD,
-                    &format!("  Job {job} finished · /result {job} or /tasks"),
-                );
-            }
             terminal::program("idle", None, None);
             let initial = std::mem::take(&mut prefill);
-            let read = reader
-                .readline_with_initial("  › ", (&initial, ""))
-                .and_then(|first| {
-                    let mut line = first.trim().to_string();
-                    while line.ends_with('\\') {
-                        line.pop();
-                        let more = reader.readline("  · ")?;
-                        line = format!("{line}\n{}", more.trim_end());
-                    }
-                    Ok(line)
-                });
+            let printer = reader.create_external_printer();
+            let read = terminal::reading(printer, || {
+                reader
+                    .readline_with_initial("  › ", (&initial, ""))
+                    .and_then(|first| {
+                        let mut line = first.trim().to_string();
+                        while line.ends_with('\\') {
+                            line.pop();
+                            let more = reader.readline("  · ")?;
+                            line = format!("{line}\n{}", more.trim_end());
+                        }
+                        Ok(line)
+                    })
+            });
             if terminal::color() {
                 terminal::emit(b"\x1b[0m\x1b[J");
             }
@@ -1599,6 +1596,9 @@ pub fn chat(args: &[String], grants: &[String]) -> Result<()> {
                 let result = chat.repl();
                 terminal::program_clear();
                 if !result? {
+                    if let Some(text) = crate::schedule::unattended(&chat.db)? {
+                        say(MUTED, &format!("  {text}"));
+                    }
                     return Ok(());
                 }
                 drop(chat.db);

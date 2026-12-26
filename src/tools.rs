@@ -227,7 +227,7 @@ fn schedule(
     session: &str,
     turn: i64,
     args: &str,
-) -> Result<(i64, String, Option<i64>)> {
+) -> Result<(i64, String, Option<i64>, bool)> {
     let auto = local::grants(db, session, turn)?.contains("yolo");
     let approve = local::with(|a| a.approve);
     if !auto && approve.is_none() {
@@ -241,30 +241,43 @@ fn schedule(
             .map_err(|_| "the due time must include a UTC offset")?
             .as_second()
     };
-    let (every_type, every, prompt_type, prompt): (Option<String>, Option<i64>, Option<String>, Option<String>) = db.tuple("SELECT json_type(?1,'$.every'),CASE WHEN json_type(?1,'$.every')='integer' THEN ?1->>'every' END,json_type(?1,'$.prompt'),?1->>'prompt'",
-        [args])?;
+    let reminder: bool = db.scalar("SELECT json_type(?,'$.message') IS NOT NULL", [args])?;
+    let key = if reminder { "message" } else { "prompt" };
+    let (every_type, every, prompt_type, prompt, both): (Option<String>, Option<i64>, Option<String>, Option<String>, bool) = db.tuple("SELECT json_type(?1,'$.every'),CASE WHEN json_type(?1,'$.every')='integer' THEN ?1->>'every' END,json_type(?1,'$.'||?2),?1->>?2,json_type(?1,'$.message') IS NOT NULL AND json_type(?1,'$.prompt') IS NOT NULL",
+        [args, key])?;
+    if both {
+        return Err("use message for a reminder or prompt for a task, not both".into());
+    }
     if every_type.is_some_and(|t| t != "integer" && t != "null") {
         return Err("use whole seconds".into());
     }
     let prompt = match (prompt_type.as_deref(), prompt) {
         (None, _) => return Err("'prompt'".into()),
         (Some("text"), Some(p)) => p,
-        _ => return Err("use a text prompt".into()),
+        _ => return Err(format!("use a text {key}").into()),
     };
     crate::schedule::validate(&prompt, every, due)?;
     let repeat = match every {
         Some(n) => format!("every {n} seconds"),
         None => "once".into(),
     };
-    let text = format!(
-        "Queue {} at {}, {repeat}. Each run uses model tokens.",
-        local::repr(&prompt),
-        local::repr(&when)
-    );
+    let text = if reminder {
+        format!(
+            "Remind you {}, {repeat}: {}",
+            crate::schedule::local_time(due)?,
+            local::repr(&prompt)
+        )
+    } else {
+        format!(
+            "Queue {} at {}, {repeat}. Each run uses model tokens.",
+            local::repr(&prompt),
+            local::repr(&when)
+        )
+    };
     if !auto && !approve.is_some_and(|f| f(&text)) {
         return Err("schedule declined".into());
     }
-    Ok((due, prompt, every))
+    Ok((due, prompt, every, reminder))
 }
 
 pub fn run_subcall(
@@ -623,14 +636,17 @@ fn dispatch(
         "schedule" => {
             let prepared = schedule(db, session, turn, args);
             return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
-                let (due, prompt, every) = prepared?;
+                let (due, prompt, every, reminder) = prepared?;
                 tx.execute(
                     "INSERT INTO _schedules(due_at,prompt,repeat_seconds) VALUES (?,?,?)",
                     rusqlite::params![due, prompt, every],
                 )?;
                 let n = tx.last_insert_rowid();
+                if reminder {
+                    crate::schedule::mark_reminder(tx, n)?;
+                }
                 Ok(Some(format!(
-                    "Queued schedule {n}. Run walnut worker. Check /tasks and stop with /cancel {n}."
+                    "Queued schedule {n}. It runs on time while this chat is open. Check /tasks and stop with /cancel {n}."
                 )))
             });
         }

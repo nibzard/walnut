@@ -1,0 +1,41 @@
+{
+  "timeout": 20,
+  "replies": [
+    {
+      "id": "queue",
+      "exec": {
+        "language": "python",
+        "code": "request('schedule', {'prompt': 'Count the open tasks', 'after': 3})"
+      }
+    },
+    {
+      "text": "The task is queued."
+    },
+    {
+      "text": "There are no open tasks."
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "exit",
+          "Count my open tasks in three seconds."
+        ],
+        [
+          "tokens.\r\n\r  Approve? [Y/n/yolo] > ",
+          "y"
+        ],
+        [
+          "The task is queued.",
+          "",
+          ""
+        ],
+        [
+          "Job 1 finished · There are no open tasks.",
+          "/exit"
+        ]
+      ]
+    }
+  ]
+}

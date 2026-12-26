@@ -1,0 +1,69 @@
+{
+  "timeout": 20,
+  "setup": "CREATE TABLE _reminders(schedule INTEGER PRIMARY KEY REFERENCES _schedules(id) ON DELETE CASCADE) STRICT; INSERT INTO _schedules(id,due_at,prompt) VALUES (1,unixepoch()-90000,'Water the plants'),(2,unixepoch()+4,'Stand up'),(3,unixepoch()+90000,'Call home'); INSERT INTO _reminders VALUES (1),(2),(3);",
+  "replies": [
+    {
+      "id": "ask",
+      "exec": {
+        "language": "python",
+        "code": "request('schedule', {'message': 'Stretch', 'after': 3600})"
+      }
+    },
+    {
+      "text": "Nothing was scheduled."
+    }
+  ],
+  "turns": [
+    {
+      "chat": [
+        [
+          "Reminder · Water the plants · was due",
+          "Remind me to stretch in an hour."
+        ],
+        [
+          "Approve? [Y/n/yolo] > ",
+          "",
+          ""
+        ],
+        [
+          "Reminder · Stand up",
+          "n"
+        ],
+        [
+          "Nothing was scheduled.",
+          "/exit"
+        ]
+      ],
+      "contains": [
+        "1 schedule waits · next on "
+      ]
+    },
+    {
+      "chat": [
+        [
+          "exit",
+          "/tasks"
+        ],
+        [
+          "Call home",
+          "/exit"
+        ]
+      ],
+      "excludes": [
+        "Reminder ·"
+      ]
+    },
+    {
+      "args": [
+        "sql",
+        "UPDATE _schedules SET due_at=unixepoch() WHERE id=3"
+      ]
+    },
+    {
+      "args": [
+        "worker",
+        "--once"
+      ]
+    }
+  ]
+}

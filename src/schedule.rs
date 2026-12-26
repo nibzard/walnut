@@ -129,11 +129,134 @@ fn occurrence(
     }
 }
 
-fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
+const ALL: &str = "1";
+const JOBS_ONLY: &str = "t.schedule IS NULL";
+
+fn reminders(db: &Connection) -> Result<&'static str> {
+    Ok(if db.table_exists(None, "_reminders")? {
+        "EXISTS(SELECT 1 FROM _reminders m WHERE m.schedule=s.id)"
+    } else {
+        "0"
+    })
+}
+
+pub fn mark_reminder(db: &Connection, id: i64) -> Result<()> {
+    db.execute_batch(include_str!("../sql/reminders.sql"))?;
+    db.execute("INSERT INTO _reminders VALUES(?)", [id])?;
+    Ok(())
+}
+
+pub fn is_reminder(db: &Connection, id: i64) -> Result<bool> {
+    Ok(db.scalar(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM _schedules s WHERE s.id=? AND {})",
+            reminders(db)?
+        ),
+        [id],
+    )?)
+}
+
+fn is_due(db: &Connection, now: i64, filter: &str) -> Result<bool> {
+    Ok(db.scalar(
+        &format!("SELECT EXISTS(SELECT 1 FROM _schedules s LEFT JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=? AND {filter})"),
+        [now],
+    )?)
+}
+
+pub fn remind(db: &mut Connection) -> Result<()> {
+    let now = Timestamp::now().as_second();
+    let filter = reminders(db)?;
+    if is_due(db, now, filter)? {
+        enqueue(db, now, filter)?;
+    }
+    Ok(())
+}
+
+pub fn has_work(db: &Connection) -> Result<bool> {
+    let now = Timestamp::now().as_second();
+    let filter = format!("{JOBS_ONLY} AND NOT {}", reminders(db)?);
+    Ok(is_due(db, now, &filter)? || !pending(db, now)?.is_empty())
+}
+
+pub fn local_time(second: i64) -> Result<String> {
+    let zone = jiff::tz::TimeZone::system();
+    let at = Timestamp::from_second(second)?.to_zoned_datetime(zone.clone());
+    let today = Timestamp::now().to_zoned_datetime(zone).date();
+    let format = if at.date() == today {
+        "at %H:%M"
+    } else if at.date().year() == today.year() {
+        "on %a %-d %b at %H:%M"
+    } else {
+        "on %a %-d %b %Y at %H:%M"
+    };
+    Ok(at.strftime(format).to_string())
+}
+
+pub fn seen(db: &Connection) -> Result<i64> {
+    if !db.table_exists(None, "_reminders_seen")? {
+        return Ok(0);
+    }
+    Ok(db.scalar("SELECT coalesce(max(log),0) FROM _reminders_seen", [])?)
+}
+
+pub fn mark_seen(db: &Connection, log: i64) -> Result<()> {
+    db.execute_batch(include_str!("../sql/reminders.sql"))?;
+    db.execute(
+        "INSERT INTO _reminders_seen VALUES(1,?) ON CONFLICT(id) DO UPDATE SET log=max(log,excluded.log)",
+        [log],
+    )?;
+    Ok(())
+}
+
+pub fn finished(db: &Connection, after: i64) -> Result<Vec<(i64, String)>> {
+    let found = db.tuples::<(i64, i64, i64, bool, bool, bool, String)>(
+        &format!("SELECT l.id,j.id,j.due_at,l.at-j.due_at>60,{},j.error IS NOT NULL,coalesce(l.body->>'answer','')
+            FROM _log l JOIN _jobs j ON j.turn_id=l.turn JOIN _schedules s ON s.id=j.schedule_id
+            WHERE l.kind='end' AND l.id>? ORDER BY l.id", reminders(db)?),
+        [after],
+    )?;
+    found
+        .into_iter()
+        .map(|(log, job, due, late, reminder, failed, answer)| {
+            let answer = crate::local::flat(&answer);
+            let line = if reminder && late {
+                format!("Reminder · {answer} · was due {}", local_time(due)?)
+            } else if reminder {
+                format!("Reminder · {answer}")
+            } else {
+                let state = if failed { "failed" } else { "finished" };
+                let answer = crate::local::clip(&answer, 150);
+                format!("Job {job} {state} · {answer} · /result {job}")
+            };
+            Ok((log, line))
+        })
+        .collect()
+}
+
+pub fn unattended(db: &Connection) -> Result<Option<String>> {
+    let (count, next): (i64, Option<i64>) = db.tuple(
+        "SELECT count(*),min(due_at) FROM _schedules WHERE due_at IS NOT NULL",
+        [],
+    )?;
+    let Some(next) = next else { return Ok(None) };
+    let items = if count == 1 {
+        "schedule waits"
+    } else {
+        "schedules wait"
+    };
+    Ok(Some(format!(
+        "{count} {items} · next {} · keep a chat or walnut worker open to run on time",
+        local_time(next)?
+    )))
+}
+
+fn enqueue(db: &mut Connection, now: i64, filter: &str) -> Result<(bool, Vec<String>)> {
     let mut failed = false;
+    let mut shown = Vec::new();
+    let reminder = reminders(db)?;
     let mut tx = db.immediate()?;
-    let due=tx.prepare("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,CASE WHEN t.schedule IS NULL THEN NULL ELSE json_object('agent',t.agent,'task',s.prompt) END FROM _schedules s LEFT JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=?1 AND (t.schedule IS NULL OR NOT EXISTS(SELECT 1 FROM _schedule_retries r WHERE r.schedule=s.id AND (r.retry_at IS NULL OR r.retry_at>?1))) ORDER BY t.schedule IS NULL,s.due_at,s.id")?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,Option<String>>(6)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, schedule, args) in due {
+    let due=tx.prepare(&format!("SELECT s.id,s.due_at,s.repeat_seconds,s.cadence,s.zone,s.wall,CASE WHEN t.schedule IS NULL THEN NULL ELSE json_object('agent',t.agent,'task',s.prompt) END,CASE WHEN {reminder} THEN s.prompt END FROM _schedules s LEFT JOIN _team_schedules t ON t.schedule=s.id WHERE s.due_at<=?1 AND {filter} AND (t.schedule IS NULL OR NOT EXISTS(SELECT 1 FROM _schedule_retries r WHERE r.schedule=s.id AND (r.retry_at IS NULL OR r.retry_at>?1))) ORDER BY t.schedule IS NULL,s.due_at,s.id"))?.query_map([now],|r|Ok((r.get::<_,i64>(0)?,Schedule{due:r.get(1)?,every:r.get(2)?,cadence:r.get(3)?,zone:r.get(4)?,wall:r.get(5)?},r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, schedule, args, message) in due {
         let Some((occurrence, next)) = occurrence(&tx, id, &schedule, now)? else {
             failed = true;
             continue;
@@ -160,8 +283,16 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
             }
             point.commit()?;
             tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
-        } else {
-            tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])?;
+        } else if tx.execute("INSERT INTO _jobs(schedule_id,due_at) VALUES(?,?) ON CONFLICT(schedule_id,due_at) DO NOTHING",[id,occurrence])? == 1
+            && let Some(message) = message
+        {
+            let job = tx.last_insert_rowid();
+            let session = format!("scheduled-{job}");
+            let turn = runtime::log(&tx, &session, 0, "user", &deser_json::to_string(&message)?)?;
+            tx.execute("UPDATE _log SET turn=id WHERE id=?", [turn])?;
+            runtime::log(&tx, &session, turn, "end", &store::json_answer(&tx, &message)?)?;
+            tx.execute("UPDATE _jobs SET turn_id=?,done=1 WHERE id=?", [turn, job])?;
+            shown.push(message);
         }
         tx.execute(
             "UPDATE _schedules SET due_at=?1,error=NULL,closed=CASE WHEN ?1 IS NULL THEN 'finished' END WHERE id=?2",
@@ -169,7 +300,11 @@ fn enqueue(db: &mut Connection, now: i64) -> Result<bool> {
         )?;
     }
     tx.commit()?;
-    Ok(failed)
+    Ok((failed, shown))
+}
+
+fn pending(db: &Connection, now: i64) -> Result<Vec<i64>> {
+    Ok(db.column("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", [now])?)
 }
 
 fn job(db: &mut Connection, id: i64, permissions: &[String]) -> Result<()> {
@@ -266,12 +401,13 @@ fn wake(db: &mut Connection, session: &str, turn: i64, due: i64) -> Result<bool>
     Ok(false)
 }
 
-fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
+fn run_jobs(db: &mut Connection, permissions: &[String], filter: &str) -> Result<bool> {
     let now = Timestamp::now().as_second();
-    crate::routine::tick(db)?;
-    let mut failed = enqueue(db, now)?;
-    let pending=db.column::<i64>("SELECT id FROM _jobs j WHERE done=0 AND NOT EXISTS(SELECT 1 FROM _wakeups w WHERE w.turn_id=j.turn_id AND w.due_at>?) ORDER BY due_at,id", [now])?;
-    for id in pending {
+    let (mut failed, shown) = enqueue(db, now, filter)?;
+    for message in shown {
+        println!("{message}");
+    }
+    for id in pending(db, now)? {
         if let Err(e) = job(db, id, permissions)
             && !matches!(e.to_string().as_str(), "session busy" | "interrupted")
         {
@@ -280,6 +416,13 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
             failed = true
         }
     }
+    Ok(failed)
+}
+
+fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
+    let now = Timestamp::now().as_second();
+    crate::routine::tick(db)?;
+    let mut failed = run_jobs(db, permissions, ALL)?;
     if let Err(e) = crate::team::run_due(db) {
         eprintln!("team: {e}");
         failed = true;
@@ -361,6 +504,11 @@ pub fn command(cmd: &str, args: &[String], grants: &[String]) -> Result<()> {
             let result = tick(&mut db, &permissions);
             outbox::deliver(&db)?;
             result?;
+        }
+        ("worker", ["--jobs"]) => {
+            if run_jobs(&mut db, &permissions, JOBS_ONLY)? {
+                return Err("scheduled work failed".into());
+            }
         }
         ("worker", []) => {
             println!("Watching scheduled work every 10 seconds. Press Ctrl+C to stop.");

@@ -1238,6 +1238,54 @@ pub fn notice(text: &str) {
     });
 }
 
+type Printer = Box<dyn FnMut(String) -> bool + Send>;
+static PRINTER: Mutex<Option<Printer>> = Mutex::new(None);
+
+pub fn reading<T>(
+    printer: rustyline::Result<impl rustyline::ExternalPrinter + Send + 'static>,
+    read: impl FnOnce() -> T,
+) -> T {
+    let print: Printer = match printer {
+        Ok(mut printer) => Box::new(move |text| printer.print(text).is_ok()),
+        Err(_) => Box::new(|text| {
+            emit(text.as_bytes());
+            true
+        }),
+    };
+    *crate::store::lock(&PRINTER) = Some(print);
+    let value = read();
+    *crate::store::lock(&PRINTER) = None;
+    value
+}
+
+pub fn announce(lines: &[String]) -> bool {
+    let mut text = String::from('\x07');
+    if enabled()
+        && let Some(line) = lines.last()
+    {
+        let line: String = clean(line).chars().filter(|c| !c.is_control()).collect();
+        text.push_str(&format!(
+            "\x1b]9;Walnut: {}\x1b\\",
+            crate::local::clip(&line, 200)
+        ));
+    }
+    for line in lines {
+        text.push_str(&paint(GOLD, &format!("  {}", clean(line))));
+        text.push('\n');
+    }
+    if let Some(print) = crate::store::lock(&PRINTER).as_mut() {
+        return print(text);
+    }
+    let mut guard = crate::store::lock(&ACTIVE);
+    let Some(state) = guard.as_mut().filter(|s| !s.paused) else {
+        return false;
+    };
+    clear(&mut io::stdout(), state.drawn);
+    state.drawn = 0;
+    emit(text.as_bytes());
+    true
+}
+
 pub fn waiting() -> Duration {
     let guard = crate::store::lock(&ACTIVE);
     guard.as_ref().map_or(Duration::ZERO, |s| s.waiting)

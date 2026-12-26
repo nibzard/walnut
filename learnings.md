@@ -228,6 +228,18 @@ known defects and questions.
 - A process in a new session gets no SIGINT from Ctrl+C. Send the signal
   to the process group in a test.
 
+## Schedules and reminders
+
+- An open chat runs due schedules, so a person does not need a second
+  terminal. `src/chat/attend.rs` starts `walnut worker --jobs` as a child
+  process. A thread in the chat would share the permissions of the chat
+  with the job.
+- Only one prompt can own the terminal. Print from another thread through
+  `terminal::announce`. It returns `false` while a menu is open, and the
+  caller tries again.
+- `_reminders` is created on first use. A new column in `_schedules` needs
+  a new schema version, and then an older workspace does not open.
+
 ## Smoke cases and checks
 
 - Run a new case on the build before the change. It must fail there for
