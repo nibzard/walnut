@@ -437,8 +437,35 @@ fn tick(db: &mut Connection, permissions: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub fn waiting(db: &Connection) -> Result<Option<String>> {
+    let found = db.tuples::<(i64, bool, String, i64)>(
+        &format!("SELECT s.id,{},s.prompt,s.due_at FROM _schedules s WHERE s.due_at IS NOT NULL ORDER BY s.due_at,s.id LIMIT 10", reminders(db)?),
+        [],
+    )?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    for (id, reminder, prompt, due) in found {
+        let kind = if reminder { "reminder" } else { "task" };
+        let prompt = crate::local::flat(&prompt);
+        lines.push(format!(
+            "{id} {kind} {} {}",
+            local_time(due)?,
+            crate::local::repr(crate::local::clip(&prompt, 80))
+        ));
+    }
+    Ok(Some(format!("Waiting schedules: {}", lines.join("; "))))
+}
+
 pub fn cancel(db: &mut Connection, id: i64) -> Result<()> {
     let tx = db.immediate()?;
+    cancel_in(&tx, id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn cancel_in(tx: &Connection, id: i64) -> Result<()> {
     let Some(active) = tx
         .scalar::<bool>("SELECT due_at IS NOT NULL FROM _schedules WHERE id=?", [id])
         .optional()?
@@ -457,7 +484,6 @@ pub fn cancel(db: &mut Connection, id: i64) -> Result<()> {
         [id],
     )?;
     tx.execute("DELETE FROM _schedule_retries WHERE schedule=?", [id])?;
-    tx.commit()?;
     Ok(())
 }
 

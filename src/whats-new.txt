@@ -2,6 +2,7 @@ Get a reminder in chat
   Ask “remind me at 13:00 to close the window.” The message appears
   above your prompt on time. It uses no tokens. An open chat also runs
   scheduled tasks, so you do not need a second terminal for them.
+  Say “stop the reminder” to cancel it.
 
 Check future CSV imports
   In chat, use /attach invoices.csv with your own file. Ask Walnut

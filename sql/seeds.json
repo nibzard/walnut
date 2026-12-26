@@ -64,7 +64,7 @@
     [
       "workspace",
       "Remember preferences, reuse procedures and schedule work",
-      "Inspect walnut_memory(id,fact) and use INSERT OR IGNORE INTO walnut_memory(fact) VALUES ('Use short reports') for a requested preference. Never save secrets. Chat commands include /memory, /history, /files, /permissions, /tasks, /task PROMPT and /watch SECONDS PROMPT.\nUse the self-improvement skill to save a verified procedure. Inspect skills before replacing anything.\nSchedule only at the user's request. Python request(\"schedule\",{\"prompt\": \"Check outstanding tasks\",\"after\": 600}) queues work in ten minutes. Use when with an offset for an absolute time and every for an interval in seconds. For a reminder send message in place of prompt. Schedules run while a chat or walnut worker is open. For a paused turn use sleep_until."
+      "Inspect walnut_memory(id,fact) and use INSERT OR IGNORE INTO walnut_memory(fact) VALUES ('Use short reports') for a requested preference. Never save secrets. Chat commands include /memory, /history, /files, /permissions, /tasks, /task PROMPT and /watch SECONDS PROMPT.\nUse the self-improvement skill to save a verified procedure. Inspect skills before replacing anything.\nSchedule only at the user's request. Python request(\"schedule\",{\"prompt\": \"Check outstanding tasks\",\"after\": 600}) queues work in ten minutes. Use when with an offset for an absolute time and every for an interval in seconds. For a reminder send message in place of prompt. Stop one with request(\"cancel\",{\"id\": 3}). Schedules run while a chat or walnut worker is open. For a paused turn use sleep_until."
     ],
     [
       "luna_report",
@@ -144,7 +144,7 @@
     [
       "scheduling",
       "Pause a turn or explain recurring jobs",
-      "Only pause at the user's request. Choose a future time with an explicit UTC offset. In Python run\nrequest(\"sleep_until\", {\"when\": \"2030-01-11T09:00:00+01:00\"})\nThe host must run walnut tick. For recurring work the owner can run walnut schedule 2030-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb \"Summarize open tasks\"."
+      "List schedules with SELECT id,due_at,prompt,closed FROM _schedules. Stop one at the user's request with Python request(\"cancel\",{\"id\": 3}).\nOnly pause at the user's request. Choose a future time with an explicit UTC offset. In Python run\nrequest(\"sleep_until\", {\"when\": \"2030-01-11T09:00:00+01:00\"})\nThe owner must run walnut worker. For recurring work the owner can run walnut schedule 2030-01-11T09:00:00 --calendar weekly --zone Europe/Zagreb \"Summarize open tasks\"."
     ],
     [
       "memory",

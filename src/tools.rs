@@ -280,6 +280,43 @@ fn schedule(
     Ok((due, prompt, every, reminder))
 }
 
+fn cancel(db: &Connection, session: &str, turn: i64, args: &str) -> Result<Vec<(i64, String)>> {
+    let auto = local::grants(db, session, turn)?.contains("yolo");
+    let approve = local::with(|a| a.approve);
+    if !auto && approve.is_none() {
+        return Err("cancel schedules in interactive chat or use walnut schedule cancel ID".into());
+    }
+    let ids = db.column::<Option<i64>>(
+        "SELECT CASE WHEN type='integer' THEN value END FROM json_each(?,'$.id')",
+        [args],
+    )?;
+    if ids.is_empty() {
+        return Err("use the id of a waiting schedule, or a list of them".into());
+    }
+    let (mut found, mut tasks) = (Vec::new(), Vec::new());
+    for id in ids {
+        let id = id.ok_or("use whole numbers for id")?;
+        let (prompt, open): (String, bool) = db
+            .tuple("SELECT prompt,due_at IS NOT NULL OR EXISTS(SELECT 1 FROM _jobs WHERE schedule_id=s.id AND turn_id IS NULL AND done=0) FROM _schedules s WHERE id=?", [id])
+            .optional()?
+            .ok_or_else(|| format!("unknown schedule {id}"))?;
+        if !open {
+            return Err(format!("schedule {id} is already inactive").into());
+        }
+        if !crate::schedule::is_reminder(db, id)? {
+            tasks.push(local::repr(&prompt));
+        }
+        found.push((id, prompt));
+    }
+    if !tasks.is_empty()
+        && !auto
+        && !approve.is_some_and(|f| f(&format!("Cancel the scheduled task {}", tasks.join(", "))))
+    {
+        return Err("cancel declined".into());
+    }
+    Ok(found)
+}
+
 pub fn run_subcall(
     db: &mut Connection,
     session: &str,
@@ -648,6 +685,17 @@ fn dispatch(
                 Ok(Some(format!(
                     "Queued schedule {n}. It runs on time while this chat is open. Check /tasks and stop with /cancel {n}."
                 )))
+            });
+        }
+        "cancel" => {
+            let prepared = cancel(db, session, turn, args);
+            return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
+                let mut lines = Vec::new();
+                for (id, prompt) in prepared? {
+                    crate::schedule::cancel_in(tx, id)?;
+                    lines.push(format!("Cancelled schedule {id}: {prompt}"));
+                }
+                Ok(Some(lines.join("\n")))
             });
         }
         _ => {

@@ -204,7 +204,8 @@ When no chat is open, `walnut worker` runs it.
 Ask in chat for a reminder, for example "remind me at 13:00 to close the
 window". The message appears above your prompt, and it uses no tokens. A
 reminder that comes due while Walnut is closed appears when you open a
-chat.
+chat. Say "stop the reminder" to cancel it. Walnut asks before it cancels
+a scheduled task.
 
 ```sh
 walnut schedule 2027-01-15T09:00:00+01:00 "Summarize my open tasks"

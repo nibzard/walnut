@@ -237,6 +237,11 @@ known defects and questions.
 - Only one prompt can own the terminal. Print from another thread through
   `terminal::announce`. It returns `false` while a menu is open, and the
   caller tries again.
+- Give the model each action that it offers to the owner. In v0.7.1 it
+  could set a reminder but not stop one. "Stop reminder" then took 11
+  calls and 27,395 tokens, and it failed.
+- Put text that changes between requests in the last message, after the
+  clock. An earlier position makes the prompt cache miss the history.
 - `_reminders` is created on first use. A new column in `_schedules` needs
   a new schema version, and then an older workspace does not open.
 

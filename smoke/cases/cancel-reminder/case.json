@@ -1,0 +1,30 @@
+{
+  "timeout": 20,
+  "setup": "CREATE TABLE _reminders(schedule INTEGER PRIMARY KEY REFERENCES _schedules(id) ON DELETE CASCADE) STRICT; INSERT INTO _schedules(id,due_at,prompt) VALUES (1,unixepoch()+90000,'Close the window'),(2,unixepoch()+90000,'Stretch'),(3,unixepoch()+90000,'Write the daily report'),(4,unixepoch()+90000,'Check the inbox'),(5,NULL,'Already over'); INSERT INTO _reminders VALUES (1),(2);",
+  "replies": [
+    {"id": "both", "exec": {"language": "python", "code": "request('cancel', {'id': [1, 2]})"}},
+    {"text": "Both reminders are off."},
+    {"id": "refused", "exec": {"language": "python", "code": "request('cancel', {'id': 3})"}},
+    {"text": "The report stays."},
+    {"id": "task", "exec": {"language": "python", "code": "request('cancel', {'id': 4})"}},
+    {"id": "over", "exec": {"language": "python", "code": "request('cancel', {'id': 5})"}},
+    {"id": "none", "exec": {"language": "python", "code": "request('cancel', {})"}},
+    {"id": "list", "exec": {"language": "reads", "code": "SELECT id,closed FROM _schedules ORDER BY id"}},
+    {"text": "The inbox check is off."},
+    {"id": "run", "exec": {"language": "python", "code": "request('cancel', {'id': 3})"}},
+    {"text": "Not from here."}
+  ],
+  "turns": [
+    {
+      "chat": [
+        ["exit", "Stop the reminders."],
+        ["Both reminders are off.", "Stop the report."],
+        ["'Write the daily report'\r\n\r  Approve? [Y/n/yolo] > ", "n"],
+        ["The report stays.", "Stop the inbox check."],
+        ["'Check the inbox'\r\n\r  Approve? [Y/n/yolo] > ", "y"],
+        ["The inbox check is off.", "/exit"]
+      ]
+    },
+    {"session": "job", "prompt": "Cancel the report."}
+  ]
+}
