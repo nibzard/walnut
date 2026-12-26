@@ -1,0 +1,17 @@
+Check future CSV imports
+  In chat, use /attach invoices.csv with your own file. Ask Walnut
+  “Save a routine called duplicates that flags repeated invoice IDs.”
+  Replace 1 with the file ID. Preview the rule before enabling it.
+    /routine preview duplicates 1
+    /routine enable duplicates 1 invoices*.csv
+  In another terminal, run walnut worker for the same workspace.
+  Import the next file with /attach. Check /tasks for results.
+
+Answer a waiting task
+  Find the question in /tasks. Use its ID, as in /answer Q6 Croatia.
+  The worker continues the same task.
+
+Share a skill
+  In a terminal, run
+    walnut export checks.db --template skill:duplicates
+  Use --share to include selected files. Review each item for secrets.

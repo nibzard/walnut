@@ -25,6 +25,7 @@ const EFFECTS: &str = "turn AS Turn,call_id AS Call,seq AS Seq,kind AS Kind,ok A
 
 const COMMON: &[(&str, &str)] = &[
     ("/help [all]", "Show common commands or the full list"),
+    ("/whatsnew", "See release highlights and examples"),
     ("/attach PATH", "Save a file in the workspace"),
     ("/model", "Choose the workspace model and reasoning effort"),
     (
@@ -536,7 +537,12 @@ impl Chat<'_> {
         } else {
             "auto".into()
         };
-        terminal::heading(&format!("{} · effort {effort}", self.cfg("model")?));
+        terminal::heading(&format!(
+            "{} · {} · effort {effort}",
+            env!("CARGO_PKG_VERSION"),
+            self.cfg("model")?
+        ));
+        say(MUTED, "  /whatsnew  Release highlights and examples");
         say(
             MUTED,
             &format!("  {}  ·  {}", self.session, self.path.display()),
@@ -1104,6 +1110,7 @@ impl Chat<'_> {
         let has = |g: &str| self.grants.iter().any(|s| s == g);
         match (line, command) {
             ("/exit" | "/quit", _) => return Ok(true),
+            ("/whatsnew", _) => print!("{}", crate::WHATS_NEW),
             (_, "/attach") => {
                 let info = crate::artifact::ingest(&mut self.db, value.trim())?;
                 println!("Saved artifact {info}");

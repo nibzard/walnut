@@ -39,6 +39,13 @@ fn sha256(data: impl AsRef<[u8]>) -> String {
     hex
 }
 
+const WHATS_NEW: &str = concat!(
+    "Walnut ",
+    env!("CARGO_PKG_VERSION"),
+    " · What’s new\n\n",
+    include_str!("whats-new.txt")
+);
+
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
@@ -139,6 +146,10 @@ fn dispatch() -> Result<()> {
         )
     {
         help(&words);
+        return Ok(());
+    }
+    if args == ["--whats-new"] {
+        print!("{WHATS_NEW}");
         return Ok(());
     }
     if matches!(cmd, Some("--version")) {

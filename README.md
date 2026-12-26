@@ -142,6 +142,7 @@ Walnut uses `WALNUT_DB` or defaults to `~/.walnut.db`.
 | `/board` | Read the team's findings. |
 | `/resume` | Continue an unfinished turn from the last recorded step. |
 | `/undo` | Review and reverse tracked changes. |
+| `/whatsnew` | Read release highlights and try an example without a model call. |
 | `/help all`, `/exit` | List all commands or leave chat. |
 
 ## Try the examples

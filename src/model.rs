@@ -258,6 +258,7 @@ pub fn prompt(db: &Connection, session: &str) -> Result<String> {
         [],
     )?;
     Ok(include_str!("PROMPT.md")
+        .replace("{release}", crate::WHATS_NEW.trim_end())
         .replace("{session}", session)
         .replace("{date}", &date)
         .replace("{soul}", &soul))

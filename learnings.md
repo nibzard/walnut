@@ -158,6 +158,11 @@ known defects and questions.
 
 ## Prompts, skills, and Luna
 
+- Keep release highlights in `src/whats-new.txt` when you bump the version.
+  The banner, local help and model requests use the compiled version.
+  Check the first and later requests in `smoke/cases/whats-new`. A
+  scripted final answer alone cannot prove the model received the guide.
+
 - The model copies the example. A shipped example must show the selection
   of fields and the limits.
 - One wrong line in the system prompt costs more than an error message. A

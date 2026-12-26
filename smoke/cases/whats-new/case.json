@@ -1,0 +1,51 @@
+{
+  "replies": [
+    {
+      "text": "First reply."
+    },
+    {
+      "text": "Second reply."
+    }
+  ],
+  "turns": [
+    {
+      "session": "guide",
+      "prompt": "what new features tou have"
+    },
+    {
+      "session": "guide",
+      "prompt": "What's new in Walnut?"
+    },
+    {
+      "args": [
+        "--whats-new"
+      ],
+      "contains": [
+        "Walnut 0.7.0",
+        "/routine preview",
+        "walnut worker",
+        "/answer",
+        "--template",
+        "--share"
+      ]
+    },
+    {
+      "chat": [
+        [
+          "exit",
+          "/whatsnew"
+        ],
+        [
+          "--share",
+          "/exit"
+        ]
+      ],
+      "contains": [
+        "/whatsnew",
+        "Release highlights",
+        "/routine enable",
+        "walnut worker"
+      ]
+    }
+  ]
+}

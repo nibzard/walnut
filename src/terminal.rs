@@ -517,6 +517,10 @@ fn help_page(all: bool) {
             "Save a file for this task · in chat use /attach PATH",
         ),
     ]);
+    say(
+        MUTED,
+        "  Highlights    walnut --whats-new   Show release highlights and examples",
+    );
     if all {
         for (title, entries) in HELP {
             println!("\n{}", paint("1", &format!("  {title}")));
