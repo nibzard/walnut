@@ -21,7 +21,7 @@
         "--whats-new"
       ],
       "contains": [
-        "Walnut 0.7.1",
+        "Walnut 0.7.2",
         "/routine preview",
         "walnut worker",
         "/answer",
