@@ -38,6 +38,19 @@ Against the mock provider it passes 9 of 9 checks.
 The result of the tool call goes to the model provider, so use a dedicated
 account. The record holds the digest of the executable and no token.
 
+## v0.7.2, 2026-12-26
+
+Tag `v0.7.2` points to commit `e6d8ad8`. The archive digest starts with
+`b877c913c59bdbed` and the executable digest starts with `966a75e32cb453fb`.
+A copy is in `~/.cache/walnut/release-v0.7.2/`. The schema stays at 35.
+
+The packaged executable passed 194 of 194 smoke cases, all 232 guide
+checks and the offline release checks. The 200-task premise benchmark
+matched the baseline. `formal/` is unchanged since v0.7.0.
+
+The cancel request passed with scripted model replies. Live authorization,
+live search and redirects, and the live comparison remain unverified.
+
 ## v0.7.1, 2026-12-26
 
 Tag `v0.7.1` points to commit `63b4e8e`. The archive digest starts with
