@@ -180,6 +180,11 @@ known defects and questions.
 
 ## Requests and providers
 
+- In the authorization benchmark, send a matching denial after a callback
+  with the wrong state. The client must ignore the unrelated callback
+  and keep listening. Set `WALNUT_GUIDE_MCP_PYTHON` to an interpreter
+  that can import `mcp.server.mcpserver` for the calculator checks.
+
 - Keep the start of a request stable. The provider does not cache the
   `instructions` field, so Walnut sends that text as the first message.
   This change cut the cost of 36 trials by 30%.

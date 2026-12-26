@@ -38,6 +38,28 @@ Against the mock provider it passes 9 of 9 checks.
 The result of the tool call goes to the model provider, so use a dedicated
 account. The record holds the digest of the executable and no token.
 
+## v0.7.0, 2026-12-26
+
+Tag `v0.7.0` points to commit `b332dd5`. The archive digest starts with
+`9fa2837bd0685013` and the executable digest starts with `2519a04ba0e7e4f0`.
+A copy is in `~/.cache/walnut/release-v0.7.0/`. The schema stays at 35.
+
+The build and the packaged executable each passed 189 of 189 smoke cases.
+The 200-task premise benchmark matched the baseline. All eight formal
+models passed. The two negative cases produced the expected violations.
+The offline release checks passed on the packaged executable. The import
+adapter passed with concurrent workers. A disposable workspace from the
+previous local installation opened and processed the example once.
+
+All 232 guide checks passed with the calculator's Python environment
+for the tool server checks. The authorization
+benchmark expected a wrong state to stop sign-in. The client now waits
+for a matching response. The corrected benchmark checks that the client
+rejects the wrong state and saves no token. All 30 checks passed.
+
+The owner approved an offline release. Live authorization, live search
+and redirects, and the live comparison remain unverified.
+
 ## v0.6.1, 2026-12-25
 
 Tag `v0.6.1` is commit `d14c3c6`. The archive is `8561e42c2a62eb1e` and the

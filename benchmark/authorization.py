@@ -18,6 +18,7 @@ import termios
 import threading
 import time
 import tty
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -300,10 +301,16 @@ def pasted(report, lab, mock):
     rc, out, err, link = ask(lab, "auth", mock.resource, typed=lambda link: [redirect(link)])
     same(report, "paste: a denied sign-in names the error and stores no token",
          [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth authorization denied: access_denied", [(0,)]])
-    mock.answer = "state"
-    rc, out, err, link = ask(lab, "auth", mock.resource, typed=lambda link: [redirect(link)])
-    same(report, "paste: an address with another state is refused and stores no token",
-         [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth state mismatch", [(0,)]])
+    def wrong_then_denied(link):
+        mock.answer = "state"
+        wrong = redirect(link)
+        mock.answer = "deny"
+        return [wrong, redirect(link)]
+
+    rc, out, err, link = ask(lab, "auth", mock.resource, typed=wrong_then_denied)
+    same(report, "paste: ignore another state and wait for the matching denial",
+         [rc, out.count("That address is not the end of this sign-in"), err.strip(), stored(lab)],
+         [1, 1, "Walnut · OAuth authorization denied: access_denied", []])
     mock.answer = "allow"
 
 
@@ -721,10 +728,23 @@ def main():
             rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
             same(report, "denied: a denied sign-in names the error and stores no token",
                  [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth authorization denied: access_denied", [(0,)]])
-            mock.answer = "state"
-            rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
-            same(report, "state: a callback with another state is refused and stores no token",
-                 [rc, err.strip(), lab.rows("SELECT count(*) FROM _mcp_oauth")], [1, "Walnut · OAuth state mismatch", [(0,)]])
+            def wrong_then_denied(link):
+                mock.answer = "state"
+                try:
+                    open_link(link)
+                except urllib.error.HTTPError as error:
+                    same(report, "state: reject the unrelated callback", error.code, 404)
+                    error.close()
+                else:
+                    report.check("state: reject the unrelated callback", False, "expected HTTP 404")
+                same(report, "state: the unrelated callback saved no token", stored(lab), [])
+                mock.answer = "deny"
+                open_link(link)
+
+            rc, out, err, link = ask(lab, "auth", mock.resource, browser=wrong_then_denied)
+            same(report, "state: wait for the matching denial and store no token",
+                 [rc, out.count("Ignored a callback"), err.strip(), stored(lab)],
+                 [1, 1, "Walnut · OAuth authorization denied: access_denied", []])
             pasted(report, lab, mock)
             rc, out, err, link = ask(lab, "auth", mock.resource, browser=open_link)
             same(report, "sign-in: walnut mcp auth signs in to a registered server", [rc, len(stored(lab))], [0, 1])
