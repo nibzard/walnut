@@ -28,7 +28,7 @@ PAST = "2020-01-01T00:00:00Z"
 ERROR = "model response has no answer or tool call"
 CAUSE = "choose an active registered agent or omit agent"
 FAILED = "Walnut · scheduled work failed"
-QUEUED = "queued. Run walnut worker in another terminal."
+QUEUED = "queued. It runs while a chat or walnut worker is open."
 STAMP = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d"
 
 
@@ -225,7 +225,7 @@ def failing_job(server):
     check("walnut schedule retry is refused for an unknown ID",
           done.returncode == 1 and "no failed team schedule with that ID" in done.stderr, describe(done))
     banner, tasks, result = chat(space, env, "/tasks", "/result 1")
-    check("the chat announces the job at the next prompt", "Job 1 finished · /result 1 or /tasks" in banner, banner[-300:])
+    check("the chat announces the failed job when it opens", f"Job 1 failed · Job failed after 3 attempts: {ERROR} · /result 1" in banner, banner[-300:])
     check("/tasks shows the schedule as finished and the job as failed with three failures",
           re.search(r"\b1 finished —", tasks) is not None
           and re.search(r"\b1 1 failed 3 " + re.escape(ERROR), tasks) is not None, tasks[-500:])
@@ -341,18 +341,18 @@ def retry_then_success(server):
     done = space.run(env, "worker", "--once")
     check("the first pass fails and counts one attempt",
           done.returncode == 1 and jobs(space) == [(1, ERROR, 0)], describe(done))
-    _, tasks = chat(space, env, "/tasks")
-    check("/tasks shows the job as retrying with one failure",
-          re.search(r"\b1 1 retrying 1 " + re.escape(ERROR), tasks) is not None, tasks[-500:])
+    _, _, tasks = chat(space, env, "/usage", "/tasks")
+    check("an open chat runs the job again and /tasks shows two failures",
+          re.search(r"\b1 1 retrying 2 " + re.escape(ERROR), tasks) is not None and jobs(space) == [(2, ERROR, 0)], tasks[-500:])
     server.replies.append({"text": "hello from the job"})
     done = space.run(env, "worker", "--once")
     check("the next pass prints the answer and closes the job",
-          done.returncode == 0 and done.stdout.strip() == "hello from the job" and jobs(space) == [(1, None, 1)], describe(done))
-    check("the history keeps the failed attempt and the journal has one end row",
-          failures(space) == [(1, 1, ERROR)] and ends(space, 1) == ["hello from the job"])
+          done.returncode == 0 and done.stdout.strip() == "hello from the job" and jobs(space) == [(2, None, 1)], describe(done))
+    check("the history keeps the failed attempts and the journal has one end row",
+          failures(space) == [(1, 1, ERROR), (1, 2, ERROR)] and ends(space, 1) == ["hello from the job"])
     _, tasks = chat(space, env, "/tasks")
-    check("/tasks shows the job as done with the kept failure",
-          re.search(r"\b1 1 done 1 hello from the job", tasks) is not None, tasks[-500:])
+    check("/tasks shows the job as done with the kept failures",
+          re.search(r"\b1 1 done 2 hello from the job", tasks) is not None, tasks[-500:])
 
 
 def stopped_pass(server):
@@ -426,26 +426,30 @@ def cancel(server):
 def queue_chat(server):
     space, env = open_space(server, "queue", "queued answer")
     section("Queue work in a conversation")
+    sent = len(server.requests)
     _, task, watch, tasks, stopped, after = chat(space, env, "/task Say hello", "/watch 60 Count saved artifacts", "/tasks",
                                                   "/cancel 2", "/tasks")
-    check("/task queues a schedule that is due now",
+    check("/task queues a schedule and the open chat runs it",
           f"Schedule 1 {QUEUED}" in task
-          and space.rows("SELECT due_at<=unixepoch(),repeat_seconds,closed FROM _schedules WHERE id=1") == [(1, None, None)],
+          and space.rows("SELECT due_at,repeat_seconds,closed FROM _schedules WHERE id=1") == [(None, None, "finished")],
           task[-300:])
+    check("the chat announces the answer without a worker",
+          "Job 1 finished · queued answer · /result 1" in task + watch + tasks, (task[-300:], watch[-300:]))
     check("/watch queues a schedule that repeats every 60 seconds",
           f"Schedule 2 {QUEUED}" in watch and re.search(r"\b2 waiting " + STAMP + r" 60 — — Count saved artifacts", tasks) is not None,
           (watch[-300:], tasks[-600:]))
-    check("/tasks shows the schedules and no job before a pass",
-          re.search(r"\b1 waiting " + STAMP + r" — — — Say hello — —", tasks) is not None and "No results yet." in tasks, tasks[-600:])
+    check("/tasks shows the finished schedule and its job",
+          re.search(r"\b1 finished — — — — Say hello — —", tasks) is not None
+          and re.search(r"\b1 1 done 0 queued answer", tasks) is not None, tasks[-600:])
     check("/cancel stops a schedule in the conversation",
           "Schedule stopped. Started jobs can finish." in stopped
           and space.rows("SELECT due_at,repeat_seconds,closed FROM _schedules WHERE id=2") == [(None, 60, "cancelled")], stopped[-300:])
     check("/tasks shows the cancelled schedule", re.search(r"\b2 cancelled — 60 — — Count saved artifacts", after) is not None, after[-400:])
-    sent = len(server.requests)
+    check("the chat runs the schedule of /task one time",
+          len(server.requests) == sent + 1 and space.rows("SELECT schedule_id,done FROM _jobs") == [(1, 1)], jobs(space))
     done = space.run(env, "worker", "--once")
-    check("a pass runs the schedule of /task and not the cancelled schedule",
-          done.returncode == 0 and done.stdout.strip() == "queued answer" and len(server.requests) == sent + 1
-          and space.rows("SELECT schedule_id,done FROM _jobs") == [(1, 1)], describe(done))
+    check("a later pass runs neither the finished schedule nor the cancelled schedule",
+          done.returncode == 0 and not done.stdout.strip() and len(server.requests) == sent + 1, describe(done))
     _, result, tasks = chat(space, env, "/result 1", "/tasks")
     check("/result 1 shows the answer of the job", "/result 1 queued answer" in result, result[-300:])
     check("/tasks shows the job as done", re.search(r"\b1 1 done 0 queued answer", tasks) is not None, tasks[-500:])

@@ -38,6 +38,24 @@ Against the mock provider it passes 9 of 9 checks.
 The result of the tool call goes to the model provider, so use a dedicated
 account. The record holds the digest of the executable and no token.
 
+## v0.7.1, 2026-12-26
+
+Tag `v0.7.1` points to commit `63b4e8e`. The archive digest starts with
+`cddb64fa03d5b297` and the executable digest starts with `d6231dfbeab727b6`.
+A copy is in `~/.cache/walnut/release-v0.7.1/`. The schema stays at 35.
+
+The packaged executable passed 193 of 193 smoke cases, all 232 guide
+checks and the offline release checks. The 200-task premise benchmark
+matched the baseline. `formal/` is unchanged since v0.7.0. A copy of a
+workspace from v0.7.0 opened.
+
+The schedules benchmark expected that an open chat never runs a schedule.
+It now checks that the chat runs the job, and 93 of 93 checks pass. The
+guide checks for tool servers need `WALNUT_GUIDE_MCP_PYTHON`.
+
+Live authorization, live search and redirects, and the live comparison
+remain unverified.
+
 ## v0.7.0, 2026-12-26
 
 Tag `v0.7.0` points to commit `b332dd5`. The archive digest starts with
