@@ -406,6 +406,14 @@ fn fresh(db: &Connection) -> Result<String> {
 }
 
 fn last_session(db: &Connection) -> Result<Option<String>> {
+    if store::is_nut(db)? {
+        return Ok(db
+            .scalar(
+                &format!("SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"),
+                [],
+            )
+            .optional()?);
+    }
     let Ok((path, device, inode)) = local::root() else {
         return Ok(None);
     };

@@ -313,3 +313,156 @@ pub fn portable(path: &str, profile: &str, items: &[String]) -> Result<()> {
     eprintln!("Review selected content for private text before sharing.");
     Ok(())
 }
+
+fn read_nut(path: &Path) -> Result<Connection> {
+    let db = read(path)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; BEGIN")?;
+    validate(&db)?;
+    if store::is_new(&db)? || !store::is_nut(&db)? {
+        return Err("expected a Nut with a supported format".into());
+    }
+    Ok(db)
+}
+
+fn transfer(source: &Connection, path: &Path) -> Result<()> {
+    if source.scalar::<bool>(
+        &format!(
+            "SELECT EXISTS({})
+        OR EXISTS(SELECT 1 FROM outbox WHERE status IN ('pending','unknown'))
+        OR EXISTS(SELECT 1 FROM _schedules WHERE due_at IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM _jobs WHERE done=0)",
+            crate::runtime::OPEN
+        ),
+        [],
+    )? {
+        return Err("resolve pending work and pause schedules before export".into());
+    }
+    let scratch = tempfile::NamedTempFile::new()?;
+    source.backup("main", scratch.path(), NO_PROGRESS)?;
+    let db = Connection::open(scratch.path())?;
+    store::functions(&db)?;
+    db.execute_batch(
+        "PRAGMA journal_mode=DELETE;
+        PRAGMA foreign_keys=ON;
+        PRAGMA secure_delete=ON;
+        BEGIN;
+        DELETE FROM _secrets;
+        DELETE FROM _providers;
+        DELETE FROM _mcp_servers;
+        DELETE FROM _runs;
+        COMMIT;",
+    )?;
+    if db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM _secrets)
+        OR EXISTS(SELECT 1 FROM _mcp_oauth)
+        OR EXISTS(SELECT 1 FROM _mcp_servers)
+        OR EXISTS(SELECT 1 FROM _providers)",
+        [],
+    )? {
+        return Err("could not remove credentials".into());
+    }
+    db.backup("main", path, NO_PROGRESS)?;
+    Ok(())
+}
+
+pub struct NutIdentity {
+    pub id: String,
+    pub name: String,
+    pub format: i64,
+    pub schema: i64,
+    pub born: jiff::Timestamp,
+}
+
+pub fn hatch_nut(path: &Path) -> Result<()> {
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("missing Nut name")?;
+    let (file, parent) = staged(path, |file| {
+        let db = store::initialize(Connection::open(file.path())?, None)?;
+        db.execute_batch(
+            "PRAGMA application_id=0x4e555431;
+            CREATE TABLE _nut (
+            format INTEGER PRIMARY KEY CHECK(format=1), id TEXT NOT NULL,
+            name TEXT NOT NULL, born INTEGER NOT NULL, appearance TEXT NOT NULL
+        ) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO _nut VALUES(1,?,?,unixepoch(),lower(hex(randomblob(16))))",
+            rusqlite::params![uuid::Uuid::new_v4().to_string(), name],
+        )?;
+        checked(file.path())
+    })?;
+    land(file, path, parent)
+}
+
+pub fn inspect_nut(path: &Path) -> Result<NutIdentity> {
+    let db = read_nut(path)?;
+    let (id, name, format, born): (String, String, i64, i64) =
+        db.tuple("SELECT id,name,format,born FROM _nut", [])?;
+    Ok(NutIdentity {
+        id,
+        name,
+        format,
+        schema: store::SCHEMA_VERSION,
+        born: jiff::Timestamp::from_second(born)?,
+    })
+}
+
+pub fn export_nut(source: &Path, target: &Path) -> Result<()> {
+    let (file, parent) = staged(target, |file| {
+        transfer(&read_nut(source)?, file.path())?;
+        checked(file.path())
+    })?;
+    land(file, target, parent)
+}
+
+fn checked(path: &Path) -> Result<()> {
+    let check = read_nut(path)?;
+    store::functions(&check)?;
+    if check.scalar::<String>("PRAGMA integrity_check", [])? != "ok" {
+        return Err("Nut failed SQLite checks".into());
+    }
+    Ok(())
+}
+
+fn land(file: tempfile::NamedTempFile, target: &Path, parent: &Path) -> Result<()> {
+    file.persist_noclobber(target).map_err(|e| e.error)?;
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
+    let (target, source) = match (cmd, args) {
+        ("hatch" | "inspect", [path]) => (path, None),
+        ("export", [from, to]) => (to, Some(from)),
+        _ => {
+            return Err(
+                "use walnut hatch NAME.nut, inspect PATH.nut or export SOURCE.nut COPY.nut".into(),
+            );
+        }
+    };
+    let target = store::expand(target)?;
+    if target.extension().is_none_or(|ext| ext != "nut") {
+        return Err("use a .nut file name".into());
+    }
+    if cmd == "inspect" {
+        let nut = inspect_nut(&target)?;
+        println!(
+            "Name  {:?}\nBorn  {} UTC\nSchema  {}\nID  {}",
+            nut.name,
+            nut.born.strftime("%Y-%m-%d %H:%M:%S"),
+            nut.schema,
+            nut.id
+        );
+        return Ok(());
+    }
+    if let Some(from) = source {
+        export_nut(&store::expand(from)?, &target)?;
+        eprintln!("Private copy. Chats, files and code can contain sensitive data.");
+    } else {
+        hatch_nut(&target)?;
+    }
+    println!("{}", target.display());
+    Ok(())
+}

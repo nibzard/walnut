@@ -42,6 +42,12 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
     (
         "Workspace",
         &[
+            ("hatch NAME.nut", "Create a Nut without replacing a file"),
+            ("inspect PATH.nut", "Show a Nut’s identity"),
+            (
+                "export SOURCE.nut COPY.nut",
+                "Copy a trusted Nut without provider keys",
+            ),
             ("import PATH", "Save a file and load spreadsheet tables"),
             ("artifacts [ID]", "List files or inspect their sources"),
             ("export ID PATH", "Write a saved file"),

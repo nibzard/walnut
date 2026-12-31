@@ -14,6 +14,7 @@ Research and measurements:
 
 - [Learned skills](../notes/skills.md)
 - [Lua, Python, and WebAssembly](../notes/runtimes.md)
+- [Walnut Pocket and portable Nuts](../notes/walnut-pocket.md)
 - [The gate on reversibility](../notes/undo.md)
 - [Teams](../notes/teams.md)
 - [Context and caching](../notes/context.md)

@@ -281,3 +281,12 @@ known defects and questions.
 - A mock that always succeeds hides the errors of a real server. Give it a
   mode that fails.
 - Write the record of a release in the session of the release.
+
+## Workspace portability
+
+- Treat a full backup as sensitive. It can contain provider keys and
+  executable modules. Test data transfer and execution separately.
+  See [iPhone feasibility](notes/iphone.md).
+- SQLite can renumber implicit row IDs during `VACUUM`. A transfer
+  test changed row 17 to row 1 in an unindexed table. Preserve those IDs
+  because saved queries can refer to them.

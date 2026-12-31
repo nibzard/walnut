@@ -47,6 +47,8 @@ restore --help
 --fresh --help
 import --help
 artifacts --help
+hatch --help
+inspect --help
 export --help
 skill --help
 chat --help
