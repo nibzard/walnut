@@ -286,7 +286,8 @@ known defects and questions.
 
 - Treat a full backup as sensitive. It can contain provider keys and
   executable modules. Test data transfer and execution separately.
-  See [iPhone feasibility](notes/iphone.md).
+  See [iPhone feasibility](notes/iphone.md). A simulator and the Mac CLI
+  accepted the same Nut export with the same identity.
 - SQLite can renumber implicit row IDs during `VACUUM`. A transfer
   test changed row 17 to row 1 in an unindexed table. Preserve those IDs
   because saved queries can refer to them.

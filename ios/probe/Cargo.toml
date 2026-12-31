@@ -1,0 +1,11 @@
+[package]
+name = "walnut-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+walnut = { path = "../..", features = ["pulley"] }

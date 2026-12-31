@@ -1,7 +1,7 @@
 use crate::{Result, store::Query};
 use rusqlite::OptionalExtension;
 use rustix::{
-    fs::{self, AtFlags, CWD, FileType, Mode, OFlags},
+    fs::{self, AtFlags, CWD, FileType, Mode, OFlags, RawMode},
     io::Errno,
 };
 use std::os::unix::process::CommandExt;
@@ -431,8 +431,8 @@ fn open_from(root: &str, parts: &[&str]) -> Result<OwnedFd> {
     Ok(fd)
 }
 
-fn kind(mode: u32) -> FileType {
-    FileType::from_raw_mode(mode as _)
+fn kind(mode: RawMode) -> FileType {
+    FileType::from_raw_mode(mode)
 }
 
 fn read_upto(file: &File, offset: u64, size: usize) -> Result<Vec<u8>> {

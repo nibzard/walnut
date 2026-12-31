@@ -60,3 +60,22 @@ fn sha256(data: impl AsRef<[u8]>) -> String {
 }
 
 pub mod cli;
+
+#[cfg(feature = "pulley")]
+pub fn probe_lua(path: &std::path::Path) -> Result<i64> {
+    use crate::store::Query;
+    use rusqlite::{Connection, OpenFlags};
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")?;
+    let format: i64 = db.scalar("SELECT format FROM _nut", [])?;
+    let code = format!("return 6 * 7 * {}", format);
+    let out = crate::wasm::lua::run_replay(
+        &mut db,
+        &code,
+        None,
+        1024,
+        std::time::Duration::from_secs(5),
+        |_, request| Err(format!("probe rejects effect {request}").into()),
+    )?;
+    Ok(out.trim().parse()?)
+}

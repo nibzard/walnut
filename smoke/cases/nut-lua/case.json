@@ -1,0 +1,76 @@
+{
+ "commands": [
+  {
+   "args": [
+    "hatch",
+    "Gizmo.nut"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "Gizmo.nut",
+    "wasm",
+    "exec",
+    "lua",
+    "local rows = walnut.sql_query('SELECT 6 * 7 AS answer'); walnut.fs_write('/answer.txt', 'answer=' .. rows[1].answer); return { note = walnut.fs_read('/answer.txt'), count = #rows }"
+   ],
+   "reply": "{\"count\":1,\"note\":\"answer=42\"}"
+  },
+  {
+   "args": [
+    "export",
+    "Gizmo.nut",
+    "away.nut"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "away.nut",
+    "sql",
+    "SELECT body->>'output' FROM _log WHERE session = 'wasm-cli' AND kind = 'result' ORDER BY id"
+   ],
+   "contains": [
+    "{\"count\":1,\"note\":\"answer=42\"}\n"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "away.nut",
+    "sql",
+    "SELECT turn, seq, kind, ok FROM _wasm_effects ORDER BY turn, seq"
+   ],
+   "contains": [
+    "2\t1\tsql_query\t1\n2\t2\tfs_write\t1\n2\t3\tfs_read\t1\n"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "away.nut",
+    "wasm",
+    "replay",
+    "2",
+    "cli-2"
+   ],
+   "contains": [
+    "replayed: {\"count\":1,\"note\":\"answer=42\"}\nrecorded: {\"count\":1,\"note\":\"answer=42\"}\n"
+   ]
+  },
+  {
+   "args": [
+    "--db",
+    "away.nut",
+    "wasm",
+    "exec",
+    "lua",
+    "return walnut.fs_read('/answer.txt')"
+   ],
+   "contains": [
+    "\n\"answer=42\"\n"
+   ]
+  }
+ ]
+}

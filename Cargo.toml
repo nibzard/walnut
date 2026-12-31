@@ -32,6 +32,12 @@ wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1"
 wat = "1.264.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+wasmtime = { version = "51.0.2", default-features = false, features = ["pulley"] }
+
+[features]
+pulley = ["wasmtime/pulley"]
+
 [profile.release]
 strip = true
 lto = true
@@ -43,3 +49,7 @@ lto = false
 codegen-units = 16
 incremental = true
 strip = false
+
+[workspace]
+members = ["ios/probe"]
+default-members = ["."]
