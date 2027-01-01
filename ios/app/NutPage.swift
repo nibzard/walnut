@@ -583,6 +583,7 @@ private struct MessageEditor: View {
 struct NutMosaic: View {
     @ObservedObject var store: NutStore
     let insets: EdgeInsets
+    let hatch: () -> Void
     let select: (NutRecord) -> Void
 
     var body: some View {
@@ -619,6 +620,27 @@ struct NutMosaic: View {
                     .accessibilityLabel("Open \(nut.name)")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
+                Button(action: hatch) {
+                    VStack(spacing: 0) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 32, weight: .medium))
+                            .frame(width: 96, height: 96)
+                        Text("New Nut")
+                            .font(.system(.subheadline, design: .rounded).bold())
+                            .lineLimit(2, reservesSpace: true)
+                            .padding(.horizontal, 6)
+                    }
+                    .foregroundStyle(WalnutTheme.inkMuted)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24)
+                            .strokeBorder(WalnutTheme.inkMuted.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("mosaic-hatch")
             }
             .padding(16)
             .padding(.top, insets.top)

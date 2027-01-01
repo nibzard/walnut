@@ -47,6 +47,24 @@ final class Swipe: WalnutCase {
         XCTAssertTrue(title("Hazel").waitForExistence(timeout: 5))
         openSheet()
         shoot("nut-sheet")
+        app.buttons["Done"].firstMatch.tap()
+
+        swipePage(from: left, to: right)
+        XCTAssertTrue(title("Gizmo").waitForExistence(timeout: 5))
+        swipePage(from: left, to: right)
+        let card = app.buttons["mosaic-hatch"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["New chat"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars.buttons["Chats"].exists)
+        card.tap()
+        XCTAssertTrue(app.buttons["Pip"].waitForExistence(timeout: 5))
+        app.buttons["Pip"].tap()
+        app.buttons["Hatch Pip"].tap()
+        XCTAssertTrue(title("Pip").waitForExistence(timeout: 20))
+        XCTAssertTrue(app.navigationBars.buttons["Chats"].waitForExistence(timeout: 5))
+        shoot("hatched-from-card")
+        swipePage(from: left, to: right)
+        XCTAssertTrue(title("Hazel").waitForExistence(timeout: 5))
     }
 
     func testDiagonalScrollKeepsNut() {

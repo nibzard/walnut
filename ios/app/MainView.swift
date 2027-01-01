@@ -313,11 +313,12 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private func toolbar(for nut: NutRecord) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button("Chats", systemImage: "list.bullet") {
-                activeSheet = .chats
+        if !isOnUtilityPage {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Chats", systemImage: "list.bullet") {
+                    activeSheet = .chats
+                }
             }
-            .disabled(isOnUtilityPage)
         }
         ToolbarItem(placement: .principal) {
             if isOnUtilityPage {
@@ -326,12 +327,14 @@ struct MainView: View {
                 title(for: nut)
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("New chat", systemImage: "square.and.pencil") {
-                composerFocused = false
-                Task { await store.startNewChat(for: nut) }
+        if !isOnUtilityPage {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New chat", systemImage: "square.and.pencil") {
+                    composerFocused = false
+                    Task { await store.startNewChat(for: nut) }
+                }
+                .disabled(nut.overview.messages.isEmpty)
             }
-            .disabled(isOnUtilityPage || nut.overview.messages.isEmpty)
         }
     }
 
@@ -395,7 +398,7 @@ struct MainView: View {
             let height = geometry.size.height + insets.top + insets.bottom
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
-                    NutMosaic(store: store, insets: insets) { chosen in
+                    NutMosaic(store: store, insets: insets, hatch: { activeSheet = .hatch }) { chosen in
                         utilityPage = nil
                         store.select(chosen)
                         withAnimation(reduceMotion ? nil : .snappy) { page = chosen.id }
