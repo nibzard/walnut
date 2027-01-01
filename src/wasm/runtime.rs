@@ -1,6 +1,7 @@
 use crate::Result;
 use crate::sandbox::{self, Policy};
 use crate::store::{self, Query, in_savepoint};
+use crate::wasm::wasi::{self as p1, FsPerms, MemoryOutputPipe, WasiCtxBuilder, WasiP1Ctx};
 use crate::wasm::{
     ArtifactEntry, DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi,
     compile_module_with_cache, compile_wat_or_wasm, configure_deadline, engine, lookup, vfs,
@@ -13,9 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use wasmtime::{Caller, Extern, Instance, Linker, Store, StoreLimits, StoreLimitsBuilder};
-use wasmtime_wasi::p1::{self, WasiP1Ctx};
-use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
-use wasmtime_wasi::{FsPerms, WasiCtxBuilder};
 
 const MAX_EFFECTS: i64 = 64;
 const MAX_DB_EFFECTS: i64 = 4096;
@@ -819,6 +817,24 @@ pub fn execute(
         return Err("interrupted".into());
     }
     let tx = runtime::owned(db, session, owner)?;
+    let view = match &result {
+        Ok(output) if language == "lua" && crate::model::pocket_host() => {
+            crate::reply::view(&tx, output).transpose()
+        }
+        _ => None,
+    };
+    let result = match view {
+        Some(Ok(view)) => {
+            let body: String = tx.scalar(
+                "SELECT json_object('code',?1,'view',json(?2))",
+                params![code, view.blocks],
+            )?;
+            runtime::log(&tx, session, turn, "view", &body)?;
+            Ok(view.note())
+        }
+        Some(Err(error)) => Err(error),
+        None => result,
+    };
     tools::record(&tx, session, turn, id, result, started)?;
     tx.commit()?;
     Ok(false)

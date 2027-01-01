@@ -22,7 +22,7 @@ struct CalculatorRow: Identifiable, Equatable, Sendable {
     let name: String
     let amount: String
 
-    private static let units: Set<String> = ["g", "kg", "ml", "l", "tsp", "tbsp", "cup", "cups", "cm", "mm", "in", "oz", "lb", "min"]
+    static let units: Set<String> = ["g", "kg", "ml", "l", "tsp", "tbsp", "cup", "cups", "cm", "mm", "in", "oz", "lb", "min"]
 
     init(id: Int, column: String, value: String) {
         var words = column.split(whereSeparator: { $0 == "_" || $0 == " " }).map(String.init)
@@ -37,13 +37,14 @@ struct CalculatorRow: Identifiable, Equatable, Sendable {
     }
 }
 
-struct NutMessage: Codable, Identifiable, Equatable, Sendable {
+struct NutMessage: Decodable, Identifiable, Equatable, Sendable {
     let id: Int64
     let role: String
     let text: String
     let at: Int64
     let imageIds: [Int64]
     let layout: ReplyLayout?
+    let view: NutView?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -52,15 +53,17 @@ struct NutMessage: Codable, Identifiable, Equatable, Sendable {
         case at
         case imageIds = "image_ids"
         case layout
+        case view
     }
 
-    init(id: Int64, role: String, text: String, at: Int64, imageIds: [Int64] = [], layout: ReplyLayout? = nil) {
+    init(id: Int64, role: String, text: String, at: Int64, imageIds: [Int64] = [], layout: ReplyLayout? = nil, view: NutView? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.at = at
         self.imageIds = imageIds
         self.layout = layout
+        self.view = view
     }
 
     init(from decoder: Decoder) throws {
@@ -71,6 +74,7 @@ struct NutMessage: Codable, Identifiable, Equatable, Sendable {
         at = try c.decode(Int64.self, forKey: .at)
         imageIds = (try? c.decodeIfPresent([Int64].self, forKey: .imageIds)) ?? []
         layout = try? c.decodeIfPresent(ReplyLayout.self, forKey: .layout)
+        view = try? c.decodeIfPresent(NutView.self, forKey: .view)
     }
 
     var isUser: Bool {
@@ -112,7 +116,7 @@ struct NutSession: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct NutOverview: Codable, Equatable, Sendable {
+struct NutOverview: Decodable, Equatable, Sendable {
     let id: String
     let name: String
     let format: Int64
@@ -269,11 +273,11 @@ enum RustBridge {
         }
     }
 
-    static func export(sourcePath: String, targetPath: String) throws {
+    static func export(sourcePath: String, targetPath: String, share: Bool = false) throws {
         var errorPointer: UnsafeMutablePointer<CChar>?
         let status = sourcePath.withCString { cSource in
             targetPath.withCString { cTarget in
-                walnut_export(cSource, cTarget, &errorPointer)
+                share ? walnut_share(cSource, cTarget, &errorPointer) : walnut_export(cSource, cTarget, &errorPointer)
             }
         }
         let message = takeString(errorPointer)
@@ -390,6 +394,21 @@ enum RustBridge {
         return try JSONDecoder().decode([[String]].self, from: Data(json.utf8)).enumerated().compactMap { index, cell in
             cell.count == 2 ? CalculatorRow(id: index, column: cell[0], value: cell[1]) : nil
         }
+    }
+
+    static func redraw(path: String, view: Int64, values: ViewRow) throws -> String {
+        let input = String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { cPath in
+            input.withCString { walnut_redraw(cPath, view, $0, &jsonPointer, &errorPointer) }
+        }
+        let json = takeString(jsonPointer)
+        let message = takeString(errorPointer)
+        guard status == 0, let json else {
+            throw RustBridgeError.failure(message?.sentenceCased ?? "Could not draw this view (code \(status)).")
+        }
+        return json
     }
 
     static func readArtifact(path: String, id: Int64) throws -> Data {

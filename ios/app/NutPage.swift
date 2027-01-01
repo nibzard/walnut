@@ -61,6 +61,7 @@ struct NutPage: View {
     @State private var jumpTask: Task<Void, Never>?
     @State private var turnHeight: CGFloat = 0
     @State private var selecting: NutMessage?
+    @State private var editing: NutMessage?
 
     private let bottomID = "chat-bottom"
     private let turnID = "chat-turn"
@@ -86,6 +87,12 @@ struct NutPage: View {
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9), value: empty)
+        .sheet(item: $editing) { message in
+            MessageEditor(message: message) { text in
+                editing = nil
+                Task { await store.retryFromHistory(message, in: nut, text: text) }
+            }
+        }
         .sheet(item: $selecting) { message in
             NavigationStack {
                 TextEditor(text: .constant(message.text))
@@ -176,11 +183,9 @@ struct NutPage: View {
         let room = height - insets.top - insets.bottom
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 22) {
-                    LazyVStack(spacing: 22) {
-                        ForEach(messages[..<start]) { message in
-                            row(message)
-                        }
+                LazyVStack(spacing: 22) {
+                    ForEach(messages[..<start]) { message in
+                        row(message)
                     }
                     turn(messages[start...])
                         .id(turnID)
@@ -211,7 +216,8 @@ struct NutPage: View {
                 if isAwayFromBottom != new.isAway { isAwayFromBottom = new.isAway }
                 if !new.isAway, hasNewReply { hasNewReply = false }
                 if follows, !isJumping, new.isAway, new.movedUp(from: old) { follows = false }
-                guard follows, !isDragging, old.contentHeight != new.contentHeight || old.bottomInset != new.bottomInset else { return }
+                let keyboardMoved = old.bottomInset != new.bottomInset
+                guard !isDragging, keyboardMoved && !old.isAway || follows && (keyboardMoved || old.contentHeight != new.contentHeight) else { return }
                 if isThinking, turnHeight > room, new.contentHeight > old.contentHeight {
                     follows = false
                     proxy.scrollTo(turnID, anchor: .top)
@@ -223,7 +229,7 @@ struct NutPage: View {
                 isCoasting = phase == .decelerating
                 if phase == .interacting { isJumping = false }
                 if phase == .idle {
-                    if isDragging { follows = !isAwayFromBottom }
+                    if isDragging { follows = !isAwayFromBottom && (isThinking || messages.last?.view == nil) }
                     isDragging = false
                 } else if phase != .tracking, !isJumping {
                     isDragging = true
@@ -238,6 +244,7 @@ struct NutPage: View {
             }
             .onChange(of: messages.last?.id) { _, _ in
                 if messages.last?.isUser == false, showsJump { hasNewReply = true }
+                if messages.last?.view != nil, follows || isJumping { showView(proxy, room: room) }
             }
             .onChange(of: store.sending?.id) { _, _ in
                 if isThinking { jump(proxy) }
@@ -286,6 +293,21 @@ struct NutPage: View {
             .animation(.easeOut(duration: 0.18), value: showsJump)
         }
         .id(nut.overview.activeSession)
+    }
+
+    private func showView(_ proxy: ScrollViewProxy, room: CGFloat) {
+        jumpTask?.cancel()
+        isJumping = false
+        isStopping = false
+        jumpTask = Task { @MainActor in
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled, !isDragging else { return }
+                follows = false
+                let fits = turnHeight <= room
+                proxy.scrollTo(fits ? bottomID : turnID, anchor: fits ? .bottom : .top)
+            }
+        }
     }
 
     private func jump(_ proxy: ScrollViewProxy) {
@@ -427,22 +449,30 @@ struct NutPage: View {
                 if let photos = message.layout?.photos, !photos.isEmpty {
                     ReplyPhotosView(store: store, nut: nut, photos: photos)
                 }
-                ChatTextView(
-                    text: message.text,
-                    checklists: message.layout?.checklists ?? [],
-                    tickKey: NutStore.tickKey(nut: nut.id, message: message.id)
-                )
-                .contentShape(Rectangle())
-                .contextMenu {
-                    menu(for: message)
-                } preview: {
-                    Text(message.text)
-                        .lineLimit(8)
-                        .padding(18)
-                        .frame(width: 320, alignment: .leading)
+                if !message.text.isEmpty {
+                    ChatTextView(
+                        text: message.text,
+                        checklists: message.layout?.checklists ?? [],
+                        tickKey: NutStore.tickKey(nut: nut.id, message: message.id)
+                    )
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        menu(for: message)
+                    } preview: {
+                        Text(message.text)
+                            .lineLimit(8)
+                            .padding(18)
+                            .frame(width: 320, alignment: .leading)
+                    }
                 }
                 if let calculator = message.layout?.calculator {
                     CalculatorView(path: nut.url.path, calculator: calculator)
+                }
+                if let view = message.view {
+                    ReplyView(path: nut.url.path, view: view, canSay: store.sending == nil && store.hasAPIKey) {
+                        store.say($0, to: nut)
+                    }
+                    .id(view.id)
                 }
             }
         }
@@ -454,6 +484,25 @@ struct NutPage: View {
             Button("Copy", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = message.text
             }
+            if message.isUser {
+                Button("Edit message", systemImage: "pencil") {
+                    guard store.hasAPIKey else {
+                        onConnect()
+                        return
+                    }
+                    editing = message
+                }
+                .disabled(store.sending != nil || store.preparingRetry)
+            }
+            Button("Retry message", systemImage: "arrow.clockwise") {
+                guard store.hasAPIKey else {
+                    onConnect()
+                    return
+                }
+                Task { await store.retryFromHistory(message, in: nut) }
+            }
+            .disabled(store.sending != nil || store.preparingRetry)
+            .accessibilityHint("Resend this request in a new chat. Keep the original chat.")
             Button("Select text", systemImage: "text.cursor") { selecting = message }
             if !message.isUser {
                 ShareLink(item: message.text)
@@ -485,6 +534,122 @@ struct NutPage: View {
     }
 }
 
+private struct MessageEditor: View {
+    let message: NutMessage
+    let send: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+
+    var body: some View {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextEditor(text: $draft)
+                    .focused($focused)
+                    .accessibilityIdentifier("edit-message")
+                    .scrollContentBackground(.hidden)
+                    .foregroundStyle(WalnutTheme.ink)
+                if !message.imageIds.isEmpty {
+                    Label("Attached photos stay with this message.", systemImage: "photo")
+                }
+                Text("Send to continue in a new chat. The original chat stays in your history.")
+                    .font(.footnote)
+                    .foregroundStyle(WalnutTheme.inkMuted)
+            }
+            .padding()
+            .background(WalnutTheme.canvas)
+            .navigationTitle("Edit message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { send(text) }
+                        .disabled(text.isEmpty || text == message.text)
+                }
+            }
+            .onAppear {
+                draft = message.text
+                focused = true
+            }
+        }
+        .tint(WalnutTheme.ink)
+    }
+}
+
+struct NutMosaic: View {
+    @ObservedObject var store: NutStore
+    let insets: EdgeInsets
+    let hatch: () -> Void
+    let select: (NutRecord) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
+                ForEach(store.nuts) { nut in
+                    let selected = nut.id == store.activeNutID
+                    let tint = store.tint(for: nut)
+                    Button {
+                        select(nut)
+                    } label: {
+                        VStack(spacing: 0) {
+                            WalnutCreatureView(
+                                appearance: nut.appearance, mood: selected ? .happy : .ready,
+                                size: 96, animated: false
+                            )
+                            Text(nut.name)
+                                .font(.system(.subheadline, design: .rounded).bold())
+                                .foregroundStyle(WalnutTheme.ink)
+                                .lineLimit(2, reservesSpace: true)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 6)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(tint.wash, in: RoundedRectangle(cornerRadius: 24))
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 24).strokeBorder(tint.fill, lineWidth: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(nut.name)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                Button(action: hatch) {
+                    VStack(spacing: 0) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 32, weight: .medium))
+                            .frame(width: 96, height: 96)
+                        Text("New Nut")
+                            .font(.system(.subheadline, design: .rounded).bold())
+                            .lineLimit(2, reservesSpace: true)
+                            .padding(.horizontal, 6)
+                    }
+                    .foregroundStyle(WalnutTheme.inkMuted)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24)
+                            .strokeBorder(WalnutTheme.inkMuted.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("mosaic-hatch")
+            }
+            .padding(16)
+            .padding(.top, insets.top)
+            .padding(.bottom, insets.bottom)
+        }
+        .background(WalnutTheme.canvas)
+    }
+}
+
 struct HatchPage: View {
     let insets: EdgeInsets
     let height: CGFloat
@@ -496,14 +661,13 @@ struct HatchPage: View {
         ZStack {
             WalnutTheme.canvas
             VStack(spacing: 12) {
-                WalnutCreatureView(
+                HatchCreature(
                     appearance: NutAppearance.preview(name: ""),
-                    mood: .resting,
+                    restingMood: .resting,
                     size: 180,
                     showLimbs: false,
-                    animated: isCurrent
+                    isCurrent: isCurrent
                 )
-                .accessibilityHidden(true)
                 Text("Someone new?")
                     .font(.system(.title, design: .rounded).weight(.bold))
                     .foregroundStyle(WalnutTheme.ink)

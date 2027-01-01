@@ -47,3 +47,31 @@ The other 60% need a model.
 
 - Does a real model pass `wait: false` for background work?
 - Does a real Luna select `solo` for a small request?
+
+## Keep independent contributions together (2027-01-01)
+
+[Weidner and Kleppmann, The Art of the Fugue](https://arxiv.org/pdf/2305.00583)
+show that replicas can agree on unreadable text. Each writer's characters
+can stay in order while the two words mix. Some edit histories force a
+choice between incompatible grouping requirements. The authors prove
+maximal non-interleaving for FugueMax. The proof concerns replicated lists.
+
+[Walnut's branch merge](../src/wasm/branch.rs) can accept distinct rows
+and reject competing changes to an existing row. The
+[row merge case](../smoke/cases/branch-merge-rows/) checks the stored
+result. A report query can still mix two independent arguments.
+
+For example, two helpers each supply a claim at position 1 and evidence
+at position 2. Sorting by position and then helper puts both claims first.
+For a report that needs each claim beside its evidence, give each section
+a stable key. Sort by section rank, section key, then position within
+the section. Let the parent choose the rank. Keep this rule in the report
+query. A chronological activity log has a different purpose.
+
+Open question: Does a shipped report combine ordered contributions from
+multiple helpers? If so, test both completion orders against the rendered
+report. Check that each claim stays beside its own evidence.
+
+For [Pocket handoffs](walnut-pocket.md), keep divergent copies separate.
+An order for two delivery records cannot tell us whether a recipient
+received the same message twice.

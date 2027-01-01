@@ -113,6 +113,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var nuts: [NutRecord] = []
     @Published private(set) var activeNutID: String?
     @Published private(set) var isLoading = false
+    @Published private(set) var archivedChats: [String: Set<String>]
     @Published private(set) var tints: [String: Int] = [:]
     @Published private(set) var hasAPIKey = false
     @Published private(set) var apiKeyHint: String?
@@ -123,6 +124,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var preferredDefaultModel: String?
     @Published private(set) var preferredDefaultEffort: String = "low"
     @Published private(set) var isFetchingModels = false
+    @Published private(set) var preparingRetry = false
     @Published private(set) var sending: OutgoingMessage?
     @Published private(set) var queued: OutgoingMessage?
     @Published private(set) var failed: [OutgoingMessage] = []
@@ -157,6 +159,7 @@ final class NutStore: ObservableObject {
         static let tickPrefix = "walnut.tick."
         static let cachedModels = "walnut.cachedModels"
         static let keyState = "walnut.keyState"
+        static let archivedChats = "walnut.archivedChats"
         static let tints = "walnut.tints"
         static let defaultModel = "walnut.defaultModel"
         static let defaultEffort = "walnut.defaultEffort"
@@ -184,6 +187,8 @@ final class NutStore: ObservableObject {
             : savedTitle
         self.availableModels = defaults.stringArray(forKey: Keys.cachedModels) ?? []
         self.keyState = defaults.string(forKey: Keys.keyState).flatMap(KeyState.init) ?? .unchecked
+        let archives = defaults.dictionary(forKey: Keys.archivedChats) as? [String: [String]] ?? [:]
+        self.archivedChats = archives.mapValues { Set($0) }
         self.tints = defaults.dictionary(forKey: Keys.tints) as? [String: Int] ?? [:]
         self.preferredDefaultModel = defaults.string(forKey: Keys.defaultModel)
         let savedEffort = defaults.string(forKey: Keys.defaultEffort) ?? "low"
@@ -438,13 +443,55 @@ final class NutStore: ObservableObject {
         await refreshNut(nut)
     }
 
+    func setArchived(_ archived: Bool, chat: String, for nut: NutRecord) {
+        var ids = archivedChats[nut.id] ?? []
+        if archived {
+            ids.insert(chat)
+        } else {
+            ids.remove(chat)
+        }
+        saveArchive(ids, for: nut)
+    }
+
+    private func saveArchive(_ ids: Set<String>, for nut: NutRecord) {
+        archivedChats[nut.id] = ids.isEmpty ? nil : ids
+        defaults.set(archivedChats.mapValues { Array($0) }, forKey: Keys.archivedChats)
+    }
+
     func deleteChat(_ session: NutSession, of nut: NutRecord) async throws {
         if (sessionOverrides[nut.id] ?? nut.overview.activeSession) == session.id {
             sessionOverrides[nut.id] = nil
         }
         failed.removeAll { $0.nut.id == nut.id && $0.session == session.id }
         try await edit(nut, "delete_chat", ["chat": session.id])
+        setArchived(false, chat: session.id, for: nut)
         artifactImageCache = artifactImageCache.filter { !$0.key.hasPrefix("\(nut.id):") }
+    }
+
+    func retryFromHistory(_ message: NutMessage, in nut: NutRecord, text: String? = nil) async {
+        guard sending == nil, !preparingRetry else { return }
+        preparingRetry = true
+        defer { preparingRetry = false }
+        let source = nut.overview.activeSession
+        let target = "pocket-\(UUID().uuidString.lowercased())"
+        let path = nut.url.path
+        do {
+            let overview = try await Task.detached(priority: .userInitiated) {
+                var values = ["chat": source, "message": String(message.id), "target": target]
+                values["text"] = text
+                try RustBridge.edit(path: path, "retry_message", values)
+                return try RustBridge.inspect(path: path, session: target)
+            }.value
+            guard let index = nuts.firstIndex(where: { $0.id == nut.id }),
+                  (sessionOverrides[nut.id] ?? nuts[index].overview.activeSession) == source,
+                  let request = overview.messages.last, request.isUser else { return }
+            sessionOverrides[nut.id] = target
+            let branch = NutRecord(url: nut.url, overview: overview)
+            nuts[index] = branch
+            submit(OutgoingMessage(nut: branch, session: target, text: request.text, photos: []))
+        } catch {
+            report(error)
+        }
     }
 
     func retry(_ message: NutMessage, in nut: NutRecord) {
@@ -522,7 +569,7 @@ final class NutStore: ObservableObject {
     }
 
     func captureDraft(for nut: NutRecord) -> OutgoingMessage? {
-        guard (sessionOverrides[nut.id] ?? nut.overview.activeSession) == nut.overview.activeSession else { return nil }
+        guard !preparingRetry, (sessionOverrides[nut.id] ?? nut.overview.activeSession) == nut.overview.activeSession else { return nil }
         let message = OutgoingMessage(nut: nut, session: nut.overview.activeSession,
             text: draft(for: nut.id).trimmingCharacters(in: .whitespacesAndNewlines), photos: pendingPhotos(for: nut.id))
         guard !message.text.isEmpty || !message.photos.isEmpty,
@@ -545,6 +592,11 @@ final class NutStore: ObservableObject {
         let live = ChatProgress()
         progress = live
         Task { await deliver(message, live: live) }
+    }
+
+    func say(_ text: String, to nut: NutRecord) {
+        guard sending == nil else { return }
+        submit(OutgoingMessage(nut: nut, session: nut.overview.activeSession, text: text, photos: []))
     }
 
     func stopReply() {
@@ -764,6 +816,7 @@ final class NutStore: ObservableObject {
                 try fileManager.removeItem(at: candidate)
             }
         }
+        saveArchive([], for: nut)
         setDraft("", for: nut.id)
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("\(Keys.tickPrefix)\(nut.id).") {
             defaults.removeObject(forKey: key)
@@ -797,7 +850,7 @@ final class NutStore: ObservableObject {
         }
 
         let data: Data = try await Task.detached(priority: .userInitiated) {
-            try RustBridge.export(sourcePath: sourcePath, targetPath: targetPath)
+            try RustBridge.export(sourcePath: sourcePath, targetPath: targetPath, share: true)
             return try Data(contentsOf: targetURL)
         }.value
 

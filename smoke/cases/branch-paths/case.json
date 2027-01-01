@@ -1,0 +1,28 @@
+{
+  "flags": ["--yolo"],
+  "databases": {"victim.db":"CREATE TABLE t(v); INSERT INTO t VALUES('kept');"},
+  "replies": [
+    {"id": "age", "exec": {"language": "python", "code": "request('command', {'argv': ['sh', 'age.sh']})"}},
+    {"text": "Aged."}
+  ],
+  "turns": [
+    {"args":["hatch","one.nut"]},
+    {"args":["hatch","two.nut"]},
+    {"args":["--db","one.nut","wasm","branch","fork","mine"],"save":"id"},
+    {"flags":["--yolo"],"prompt":"Make the branch files one hour old."}
+  ],
+  "commands": [
+    {"args":["--db","two.nut","wasm","branch","fork","other"]},
+    {"args":["--db","one.nut","wasm","branch","exec","$id","sql","CREATE TABLE kept(v)"],"contains":["ok"]},
+    {"args":["--db","one.nut","sql","UPDATE _wasm_branches SET state='discarded',path='victim.db'"]},
+    {"args":["--db","one.nut","wasm","branch","fork","next"]},
+    {"args":["fs","import","victim.db","/swept.db"]},
+    {"args":["--db","one.nut","sql","UPDATE _wasm_branches SET state='active'"]},
+    {"args":["--db","one.nut","wasm","branch","discard","$id"],"contains":["discarded"]},
+    {"args":["fs","import","victim.db","/discarded.db"]},
+    {"args":["--db","one.nut","sql","INSERT INTO _wasm_branches(id,parent_turn,session,label,state,base_schema_hash,path) SELECT '../victim',0,'x','x','active',base_schema_hash,'victim.db' FROM _wasm_branches LIMIT 1"]},
+    {"args":["--db","one.nut","wasm","branch","exec","../victim","sql","DROP TABLE t"],"status":1,"error_contains":["unknown branch"]},
+    {"args":["--db","one.nut","wasm","branch","discard","../victim"],"status":1,"error_contains":["unknown branch"]},
+    {"args":["fs","import","victim.db","/last.db"]}
+  ]
+}

@@ -337,3 +337,22 @@ on an iPhone? Compare the model with a short pause and a question mark
 rule. Count discarded searches and measure energy use. Include commands,
 dictation, and pasted text. Keep drafts on the phone. Discard results
 when the Nut, workspace, draft, or attachments change.
+
+## Proposal for a returned copy (2027-01-01)
+
+In a local test with [Nut export](../src/workspace.rs), two copies of
+an empty table each assigned integer key 1 to a different item. A second
+export preserved the Nut identity. Neither identity nor row number tells
+us whether the two items represent the same thing.
+
+For collaboration, retain the shared starting snapshot locally. Send its
+reference with the copy. Compare selected records against that base on
+return. Use stable record keys across devices. Preview changes and record
+the accepted changes with their source in one transaction. Keep both
+originals. Test a repeated return and a later return after partial acceptance.
+The [branch merger](../src/wasm/branch.rs) is a reference for comparison
+with a base. A returned file comes from outside the local trust boundary.
+
+Open questions: How long should the sender retain a base? Which collections
+can declare stable record keys? How should a recipient preview what goes
+back without sharing private chat?

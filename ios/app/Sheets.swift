@@ -38,16 +38,12 @@ struct HatchNutSheet: View {
             ScrollView {
                 VStack(spacing: 14) {
                     VStack(spacing: 10) {
-                        WalnutCreatureView(
+                        HatchCreature(
                             appearance: NutAppearance.from(seed: look),
-                            mood: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .resting : .happy,
+                            restingMood: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .resting : .happy,
                             size: 116
                         )
-                        .accessibilityLabel(
-                            name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "A resting \(kind.name.lowercased()) ready to hatch"
-                                : "Preview of \(name), \(kind.name.lowercased())"
-                        )
+                        .id(look)
                     }
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .trailing) {

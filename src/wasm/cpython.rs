@@ -1,5 +1,9 @@
 use crate::Result;
 use crate::store::Query;
+use crate::wasm::wasi::{
+    self as p1, FsPerms, I32Exit, InputFile, MemoryOutputPipe, OutputFile, WasiCtxBuilder,
+    WasiP1Ctx,
+};
 use crate::wasm::{MAX_MEMORY, MAX_OUTPUT, configure_deadline, engine, runtime::Kernel, vfs};
 use crate::{local, runtime, store};
 use deser::Serialize;
@@ -18,10 +22,6 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 use wasmtime::{Linker, Module, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
-use wasmtime_wasi::cli::{InputFile, OutputFile};
-use wasmtime_wasi::p1::{self, WasiP1Ctx};
-use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
-use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 use zip::ZipArchive;
 
 const DEFAULT_CPYTHON_URL: &str = "https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.15.2/python-3.15.2-wasi_sdk-33.zip";

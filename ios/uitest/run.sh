@@ -46,7 +46,10 @@ key() {
 fresh() {
     xcrun simctl uninstall "$udid" "$bundle"
     xcrun simctl install "$udid" "$app"
-    xcrun simctl launch "$udid" "$bundle" >> "$log"
+    for _ in 1 2 3 4; do
+        xcrun simctl launch "$udid" "$bundle" >> "$log" 2>&1 && break
+        sleep 3
+    done
     for _ in $(seq 40); do
         [ -f "$(support)/Nuts/Gizmo.nut" ] && break
         sleep 0.5
@@ -73,7 +76,7 @@ xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -target arm64-apple-ios
 say -o "$out/speech.wav" --data-format=LEF32@48000 "Remember that I sort bakery receipts under groceries."
 export TEST_RUNNER_WALNUT_SPEECH=$out/speech.wav TEST_RUNNER_WALNUT_SPEECH_LIBRARY=$out/speech.dylib
 check voice Voice VoiceDrop
-for group in Scroll Manage OpenFile; do
+for group in Scroll Manage RetryHistory OpenFile; do
     fresh
     connect
     sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/seed.sql"
@@ -82,5 +85,5 @@ done
 fresh
 connect
 sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/recipes.sql"
-check reply Reply
+check reply Reply Views
 exit "$failed"

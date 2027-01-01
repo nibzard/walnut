@@ -7,6 +7,8 @@ known defects and questions.
 
 ## Work on this repository
 
+- Check both chat history and `walnut log` in prefilled Nuts. A completed
+  turn with only an end record for the reply leaves a gap in the transcript.
 - Run a development binary only with `--db PATH` or `WALNUT_DB`, a scratch
   `HOME`, and no key of a provider in the environment. Without them, a
   build opens `~/.walnut.db`.
@@ -55,6 +57,10 @@ known defects and questions.
 
 ## Workspace and schema
 
+- Test independent inserts on both sides of a fork. Both copies can assign
+  the same integer key to different records. See [Nut
+  reconciliation](notes/reconciliation.md).
+
 - Walnut reads one schema. A change of `sql/schema.sql` or of a shipped
   skill in `sql/seeds.json` needs a new `SCHEMA_VERSION`, and each older
   workspace is then refused. There is no upgrade code. The owner decided
@@ -67,6 +73,11 @@ known defects and questions.
   compiles each workspace module from its WASM. Never store native code in
   a workspace, because it would run outside the sandbox.
 - An install writes to a staging folder, checks the content, then renames.
+- Never use a host path that a workspace stores. A received Nut named any
+  file as its old branch, and the cleanup deleted that file. Walnut makes
+  the path from its own folder and a checked ID. The test is `branch-paths`.
+- Files of more than one workspace can share `.walnut-branches`. The end of
+  a branch ID marks its workspace, so a cleanup removes only its own files.
 
 ## SQLite and rusqlite
 
@@ -150,8 +161,12 @@ known defects and questions.
 - A loop that does nothing uses no fuel. Only the time limit stops it.
 - Two calls with the same call ID in one turn are a replay. A different
   request then stops with `nondeterministic wasm replay mismatch`.
-- `wasmtime` crates pin each other. Update `wasmtime` and `wasmtime-wasi`
-  in one command. Wasmtime patches the two newest major versions.
+- `wasmtime` and `cranelift-codegen` pin each other; update them in one
+  command. Wasmtime patches the two newest major versions. `cranelift-codegen`
+  enables `isle-split-match` to cut optimized compile time by >3x, and
+  `src/wasm/wasi.rs` implements synchronous WASI preview 1 directly instead of
+  pulling in `wasmtime-wasi` (which dragged in `tokio`, `component-model`,
+  `wiggle`, and `icu_*`).
 - Walnut uses `deser` and `deser-json` by the choice of the owner.
 - Write a cache file to a temporary name, then rename it. Two processes
   can compile `python.cwasm` at the same time.
@@ -209,6 +224,10 @@ known defects and questions.
 
 ## Teams
 
+- Check the rendered result after a merge. A query can separate a claim
+  from its evidence even when every row survives. See the
+  [Fugue example](notes/teams.md#keep-independent-contributions-together-2027-01-01).
+
 - Find the route row of a turn with `WHERE turn=? AND kind='route'`. Its
   own `id` is a later number.
 - `max(team_workers, swarm.workers)` tasks run at the same time, from 1 to
@@ -247,6 +266,8 @@ known defects and questions.
 
 ## Smoke cases and checks
 
+- The runner gives each command an empty standard input. Without a
+  terminal, `walnut` reads a prompt from an open standard input and waits.
 - Run a new case on the build before the change. It must fail there for
   the reason of the defect. A check that passes everywhere proves nothing.
 - Read the rows after `--update`. A query that returns `NULL` also passes.
@@ -283,7 +304,8 @@ known defects and questions.
 - Write the record of a release in the session of the release.
 
 ## Workspace portability
-
+- Test independent inserts on both copies. The same integer key can refer
+  to different records. See the [return experiment](notes/walnut-pocket.md#proposal-for-a-returned-copy-2027-01-01).
 - Treat a full backup as sensitive. It can contain provider keys and
   executable modules. Test data transfer and execution separately.
   See [iPhone feasibility](notes/iphone.md). A simulator and the Mac CLI
@@ -361,3 +383,17 @@ known defects and questions.
 - Measure a speech setting with several runs and with noise. One clean run
   hid the errors that `delay` and `languages` correct. See
   [voice input](notes/voice.md#languages-and-delay).
+- Run generated interface code with a changed input, not only once. Reading
+  the scripts hid that each slider failed. See
+  [views](notes/views.md#evidence).
+- Do not cancel a redraw when a slider moves. The view then waits until the
+  finger stops. Finish the run, then draw the newest value.
+- Measure the app on a physical iPhone with the library that ships. The app
+  linked an unoptimized Rust library, and each Lua script took 40 times
+  longer. See [the times](notes/views.md#time-on-a-physical-iphone).
+- A lazy list that is completely off the screen guesses its height again.
+  Everything below it then moves. Keep tall content inside the same lazy
+  stack. See [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
+- Test the current Nut and a different Nut from the collection. Selecting
+  the current Nut does not change its ID, so a test that only switches
+  Nuts can miss a stuck page.

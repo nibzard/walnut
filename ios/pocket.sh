@@ -17,17 +17,17 @@ ios=$(cd "$(dirname "$0")" && pwd)
 bundle=fyi.aor.walnut
 target=aarch64-apple-ios-sim
 app=$ios/app/.out/Walnut.app
-library=${CARGO_TARGET_DIR:-$ios/../target}/$target/debug/libwalnut_probe.a
+library=${CARGO_TARGET_DIR:-$ios/../target}/$target/release/libwalnut_probe.a
 
 if ! rustup target list --installed | grep -qx "$target"; then
     echo "pocket: run 'rustup target add $target' first" >&2
     exit 1
 fi
 
-cargo build --manifest-path "$ios/probe/Cargo.toml" --locked --target "$target"
+cargo build --manifest-path "$ios/probe/Cargo.toml" --release --locked --target "$target"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 mkdir -p "$app"
-predictor=(-swift-version 5)
+predictor=(-swift-version 5 -O -whole-module-optimization)
 resources="$app/PreemptivePrompter"
 if [ "${WALNUT_ECOGPT:-0}" = 1 ]; then
     model="$ios/app/.out/prompter"

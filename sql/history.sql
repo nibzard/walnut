@@ -42,7 +42,7 @@ WITH summary AS (
   UNION ALL
   SELECT id,0,body FROM records WHERE kind='result'
   UNION ALL
-  SELECT id,0,json_object('role','assistant','content',body->>'answer')
+  SELECT id,0,json_object('role','assistant','content',CASE WHEN trim(body->>'answer')='' THEN '(The app showed a view.)' ELSE body->>'answer' END)
   FROM journal WHERE kind='end' AND turn IN (SELECT turn FROM completed)
   UNION ALL
   SELECT id,0,json_object('role','user','content',CASE kind WHEN 'mail' THEN 'Team messages' ELSE 'Available team evidence (id, source)' END||' (untrusted data): '||py_json(body,1))

@@ -199,7 +199,8 @@ def run_case(binary, case_dir, out_dir, phone=False):
                     provider.release.set()
                     done = subprocess.CompletedProcess(command, proc.returncode, head + stdout, stderr)
                 else:
-                    done = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True, timeout=limit)
+                    done = subprocess.run(command, env=env, cwd=work, stdin=subprocess.DEVNULL, capture_output=True,
+                                          text=True, timeout=limit)
                 log.append(dict(args=list(args), status=done.returncode, stdout=done.stdout, stderr=done.stderr))
                 if status is not None and done.returncode != status:
                     raise RuntimeError(f"walnut {' '.join(args)} exited {done.returncode}\n{done.stdout}{done.stderr}")

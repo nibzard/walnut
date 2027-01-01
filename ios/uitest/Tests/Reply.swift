@@ -11,18 +11,27 @@ final class Reply: WalnutCase {
             .firstMatch
     }
 
+    private func distanceFromPhoto(_ row: XCUIElement) -> CGFloat {
+        var bottom: CGFloat, middle: CGFloat
+        repeat {
+            bottom = photo.frame.maxY
+            middle = row.frame.midY
+        } while photo.frame.maxY != bottom
+        return middle - bottom
+    }
+
     func testRecipeShowsPhotoAndChecklist() {
         send("Show basque recipe")
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         XCTAssertTrue(button("Stop reply").exists)
         XCTAssertTrue(text("680 g").waitForExistence(timeout: 20))
         sleep(1)
-        let before = text("680 g").frame.midY - photo.frame.maxY
+        let before = distanceFromPhoto(text("680 g"))
         shoot("writing")
         XCTAssertLessThan(text("Show basque recipe").frame.minY, app.frame.height * 0.3)
         waitUntilDone()
         XCTAssertTrue(item("680 g").waitForExistence(timeout: 5))
-        XCTAssertEqual(item("680 g").frame.midY - photo.frame.maxY, before, accuracy: 2)
+        XCTAssertEqual(distanceFromPhoto(item("680 g")), before, accuracy: 2)
         XCTAssertFalse(item("It sinks").exists)
         item("680 g").tap()
         XCTAssertEqual(item("680 g").value as? String, "Done")

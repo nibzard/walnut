@@ -37,6 +37,8 @@ fn build(seconds: u64, redirects: u32) -> Result<ureq::Agent> {
 }
 
 pub fn config() -> Result<TlsConfig> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     cached(&TLS, cert_key(), |key| match key {
         None => Ok(TlsConfig::default()),
         Some(path) => {

@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as folder:
     sql("INSERT INTO _wakeups VALUES(?,9223372036854775807)", turn)
     color = view("color")
     assert not color["unfinished"] and color["messages"][-1] | {"id": 0, "at": 0} == {
-        "id": 0, "at": 0, "role": "assistant", "text": "Which color?", "image_ids": [], "layout": None}
+        "id": 0, "at": 0, "role": "assistant", "text": "Which color?", "image_ids": [], "layout": None, "view": None}
     broken.append(True)
     assert chat("color", "Blue")[1] and view("color")["unfinished"]
     assert chat("color", "Blue") == ("Noted.", "")
@@ -140,6 +140,51 @@ with tempfile.TemporaryDirectory() as folder:
         assert term not in data, term
     assert len(view("trip")["messages"]) == 10
 
+    original = view("trip")["messages"]
+    target = "pocket-retry"
+    selected = str(original[3]["id"])
+    assert edit("retry_message", chat="trip", message=selected, target=target) == ""
+    assert edit("retry_message", chat="trip", message=selected, target=target)
+    assert edit("retry_message", chat="color", message=selected, target="pocket-invalid")
+    retry = view(target)
+    assert retry["unfinished"] and [m["text"] for m in retry["messages"]] == [m["text"] for m in original[:3]]
+    count = len(requests)
+    assert chat(target, original[2]["text"]) == ("Noted.", "")
+    assert len(requests) == count + 1
+    assert "Book the zeppelin" in requests[-1] and "Second failure" not in requests[-1]
+    assert len(view(target)["messages"]) == 4 and view("trip")["messages"] == original
+    assert chat(target, "Continue here") == ("Noted.", "")
+    assert len(view(target)["messages"]) == 6 and view("trip")["messages"] == original
+
+    edited = "pocket-edited"
+    assert edit("retry_message", chat="trip", message=selected, target=edited, text="Change a reply")
+    user = str(original[2]["id"])
+    assert edit("retry_message", chat="trip", message=user, target=edited, text="   ")
+    assert edit("retry_message", chat="trip", message=user, target=edited, text="  Bring an umbrella  ") == ""
+    assert view(edited)["sessions"][0]["title"] == "Edited · Bring an umbrella"
+    assert chat(edited, "Bring an umbrella") == ("Noted.", "")
+    assert "Bring an umbrella" in requests[-1] and "What is the weather" not in requests[-1]
+    assert [m["text"] for m in view(edited)["messages"]] == [
+        "Book the zeppelin", "Stopped.", "Bring an umbrella", "Noted."]
+    assert view("trip")["messages"] == original
+
+    blue = view("color")["messages"][2]
+    assert edit("retry_message", chat="color", message=str(blue["id"]), target="pocket-blue") == ""
+    assert chat("pocket-blue", "Blue") == ("Noted.", "")
+    assert "Which color?" in requests[-1] and "Blue" in requests[-1]
+
+    assert chat("pictures", "Look here", photos) == ("Noted.", "")
+    photo = view("pictures")["messages"][0]
+    assert edit("retry_message", chat="pictures", message=str(photo["id"]), target="pocket-photo") == ""
+    assert edit("retry_message", chat="pictures", message=str(photo["id"]), target="pocket-caption", text="New caption") == ""
+    assert edit("delete_chat", chat="pictures") == ""
+    assert chat("pocket-photo", "Look here") == ("Noted.", "")
+    assert requests[-1].count("input_image") == 2
+    assert len(view("pocket-photo")["messages"]) == 2
+    assert chat("pocket-caption", "New caption") == ("Noted.", "")
+    assert requests[-1].count("input_image") == 2 and "New caption" in requests[-1]
+    assert sql("PRAGMA foreign_key_check") == []
+
     sql("INSERT INTO walnut_memory(fact) VALUES('Likes figs'),('Likes plums')")
     assert edit("edit_fact", fact="Likes figs", text="Likes plums") == "this is already saved"
     assert edit("edit_fact", fact="Likes figs", text=" ") == "write something to remember"
@@ -150,8 +195,13 @@ with tempfile.TemporaryDirectory() as folder:
     assert edit("set_appearance", value="zz") == "invalid appearance"
     assert edit("set_appearance", value="0A" * 16) == "" and view()["appearance"] == "0a" * 16
     before = view()
+    shared, plain = path + ".shared.nut", path + ".plain.nut"
+    assert call("share", path, shared, result=False) == (0, "", "")
     assert edit("separate", name="Probe 2") == ""
     assert view()["id"] != before["id"] and view()["name"] == "Probe 2"
+    assert call("export", shared, plain, result=False) == (0, "", "")
+    bases = [sqlite3.connect(file).execute("SELECT id FROM _nut_shares").fetchall() for file in (path, shared, plain)]
+    assert len(bases[0]) == 1 and bases[0] == bases[1] == bases[2]
     assert sql("SELECT instr(text,'You are Probe 2,') FROM soul") == [(1,)]
 
     sql("""WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1500)
@@ -161,4 +211,4 @@ with tempfile.TemporaryDirectory() as folder:
 
     server.shutdown()
     server.server_close()
-    print("offline:", chat("offline", "Hello")[1])
+    assert "connection refused" in chat("offline", "Hello")[1].lower()

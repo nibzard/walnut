@@ -47,7 +47,9 @@ change. The chance that a random value has the mark is 1 in 65,536. An app
 without kinds draws a walnut. Do not change the order of the cases in
 `NutKind`, because files store the number.
 
+A person chooses the kind once, at the hatch. Niko decided this on
+2027-01-01, so the app has no control that changes it later.
+
 ## Open questions
 
-- Should a person be able to change the kind after the hatch?
 - Should the terminal say the kind?
