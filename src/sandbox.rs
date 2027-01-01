@@ -222,7 +222,9 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                     && table_name.as_bytes()[..7].eq_ignore_ascii_case(b"sqlite_"))
         }
         Read { table_name, .. } => {
-            !table_name.starts_with('_')
+            table_name.starts_with("_nut_base_")
+                || table_name.starts_with("_nut_incoming_")
+                || !table_name.starts_with('_')
                 || matches!(
                     table_name,
                     "_log"

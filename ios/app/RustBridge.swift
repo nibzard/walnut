@@ -273,11 +273,11 @@ enum RustBridge {
         }
     }
 
-    static func export(sourcePath: String, targetPath: String) throws {
+    static func export(sourcePath: String, targetPath: String, share: Bool = false) throws {
         var errorPointer: UnsafeMutablePointer<CChar>?
         let status = sourcePath.withCString { cSource in
             targetPath.withCString { cTarget in
-                walnut_export(cSource, cTarget, &errorPointer)
+                share ? walnut_share(cSource, cTarget, &errorPointer) : walnut_export(cSource, cTarget, &errorPointer)
             }
         }
         let message = takeString(errorPointer)

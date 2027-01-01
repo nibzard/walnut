@@ -45,6 +45,14 @@ const HELP: [(&str, &[(&str, &str)]); 3] = [
             ("hatch NAME.nut", "Create a Nut without replacing a file"),
             ("inspect PATH.nut", "Show a Nut’s identity"),
             (
+                "share SOURCE.nut COPY.nut",
+                "Copy a Nut and keep a base for its return",
+            ),
+            (
+                "reconcile RETURN.nut [TABLE...]",
+                "Stage the changed tables in a review branch",
+            ),
+            (
                 "export SOURCE.nut COPY.nut",
                 "Copy a trusted Nut without provider keys",
             ),

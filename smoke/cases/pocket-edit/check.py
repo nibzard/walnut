@@ -195,8 +195,13 @@ with tempfile.TemporaryDirectory() as folder:
     assert edit("set_appearance", value="zz") == "invalid appearance"
     assert edit("set_appearance", value="0A" * 16) == "" and view()["appearance"] == "0a" * 16
     before = view()
+    shared, plain = path + ".shared.nut", path + ".plain.nut"
+    assert call("share", path, shared, result=False) == (0, "", "")
     assert edit("separate", name="Probe 2") == ""
     assert view()["id"] != before["id"] and view()["name"] == "Probe 2"
+    assert call("export", shared, plain, result=False) == (0, "", "")
+    bases = [sqlite3.connect(file).execute("SELECT id FROM _nut_shares").fetchall() for file in (path, shared, plain)]
+    assert len(bases[0]) == 1 and bases[0] == bases[1] == bases[2]
     assert sql("SELECT instr(text,'You are Probe 2,') FROM soul") == [(1,)]
 
     sql("""WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1500)

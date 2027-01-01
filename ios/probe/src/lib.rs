@@ -154,6 +154,28 @@ unsafe extern "C" fn walnut_export(
     target_path: *const c_char,
     error_out: *mut *mut c_char,
 ) -> i32 {
+    unsafe { copy_nut(source_path, target_path, error_out, walnut::export_nut) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn walnut_share(
+    source_path: *const c_char,
+    target_path: *const c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    unsafe {
+        copy_nut(source_path, target_path, error_out, |source, target| {
+            walnut::share_nut(source, target).map(|_| ())
+        })
+    }
+}
+
+unsafe fn copy_nut(
+    source_path: *const c_char,
+    target_path: *const c_char,
+    error_out: *mut *mut c_char,
+    copy: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> i32 {
     if !error_out.is_null() {
         unsafe {
             *error_out = std::ptr::null_mut();
@@ -165,7 +187,7 @@ unsafe extern "C" fn walnut_export(
         unsafe { set_out(error_out, "invalid path") };
         return -3;
     };
-    match catch_unwind(AssertUnwindSafe(|| walnut::export_nut(source, target))) {
+    match catch_unwind(AssertUnwindSafe(|| copy(source, target))) {
         Ok(Ok(())) => 0,
         Ok(Err(error)) => {
             unsafe { set_out(error_out, &error.to_string()) };

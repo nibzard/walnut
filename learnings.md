@@ -57,6 +57,10 @@ known defects and questions.
 
 ## Workspace and schema
 
+- Test independent inserts on both sides of a fork. Both copies can assign
+  the same integer key to different records. See [Nut
+  reconciliation](notes/reconciliation.md).
+
 - Walnut reads one schema. A change of `sql/schema.sql` or of a shipped
   skill in `sql/seeds.json` needs a new `SCHEMA_VERSION`, and each older
   workspace is then refused. There is no upgrade code. The owner decided

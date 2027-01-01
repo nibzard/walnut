@@ -838,8 +838,22 @@ pub fn chat_nut_with_options(
 }
 
 pub fn export_nut(source: &Path, target: &Path) -> Result<()> {
+    copy_nut(source, target, |_| Ok(()))
+}
+
+pub fn share_nut(source: &Path, target: &Path) -> Result<bool> {
+    let mut kept = false;
+    copy_nut(source, target, |copy| {
+        kept = keep_base(source, copy)?;
+        Ok(())
+    })?;
+    Ok(kept)
+}
+
+fn copy_nut(source: &Path, target: &Path, extra: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let (file, parent) = staged(target, |file| {
         transfer(&read_nut(source)?, file.path())?;
+        extra(file.path())?;
         checked(file.path())
     })?;
     land(file, target, parent)
@@ -863,10 +877,10 @@ fn land(file: tempfile::NamedTempFile, target: &Path, parent: &Path) -> Result<(
 pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
     let (target, source) = match (cmd, args) {
         ("hatch" | "inspect", [path]) => (path, None),
-        ("export", [from, to]) => (to, Some(from)),
+        ("export" | "share", [from, to]) => (to, Some(from)),
         _ => {
             return Err(
-                "use walnut hatch NAME.nut, inspect PATH.nut or export SOURCE.nut COPY.nut".into(),
+                "use walnut hatch NAME.nut, inspect PATH.nut, share SOURCE.nut COPY.nut or export SOURCE.nut COPY.nut".into(),
             );
         }
     };
@@ -886,7 +900,12 @@ pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if let Some(from) = source {
-        export_nut(&store::expand(from)?, &target)?;
+        let from = store::expand(from)?;
+        if cmd == "export" {
+            export_nut(&from, &target)?;
+        } else if !share_nut(&from, &target)? {
+            eprintln!("The collections are too large to keep for a later reconcile.");
+        }
         eprintln!("Private copy. Chats, files and code can contain sensitive data.");
     } else {
         hatch_nut(&target)?;
@@ -918,6 +937,211 @@ pub fn prefetch_nut(path: &Path, session: &str) -> Result<()> {
         let mut stmt = db.prepare(sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
         while rows.next()?.is_some() {}
+    }
+    Ok(())
+}
+
+const KEPT_BASES: i64 = 8;
+const BASE_LIMIT: u64 = 16 << 20;
+
+fn collections(db: &Connection) -> Result<Vec<String>> {
+    Ok(db.column(
+        "SELECT name FROM pragma_table_list l
+         WHERE schema='main' AND type='table' AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*'
+           AND name NOT GLOB 'recall*'
+           AND name NOT IN ('outbox','skills','soul','walnut_memory','fs_blobs','fs_entries')
+           AND NOT EXISTS(SELECT 1 FROM pragma_table_xinfo(l.name) WHERE hidden<>0)
+         ORDER BY name",
+        [],
+    )?)
+}
+
+fn copy_rows(source: &Connection, from: &str, target: &Connection, to: &str) -> Result<()> {
+    use crate::undo::ident;
+    let mut stmt = source.prepare(&format!("SELECT * FROM main.{}", ident(from)))?;
+    let columns = stmt.column_names().map(ident).collect::<Vec<_>>();
+    let to = ident(to);
+    target.execute_batch(&format!("CREATE TABLE {to}({})", columns.join(",")))?;
+    let slots = vec!["?"; columns.len()].join(",");
+    let mut insert = target.prepare(&format!("INSERT INTO {to} VALUES({slots})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        for i in 0..columns.len() {
+            insert.raw_bind_parameter(i + 1, row.get_ref(i)?)?;
+        }
+        insert.raw_execute()?;
+    }
+    Ok(())
+}
+
+fn keep_base(source: &Path, copy: &Path) -> Result<bool> {
+    let copy = Connection::open(copy)?;
+    let file = tempfile::NamedTempFile::new()?;
+    let base = Connection::open(file.path())?;
+    base.execute_batch("BEGIN")?;
+    for name in collections(&copy)? {
+        copy_rows(&copy, &name, &base, &name)?;
+    }
+    base.execute_batch("COMMIT")?;
+    drop(base);
+    if fs::metadata(file.path())?.len() > BASE_LIMIT {
+        return Ok(false);
+    }
+    let bytes = fs::read(file.path())?;
+    let source = store::connect(source.to_str().ok_or("invalid Nut path")?)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    for db in [&source, &copy] {
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _nut_shares(
+             seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, base BLOB NOT NULL) STRICT",
+        )?;
+        tx.execute(
+            "INSERT INTO _nut_shares(id,base) SELECT ?1,?2 WHERE ?2 IS NOT
+             (SELECT base FROM _nut_shares ORDER BY seq DESC LIMIT 1)",
+            rusqlite::params![id, bytes],
+        )?;
+        tx.execute(
+            "DELETE FROM _nut_shares WHERE seq NOT IN
+             (SELECT seq FROM _nut_shares ORDER BY seq DESC LIMIT ?)",
+            [KEPT_BASES],
+        )?;
+        tx.commit()?;
+    }
+    Ok(true)
+}
+
+fn untrusted(path: &Path) -> Result<Connection> {
+    use rusqlite::limits::Limit;
+    let mut db = read(path)?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, BASE_LIMIT as i32)?;
+    let start = std::time::Instant::now();
+    db.progress_handler(1000, Some(move || start.elapsed().as_secs() >= 10))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; BEGIN")?;
+    Ok(db)
+}
+
+fn share_ids(db: &Connection) -> Result<Vec<String>> {
+    if !db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name='_nut_shares')",
+        [],
+    )? {
+        return Ok(Vec::new());
+    }
+    Ok(db.column("SELECT id FROM _nut_shares ORDER BY seq DESC LIMIT 100", [])?)
+}
+
+fn stage(
+    base: &Connection,
+    incoming: &Connection,
+    review: &Connection,
+    asked: &[String],
+) -> Result<Vec<String>> {
+    use crate::undo::ident;
+    let (before, after) = (collections(base)?, collections(incoming)?);
+    if let Some(name) = asked.iter().find(|name| !after.contains(name)) {
+        return Err(format!("{name} is not a collection in the returned Nut").into());
+    }
+    let mut staged = Vec::new();
+    for name in if asked.is_empty() { &after } else { asked } {
+        let [old, new] = ["base", "incoming"].map(|side| format!("_nut_{side}_{name}"));
+        copy_rows(incoming, name, review, &new)?;
+        if before.contains(name) {
+            copy_rows(base, name, review, &old)?;
+        } else {
+            review.execute_batch(&format!(
+                "CREATE TABLE {} AS SELECT * FROM {} WHERE 0",
+                ident(&old),
+                ident(&new)
+            ))?;
+        }
+        let columns = "SELECT group_concat(quote(name) ORDER BY cid) FROM pragma_table_info(?)";
+        let (old_sql, new_sql) = (ident(&old), ident(&new));
+        let same = before.contains(name)
+            && review.scalar::<String>(columns, [&old])?
+                == review.scalar::<String>(columns, [&new])?
+            && !review.scalar::<bool>(
+                &format!(
+                    "SELECT EXISTS(SELECT rowid,* FROM {old_sql} EXCEPT SELECT rowid,* FROM {new_sql})
+                     OR EXISTS(SELECT rowid,* FROM {new_sql} EXCEPT SELECT rowid,* FROM {old_sql})"
+                ),
+                [],
+            )?;
+        if same && asked.is_empty() {
+            review.execute_batch(&format!("DROP TABLE {old_sql}; DROP TABLE {new_sql}"))?;
+        } else {
+            staged.push(name.clone());
+        }
+    }
+    if staged.is_empty() {
+        return Err("no collection changed in the returned Nut".into());
+    }
+    Ok(staged)
+}
+
+pub fn reconcile(args: &[String]) -> Result<()> {
+    use crate::wasm::branch;
+    let [path, asked @ ..] = args else {
+        return Err("use walnut --db LOCAL.nut reconcile RETURN.nut [TABLE...]".into());
+    };
+    let local = read_nut(&store::location()?)?;
+    let incoming = untrusted(&store::expand(path)?)?;
+    if store::is_new(&incoming)? || !store::is_nut(&incoming)? {
+        return Err("expected a Nut with a supported format".into());
+    }
+    let returned = share_ids(&incoming)?;
+    let share = share_ids(&local)?
+        .into_iter()
+        .find(|id| returned.contains(id))
+        .ok_or("these Nuts have no shared base. Keep both copies, and use walnut share for the next one")?;
+    let file = tempfile::NamedTempFile::new()?;
+    fs::write(
+        file.path(),
+        local.scalar::<Vec<u8>>("SELECT base FROM _nut_shares WHERE id=?", [&share])?,
+    )?;
+    drop(local);
+    let base = untrusted(file.path())?;
+    let db = store::open()?;
+    let prepared = branch::prepare_with(&db, |review| {
+        review.execute_batch(
+            "PRAGMA foreign_keys=ON;
+            PRAGMA secure_delete=ON;
+            DELETE FROM _wasm_branches;
+            DELETE FROM _mcp_servers;
+            DELETE FROM _secrets WHERE name NOT IN (SELECT secret FROM _providers WHERE secret IS NOT NULL);",
+        )?;
+        review.execute(
+            "INSERT OR IGNORE INTO skills VALUES('reconcile','Reconcile a returned Nut',?)",
+            [include_str!("../sql/reconcile.md")],
+        )?;
+        Ok(())
+    })?;
+    let staged = || -> Result<Vec<String>> {
+        let mut review = Connection::open(&prepared.path)?;
+        review.execute_batch("PRAGMA max_page_count=65536")?;
+        let tx = review.transaction()?;
+        let names = stage(&base, &incoming, &tx, asked)?;
+        tx.commit()?;
+        branch::register(
+            &db,
+            &prepared,
+            "reconcile",
+            0,
+            &format!("reconcile {share}"),
+        )?;
+        Ok(names)
+    };
+    match staged() {
+        Ok(names) => println!(
+            "Changed {}\nReview {}\n{}",
+            names.join(", "),
+            prepared.path.display(),
+            prepared.id
+        ),
+        Err(e) => {
+            branch::abandon(prepared);
+            return Err(e);
+        }
     }
     Ok(())
 }

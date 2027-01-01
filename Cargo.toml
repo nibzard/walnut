@@ -16,7 +16,7 @@ jiff = "1.1.1"
 libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.13.2"
-rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions", "vtab"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "limits", "functions", "vtab"] }
 rustix = { version = "1.1.6", features = ["fs", "termios"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustyline = { version = "19", default-features = false }

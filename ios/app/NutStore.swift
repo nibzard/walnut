@@ -850,7 +850,7 @@ final class NutStore: ObservableObject {
         }
 
         let data: Data = try await Task.detached(priority: .userInitiated) {
-            try RustBridge.export(sourcePath: sourcePath, targetPath: targetPath)
+            try RustBridge.export(sourcePath: sourcePath, targetPath: targetPath, share: true)
             return try Data(contentsOf: targetURL)
         }.value
 

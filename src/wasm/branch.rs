@@ -239,7 +239,11 @@ pub fn branch_path(db: &Connection, branch_id: &str) -> Result<PathBuf> {
     Ok(load_active(db, branch_id)?.0)
 }
 
-fn clone_db_to_path(db: &Connection, dst_path: &Path) -> Result<()> {
+fn clone_db_to_path(
+    db: &Connection,
+    dst_path: &Path,
+    setup: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
     let size: i64 = db.scalar(
         "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
         [],
@@ -252,12 +256,12 @@ fn clone_db_to_path(db: &Connection, dst_path: &Path) -> Result<()> {
         return Err("workspace busy during branch fork".into());
     }
     dst.execute("DELETE FROM _runs", [])?;
-    Ok(())
+    setup(&dst)
 }
 
 pub struct Prepared {
     pub id: String,
-    path: PathBuf,
+    pub path: PathBuf,
     base_schema: String,
 }
 
@@ -302,13 +306,23 @@ fn sweep(db: &Connection, dir: &Path) -> Result<()> {
 }
 
 pub fn prepare(db: &Connection) -> Result<Prepared> {
+    prepare_with(db, |_| Ok(()))
+}
+
+pub fn prepare_with(
+    db: &Connection,
+    setup: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Prepared> {
     let dir = branch_dir(db);
     sweep(db, &dir)?;
     std::fs::create_dir_all(&dir)?;
     let base_schema: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
     let id: String = db.scalar("SELECT lower(hex(randomblob(4)))||?", [owner_mark(db)])?;
     let path = dir.join(format!("{id}.db"));
-    clone_db_to_path(db, &path)?;
+    if let Err(e) = clone_db_to_path(db, &path, setup) {
+        remove_files(&path);
+        return Err(e);
+    }
     if let Err(e) = std::fs::copy(&path, base_path(&path)) {
         remove_files(&path);
         return Err(e.into());
@@ -609,6 +623,14 @@ fn commit_with(
     owner: &str,
     journal: Option<Journal<'_>>,
 ) -> Result<String> {
+    if owner != "cli"
+        && main_db.scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM _wasm_branches WHERE id=? AND session='reconcile')",
+            [branch_id],
+        )?
+    {
+        return Err("only the owner can commit a reconciliation branch from the terminal".into());
+    }
     let (path, _) = load_active(main_db, branch_id)?;
     let (sql_ops, fs_ops) = merge_changes(
         main_db,
