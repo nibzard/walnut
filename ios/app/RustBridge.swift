@@ -137,6 +137,7 @@ struct NutOverview: Decodable, Equatable, Sendable {
     let sessions: [NutSession]
     let messages: [NutMessage]
     let unfinished: Bool
+    let pendingQuestion: Bool
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -159,6 +160,7 @@ struct NutOverview: Decodable, Equatable, Sendable {
         case sessions
         case messages
         case unfinished
+        case pendingQuestion = "pending_question"
     }
 
     var bornDate: Date {

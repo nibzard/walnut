@@ -209,6 +209,31 @@ with tempfile.TemporaryDirectory() as folder:
     lines = view("long")["messages"]
     assert (len(lines), lines[0]["text"], lines[-1]["text"]) == (1000, "Line 501", "Line 1500")
 
+    broken.append(True)
+    chat("replace", "Look", photos[:1])
+    assert chat("replace", "Look", photos[1:]) == ("Noted.", "")
+    replacement = view("replace")["messages"][-2]["image_ids"]
+    assert replacement and sql("SELECT name FROM _artifacts WHERE id=?", replacement[0]) == [("unused.jpg",)]
+
+    broken.append(True)
+    chat("follow", "First", photos[:1])
+    turn, = sql("SELECT max(turn) FROM _log WHERE session='follow'")[0]
+    sql("INSERT INTO _log(session,turn,kind,body,at) VALUES('follow',?,'question','\"Which?\"',unixepoch())", turn)
+    sql("INSERT INTO _wakeups VALUES(?,9223372036854775807)", turn)
+    assert view("follow")["pending_question"]
+    assert chat("follow", "Second", photos[1:]) == ("Noted.", "")
+    follow = view("follow")
+    assert not follow["pending_question"]
+    first, _, second, _ = follow["messages"]
+    assert len(first["image_ids"]) == len(second["image_ids"]) == 1
+    assert first["image_ids"] != second["image_ids"]
+    assert requests[-1].index("Second") < requests[-1].rindex("input_image")
+
+    assert chat("follow", "Again") == ("Noted.", "")
+    assert requests[-1].count("input_image") == 2
+    assert edit("retry_message", chat="follow", message=str(second["id"]), target="pocket-follow") == ""
+    assert [len(m["image_ids"]) for m in view("pocket-follow")["messages"]] == [1, 0, 1]
+
     server.shutdown()
     server.server_close()
     assert "connection refused" in chat("offline", "Hello")[1].lower()

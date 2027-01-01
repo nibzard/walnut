@@ -57,6 +57,10 @@ known defects and questions.
 
 ## Workspace and schema
 
+- Test a share before the first collection exists. SQLite can represent
+  an empty database with zero bytes. A reference must remain distinct
+  from that valid base.
+
 - Test independent inserts on both sides of a fork. Both copies can assign
   the same integer key to different records. See [Nut
   reconciliation](notes/reconciliation.md).

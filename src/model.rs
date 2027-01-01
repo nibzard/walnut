@@ -584,7 +584,10 @@ pub fn respond(db: &mut Connection, session: &str, turn: i64, owner: &str) -> Re
         .map_or_else(|| configured(db), Ok)?;
     let (endpoint, name) = crate::provider::resolve(db, &model)?;
     let history: String = db.scalar(
-        include_str!("../sql/history.sql"),
+        concat!(
+            include_str!("../sql/message-photos.sql"),
+            include_str!("../sql/history.sql")
+        ),
         params![session, turn, endpoint.provider],
     )?;
     let pocket = pocket_host();

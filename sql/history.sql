@@ -1,4 +1,4 @@
-WITH summary AS (
+, summary AS (
   SELECT body FROM _log WHERE session=?1 AND kind='summary' ORDER BY id DESC LIMIT 1
 ), journal AS (
   SELECT id,turn,kind,body FROM _log WHERE session=?1
@@ -6,7 +6,10 @@ WITH summary AS (
 ), completed AS (
   SELECT DISTINCT turn FROM journal WHERE kind='end' AND turn<>?2 AND json_type(body,'$.answer')='text'
 ), records AS (
-  SELECT * FROM journal WHERE kind='user' OR turn NOT IN (SELECT turn FROM completed)
+  SELECT * FROM journal j WHERE kind='user' OR turn NOT IN (SELECT turn FROM completed)
+    OR (kind='clarification' AND EXISTS(
+      SELECT 1 FROM message_photos a WHERE a.turn_id=j.turn AND a.message=j.id
+    ))
 ), switched AS (
   SELECT t.turn FROM _usage_turns t JOIN _usage u ON u.id=t.usage
   WHERE t.turn IN (SELECT turn FROM records) AND u.kind='model' AND coalesce(
@@ -21,7 +24,7 @@ WITH summary AS (
   FROM summary WHERE json_type(body,'$.request')='text'
   UNION ALL
   SELECT id,0,json_object('role','user','content',
-    CASE WHEN kind='user' AND EXISTS(SELECT 1 FROM _artifacts a WHERE a.turn_id=records.turn AND lower(a.format) IN ('jpg','jpeg','png','webp','gif'))
+    CASE WHEN EXISTS(SELECT 1 FROM message_photos a WHERE a.turn_id=records.turn AND a.message=records.id)
       THEN json((SELECT json_group_array(json(part)) FROM (
         SELECT 0 AS ord,0 AS part_index,json_object('type','input_text','text',json_extract(records.body,'$')) AS part
         UNION ALL
@@ -29,8 +32,8 @@ WITH summary AS (
           WHEN 0 THEN json_object('type','input_text','text','Saved image, artifact ID '||a.id)
           ELSE json_object('type','input_image','image_url',walnut_image_url(a.format,a.content))
         END
-        FROM _artifacts a CROSS JOIN (SELECT 0 AS part_index UNION ALL SELECT 1)
-        WHERE a.turn_id=records.turn AND lower(a.format) IN ('jpg','jpeg','png','webp','gif')
+        FROM message_photos a CROSS JOIN (SELECT 0 AS part_index UNION ALL SELECT 1)
+        WHERE a.turn_id=records.turn AND a.message=records.id
         ORDER BY 1,2
       )))
       ELSE json_extract(body,'$') END)

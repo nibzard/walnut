@@ -52,6 +52,13 @@ pub fn answer(db: &mut Connection, id: &str, text: &str) -> Result<()> {
         return crate::routine::command(db, &["answer", id, text]);
     }
     let tx = db.immediate()?;
+    let (session, _) = answer_in(&tx, id, text)?;
+    tx.commit()?;
+    println!("Queued {session}. Run walnut worker --once.");
+    Ok(())
+}
+
+pub fn answer_in(tx: &Connection, id: &str, text: &str) -> Result<(String, i64)> {
     let (session, turn): (String, i64) = tx
         .tuple(
             &format!("SELECT session,turn FROM ({PENDING}) WHERE id=?"),
@@ -59,8 +66,8 @@ pub fn answer(db: &mut Connection, id: &str, text: &str) -> Result<()> {
         )
         .optional()?
         .ok_or("no such pending question")?;
-    runtime::log(
-        &tx,
+    let message = runtime::log(
+        tx,
         &session,
         turn,
         "clarification",
@@ -70,7 +77,5 @@ pub fn answer(db: &mut Connection, id: &str, text: &str) -> Result<()> {
         "UPDATE _wakeups SET due_at=unixepoch() WHERE turn_id=?",
         params![turn],
     )?;
-    tx.commit()?;
-    println!("Queued {session}. Run walnut worker --once.");
-    Ok(())
+    Ok((session, message))
 }
