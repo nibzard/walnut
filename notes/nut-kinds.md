@@ -39,6 +39,16 @@ ginkgo are guesses, because the sheets have no labels.
 - One face serves each kind. A kind only says where the face goes and how
   large it is.
 
+## Proportions
+
+On 2027-01-01 Niko found the Nuts stubby. In the sheets the bodies are
+narrower than in the first drawings, and they stand on visible legs. Each
+shell path fills a square of 165 points. `NutBody` makes it 8% lower and
+scales the width by a factor for each kind, from 0.76 (peanut) to 0.86
+(hazelnut). Lines keep their width. Change the factor before you redraw a
+path. An avatar has no legs, so its body is 8% larger and sits on the
+shadow.
+
 ## How a file stores its kind
 
 Bytes 8 to 10 of `_nut.appearance` hold `6b6e` and the number of the kind.

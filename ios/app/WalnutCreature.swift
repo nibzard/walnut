@@ -267,6 +267,12 @@ struct WalnutCreatureView: View {
         bodyContext.rotate(by: .degrees(bodyTilt))
         bodyContext.translateBy(x: -120, y: -132)
 
+        if !showLimbs {
+            bodyContext.translateBy(x: 120, y: 212)
+            bodyContext.scaleBy(x: 1.08, y: 1.08)
+            bodyContext.translateBy(x: -120, y: -200)
+        }
+
         if showLimbs {
             drawArms(in: bodyContext, breath: breath, time: time)
         }
@@ -279,7 +285,14 @@ struct WalnutCreatureView: View {
             faceContext.scaleBy(x: body.faceScale, y: body.faceScale)
             faceContext.translateBy(x: -142.5, y: -137)
         } else {
-            drawShell(in: bodyContext)
+            let slim = NutBody.slim(0.84)
+            let face = CGPoint(x: 142.5, y: 137).applying(slim)
+            var shellContext = bodyContext
+            shellContext.concatenate(slim)
+            drawShell(in: shellContext)
+            faceContext.translateBy(x: face.x, y: face.y)
+            faceContext.scaleBy(x: 0.9, y: 0.9)
+            faceContext.translateBy(x: -142.5, y: -137)
         }
         drawFace(in: faceContext, blink: blinkAmount, time: time)
     }
@@ -300,7 +313,7 @@ struct WalnutCreatureView: View {
         context.stroke(
             body.shell,
             with: .color(appearance.outline),
-            style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round)
+            style: StrokeStyle(lineWidth: 5.8, lineCap: .round, lineJoin: .round)
         )
         body.fringe.forEach { $0.draw(in: context) }
     }
@@ -325,27 +338,26 @@ struct WalnutCreatureView: View {
 
     private func drawFeet(in context: GraphicsContext, breath: Double, time: TimeInterval) {
         let step = (mood == .happy && !reduceMotion) ? sin(time * 5.2) * 3.5 : breath * 0.8
-        let feet = appearance.kind.body?.feet ?? [78, 130]
-        let leftRect = CGRect(x: feet[0], y: 196 + step, width: 32, height: 18)
-        let rightRect = CGRect(x: feet[1], y: 196 - step, width: 32, height: 18)
+        let stance = appearance.kind.body?.stance ?? 120
 
-        for rect in [leftRect, rightRect] {
-            let paw = Path(roundedRect: rect, cornerSize: CGSize(width: 9, height: 9))
-            context.fill(
-                paw,
+        for side in [-1.0, 1.0] {
+            var legContext = context
+            legContext.translateBy(x: stance + side * 21, y: step * -side)
+            legContext.scaleBy(x: side, y: 1)
+            let leg = Path(svg: "M-9 176L-9 207C-9 214 -6 217 0 217L10 217C18 217 18 207 11 205C9 204 9 202 9 199L9 176Z")
+            legContext.fill(
+                leg,
                 with: .linearGradient(
-                    Gradient(colors: [appearance.shellShadow, appearance.outline]),
-                    startPoint: CGPoint(x: rect.midX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.midX, y: rect.maxY)
+                    Gradient(colors: [appearance.shellShadow, appearance.shellBody]),
+                    startPoint: CGPoint(x: 0, y: 196),
+                    endPoint: CGPoint(x: 0, y: 216)
                 )
             )
-            context.stroke(
-                paw,
+            legContext.stroke(
+                leg,
                 with: .color(appearance.outline),
-                style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
             )
-            let sheen = Path(ellipseIn: CGRect(x: rect.minX + 7, y: rect.minY + 3, width: 11, height: 4.5))
-            context.fill(sheen, with: .color(appearance.shellHighlight.opacity(0.32)))
         }
     }
 
@@ -362,8 +374,8 @@ struct WalnutCreatureView: View {
             leftAngle = -36.0 + breath * 3.0
             rightAngle = 12.0 - breath * 3.0
         case .happy:
-            leftAngle = -54.0 + wave * 12.0
-            rightAngle = 54.0 - wave * 12.0
+            leftAngle = 54.0 + wave * 12.0
+            rightAngle = -54.0 - wave * 12.0
         case .puzzled:
             leftAngle = -42.0 + breath * 4.0
             rightAngle = 6.0
@@ -372,7 +384,7 @@ struct WalnutCreatureView: View {
             rightAngle = -10.0
         }
 
-        let anchors = appearance.kind.body?.arms ?? [CGPoint(x: 47, y: 145), CGPoint(x: 193, y: 145)]
+        let anchors = appearance.kind.body?.arms ?? [CGPoint(x: 47, y: 145), CGPoint(x: 193, y: 145)].map { $0.applying(NutBody.slim(0.84)) }
         drawSingleArm(in: context, anchor: anchors[0], isLeft: true, angle: leftAngle)
         drawSingleArm(in: context, anchor: anchors[1], isLeft: false, angle: rightAngle)
     }
@@ -650,7 +662,7 @@ struct WalnutCreatureView: View {
         context.stroke(
             shell,
             with: .color(appearance.outline),
-            style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round)
+            style: StrokeStyle(lineWidth: 5.8, lineCap: .round, lineJoin: .round)
         )
     }
 
