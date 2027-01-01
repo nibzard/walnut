@@ -19,6 +19,7 @@ enum CreatureMood: Equatable, Sendable {
 }
 
 struct NutAppearance: Equatable, Sendable {
+    let kind: NutKind
     let shellHighlight: Color
     let shellBody: Color
     let shellShadow: Color
@@ -58,16 +59,19 @@ struct NutAppearance: Equatable, Sendable {
             (0xAEDF5B, 0x6FB133, 0x2B4A21)
         ]
 
-        let shell = shellPalettes[paletteIndex]
+        let kind = NutKind(seed: seed)
+        let walnut = shellPalettes[paletteIndex]
+        let shell = kind.body?.palette ?? [walnut.0, walnut.1, walnut.2, walnut.3, walnut.4, walnut.5]
         let leaf = leaves[leafIndex]
 
         return NutAppearance(
-            shellHighlight: rgb(shell.0),
-            shellBody: rgb(shell.1),
-            shellShadow: rgb(shell.2),
-            shellRidge: rgb(shell.3),
-            seamGlow: rgb(shell.4),
-            outline: rgb(shell.5),
+            kind: kind,
+            shellHighlight: rgb(shell[0]),
+            shellBody: rgb(shell[1]),
+            shellShadow: rgb(shell[2]),
+            shellRidge: rgb(shell[3]),
+            seamGlow: rgb(shell[4]),
+            outline: rgb(shell[5]),
             blush: rgb(blushes[blushIndex]),
             leafLight: rgb(leaf.0),
             leafDark: rgb(leaf.1),
@@ -123,7 +127,7 @@ struct NutAppearance: Equatable, Sendable {
         return result
     }
 
-    private static func rgb(_ hex: UInt32) -> Color {
+    static func rgb(_ hex: UInt32) -> Color {
         Color(
             red: Double((hex >> 16) & 0xFF) / 255.0,
             green: Double((hex >> 8) & 0xFF) / 255.0,
@@ -217,8 +221,37 @@ struct WalnutCreatureView: View {
         }
 
         drawSprout(in: bodyContext, sway: gentleSway, breath: breath)
-        drawShell(in: bodyContext)
-        drawFace(in: bodyContext, blink: blinkAmount, time: time)
+        var faceContext = bodyContext
+        if let body = appearance.kind.body {
+            drawBody(body, in: bodyContext)
+            faceContext.translateBy(x: body.face.x, y: body.face.y)
+            faceContext.scaleBy(x: body.faceScale, y: body.faceScale)
+            faceContext.translateBy(x: -142.5, y: -137)
+        } else {
+            drawShell(in: bodyContext)
+        }
+        drawFace(in: faceContext, blink: blinkAmount, time: time)
+    }
+
+    private func drawBody(_ body: NutBody, in context: GraphicsContext) {
+        context.fill(
+            body.shell,
+            with: .radialGradient(
+                Gradient(colors: [appearance.shellHighlight, appearance.shellBody, appearance.shellShadow]),
+                center: CGPoint(x: 98, y: 96),
+                startRadius: 12,
+                endRadius: 140
+            )
+        )
+        var clipped = context
+        clipped.clip(to: body.shell)
+        body.marks.forEach { $0.draw(in: clipped) }
+        context.stroke(
+            body.shell,
+            with: .color(appearance.outline),
+            style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round)
+        )
+        body.fringe.forEach { $0.draw(in: context) }
     }
 
     private func computeBlink(time: TimeInterval) -> Double {
@@ -241,8 +274,9 @@ struct WalnutCreatureView: View {
 
     private func drawFeet(in context: GraphicsContext, breath: Double, time: TimeInterval) {
         let step = (mood == .happy && !reduceMotion) ? sin(time * 5.2) * 3.5 : breath * 0.8
-        let leftRect = CGRect(x: 78, y: 196 + step, width: 32, height: 18)
-        let rightRect = CGRect(x: 130, y: 196 - step, width: 32, height: 18)
+        let feet = appearance.kind.body?.feet ?? [78, 130]
+        let leftRect = CGRect(x: feet[0], y: 196 + step, width: 32, height: 18)
+        let rightRect = CGRect(x: feet[1], y: 196 - step, width: 32, height: 18)
 
         for rect in [leftRect, rightRect] {
             let paw = Path(roundedRect: rect, cornerSize: CGSize(width: 9, height: 9))
@@ -287,8 +321,9 @@ struct WalnutCreatureView: View {
             rightAngle = -10.0
         }
 
-        drawSingleArm(in: context, anchor: CGPoint(x: 47, y: 145), isLeft: true, angle: leftAngle)
-        drawSingleArm(in: context, anchor: CGPoint(x: 193, y: 145), isLeft: false, angle: rightAngle)
+        let anchors = appearance.kind.body?.arms ?? [CGPoint(x: 47, y: 145), CGPoint(x: 193, y: 145)]
+        drawSingleArm(in: context, anchor: anchors[0], isLeft: true, angle: leftAngle)
+        drawSingleArm(in: context, anchor: anchors[1], isLeft: false, angle: rightAngle)
     }
 
     private func drawSingleArm(in context: GraphicsContext, anchor: CGPoint, isLeft: Bool, angle: Double) {
@@ -336,7 +371,8 @@ struct WalnutCreatureView: View {
 
     private func drawSprout(in context: GraphicsContext, sway: Double, breath: Double) {
         var sproutContext = context
-        sproutContext.translateBy(x: 118, y: 54)
+        let root = appearance.kind.body?.sprout ?? CGPoint(x: 118, y: 54)
+        sproutContext.translateBy(x: root.x, y: root.y)
         sproutContext.rotate(by: .degrees(sway * 5.0 + breath * 2.0))
         sproutContext.translateBy(x: -118, y: -54)
 

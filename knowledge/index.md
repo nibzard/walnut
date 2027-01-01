@@ -16,6 +16,7 @@ Research and measurements:
 - [Lua, Python, and WebAssembly](../notes/runtimes.md)
 - [Walnut OS proposal](../notes/walnut-os.md)
 - [Walnut Pocket and portable Nuts](../notes/walnut-pocket.md)
+- [Kinds of Nut](../notes/nut-kinds.md)
 - [The gate on reversibility](../notes/undo.md)
 - [What can leave the workspace](../notes/egress.md)
 - [Voice input](../notes/voice.md)

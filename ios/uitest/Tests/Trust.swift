@@ -15,6 +15,28 @@ final class Trust: WalnutCase {
         XCTAssertFalse(text("Stored in Keychain").exists)
     }
 
+    func testHatchKeepsTheKind() {
+        openSheet()
+        app.buttons["sheet-hatch"].tap()
+        XCTAssertTrue(app.buttons["Pip"].waitForExistence(timeout: 5))
+        app.buttons["Pip"].tap()
+        app.buttons["kind-pistachio"].tap()
+        XCTAssertTrue(app.buttons["kind-pistachio"].isSelected)
+        XCTAssertTrue(app.buttons["New look"].isHittable)
+        shoot("kinds")
+        app.buttons["Hatch Pip"].tap()
+        XCTAssertTrue(button("Pip, pistachio").waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(button("Pip, pistachio").waitForExistence(timeout: 20))
+        shoot("pistachio")
+        for _ in 0..<2 where !title("Gizmo").exists {
+            swipePage(from: CGVector(dx: 0.15, dy: 0.3), to: CGVector(dx: 0.85, dy: 0.3))
+            _ = title("Gizmo").waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(button("Gizmo, walnut").waitForExistence(timeout: 5))
+    }
+
     func testHatchButtonStaysAboveKeyboard() {
         hatchHazel()
         let keyboard = app.keyboards.firstMatch

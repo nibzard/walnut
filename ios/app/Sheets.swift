@@ -9,6 +9,7 @@ struct HatchNutSheet: View {
     @FocusState private var nameFocused: Bool
     @State private var name = ""
     @State private var seed = NutAppearance.randomSeed()
+    @State private var kind = NutKind.allCases.randomElement() ?? .walnut
     @State private var isHatching = false
     @State private var errorText: String?
 
@@ -35,17 +36,17 @@ struct HatchNutSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 22) {
+                VStack(spacing: 14) {
                     VStack(spacing: 10) {
                         WalnutCreatureView(
-                            appearance: NutAppearance.from(seed: seed),
+                            appearance: NutAppearance.from(seed: look),
                             mood: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .resting : .happy,
                             size: 116
                         )
                         .accessibilityLabel(
                             name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "A resting walnut ready to hatch"
-                                : "Preview of \(name)"
+                                ? "A resting \(kind.name.lowercased()) ready to hatch"
+                                : "Preview of \(name), \(kind.name.lowercased())"
                         )
                     }
                     .frame(maxWidth: .infinity)
@@ -63,7 +64,8 @@ struct HatchNutSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.top, 8)
+
+                    kindPicker
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Name")
@@ -129,7 +131,8 @@ struct HatchNutSheet: View {
                         .foregroundStyle(WalnutTheme.inkMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
@@ -165,6 +168,45 @@ struct HatchNutSheet: View {
         }
     }
 
+    private var look: String { kind.tagging(seed) }
+
+    private var kindPicker: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(NutKind.allCases) { option in
+                        Button {
+                            kind = option
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            VStack(spacing: 2) {
+                                WalnutAvatarView(
+                                    appearance: NutAppearance.from(seed: option.tagging(seed)),
+                                    size: 52, animated: false
+                                )
+                                Text(option.name)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(option == kind ? WalnutTheme.ink : WalnutTheme.inkMuted)
+                            }
+                            .frame(minWidth: 68)
+                            .padding(.vertical, 6)
+                            .background(
+                                option == kind ? WalnutTheme.surfaceElevated : .clear,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("kind-\(option)")
+                        .accessibilityAddTraits(option == kind ? .isSelected : [])
+                        .id(option)
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(kind, anchor: .center) }
+        }
+    }
+
     private var buttonTitle: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Hatch a Nut" : "Hatch \(trimmed)"
@@ -176,7 +218,7 @@ struct HatchNutSheet: View {
         errorText = nil
         Task {
             do {
-                let created = try await store.hatch(named: name, appearance: seed)
+                let created = try await store.hatch(named: name, appearance: look)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 onHatched(created)
                 dismiss()
