@@ -30,6 +30,8 @@ impl fmt::Display for Denied {
 
 impl std::error::Error for Denied {}
 
+pub const PHONE: bool = cfg!(any(target_os = "ios", feature = "pulley"));
+
 pub fn denied<T>(text: &str) -> Result<T> {
     Err(Box::new(Denied(text.into())))
 }

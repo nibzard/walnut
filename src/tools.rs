@@ -385,6 +385,9 @@ fn prepare_network(
     args: &str,
 ) -> Option<Result<Prepared>> {
     let prepared = match op {
+        "search_sources" | "fetch_source" if local::PHONE => {
+            local::denied("web access is unavailable on iPhone")
+        }
         "search_sources" => (|| {
             let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
             if !local::grants(db, call.session, call.turn)?.contains("yolo")
@@ -527,6 +530,10 @@ pub fn execute(
 ) -> Result<bool> {
     let started = Instant::now();
     let outer = Local::new(session, turn, owner, id);
+    if local::PHONE {
+        let refused = local::denied("Python is unavailable on iPhone. Use sql, reads or lua");
+        return finish(db, &outer, refused, started);
+    }
     if let Some(json) = crate::wasm::fast_req::parse_request_expr(code) {
         return dispatch(db, outer, &json, target(db, &json)?, started);
     }
@@ -1086,6 +1093,9 @@ impl<'a> Local<'a> {
     }
 
     fn mcp(&self, db: &mut Connection, name: &str, args: &str) -> Result<String> {
+        if local::PHONE {
+            return local::denied("MCP servers are unavailable on iPhone");
+        }
         let resource = name == "mcp_read";
         if resource {
             fields(db, args, &["server", "uri"], &[])?;

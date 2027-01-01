@@ -29,6 +29,12 @@ an approval in chat. Without a chat, Walnut refuses it. YOLO skips the check.
   because a subdomain can carry data. A module name such as `os.path.join`
   is refused too.
 
+**The iPhone build has no web access.** Its tool list had no Python, but a
+saved Python skill ran and opened an address. A tool list is not a lock. The
+build now refuses Python, search, fetch, and MCP servers in the runtime. The
+test is `phone-web`. Run it with `--phone` on a build with the `pulley`
+feature, which Linux and iOS share.
+
 ## Known limits
 
 - The choice between known addresses can carry a few bits.

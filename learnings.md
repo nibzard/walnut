@@ -300,3 +300,5 @@ known defects and questions.
   by different paths. Put a permission check where both paths meet.
 - A loopback address tests a check before a request without the network.
   The error shows if the address passed the check.
+- A tool list for the model is not a permission check. Refuse the operation in
+  the runtime, and test it with a reply that ignores the list.

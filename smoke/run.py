@@ -143,9 +143,9 @@ def talk(command, env, cwd, script, limit):
         os.close(master)
 
 
-def run_case(binary, case_dir, out_dir):
+def run_case(binary, case_dir, out_dir, phone=False):
     case = json.loads((case_dir / "case.json").read_text())
-    if case.get("python") and not RUNTIME:
+    if case.get("python") and not RUNTIME or bool(case.get("phone")) != phone:
         return None
     with tempfile.TemporaryDirectory(prefix=f"walnut-smoke-{case_dir.name}-") as tmp:
         work = Path(tmp) / "work"
@@ -271,6 +271,7 @@ def main():
     parser.add_argument("cases", nargs="*", help="case names under smoke/cases (default: all)")
     parser.add_argument("--bin", default="target/release/walnut")
     parser.add_argument("--update", action="store_true", help="write the actual rows to expect.txt")
+    parser.add_argument("--phone", action="store_true", help="run only the iPhone cases, on a build with --features pulley")
     args = parser.parse_args()
     binary = str(Path(args.bin).resolve(strict=True))
     names = args.cases or sorted(p.name for p in (ROOT / "cases").iterdir() if (p / "case.json").exists())
@@ -279,7 +280,7 @@ def main():
         case_dir = ROOT / "cases" / name
         out_dir = ROOT / ".out" / name
         try:
-            actual = run_case(binary, case_dir, out_dir)
+            actual = run_case(binary, case_dir, out_dir, args.phone)
         except Exception as error:
             print(f"FAIL {name}: {error}")
             failed.append(name)
