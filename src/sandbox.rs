@@ -259,6 +259,10 @@ fn allowed(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> bool {
                 )
         }
         Function { function_name } => !function_name.eq_ignore_ascii_case("load_extension"),
+        Pragma {
+            pragma_name: "quick_check",
+            pragma_value: Some(table),
+        } if !p.replay && a.stepping => a.plan.alters.iter().any(|name| name == table),
         Pragma { pragma_name, .. } if !p.replay => {
             let ok = matches!(
                 pragma_name,

@@ -7,6 +7,8 @@ known defects and questions.
 
 ## Work on this repository
 
+- Check both chat history and `walnut log` in prefilled Nuts. A completed
+  turn with only an end record for the reply leaves a gap in the transcript.
 - Run a development binary only with `--db PATH` or `WALNUT_DB`, a scratch
   `HOME`, and no key of a provider in the environment. Without them, a
   build opens `~/.walnut.db`.
@@ -199,6 +201,10 @@ known defects and questions.
 
 ## Teams
 
+- Check the rendered result after a merge. A query can separate a claim
+  from its evidence even when every row survives. See the
+  [Fugue example](notes/teams.md#keep-independent-contributions-together-2027-01-01).
+
 - Find the route row of a turn with `WHERE turn=? AND kind='route'`. Its
   own `id` is a later number.
 - `max(team_workers, swarm.workers)` tasks run at the same time, from 1 to
@@ -254,6 +260,23 @@ known defects and questions.
 - A mock that always succeeds hides the errors of a real server. Give it a
   mode that fails.
 - Write the record of a release in the session of the release.
+
+## Workspace portability
+- Test independent inserts on both copies. The same integer key can refer
+  to different records. See the [return experiment](notes/walnut-pocket.md#proposal-for-a-returned-copy-2027-01-01).
+
+- Treat a full backup as sensitive. It can contain provider keys and
+  executable modules. Test data transfer and execution separately.
+  See [iPhone feasibility](notes/iphone.md).
+- SQLite can renumber implicit row IDs during `VACUUM`. A transfer
+  test changed row 17 to row 1 in an unindexed table. Preserve those IDs
+  because saved queries can refer to them.
+- A simulated typing delay gives an upper bound on the time a draft
+  predictor can save in that test. Measure the actual local work that
+  overlaps typing. See the [Pocket experiment](notes/walnut-pocket.md#draft-timing-experiment-2026-12-31).
+- SQLite runs a table-specific `quick_check` when `ADD COLUMN` includes
+  a `CHECK` constraint. Test this path with existing rows. A plain column
+  can succeed even when the sandbox blocks a constrained column.
 
 ## Security checks
 

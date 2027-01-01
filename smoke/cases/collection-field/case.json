@@ -1,0 +1,10 @@
+{
+ "setup": "CREATE TABLE ideas(id INTEGER PRIMARY KEY, title TEXT); INSERT INTO ideas VALUES(1,'Stand'),(2,'Shop');",
+ "prompt": "Track a rating from 1 to 10 on each idea. Give Stand a 7 and list both ideas.",
+ "replies": [
+  {"exec":{"language":"sql","code":"ALTER TABLE ideas ADD COLUMN rating INTEGER CHECK(rating BETWEEN 1 AND 10); UPDATE ideas SET rating=7 WHERE id=1"}},
+  {"exec":{"language":"reads","code":"SELECT title,rating FROM ideas ORDER BY id"}},
+  {"exec":{"language":"sql","code":"PRAGMA quick_check(ideas)"}},
+  {"text":"Stand 7/10, Shop unrated."}
+ ]
+}

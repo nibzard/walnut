@@ -4,7 +4,7 @@
    "id": "sleep",
    "exec": {
     "language": "python",
-    "code": "request('sleep_until', {'after': 1})"
+    "code": "request('sleep_until', {'after': 60})"
    }
   },
   {
@@ -38,7 +38,7 @@
  "turns": [
   {
    "session": "nap",
-   "prompt": "Sleep for one second.",
+   "prompt": "Sleep for one minute.",
    "status": 3
   },
   {

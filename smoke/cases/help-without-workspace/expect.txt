@@ -41,7 +41,9 @@ restore --help: exit 0 walnut restore ID_OR_PATH   Back up and restore a snapsho
 --fresh --help: exit 0 walnut --fresh   Back up and start from defaults
 import --help: exit 0 walnut import PATH   Save a file and load spreadsheet tables
 artifacts --help: exit 0 walnut artifacts [ID]   List files or inspect their sources
-export --help: exit 0 walnut export ID PATH   Write a saved file
+hatch --help: exit 0 walnut hatch NAME.nut   Create a Nut without replacing a file
+inspect --help: exit 0 walnut inspect PATH.nut   Show a Nut’s identity
+export --help: exit 0 walnut export SOURCE.nut COPY.nut   Copy a trusted Nut without provider keys
 skill --help: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
 chat --help: exit 0 ◐  Walnut   A durable agent that turns repeated work into code
 --new --help: exit 0 walnut --new [prompt]   Start a fresh conversation

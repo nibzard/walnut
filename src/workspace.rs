@@ -310,3 +310,115 @@ pub fn portable(path: &str, profile: &str, items: &[String]) -> Result<()> {
     eprintln!("Review selected content for private text before sharing.");
     Ok(())
 }
+
+fn read_nut(path: &Path) -> Result<Connection> {
+    let db = read(path)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; BEGIN")?;
+    validate(&db)?;
+    if store::is_new(&db)? || !store::is_nut(&db)? {
+        return Err("expected a Nut with a supported format".into());
+    }
+    Ok(db)
+}
+
+fn transfer(source: &Connection, path: &Path) -> Result<()> {
+    if source.scalar::<bool>(
+        &format!(
+            "SELECT EXISTS({})
+        OR EXISTS(SELECT 1 FROM outbox WHERE status IN ('pending','unknown'))
+        OR EXISTS(SELECT 1 FROM _schedules WHERE due_at IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM _jobs WHERE done=0)",
+            crate::runtime::OPEN
+        ),
+        [],
+    )? {
+        return Err("resolve pending work and pause schedules before export".into());
+    }
+    let scratch = tempfile::NamedTempFile::new()?;
+    source.backup("main", scratch.path(), NO_PROGRESS)?;
+    let db = Connection::open(scratch.path())?;
+    store::functions(&db)?;
+    db.execute_batch(
+        "PRAGMA journal_mode=DELETE;
+        PRAGMA foreign_keys=ON;
+        PRAGMA secure_delete=ON;
+        BEGIN;
+        DELETE FROM _secrets;
+        DELETE FROM _providers;
+        DELETE FROM _mcp_servers;
+        DELETE FROM _runs;
+        COMMIT;",
+    )?;
+    if db.scalar::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM _secrets)
+        OR EXISTS(SELECT 1 FROM _mcp_oauth)
+        OR EXISTS(SELECT 1 FROM _mcp_servers)
+        OR EXISTS(SELECT 1 FROM _providers)",
+        [],
+    )? {
+        return Err("could not remove credentials".into());
+    }
+    db.backup("main", path, NO_PROGRESS)?;
+    Ok(())
+}
+
+pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
+    let (target, source) = match (cmd, args) {
+        ("hatch" | "inspect", [path]) => (path, None),
+        ("export", [from, to]) => (to, Some(from)),
+        _ => {
+            return Err(
+                "use walnut hatch NAME.nut, inspect PATH.nut or export SOURCE.nut COPY.nut".into(),
+            );
+        }
+    };
+    let target = store::expand(target)?;
+    if target.extension().is_none_or(|ext| ext != "nut") {
+        return Err("use a .nut file name".into());
+    }
+    if cmd == "inspect" {
+        let db = read_nut(&target)?;
+        let (name, born, id): (String, String, String) =
+            db.tuple("SELECT name,datetime(born,'unixepoch'),id FROM _nut", [])?;
+        println!(
+            "Name  {name:?}\nBorn  {born} UTC\nSchema  {}\nID  {id}",
+            store::SCHEMA_VERSION
+        );
+        return Ok(());
+    }
+    let (file, parent) = staged(&target, |file| {
+        if let Some(from) = source {
+            transfer(&read_nut(&store::expand(from)?)?, file.path())?;
+        } else {
+            let name = target
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("missing Nut name")?;
+            let db = store::initialize(Connection::open(file.path())?, None)?;
+            db.execute_batch(
+                "PRAGMA application_id=0x4e555431;
+                CREATE TABLE _nut (
+                format INTEGER PRIMARY KEY CHECK(format=1), id TEXT NOT NULL,
+                name TEXT NOT NULL, born INTEGER NOT NULL, appearance TEXT NOT NULL
+            ) STRICT;",
+            )?;
+            db.execute(
+                "INSERT INTO _nut VALUES(1,?,?,unixepoch(),lower(hex(randomblob(16))))",
+                rusqlite::params![uuid::Uuid::new_v4().to_string(), name],
+            )?;
+        }
+        let check = read_nut(file.path())?;
+        store::functions(&check)?;
+        if check.scalar::<String>("PRAGMA integrity_check", [])? != "ok" {
+            return Err("Nut failed SQLite checks".into());
+        }
+        Ok(())
+    })?;
+    file.persist_noclobber(&target).map_err(|e| e.error)?;
+    fs::File::open(parent)?.sync_all()?;
+    if source.is_some() {
+        eprintln!("Private copy. Chats, files and code can contain sensitive data.");
+    }
+    println!("{}", target.display());
+    Ok(())
+}

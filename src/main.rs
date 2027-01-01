@@ -167,6 +167,10 @@ fn dispatch() -> Result<()> {
         return workspace::portable(path, profile, items);
     }
     match args[0].as_str() {
+        "hatch" | "inspect" => workspace::nut(&args[0], &args[1..]),
+        "export" if args.get(1).is_some_and(|p| p.ends_with(".nut")) => {
+            workspace::nut("export", &args[1..])
+        }
         "questions" => questions::list(&store::open()?),
         "answer" if args.len() >= 3 => {
             questions::answer(&mut store::open()?, &args[1], &args[2..].join(" "))

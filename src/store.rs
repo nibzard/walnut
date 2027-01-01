@@ -225,8 +225,23 @@ fn open_at(file: &Path) -> Result<Connection> {
     explain(file, ready(db))
 }
 
+pub fn is_nut(db: &Connection) -> Result<bool> {
+    if db.scalar::<i64>("PRAGMA application_id", [])? != 0x4e555431 {
+        return Ok(false);
+    }
+    if !db.table_exists(None, "_nut")?
+        || !db.scalar::<bool>("SELECT count(*)=1 AND min(format)=1 FROM _nut", [])?
+    {
+        return Err("unsupported Nut format".into());
+    }
+    Ok(true)
+}
+
 fn ready(mut db: Connection) -> Result<Connection> {
     is_new(&db)?;
+    if is_nut(&db)? {
+        db.execute_batch("PRAGMA secure_delete=ON")?;
+    }
     functions(&db)?;
     let mut started = std::time::Instant::now();
     db.busy_handler(Some(move |retries: i32| {
