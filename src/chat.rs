@@ -104,10 +104,11 @@ static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     names
 });
 
-#[derive(Helper)]
 struct Slash {
     db: Option<Connection>,
 }
+
+impl Helper for Slash {}
 
 impl Validator for Slash {
     fn validate(&self, ctx: &mut ValidationContext<'_>) -> rustyline::Result<ValidationResult> {

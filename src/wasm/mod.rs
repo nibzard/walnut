@@ -21,6 +21,7 @@ pub mod lua;
 pub mod runtime;
 pub mod udf;
 pub mod vfs;
+pub mod wasi;
 
 pub const DEFAULT_FUEL: u64 = 50_000_000;
 pub const DEFAULT_MEMORY: usize = 33_554_432;

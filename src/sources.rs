@@ -317,14 +317,92 @@ pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
     ))
 }
 
-fn target(url: &str) -> Result<(url::Url, Uri, u16)> {
-    let parts = url::Url::parse(url)?;
+fn has_scheme(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme.as_bytes()[0].is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    })
+}
+
+fn target(url: &str) -> Result<(Uri, u16)> {
+    if !has_scheme(url.trim()) {
+        return Err("relative URL without a base".into());
+    }
     let uri = http_uri(url.split('#').next().unwrap_or_default(), PUBLIC, PUBLIC)?;
-    let port = if parts.scheme() == "https" { 443 } else { 80 };
+    let port = if uri.scheme_str() == Some("https") {
+        443
+    } else {
+        80
+    };
     if uri.port_u16().is_some_and(|p| p != port) {
         return Err("use the default HTTP or HTTPS port".into());
     }
-    Ok((parts, uri, port))
+    Ok((uri, port))
+}
+
+fn normalize_path(path: &str) -> String {
+    let trailing = path.ends_with('/')
+        || path.ends_with("/.")
+        || path.ends_with("/..")
+        || path == "."
+        || path == "..";
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => (),
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s),
+        }
+    }
+    let mut out = String::from("/");
+    out.push_str(&segs.join("/"));
+    if trailing && !out.ends_with('/') {
+        out.push('/');
+    }
+    out
+}
+
+fn join_url(base: &Uri, location: &str) -> String {
+    let loc = location.trim();
+    if has_scheme(loc) {
+        return loc.to_string();
+    }
+    let scheme = base.scheme_str().unwrap_or("https");
+    let authority = base.authority().map(|a| a.as_str()).unwrap_or_default();
+    if loc.starts_with("//") {
+        return format!("{scheme}:{loc}");
+    }
+    let loc = loc.split('#').next().unwrap_or_default();
+    if loc.is_empty() {
+        return base.to_string();
+    }
+    if loc.starts_with('?') {
+        return format!("{scheme}://{authority}{}{loc}", base.path());
+    }
+    let (raw_path, query) = match loc.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (loc, None),
+    };
+    let merged = if raw_path.starts_with('/') {
+        raw_path.to_string()
+    } else {
+        let base_path = base.path();
+        let dir = match base_path.rfind('/') {
+            Some(i) => &base_path[..=i],
+            None => "/",
+        };
+        format!("{dir}{raw_path}")
+    };
+    let norm = normalize_path(&merged);
+    match query {
+        Some(q) => format!("{scheme}://{authority}{norm}?{q}"),
+        None => format!("{scheme}://{authority}{norm}"),
+    }
 }
 
 fn trimmed(mut word: &str) -> &str {
@@ -377,7 +455,7 @@ fn mentions(text: &str, wanted: &str) -> bool {
 }
 
 pub fn known(db: &Connection, url: &str) -> Result<bool> {
-    let (_, uri, _) = target(url)?;
+    let (uri, _) = target(url)?;
     let host = uri.host().unwrap_or_default();
     let wanted = address(&uri, host);
     let rows = db.tuples::<(String, String, String)>(
@@ -420,7 +498,8 @@ pub fn unknown_address(db: &Connection, query: &str) -> Result<Option<String>> {
 pub fn fetch(start: &str) -> Result<(String, String)> {
     let mut url = start.to_string();
     for _ in 0..5 {
-        let (parts, uri, port) = target(&url)?;
+        let (uri, port) = target(&url)?;
+        let base = uri.clone();
         let address = resolved(uri.host().unwrap_or_default(), port)?
             .ok_or("source host has no public address")?;
         let agent = agent(
@@ -442,7 +521,7 @@ pub fn fetch(start: &str) -> Result<(String, String)> {
         if matches!(status, 301 | 302 | 303 | 307 | 308)
             && let Some(location) = location
         {
-            url = parts.join(&location)?.into();
+            url = join_url(&base, &location);
             continue;
         }
         if status != 200 {

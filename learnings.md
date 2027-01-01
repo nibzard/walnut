@@ -7,6 +7,8 @@ known defects and questions.
 
 ## Work on this repository
 
+- Check both chat history and `walnut log` in prefilled Nuts. A completed
+  turn with only an end record for the reply leaves a gap in the transcript.
 - Run a development binary only with `--db PATH` or `WALNUT_DB`, a scratch
   `HOME`, and no key of a provider in the environment. Without them, a
   build opens `~/.walnut.db`.
@@ -150,8 +152,12 @@ known defects and questions.
 - A loop that does nothing uses no fuel. Only the time limit stops it.
 - Two calls with the same call ID in one turn are a replay. A different
   request then stops with `nondeterministic wasm replay mismatch`.
-- `wasmtime` crates pin each other. Update `wasmtime` and `wasmtime-wasi`
-  in one command. Wasmtime patches the two newest major versions.
+- `wasmtime` and `cranelift-codegen` pin each other; update them in one
+  command. Wasmtime patches the two newest major versions. `cranelift-codegen`
+  enables `isle-split-match` to cut optimized compile time by >3x, and
+  `src/wasm/wasi.rs` implements synchronous WASI preview 1 directly instead of
+  pulling in `wasmtime-wasi` (which dragged in `tokio`, `component-model`,
+  `wiggle`, and `icu_*`).
 - Walnut uses `deser` and `deser-json` by the choice of the owner.
 - Write a cache file to a temporary name, then rename it. Two processes
   can compile `python.cwasm` at the same time.
@@ -208,6 +214,10 @@ known defects and questions.
   the cut.
 
 ## Teams
+
+- Check the rendered result after a merge. A query can separate a claim
+  from its evidence even when every row survives. See the
+  [Fugue example](notes/teams.md#keep-independent-contributions-together-2027-01-01).
 
 - Find the route row of a turn with `WHERE turn=? AND kind='route'`. Its
   own `id` is a later number.
@@ -283,7 +293,8 @@ known defects and questions.
 - Write the record of a release in the session of the release.
 
 ## Workspace portability
-
+- Test independent inserts on both copies. The same integer key can refer
+  to different records. See the [return experiment](notes/walnut-pocket.md#proposal-for-a-returned-copy-2027-01-01).
 - Treat a full backup as sensitive. It can contain provider keys and
   executable modules. Test data transfer and execution separately.
   See [iPhone feasibility](notes/iphone.md). A simulator and the Mac CLI
