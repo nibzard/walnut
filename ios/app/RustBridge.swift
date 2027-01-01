@@ -1,0 +1,357 @@
+import Foundation
+
+struct NutMessage: Codable, Identifiable, Equatable, Sendable {
+    let id: Int64
+    let role: String
+    let text: String
+    let at: Int64
+    let imageIds: [Int64]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case role
+        case text
+        case at
+        case imageIds = "image_ids"
+    }
+
+    init(id: Int64, role: String, text: String, at: Int64, imageIds: [Int64] = []) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.at = at
+        self.imageIds = imageIds
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        role = try c.decode(String.self, forKey: .role)
+        text = try c.decode(String.self, forKey: .text)
+        at = try c.decode(Int64.self, forKey: .at)
+        imageIds = (try? c.decodeIfPresent([Int64].self, forKey: .imageIds)) ?? []
+    }
+
+    var isUser: Bool {
+        role == "user"
+    }
+
+    var timestamp: Date? {
+        at > 0 ? Date(timeIntervalSince1970: TimeInterval(at)) : nil
+    }
+}
+
+struct NutCollection: Codable, Identifiable, Equatable, Sendable {
+    let name: String
+    let rows: Int64
+
+    var id: String { name }
+
+    var displayName: String {
+        name.replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+    }
+}
+
+struct NutSession: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let messages: Int64
+    let updatedAt: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case messages
+        case updatedAt = "updated_at"
+    }
+
+    var updatedDate: Date? {
+        updatedAt > 0 ? Date(timeIntervalSince1970: TimeInterval(updatedAt)) : nil
+    }
+}
+
+struct NutOverview: Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let format: Int64
+    let schema: Int64
+    let born: Int64
+    let appearance: String
+    let bytes: Int64
+    let conversations: Int64
+    let customSkills: Int64
+    let files: Int64
+    let exportReady: Bool
+    let model: String
+    let effort: String
+    let activeSession: String
+    let memories: [String]
+    let skillNames: [String]
+    let collections: [NutCollection]
+    let sessions: [NutSession]
+    let messages: [NutMessage]
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case format
+        case schema
+        case born
+        case appearance
+        case bytes
+        case conversations
+        case customSkills = "custom_skills"
+        case files
+        case exportReady = "export_ready"
+        case model
+        case effort
+        case activeSession = "active_session"
+        case memories
+        case skillNames = "skill_names"
+        case collections
+        case sessions
+        case messages
+    }
+
+    var bornDate: Date {
+        Date(timeIntervalSince1970: TimeInterval(born))
+    }
+
+    var hasStructure: Bool {
+        !collections.isEmpty || !skillNames.isEmpty || !memories.isEmpty
+    }
+
+    var brainLabel: String {
+        BrainAlias.combinedLabel(model: model, effort: effort)
+    }
+}
+
+enum BrainAlias {
+    struct Profile {
+        let name: String
+        let tagline: String
+        let icon: String
+    }
+
+    static func modelProfile(for id: String) -> Profile {
+        let lower = id.lowercased()
+        if lower.contains("luna") || lower.contains("nano") {
+            return Profile(name: "Zippy", tagline: "Quick wit, light on its feet", icon: "bolt.fill")
+        }
+        if lower.contains("mini") {
+            return Profile(name: "Breezy", tagline: "Snappy everyday helper", icon: "wind")
+        }
+        if lower.contains("terra") {
+            return Profile(name: "Steady", tagline: "Grounded, brisk, reliable", icon: "leaf.fill")
+        }
+        if lower.contains("sol") {
+            return Profile(name: "Bright", tagline: "Sharp everyday brain", icon: "sun.max.fill")
+        }
+        if lower.contains("astra") || lower.contains("pro") {
+            return Profile(name: "Galaxy", tagline: "Heavy lifter, big thoughts", icon: "sparkles")
+        }
+        return Profile(name: id, tagline: "Custom model", icon: "cpu")
+    }
+
+    static func effortName(for effort: String) -> String {
+        switch effort.lowercased() {
+        case "medium": return "Ponder"
+        case "high": return "Brood"
+        default: return "Snap"
+        }
+    }
+
+    static func effortTagline(for effort: String) -> String {
+        switch effort.lowercased() {
+        case "medium": return "Thinks twice before answering"
+        case "high": return "Takes its time for deep mulling"
+        default: return "Fast and light"
+        }
+    }
+
+    static func combinedLabel(model: String, effort: String) -> String {
+        "\(modelProfile(for: model).name) · \(effortName(for: effort))"
+    }
+}
+
+enum RustBridgeError: LocalizedError, Sendable {
+    case failure(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .failure(let message):
+            return message
+        }
+    }
+}
+
+final class ChatProgress: @unchecked Sendable {
+    let handle = walnut_progress_new()!
+    deinit { walnut_progress_free(handle) }
+
+    func stop() { walnut_progress_stop(handle) }
+
+    var text: String { RustBridge.takeString(walnut_progress_text(handle)) ?? "" }
+    var activity: String { RustBridge.takeString(walnut_progress_activity(handle)) ?? "" }
+}
+
+enum RustBridge {
+    fileprivate static func takeString(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let pointer else {
+            return nil
+        }
+        defer { walnut_string_free(pointer) }
+        return String(cString: pointer)
+    }
+
+    static func hatch(path: String) throws {
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { cPath in
+            walnut_hatch(cPath, &errorPointer)
+        }
+        let message = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(message ?? "Could not hatch Nut (code \(status)).")
+        }
+    }
+
+    static func inspect(path: String, session: String? = nil) throws -> NutOverview {
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status: Int32 = path.withCString { cPath in
+            if let session, !session.isEmpty {
+                return session.withCString { cSession in
+                    walnut_inspect_session_json(cPath, cSession, &jsonPointer, &errorPointer)
+                }
+            }
+            return walnut_inspect_json(cPath, &jsonPointer, &errorPointer)
+        }
+        let jsonString = takeString(jsonPointer)
+        let errorMessage = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(errorMessage ?? "Could not inspect Nut (code \(status)).")
+        }
+        guard let jsonString, let data = jsonString.data(using: .utf8) else {
+            throw RustBridgeError.failure("Empty response while inspecting Nut.")
+        }
+        do {
+            return try JSONDecoder().decode(NutOverview.self, from: data)
+        } catch {
+            throw RustBridgeError.failure("Could not decode Nut details: \(error.localizedDescription)")
+        }
+    }
+
+    static func export(sourcePath: String, targetPath: String) throws {
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = sourcePath.withCString { cSource in
+            targetPath.withCString { cTarget in
+                walnut_export(cSource, cTarget, &errorPointer)
+            }
+        }
+        let message = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(message ?? "Could not export Nut (code \(status)).")
+        }
+    }
+
+    static func chat(
+        path: String,
+        session: String? = nil,
+        message: String,
+        apiKey: String,
+        progress: ChatProgress,
+        imagePaths: [String] = []
+    ) throws -> String {
+        var replyPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let imagesJSON: String?
+        if imagePaths.isEmpty {
+            imagesJSON = nil
+        } else {
+            let encoded = try JSONEncoder().encode(imagePaths)
+            imagesJSON = String(data: encoded, encoding: .utf8)
+        }
+        let status: Int32 = path.withCString { cPath in
+            message.withCString { cMessage in
+                apiKey.withCString { cKey in
+                    let callWithSession: (UnsafePointer<CChar>?) -> Int32 = { cSession in
+                        if let imagesJSON {
+                            return imagesJSON.withCString { cImages in
+                                walnut_chat_live(progress.handle, cPath, cSession, cMessage, cKey, cImages, &replyPointer, &errorPointer)
+                            }
+                        }
+                        return walnut_chat_live(progress.handle, cPath, cSession, cMessage, cKey, nil, &replyPointer, &errorPointer)
+                    }
+                    if let session, !session.isEmpty {
+                        return session.withCString { callWithSession($0) }
+                    }
+                    return callWithSession(nil)
+                }
+            }
+        }
+        let reply = takeString(replyPointer)
+        let errorMessage = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(errorMessage ?? "Chat request failed (code \(status)).")
+        }
+        return reply ?? ""
+    }
+
+    static func setSettings(path: String, model: String?, effort: String?) throws {
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status: Int32 = path.withCString { cPath in
+            let withEffort: (UnsafePointer<CChar>?) -> Int32 = { cModel in
+                if let effort, !effort.isEmpty {
+                    return effort.withCString { cEffort in
+                        walnut_set_settings(cPath, cModel, cEffort, &errorPointer)
+                    }
+                }
+                return walnut_set_settings(cPath, cModel, nil, &errorPointer)
+            }
+            if let model, !model.isEmpty {
+                return model.withCString { withEffort($0) }
+            }
+            return withEffort(nil)
+        }
+        let errorMessage = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(errorMessage ?? "Could not save Nut settings (code \(status)).")
+        }
+    }
+
+    static func fetchModels(apiKey: String) throws -> [String] {
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = apiKey.withCString { cKey in
+            walnut_fetch_models_json(cKey, &jsonPointer, &errorPointer)
+        }
+        let jsonString = takeString(jsonPointer)
+        let errorMessage = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(errorMessage ?? "Could not fetch models (code \(status)).")
+        }
+        guard let jsonString, let data = jsonString.data(using: .utf8) else {
+            throw RustBridgeError.failure("Empty model list.")
+        }
+        return try JSONDecoder().decode([String].self, from: data)
+    }
+
+    static func readArtifact(path: String, id: Int64) throws -> Data {
+        var bytesPointer: UnsafeMutablePointer<UInt8>?
+        var length: Int = 0
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { cPath in
+            walnut_read_artifact(cPath, id, &bytesPointer, &length, &errorPointer)
+        }
+        let errorMessage = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(errorMessage ?? "Could not read attachment (code \(status)).")
+        }
+        guard let bytesPointer else {
+            return Data()
+        }
+        defer { walnut_bytes_free(bytesPointer, length) }
+        return Data(bytes: bytesPointer, count: length)
+    }
+}
