@@ -44,8 +44,10 @@ simulator does not need one.
 
 ## Decisions
 
-- The microphone button keeps the text for review. Hold **Send** to speak
-  and send in one step. Slide left to cancel.
+- The microphone button and a hold on **Send** both keep the text for
+  review. Only a tap on **Send** sends it. Niko decided this on
+  2027-01-01, because a wrong word must not go straight to the Nut.
+- Slide left during a hold to cancel.
 - A lost connection, a phone call or a switch to another Nut keeps the
   text and never sends it.
 - The app sends the personal key directly to OpenAI, as the chat does.

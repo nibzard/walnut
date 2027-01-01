@@ -725,11 +725,11 @@ struct MainView: View {
         }
     }
 
-    private func releaseSend(interrupted: Bool) {
+    private func releaseSend() {
         if willCancelVoice {
             voice.cancel()
         } else {
-            voice.finish(sending: !interrupted)
+            voice.finish(sending: false)
         }
         willCancelVoice = false
     }

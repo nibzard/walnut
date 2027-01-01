@@ -313,7 +313,7 @@ struct HoldButtonStyle: PrimitiveButtonStyle {
     let canHold: Bool
     let onHold: () -> Void
     let onSlide: (CGFloat) -> Void
-    let onRelease: (_ interrupted: Bool) -> Void
+    let onRelease: () -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         HoldButton(configuration: configuration, style: self)
@@ -338,7 +338,7 @@ private struct HoldButton: View {
                     .onEnded { value in
                         if isHeld {
                             isHeld = false
-                            style.onRelease(false)
+                            style.onRelease()
                         } else if abs(value.translation.width) < 44, abs(value.translation.height) < 44 {
                             configuration.trigger()
                         }
@@ -348,7 +348,7 @@ private struct HoldButton: View {
                 guard isPressed else {
                     if isHeld {
                         isHeld = false
-                        style.onRelease(true)
+                        style.onRelease()
                     }
                     return
                 }

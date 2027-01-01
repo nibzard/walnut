@@ -60,8 +60,13 @@ final class Voice: VoiceCase {
         XCTAssertEqual(draft, "")
     }
 
-    func testHoldSendSpeaksAndSends() {
+    func testHoldSendKeepsTheTextForReview() {
         button("Send to").press(forDuration: 4)
+        XCTAssertTrue(spoken.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(draft.hasPrefix("Remember that I"))
+        XCTAssertFalse(button("Stop reply").waitForExistence(timeout: 2))
+        shoot("review")
+        button("Send to").tap()
         XCTAssertTrue(text("You: Remember that").waitForExistence(timeout: 15))
         XCTAssertTrue(button("Stop reply").waitForNonExistence(timeout: 20))
         XCTAssertEqual(draft, "")
