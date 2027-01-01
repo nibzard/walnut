@@ -96,9 +96,9 @@ struct MyNutsSheet: View {
                                 .font(.subheadline)
                                 .foregroundStyle(WalnutTheme.inkMuted)
                             Spacer()
-                            Text(store.hasAPIKey ? "Connected" : "Not set")
+                            Text(store.connectionLabel)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(store.hasAPIKey ? WalnutTheme.sprout : WalnutTheme.caution)
+                                .foregroundStyle(store.isConnected ? WalnutTheme.sprout : WalnutTheme.caution)
                         }
                     }
                 } footer: {
@@ -292,30 +292,33 @@ struct HatchNutSheet: View {
                             }
                         }
                     }
-
-                    Button {
-                        submit()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isHatching {
-                                ProgressView()
-                                    .tint(WalnutTheme.userBubbleText)
-                            }
-                            Text(buttonTitle)
-                                .font(.system(.headline, design: .rounded))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .foregroundStyle(WalnutTheme.userBubbleText)
-                        .background(
-                            canHatch ? WalnutTheme.accent : WalnutTheme.inkMuted.opacity(0.35),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                    }
-                    .disabled(!canHatch)
-                    .padding(.top, 4)
                 }
                 .padding(20)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    submit()
+                } label: {
+                    HStack(spacing: 8) {
+                        if isHatching {
+                            ProgressView()
+                                .tint(WalnutTheme.userBubbleText)
+                        }
+                        Text(buttonTitle)
+                            .font(.system(.headline, design: .rounded))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .foregroundStyle(WalnutTheme.userBubbleText)
+                    .background(
+                        canHatch ? WalnutTheme.accent : WalnutTheme.inkMuted.opacity(0.35),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                }
+                .disabled(!canHatch)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(WalnutTheme.canvas)
             }
             .background(WalnutTheme.canvas)
             .navigationTitle("Hatch a Nut")
@@ -785,7 +788,7 @@ struct SettingsSheet: View {
     @State private var errorText: String?
 
     private var canSave: Bool {
-        !keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !store.isCheckingKey && !keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var defaultEffortBinding: Binding<String> {
@@ -804,9 +807,9 @@ struct SettingsSheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
-                            Image(systemName: store.hasAPIKey ? "checkmark.shield.fill" : "key.fill")
-                                .foregroundStyle(store.hasAPIKey ? WalnutTheme.sprout : WalnutTheme.accent)
-                            Text(store.hasAPIKey ? "OpenAI Connected" : "Connect OpenAI")
+                            Image(systemName: store.isConnected ? "checkmark.shield.fill" : "key.fill")
+                                .foregroundStyle(store.isConnected ? WalnutTheme.sprout : WalnutTheme.accent)
+                            Text(store.hasAPIKey ? "OpenAI: \(store.connectionLabel)" : "Connect OpenAI")
                                 .font(.system(.headline, design: .rounded))
                                 .foregroundStyle(WalnutTheme.ink)
                         }
@@ -858,7 +861,7 @@ struct SettingsSheet: View {
                     Button {
                         saveKey()
                     } label: {
-                        Text(store.hasAPIKey ? "Update key" : "Save key")
+                        Text(store.isCheckingKey ? "Checking key…" : (store.hasAPIKey ? "Update key" : "Save key"))
                             .font(.system(.headline, design: .rounded))
                             .frame(maxWidth: .infinity)
                     }
@@ -973,9 +976,9 @@ struct SettingsSheet: View {
                 }
             }
             .onAppear {
-                if !store.hasAPIKey {
+                if !store.hasAPIKey || store.keyState == .rejected {
                     keyFocused = true
-                } else if store.availableModels.isEmpty {
+                } else if store.availableModels.isEmpty || store.keyState == .unchecked {
                     Task {
                         await store.refreshAvailableModels()
                     }
@@ -985,16 +988,22 @@ struct SettingsSheet: View {
     }
 
     private func saveKey() {
-        do {
-            try store.saveAPIKey(keyInput)
-            keyInput = ""
-            errorText = nil
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            onSaved?()
-            dismiss()
-        } catch {
-            errorText = error.localizedDescription
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        errorText = nil
+        Task {
+            do {
+                try await store.connect(keyInput)
+                keyInput = ""
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                onSaved?()
+                if store.isConnected {
+                    dismiss()
+                } else {
+                    errorText = "The key is saved, but Walnut could not check it. Look at your connection, then refresh the models."
+                }
+            } catch {
+                errorText = error.localizedDescription
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            }
         }
     }
 

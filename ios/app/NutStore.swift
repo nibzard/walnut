@@ -86,6 +86,12 @@ struct OutgoingMessage: Identifiable {
     }
 }
 
+enum KeyState: String {
+    case unchecked
+    case accepted
+    case rejected
+}
+
 @MainActor
 final class NutStore: ObservableObject {
     @Published private(set) var nuts: [NutRecord] = []
@@ -94,6 +100,8 @@ final class NutStore: ObservableObject {
     @Published private(set) var didAutoHatchGizmo = false
     @Published private(set) var hasAPIKey = false
     @Published private(set) var apiKeyHint: String?
+    @Published private(set) var keyState = KeyState.unchecked
+    @Published private(set) var isCheckingKey = false
     @Published private(set) var availableModels: [String] = []
     @Published private(set) var preferredDefaultModel: String?
     @Published private(set) var preferredDefaultEffort: String = "low"
@@ -127,6 +135,7 @@ final class NutStore: ObservableObject {
         static let collectionTitle = "walnut.collectionTitle"
         static let draftPrefix = "walnut.draft."
         static let cachedModels = "walnut.cachedModels"
+        static let keyState = "walnut.keyState"
         static let defaultModel = "walnut.defaultModel"
         static let defaultEffort = "walnut.defaultEffort"
     }
@@ -152,6 +161,7 @@ final class NutStore: ObservableObject {
             ? "My Nuts"
             : savedTitle
         self.availableModels = defaults.stringArray(forKey: Keys.cachedModels) ?? []
+        self.keyState = defaults.string(forKey: Keys.keyState).flatMap(KeyState.init) ?? .unchecked
         self.preferredDefaultModel = defaults.string(forKey: Keys.defaultModel)
         let savedEffort = defaults.string(forKey: Keys.defaultEffort) ?? "low"
         self.preferredDefaultEffort = ["low", "medium", "high"].contains(savedEffort) ? savedEffort : "low"
@@ -212,16 +222,55 @@ final class NutStore: ObservableObject {
         }
     }
 
-    func saveAPIKey(_ raw: String) throws {
-        try OpenAIKeychain.saveAPIKey(raw)
-        refreshAPIStatus()
-        Task {
-            await refreshAvailableModels()
+    var connectionLabel: String {
+        guard hasAPIKey else { return "Not set" }
+        switch keyState {
+        case .unchecked: return "Key not checked"
+        case .accepted: return "Connected"
+        case .rejected: return "Key does not work"
         }
+    }
+
+    var isConnected: Bool { hasAPIKey && keyState == .accepted }
+
+    private func setKeyState(_ state: KeyState) {
+        keyState = state
+        defaults.set(state.rawValue, forKey: Keys.keyState)
+    }
+
+    private static func isRejection(_ error: Error) -> Bool {
+        error.localizedDescription.contains("(HTTP 401")
+    }
+
+    private func acceptModels(_ models: [String]) {
+        setKeyState(.accepted)
+        guard !models.isEmpty else { return }
+        availableModels = models
+        defaults.set(models, forKey: Keys.cachedModels)
+    }
+
+    func connect(_ raw: String) async throws {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        isCheckingKey = true
+        defer { isCheckingKey = false }
+        do {
+            let models = try await Task.detached(priority: .userInitiated) {
+                try RustBridge.fetchModels(apiKey: key)
+            }.value
+            try OpenAIKeychain.saveAPIKey(key)
+            acceptModels(models)
+        } catch where Self.isRejection(error) {
+            throw RustBridgeError.failure("OpenAI does not accept this key. Check it and try again.")
+        } catch is RustBridgeError {
+            try OpenAIKeychain.saveAPIKey(key)
+            setKeyState(.unchecked)
+        }
+        refreshAPIStatus()
     }
 
     func removeAPIKey() throws {
         try OpenAIKeychain.deleteAPIKey()
+        setKeyState(.unchecked)
         refreshAPIStatus()
     }
 
@@ -233,12 +282,14 @@ final class NutStore: ObservableObject {
         guard !isFetchingModels else { return }
         isFetchingModels = true
         defer { isFetchingModels = false }
-        let fetched: [String]? = try? await Task.detached(priority: .utility) {
-            try RustBridge.fetchModels(apiKey: apiKey)
-        }.value
-        if let fetched, !fetched.isEmpty {
-            availableModels = fetched
-            defaults.set(fetched, forKey: Keys.cachedModels)
+        do {
+            acceptModels(try await Task.detached(priority: .utility) {
+                try RustBridge.fetchModels(apiKey: apiKey)
+            }.value)
+        } catch where Self.isRejection(error) {
+            setKeyState(.rejected)
+        } catch {
+            return
         }
     }
 
@@ -469,7 +520,13 @@ final class NutStore: ObservableObject {
         case .failure(let error):
             failed.append(message)
             if let next { failed.append(next) }
-            if activeNutID == nut.id { errorMessage = error.localizedDescription }
+            let rejected = Self.isRejection(error)
+            if rejected { setKeyState(.rejected) }
+            if activeNutID == nut.id {
+                errorMessage = rejected
+                    ? "OpenAI does not accept your key. Fix the key, then retry."
+                    : error.localizedDescription
+            }
         }
     }
 

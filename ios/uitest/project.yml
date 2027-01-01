@@ -1,0 +1,22 @@
+name: WalnutUX
+options:
+  bundleIdPrefix: fyi.aor.uxreview
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  WalnutUX:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      SWIFT_VERSION: "5.0"
+      GENERATE_INFOPLIST_FILE: YES
+      USES_XCTRUNNER: YES
+      CODE_SIGNING_ALLOWED: NO
+schemes:
+  WalnutUX:
+    build:
+      targets:
+        WalnutUX: [test]
+    test:
+      targets: [WalnutUX]

@@ -177,28 +177,6 @@ struct MainView: View {
                                             heroCharacterStage(for: nut, showCollapseButton: false)
                                         }
 
-                                        if let banner = exportBanner {
-                                            statusBanner(
-                                                text: banner,
-                                                icon: "checkmark.circle.fill",
-                                                tint: WalnutTheme.sprout,
-                                                background: WalnutTheme.sproutSoft
-                                            ) {
-                                                exportBanner = nil
-                                            }
-                                        }
-
-                                        if let error = store.errorMessage {
-                                            statusBanner(
-                                                text: error,
-                                                icon: "exclamationmark.triangle.fill",
-                                                tint: WalnutTheme.caution,
-                                                background: WalnutTheme.cautionSoft
-                                            ) {
-                                                store.errorMessage = nil
-                                            }
-                                        }
-
                                         conversationSection(for: nut)
 
                                         Color.clear
@@ -317,6 +295,8 @@ struct MainView: View {
                             slashActionBar(for: nut)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
+
+                        statusBanners
 
                         composerBar(for: nut)
                     }
@@ -491,6 +471,42 @@ struct MainView: View {
         }
     }
 
+    @ViewBuilder
+    private var statusBanners: some View {
+        if exportBanner != nil || store.errorMessage != nil {
+            VStack(spacing: 8) {
+                if let banner = exportBanner {
+                    statusBanner(
+                        text: banner,
+                        icon: "checkmark.circle.fill",
+                        tint: WalnutTheme.sprout,
+                        background: WalnutTheme.sproutSoft
+                    ) {
+                        exportBanner = nil
+                    }
+                    .task(id: banner) {
+                        try? await Task.sleep(for: .seconds(8))
+                        guard !Task.isCancelled else { return }
+                        exportBanner = nil
+                    }
+                }
+
+                if let error = store.errorMessage {
+                    statusBanner(
+                        text: error,
+                        icon: "exclamationmark.triangle.fill",
+                        tint: WalnutTheme.caution,
+                        background: WalnutTheme.cautionSoft
+                    ) {
+                        store.errorMessage = nil
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+        }
+    }
+
     private func pinnedNutHeader(for nut: NutRecord) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
@@ -656,7 +672,7 @@ struct MainView: View {
 
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(store.hasAPIKey ? WalnutTheme.sprout : WalnutTheme.caution)
+                                .fill(store.hasAPIKey && store.keyState != .rejected ? WalnutTheme.sprout : WalnutTheme.caution)
                                 .frame(width: 7, height: 7)
                             Text(heroSubtitle(for: nut))
                                 .font(.subheadline)
@@ -1062,6 +1078,9 @@ struct MainView: View {
                     HStack {
                         Spacer()
                         Text("Not completed").foregroundStyle(WalnutTheme.inkMuted)
+                        if store.keyState == .rejected {
+                            Button("Fix key") { activeSheet = .settings }
+                        }
                         Button("Retry") { store.submit(failed) }
                             .disabled(store.sending != nil)
                         Button("Dismiss") { store.discard(failed) }
@@ -1397,12 +1416,13 @@ struct MainView: View {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(WalnutTheme.inkMuted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
+            .accessibilityLabel("Close message")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, 14)
         .background(background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 

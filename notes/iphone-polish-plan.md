@@ -280,14 +280,22 @@ Finish each stage before the next one. Each stage leaves a usable app.
 
 ### Stage 0. Protect the work
 
-- Commit `ios/app`, `ios/pocket.sh` and the changes that they need. Git
-  does not track the app now, so one mistake can lose it.
-- Put the UI test driver in `ios/uitest`. Record a baseline.
+- Done: `ios/app` and its build scripts are in Git.
+- Done: `ios/uitest/run.sh <Walnut.app>` runs the UI tests on a separate
+  simulator and deletes it at the end. It takes about two minutes.
+- Open: commit the bridge in `ios/probe` and the core changes that the app
+  calls. The app builds only from the working tree until then.
 
 **Done when** one command builds the app, runs the scenarios on a
 separate simulator, and keeps one simulator active at a time.
 
 ### Stage 1. Earn trust
+
+Done on 2027-01-01: findings 2, 4 and 5. They needed only Swift. A key
+that OpenAI rejects is not saved. A key that cannot be checked is saved
+and shows **Key not checked**; no test covers that path yet. Still open
+in finding 4: say when the phone is offline. Findings 1 and 3 need the
+bridge and the core.
 
 | Work | Findings | Main files |
 | --- | --- | --- |
