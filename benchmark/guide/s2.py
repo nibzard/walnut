@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import atexit
-import datetime
 import http.server
 import json
 import pathlib
@@ -13,7 +12,7 @@ import sys
 import threading
 import time
 
-from lab import HOME, ROOT, SCRATCH, finish, prepare, private
+from lab import ROOT, SCRATCH, finish, prepare, private
 
 BIN = str(pathlib.Path(sys.argv[1]).resolve())
 WORK = SCRATCH / 'work2'

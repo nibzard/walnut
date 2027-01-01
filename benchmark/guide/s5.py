@@ -1,7 +1,7 @@
 import re
 import sys
 
-from lab import HOME, PY, STATE, Chat, Lab, finish, server, show
+from lab import HOME, PY, STATE, Chat, Lab, finish, show
 
 BIN = sys.argv[1]
 RESULTS = []

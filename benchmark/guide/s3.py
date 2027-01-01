@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 
-from lab import HOME, PY, STATE, Lab, finish, server
+from lab import HOME, PY, STATE, Lab, finish
 
 BIN = sys.argv[1]
 RESULTS = []
