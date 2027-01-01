@@ -121,6 +121,21 @@ with tempfile.TemporaryDirectory() as folder:
     assert chat("Hi", "Hello.", session="other")["view"] is None and "last view in this chat" not in sent()
     assert "no answer or tool call" in chat("Hello?", "", session="empty")
 
+    out, err = P(), P()
+    lib.walnut_inspect_session_json(path.encode(), b"shells", c.byref(out), c.byref(err))
+    assert not take(err)
+    before = json.loads(take(out))["messages"]
+    edit = {"op": "retry_message", "chat": "shells", "message": str(before[-1]["id"]), "target": "pocket-retry"}
+    lib.walnut_edit(path.encode(), json.dumps(edit).encode(), c.byref(err))
+    assert not take(err)
+    assert chat("Thanks", "Sure.", session="pocket-retry")["view"] is None
+    lib.walnut_inspect_session_json(path.encode(), b"pocket-retry", c.byref(out), c.byref(err))
+    after = json.loads(take(out))["messages"]
+    assert [m["view"] and m["view"]["blocks"] for m in after] == [m["view"] and m["view"]["blocks"] for m in before]
+    copy = next(m["view"]["id"] for m in after if m["view"])
+    assert copy != view and len(redraw(copy)[1]["data"]) == 3
+    assert "chart = \\\"line\\\"" in sent()
+
     rows = 'walnut.sql_query("SELECT id, note FROM shells")'
     for code, kinds in [
         ("{view = {table = " + rows + "}}", ["table"]),

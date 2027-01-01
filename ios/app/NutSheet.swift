@@ -616,39 +616,20 @@ struct ChatsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(sessions) { session in
-                let selected = session.id == current.overview.activeSession
-                Button {
-                    Task {
-                        await store.openSession(session.id, for: nut)
-                        dismiss()
-                    }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.title)
-                                .foregroundStyle(WalnutTheme.ink)
-                                .lineLimit(2)
-                            if let date = session.updatedDate {
-                                Text("\(date.formatted(.relative(presentation: .named))) · \(session.messages) \(session.messages == 1 ? "message" : "messages")")
-                                    .font(.footnote)
-                                    .foregroundStyle(WalnutTheme.inkMuted)
-                            }
-                        }
-                        Spacer()
-                        if selected {
-                            Image(systemName: "checkmark")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(WalnutTheme.ink)
-                        }
-                    }
-                    .contentShape(Rectangle())
+            let ids = store.archivedChats[nut.id] ?? []
+            let matches = sessions
+            let archived = matches.filter { ids.contains($0.id) }
+            List {
+                ForEach(matches.filter { !ids.contains($0.id) }) { session in
+                    chatRow(session, archived: false)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .listRowBackground(WalnutTheme.surface)
-                .swipeActions(allowsFullSwipe: false) { actions(for: session) }
-                .contextMenu { actions(for: session) }
+                if !archived.isEmpty {
+                    Section("Archived") {
+                        ForEach(archived) { session in
+                            chatRow(session, archived: true)
+                        }
+                    }
+                }
             }
             .navigationDestination(item: $renaming) { session in
                 NameEditor(name: session.title) { rename(session, to: $0) }
@@ -694,6 +675,52 @@ struct ChatsSheet: View {
                 }
             }
         }
+    }
+
+    private func chatRow(_ session: NutSession, archived: Bool) -> some View {
+        let selected = session.id == current.overview.activeSession
+        return Button {
+            Task {
+                await store.openSession(session.id, for: nut)
+                dismiss()
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title)
+                        .foregroundStyle(WalnutTheme.ink)
+                        .lineLimit(2)
+                    if let date = session.updatedDate {
+                        Text("\(date.formatted(.relative(presentation: .named))) · \(session.messages) \(session.messages == 1 ? "message" : "messages")")
+                            .font(.footnote)
+                            .foregroundStyle(WalnutTheme.inkMuted)
+                    }
+                }
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WalnutTheme.ink)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowBackground(WalnutTheme.surface)
+        .swipeActions(allowsFullSwipe: false) { actions(for: session) }
+        .swipeActions(edge: .leading) { archiveAction(session, archived: archived) }
+        .contextMenu {
+            archiveAction(session, archived: archived)
+            actions(for: session)
+        }
+    }
+
+    private func archiveAction(_ session: NutSession, archived: Bool) -> some View {
+        Button(archived ? "Unarchive" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox") {
+            withAnimation { store.setArchived(!archived, chat: session.id, for: nut) }
+        }
+        .tint(WalnutTheme.sprout)
     }
 
     @ViewBuilder

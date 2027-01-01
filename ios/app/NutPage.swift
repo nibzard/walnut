@@ -61,6 +61,7 @@ struct NutPage: View {
     @State private var jumpTask: Task<Void, Never>?
     @State private var turnHeight: CGFloat = 0
     @State private var selecting: NutMessage?
+    @State private var editing: NutMessage?
 
     private let bottomID = "chat-bottom"
     private let turnID = "chat-turn"
@@ -86,6 +87,12 @@ struct NutPage: View {
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9), value: empty)
+        .sheet(item: $editing) { message in
+            MessageEditor(message: message) { text in
+                editing = nil
+                Task { await store.retryFromHistory(message, in: nut, text: text) }
+            }
+        }
         .sheet(item: $selecting) { message in
             NavigationStack {
                 TextEditor(text: .constant(message.text))
@@ -477,6 +484,25 @@ struct NutPage: View {
             Button("Copy", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = message.text
             }
+            if message.isUser {
+                Button("Edit message", systemImage: "pencil") {
+                    guard store.hasAPIKey else {
+                        onConnect()
+                        return
+                    }
+                    editing = message
+                }
+                .disabled(store.sending != nil || store.preparingRetry)
+            }
+            Button("Retry message", systemImage: "arrow.clockwise") {
+                guard store.hasAPIKey else {
+                    onConnect()
+                    return
+                }
+                Task { await store.retryFromHistory(message, in: nut) }
+            }
+            .disabled(store.sending != nil || store.preparingRetry)
+            .accessibilityHint("Resend this request in a new chat. Keep the original chat.")
             Button("Select text", systemImage: "text.cursor") { selecting = message }
             if !message.isUser {
                 ShareLink(item: message.text)
@@ -508,6 +534,100 @@ struct NutPage: View {
     }
 }
 
+private struct MessageEditor: View {
+    let message: NutMessage
+    let send: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+
+    var body: some View {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextEditor(text: $draft)
+                    .focused($focused)
+                    .accessibilityIdentifier("edit-message")
+                    .scrollContentBackground(.hidden)
+                    .foregroundStyle(WalnutTheme.ink)
+                if !message.imageIds.isEmpty {
+                    Label("Attached photos stay with this message.", systemImage: "photo")
+                }
+                Text("Send to continue in a new chat. The original chat stays in your history.")
+                    .font(.footnote)
+                    .foregroundStyle(WalnutTheme.inkMuted)
+            }
+            .padding()
+            .background(WalnutTheme.canvas)
+            .navigationTitle("Edit message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { send(text) }
+                        .disabled(text.isEmpty || text == message.text)
+                }
+            }
+            .onAppear {
+                draft = message.text
+                focused = true
+            }
+        }
+        .tint(WalnutTheme.ink)
+    }
+}
+
+struct NutMosaic: View {
+    @ObservedObject var store: NutStore
+    let insets: EdgeInsets
+    let select: (NutRecord) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
+                ForEach(store.nuts) { nut in
+                    let selected = nut.id == store.activeNutID
+                    let tint = store.tint(for: nut)
+                    Button {
+                        select(nut)
+                    } label: {
+                        VStack(spacing: 0) {
+                            WalnutCreatureView(
+                                appearance: nut.appearance, mood: selected ? .happy : .ready,
+                                size: 96, animated: false
+                            )
+                            Text(nut.name)
+                                .font(.system(.subheadline, design: .rounded).bold())
+                                .foregroundStyle(WalnutTheme.ink)
+                                .lineLimit(2, reservesSpace: true)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 6)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(tint.wash, in: RoundedRectangle(cornerRadius: 24))
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 24).strokeBorder(tint.fill, lineWidth: 2)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(nut.name)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(16)
+            .padding(.top, insets.top)
+            .padding(.bottom, insets.bottom)
+        }
+        .background(WalnutTheme.canvas)
+    }
+}
+
 struct HatchPage: View {
     let insets: EdgeInsets
     let height: CGFloat
@@ -519,14 +639,13 @@ struct HatchPage: View {
         ZStack {
             WalnutTheme.canvas
             VStack(spacing: 12) {
-                WalnutCreatureView(
+                HatchCreature(
                     appearance: NutAppearance.preview(name: ""),
-                    mood: .resting,
+                    restingMood: .resting,
                     size: 180,
                     showLimbs: false,
-                    animated: isCurrent
+                    isCurrent: isCurrent
                 )
-                .accessibilityHidden(true)
                 Text("Someone new?")
                     .font(.system(.title, design: .rounded).weight(.bold))
                     .foregroundStyle(WalnutTheme.ink)

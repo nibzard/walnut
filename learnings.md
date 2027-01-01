@@ -367,3 +367,6 @@ known defects and questions.
 - A lazy list that is completely off the screen guesses its height again.
   Everything below it then moves. Keep tall content inside the same lazy
   stack. See [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
+- Test the current Nut and a different Nut from the collection. Selecting
+  the current Nut does not change its ID, so a test that only switches
+  Nuts can miss a stuck page.

@@ -54,6 +54,7 @@ private enum ActiveSheet: String, Identifiable {
 
 struct MainView: View {
     static let composerRadius: CGFloat = 25
+    private static let collectionPageID = "collection"
     private static let hatchPageID = "hatch"
 
     @ObservedObject var store: NutStore
@@ -65,7 +66,8 @@ struct MainView: View {
 
     @State private var page: String?
     @State private var isPaging = false
-    @State private var isOnHatchPage = false
+    @State private var utilityPage: String?
+    private var isOnUtilityPage: Bool { utilityPage != nil }
     @State private var activeSheet: ActiveSheet?
     @State private var transientMood: CreatureMood?
     @State private var moodResetTask: Task<Void, Never>?
@@ -315,11 +317,11 @@ struct MainView: View {
             Button("Chats", systemImage: "list.bullet") {
                 activeSheet = .chats
             }
-            .disabled(isOnHatchPage)
+            .disabled(isOnUtilityPage)
         }
         ToolbarItem(placement: .principal) {
-            if isOnHatchPage {
-                Text("New Nut").font(.headline)
+            if isOnUtilityPage {
+                Text(utilityPage == Self.collectionPageID ? store.collectionTitle : "New Nut").font(.headline)
             } else {
                 title(for: nut)
             }
@@ -329,7 +331,7 @@ struct MainView: View {
                 composerFocused = false
                 Task { await store.startNewChat(for: nut) }
             }
-            .disabled(isOnHatchPage || nut.overview.messages.isEmpty)
+            .disabled(isOnUtilityPage || nut.overview.messages.isEmpty)
         }
     }
 
@@ -393,8 +395,16 @@ struct MainView: View {
             let height = geometry.size.height + insets.top + insets.bottom
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
+                    NutMosaic(store: store, insets: insets) { chosen in
+                        utilityPage = nil
+                        store.select(chosen)
+                        withAnimation(reduceMotion ? nil : .snappy) { page = chosen.id }
+                    }
+                    .frame(width: geometry.size.width, height: height)
+                    .accessibilityHidden(utilityPage != Self.collectionPageID)
+                    .id(Self.collectionPageID)
                     ForEach(store.nuts) { candidate in
-                        let isCurrent = candidate.id == nut.id && !isOnHatchPage
+                        let isCurrent = candidate.id == nut.id && !isOnUtilityPage
                         NutPage(
                             store: store,
                             nut: candidate,
@@ -420,12 +430,12 @@ struct MainView: View {
                     HatchPage(
                         insets: insets,
                         height: height,
-                        isCurrent: isOnHatchPage,
+                        isCurrent: utilityPage == Self.hatchPageID,
                         onHatch: { activeSheet = .hatch },
                         onOpenFile: { isPickingFile = true }
                     )
                     .frame(width: geometry.size.width, height: height)
-                    .accessibilityHidden(!isOnHatchPage)
+                    .accessibilityHidden(utilityPage != Self.hatchPageID)
                     .id(Self.hatchPageID)
                 }
                 .scrollTargetLayout()
@@ -450,16 +460,16 @@ struct MainView: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .padding(.bottom, 8)
-            .opacity(isOnHatchPage ? 0 : (isPaging ? 0.45 : 1))
-            .disabled(isOnHatchPage || isPaging)
-            .accessibilityHidden(isOnHatchPage)
+            .opacity(isOnUtilityPage ? 0 : (isPaging ? 0.45 : 1))
+            .disabled(isOnUtilityPage || isPaging)
+            .accessibilityHidden(isOnUtilityPage)
             .animation(.easeOut(duration: 0.16), value: isPaging)
-            .animation(.easeOut(duration: 0.2), value: isOnHatchPage)
+            .animation(.easeOut(duration: 0.2), value: isOnUtilityPage)
         }
         .onAppear { page = store.activeNutID }
         .onChange(of: store.activeNutID) { _, id in
             voice.finish(sending: false)
-            isOnHatchPage = false
+            utilityPage = nil
             guard page != id else { return }
             withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.95)) { page = id }
         }
@@ -467,8 +477,8 @@ struct MainView: View {
 
     private func settle() {
         guard let page else { return }
-        isOnHatchPage = page == Self.hatchPageID
-        guard !isOnHatchPage, page != store.activeNutID, let nut = store.nuts.first(where: { $0.id == page }) else { return }
+        utilityPage = page == Self.hatchPageID || page == Self.collectionPageID ? page : nil
+        guard !isOnUtilityPage, page != store.activeNutID, let nut = store.nuts.first(where: { $0.id == page }) else { return }
         store.select(nut)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
