@@ -268,6 +268,7 @@ private struct FactEditor: View {
     let fact: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetHeight) private var sheetHeight
     @State private var draft = ""
     @State private var problem: String?
 
@@ -305,7 +306,10 @@ private struct FactEditor: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft == fact)
             }
         }
-        .onAppear { draft = fact }
+        .onAppear {
+            sheetHeight?.wrappedValue = .large
+            draft = fact
+        }
     }
 
     private func apply(_ op: String, _ values: [String: String]) {
@@ -550,6 +554,7 @@ private struct NameEditor: View {
     let onSave: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetHeight) private var sheetHeight
     @FocusState private var focused: Bool
     @State private var name: String
 
@@ -578,7 +583,10 @@ private struct NameEditor: View {
                 Button("Save", action: save).disabled(isEmpty)
             }
         }
-        .onAppear { focused = true }
+        .onAppear {
+            sheetHeight?.wrappedValue = .large
+            focused = true
+        }
     }
 
     private func save() {
@@ -706,6 +714,20 @@ struct ChatsSheet: View {
             }
         }
     }
+}
+
+struct GrowingSheet: ViewModifier {
+    @State private var height = PresentationDetent.medium
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.sheetHeight, $height)
+            .presentationDetents([.medium, .large], selection: $height)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var sheetHeight: Binding<PresentationDetent>?
 }
 
 private func isShown<T>(_ value: Binding<T?>) -> Binding<Bool> {

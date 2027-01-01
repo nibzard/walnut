@@ -255,11 +255,11 @@ struct MainView: View {
                 onExport: { afterSheet { confirmExportPrivacy = true } },
                 onOpenFile: { afterSheet { isPickingFile = true } }
             )
-            .presentationDetents([.medium, .large])
+            .modifier(GrowingSheet())
         case .chats:
             if let nut = currentNut {
                 ChatsSheet(store: store, nut: nut)
-                    .presentationDetents([.medium, .large])
+                    .modifier(GrowingSheet())
             }
         case .hatch:
             HatchNutSheet(store: store) { _ in
@@ -271,7 +271,7 @@ struct MainView: View {
             SettingsSheet(store: store) {
                 triggerTransientMood(.happy, duration: 1.6)
             }
-            .presentationDetents([.medium, .large])
+            .modifier(GrowingSheet())
         case .camera:
             if let nut = currentNut {
                 CameraPicker { image in

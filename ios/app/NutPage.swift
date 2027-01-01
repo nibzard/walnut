@@ -331,24 +331,46 @@ struct NutPage: View {
     }
 
     private func failureActions(retry: @escaping () -> Void, dismiss: @escaping () -> Void) -> some View {
-        HStack(spacing: 4) {
-            Label("Not completed", systemImage: "exclamationmark.circle")
-                .foregroundStyle(WalnutTheme.caution)
-            Spacer(minLength: 8)
-            if store.keyState == .rejected {
-                textButton("Fix key", action: onConnect)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                failureLabel
+                Spacer(minLength: 8)
+                failureButtons(retry: retry, dismiss: dismiss)
             }
-            textButton("Retry", action: retry)
-                .disabled(store.sending != nil)
-            textButton("Dismiss", action: dismiss)
+            VStack(alignment: .leading, spacing: 4) {
+                failureLabel
+                HStack(spacing: 4) { failureButtons(retry: retry, dismiss: dismiss) }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                failureLabel
+                failureButtons(retry: retry, dismiss: dismiss)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(.subheadline)
+    }
+
+    private var failureLabel: some View {
+        Label("Not completed", systemImage: "exclamationmark.circle")
+            .foregroundStyle(WalnutTheme.caution)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func failureButtons(retry: @escaping () -> Void, dismiss: @escaping () -> Void) -> some View {
+        if store.keyState == .rejected {
+            textButton("Fix key", action: onConnect)
+        }
+        textButton("Retry", action: retry)
+            .disabled(store.sending != nil)
+        textButton("Dismiss", action: dismiss)
     }
 
     private func textButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .fontWeight(.semibold)
+                .fixedSize()
                 .foregroundStyle(WalnutTheme.ink)
                 .padding(.horizontal, 8)
                 .frame(minWidth: 44, minHeight: 44)
