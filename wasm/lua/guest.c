@@ -118,10 +118,6 @@ static void sb_puts(StrBuf *sb, const char *s, size_t n) {
     sb->len += n;
 }
 
-static void sb_cstr(StrBuf *sb, const char *s) {
-    sb_puts(sb, s, strlen(s));
-}
-
 static void json_escape(StrBuf *sb, const char *s, size_t n) {
     sb_put(sb, '"');
     for (size_t i = 0; i < n; i++) {
