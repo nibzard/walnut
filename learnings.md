@@ -291,3 +291,26 @@ known defects and questions.
 - SQLite can renumber implicit row IDs during `VACUUM`. A transfer
   test changed row 17 to row 1 in an unindexed table. Preserve those IDs
   because saved queries can refer to them.
+- SQLite connections do not share their default page caches. Measure
+  [draft preparation](notes/iphone.md#draft-preparation-2026-12-31)
+  on the phone before attributing a speedup to file caching.
+- A provider can finish before the app polls for text. To test streaming,
+  hold the final response until the client reads the first words.
+  See [chat delivery checks](notes/iphone.md#chat-delivery-checks-2026-12-31).
+- Keep sample prompts in tests. A special case for a benchmark prompt
+  invalidates the latency comparison. Verify that paraphrases and the
+  original prompt use the same path through the runtime.
+- SQLite runs a table-specific `quick_check` when `ADD COLUMN` includes
+  a `CHECK` constraint. Test this path with existing rows. A plain column
+  can succeed even when the sandbox blocks a constrained column.
+- A Lua probe can pass on a laptop and fail on a phone before Lua starts.
+  Limit the address space in the Linux probe to catch large virtual
+  memory reservations.
+- For a light moving along a narrow field, check the opposite edge in
+  the shortest layout. See the [composer preview](notes/iphone.md#composer-animation-2027-01-01).
+- Check the first provider request in a fresh session. The last reply in
+  an existing session can hide missing collection data. See the
+  [fresh chat goal](notes/iphone.md#fresh-chat-goal-2027-01-01).
+- Keep the original table layout in retrieval tests. Moving a field onto
+  the parent before testing can hide a missing relationship. See
+  [related records](notes/iphone.md#related-records-2027-01-01).

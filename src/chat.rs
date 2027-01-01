@@ -4,7 +4,7 @@ mod recall;
 use crate::store::{CHAT_USER, Query};
 use crate::terminal::{self, GOLD, GREEN, MUTED, Output, RED, SHADE, paint, rows, say};
 use crate::{Result, local, runtime, store};
-pub use recall::recall;
+pub use recall::{keywords, recall};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
 use rustyline::{
     Context, Editor, Helper,

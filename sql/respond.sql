@@ -1,5 +1,7 @@
 WITH route AS (
-  SELECT body FROM _log WHERE turn=?5 AND kind='route' ORDER BY id DESC LIMIT 1
+  SELECT CASE WHEN ?6='{}' THEN body ELSE
+    json_set(body,'$.context',json_patch(coalesce(body->'context','{}'),?6)) END AS body
+  FROM _log WHERE turn=?5 AND kind='route' ORDER BY id DESC LIMIT 1
 ), payload AS (
   SELECT CASE WHEN body->'context' IS NULL OR body->'context'='{}' THEN json(?2)
     ELSE (SELECT json_group_array(json(item)) FROM (

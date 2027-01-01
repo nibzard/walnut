@@ -3,6 +3,29 @@ use crate::terminal::Output;
 use crate::{Result, mcp};
 use rusqlite::{Connection, OptionalExtension};
 use std::env;
+use std::sync::Mutex;
+
+static HOST_OPENAI_TURN: Mutex<()> = Mutex::new(());
+static HOST_OPENAI: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn host_openai_active() -> bool {
+    crate::store::lock(&HOST_OPENAI)
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
+}
+
+pub fn with_host_openai<T>(key: &str, run: impl FnOnce() -> T) -> T {
+    let _turn = crate::store::lock(&HOST_OPENAI_TURN);
+    struct Reset(Option<String>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            *crate::store::lock(&HOST_OPENAI) = self.0.take();
+        }
+    }
+    let previous = crate::store::lock(&HOST_OPENAI).replace(key.to_owned());
+    let _reset = Reset(previous);
+    run()
+}
 
 pub const USAGE: &str = "usage: walnut provider [list]
        walnut provider add NAME --url URL [--secret SECRET]
@@ -30,13 +53,20 @@ impl Endpoint {
         let (base, key) = match &self.target {
             Some(target) => target.clone(),
             None => {
-                let key = env::var("OPENAI_API_KEY")
-                    .ok()
+                if let Some(key) = crate::store::lock(&HOST_OPENAI)
+                    .clone()
                     .filter(|s| !s.is_empty())
-                    .ok_or("OPENAI_API_KEY is not set. Set it, or use /providers in a chat")?;
-                let base = env::var("OPENAI_BASE_URL")
-                    .unwrap_or_else(|_| "https://api.openai.com/v1".into());
-                (base, Some(key))
+                {
+                    ("https://api.openai.com/v1".into(), Some(key))
+                } else {
+                    let key = env::var("OPENAI_API_KEY")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                        .ok_or("OPENAI_API_KEY is not set. Set it, or use /providers in a chat")?;
+                    let base = env::var("OPENAI_BASE_URL")
+                        .unwrap_or_else(|_| "https://api.openai.com/v1".into());
+                    (base, Some(key))
+                }
             }
         };
         Ok((format!("{}{path}", base.trim_end_matches('/')), key))

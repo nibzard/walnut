@@ -368,6 +368,23 @@ pub fn functions(db: &Connection) -> Result<()> {
         flags | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
         |ctx| Ok(crate::sha256(ctx.get::<String>(0)?)),
     )?;
+    db.create_scalar_function(
+        "walnut_image_url",
+        2,
+        flags | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            let format: String = ctx.get(0)?;
+            let bytes: Vec<u8> = ctx.get(1)?;
+            let mime = match format.to_ascii_lowercase().as_str() {
+                "png" => "image/png",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => "image/jpeg",
+            };
+            let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+            Ok(format!("data:{mime};base64,{encoded}"))
+        },
+    )?;
     let registry = crate::wasm::attach_registry(db);
     crate::wasm::udf::register(db, registry)?;
     crate::wasm::sync_registry(db)?;

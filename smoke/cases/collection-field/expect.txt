@@ -1,0 +1,7 @@
+ok, 1 rows changed
+[1] title	rating
+Stand	7
+Shop	NULL
+error: batch rolled back: operation unavailable in workspace SQL. Use a supported workspace command
+ALTER TABLE "ideas" DROP COLUMN "rating"
+UPDATE "ideas" SET "id" = 1, "title" = 'Stand', "rating" = NULL, rowid = 1 WHERE rowid = 1

@@ -331,9 +331,7 @@ fn step(
                     }
                 }
             }
-            let review:bool=db.scalar("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
-            AND (SELECT count(*) FROM _log WHERE turn=?1 AND kind='revision')<2
-            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?;
+            let review = needs_review(db, turn)?;
             if review {
                 if assignment {
                     crate::team::check(db, turn, crate::team::Phase::Review)?;
@@ -365,6 +363,12 @@ fn step(
         Ok(parsed) => parsed,
         Err(e) => return fail(db, e),
     };
+    crate::chat_progress::activity(match language.as_str() {
+        "skill" => "Running a skill…",
+        "reads" => "Reading saved data…",
+        "sql" => "Working with saved data…",
+        _ => "Running code…",
+    });
     let skill = language == "skill";
     let (language, code) = if !skill {
         (language, code)
@@ -654,6 +658,12 @@ pub fn busy(db: &Connection, session: &str) -> String {
     }
 }
 
+pub(crate) fn needs_review(db: &Connection, turn: i64) -> Result<bool> {
+    Ok(db.scalar("SELECT coalesce((SELECT CAST(v AS INTEGER) FROM _config WHERE k='luna_review'),1)
+            AND (SELECT count(*) FROM _log WHERE turn=?1 AND kind='revision')<2
+            AND ((SELECT count(*) FROM _log WHERE turn=?1 AND kind='result')>=2 OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='waiting') OR EXISTS(SELECT 1 FROM _log WHERE turn=?1 AND kind='route' AND body->>'effort' IN ('medium','high')))",[turn])?)
+}
+
 pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<String>> {
     let owner = acquire(db, session)?;
     let heartbeat = Heartbeat::start(db, session, &owner)?;
@@ -661,7 +671,9 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     let result: Result<Option<String>> = (|| {
         crate::local::resume(db, session, turn, &owner)?;
         loop {
-            if !crate::team::delegated(session) && interrupted() {
+            if !crate::team::delegated(session)
+                && (interrupted() || crate::chat_progress::stopped())
+            {
                 return Err("interrupted".into());
             }
             check_owner(db, session, &owner)?;
@@ -680,6 +692,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     }
                 }
                 Next::Review(answer) => {
+                    crate::chat_progress::activity("Checking the answer…");
                     if !crate::decisions::review(db, session, turn, &owner, &answer)? {
                         finish(db, session, &owner, turn, &answer)?;
                         return Ok(Some(answer));
@@ -709,6 +722,7 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
                     }
                 }
                 Next::Respond => {
+                    crate::chat_progress::activity("Thinking…");
                     if assignment {
                         crate::team::progress(db, session, turn, &owner)?;
                         check_owner(db, session, &owner)?;
@@ -724,6 +738,12 @@ pub fn drive(db: &mut Connection, session: &str, turn: i64) -> Result<Option<Str
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;
     }
+    let result = if result.is_err() && crate::chat_progress::stopped() && !assignment {
+        let message = "Stopped.";
+        finish(db, session, &owner, turn, message).map(|()| Some(message.to_owned()))
+    } else {
+        result
+    };
     if let Err(e) = &result
         && e.to_string() != "session busy"
         && !crate::team::delegated(session)

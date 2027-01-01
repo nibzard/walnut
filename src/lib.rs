@@ -1,5 +1,7 @@
 mod artifact;
 mod chat;
+mod chat_progress;
+pub use chat_progress::ChatProgress;
 mod decisions;
 mod direct;
 mod local;
@@ -26,8 +28,14 @@ mod undo;
 mod wasm;
 mod workspace;
 
+pub use model::{fetch_latest_models, fetch_latest_models_json, latest_generation_models};
 use std::error::Error;
-pub use workspace::{NutIdentity, export_nut, hatch_nut, inspect_nut};
+pub use workspace::{
+    NutCollection, NutIdentity, NutMessage, NutOverview, NutSession, chat_nut,
+    chat_nut_with_images_json, chat_nut_with_options, export_nut, hatch_nut, inspect_nut,
+    nut_overview, nut_overview_json, nut_overview_json_for_session, nut_overview_session,
+    prefetch_nut, read_nut_artifact, set_nut_settings,
+};
 
 const WHATS_NEW: &str = concat!(
     "Walnut ",

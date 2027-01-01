@@ -14,29 +14,16 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
     } else {
         &words
     };
-    let mut terms = Vec::new();
-    let mut seen = HashSet::new();
-    static TERMS: std::sync::LazyLock<(usize, HashSet<&str>)> = std::sync::LazyLock::new(|| {
-        let mut lines = include_str!("../../sql/terms.txt").lines();
-        (
-            lines.next().unwrap().parse().unwrap(),
-            lines.next().unwrap().split_whitespace().collect(),
-        )
-    });
     static RECENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\b(last time|where (did we leave|were we)|catch me up|previous (chat|session)|recent work)\b").unwrap()
     });
     static PERIOD: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\b(today|yesterday|last week)\b").unwrap());
-    for term in words.split(|c: char| !c.is_alphanumeric()) {
-        if (3..=48).contains(&term.chars().count()) && !TERMS.1.contains(term) && seen.insert(term)
-        {
-            terms.push(term)
-        }
-    }
+    let mut seen = HashSet::new();
+    let terms = keywords(words);
     let mut identifiers = words
         .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_'))
-        .filter(|s| s.contains(['-', '_']) && s.len() <= 160 && seen.insert(s))
+        .filter(|s| s.contains(['-', '_']) && s.len() <= 160 && seen.insert(*s))
         .collect::<Vec<_>>();
     let skills: String = if discover && (!terms.is_empty() || !identifiers.is_empty()) {
         identifiers.extend_from_slice(&terms);
@@ -96,4 +83,24 @@ pub fn recall(db: &Connection, session: &str, turn: i64, text: &str) -> Result<(
         runtime::log(db, session, turn, "context", &context)?;
     }
     Ok(())
+}
+
+static TERMS: std::sync::LazyLock<(usize, HashSet<&str>)> = std::sync::LazyLock::new(|| {
+    let mut lines = include_str!("../../sql/terms.txt").lines();
+    (
+        lines.next().unwrap().parse().unwrap(),
+        lines.next().unwrap().split_whitespace().collect(),
+    )
+});
+
+pub fn keywords(words: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let mut seen = HashSet::new();
+    for term in words.split(|c: char| !c.is_alphanumeric()) {
+        if (3..=48).contains(&term.chars().count()) && !TERMS.1.contains(term) && seen.insert(term)
+        {
+            terms.push(term)
+        }
+    }
+    terms
 }

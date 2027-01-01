@@ -3,7 +3,7 @@ use crate::{
     store::{self, CHAT_USER, Query},
 };
 use rusqlite::{
-    Connection, OpenFlags,
+    Connection, OpenFlags, OptionalExtension,
     backup::{Backup, NO_PROGRESS, StepResult},
 };
 use std::{
@@ -324,8 +324,8 @@ fn read_nut(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn transfer(source: &Connection, path: &Path) -> Result<()> {
-    if source.scalar::<bool>(
+fn export_blocked(source: &Connection) -> Result<bool> {
+    Ok(source.scalar(
         &format!(
             "SELECT EXISTS({})
         OR EXISTS(SELECT 1 FROM outbox WHERE status IN ('pending','unknown'))
@@ -334,7 +334,11 @@ fn transfer(source: &Connection, path: &Path) -> Result<()> {
             crate::runtime::OPEN
         ),
         [],
-    )? {
+    )?)
+}
+
+fn transfer(source: &Connection, path: &Path) -> Result<()> {
+    if export_blocked(source)? {
         return Err("resolve pending work and pause schedules before export".into());
     }
     let scratch = tempfile::NamedTempFile::new()?;
@@ -371,6 +375,59 @@ pub struct NutIdentity {
     pub format: i64,
     pub schema: i64,
     pub born: jiff::Timestamp,
+    pub appearance: String,
+}
+
+#[derive(deser::Serialize)]
+pub struct NutMessage {
+    pub id: i64,
+    pub role: String,
+    pub text: String,
+    pub at: i64,
+    pub image_ids: Vec<i64>,
+}
+
+#[derive(deser::Serialize)]
+pub struct NutCollection {
+    pub name: String,
+    pub rows: i64,
+}
+
+#[derive(deser::Serialize)]
+pub struct NutSession {
+    pub id: String,
+    pub title: String,
+    pub messages: i64,
+    pub updated_at: i64,
+}
+
+#[derive(deser::Serialize)]
+pub struct NutOverview {
+    pub id: String,
+    pub name: String,
+    pub format: i64,
+    pub schema: i64,
+    pub born: i64,
+    pub appearance: String,
+    pub bytes: i64,
+    pub conversations: i64,
+    pub custom_skills: i64,
+    pub files: i64,
+    pub export_ready: bool,
+    pub model: String,
+    pub effort: String,
+    pub active_session: String,
+    pub memories: Vec<String>,
+    pub skill_names: Vec<String>,
+    pub collections: Vec<NutCollection>,
+    pub sessions: Vec<NutSession>,
+    pub messages: Vec<NutMessage>,
+}
+
+pub fn nut_soul(name: &str) -> String {
+    format!(
+        "You are {name}, a personal AI bot living inside a portable Walnut (.nut) file. One SQLite file carries your identity, conversations, memories, saved tables, files, and learned skills across devices—iPhone, Mac, and Linux. Answer concisely, clearly, and warmly with quiet wit; substance always comes first. Claim only work, memories, and results actually recorded in your workspace."
+    )
 }
 
 pub fn hatch_nut(path: &Path) -> Result<()> {
@@ -391,6 +448,11 @@ pub fn hatch_nut(path: &Path) -> Result<()> {
             "INSERT INTO _nut VALUES(1,?,?,unixepoch(),lower(hex(randomblob(16))))",
             rusqlite::params![uuid::Uuid::new_v4().to_string(), name],
         )?;
+        db.execute("UPDATE soul SET text=?", [nut_soul(name)])?;
+        db.execute(
+            "INSERT OR REPLACE INTO _config(k,v) VALUES('effort_mode','fixed'),('effort','low')",
+            [],
+        )?;
         checked(file.path())
     })?;
     land(file, path, parent)
@@ -398,14 +460,330 @@ pub fn hatch_nut(path: &Path) -> Result<()> {
 
 pub fn inspect_nut(path: &Path) -> Result<NutIdentity> {
     let db = read_nut(path)?;
-    let (id, name, format, born): (String, String, i64, i64) =
-        db.tuple("SELECT id,name,format,born FROM _nut", [])?;
+    let (id, name, format, born, appearance): (String, String, i64, i64, String) =
+        db.tuple("SELECT id,name,format,born,appearance FROM _nut", [])?;
     Ok(NutIdentity {
         id,
         name,
         format,
         schema: store::SCHEMA_VERSION,
         born: jiff::Timestamp::from_second(born)?,
+        appearance,
+    })
+}
+
+pub fn nut_overview(path: &Path) -> Result<NutOverview> {
+    nut_overview_session(path, None)
+}
+
+pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Result<NutOverview> {
+    let db = read_nut(path)?;
+    let (id, name, format, born, appearance): (String, String, i64, i64, String) =
+        db.tuple("SELECT id,name,format,born,appearance FROM _nut", [])?;
+    let bytes: i64 = db.scalar(
+        "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+        [],
+    )?;
+    let conversations: i64 = db.scalar(
+        &format!("SELECT count(DISTINCT session) FROM _log WHERE {CHAT_USER}"),
+        [],
+    )?;
+    let shipped = store::shipped_skills()?;
+    let skill_names: Vec<String> = db.column(
+        "SELECT DISTINCT skill FROM skills WHERE skill NOT IN (SELECT value FROM json_each(?)) ORDER BY skill LIMIT 30",
+        [shipped],
+    )?;
+    let custom_skills = skill_names.len() as i64;
+    let table_names: Vec<String> = db.column(
+        "SELECT name FROM sqlite_schema
+         WHERE type='table' AND name NOT GLOB '_*' AND name NOT GLOB 'sqlite_*'
+           AND name NOT GLOB 'recall*'
+           AND name NOT IN ('outbox','skills','soul','walnut_memory','fs_blobs','fs_entries')
+         ORDER BY name LIMIT 30",
+        [],
+    )?;
+    let mut collections = Vec::new();
+    for table in table_names {
+        let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+        if let Ok(rows) = db.scalar::<i64>(&format!("SELECT count(*) FROM {quoted}"), []) {
+            collections.push(NutCollection { name: table, rows });
+        }
+    }
+    let files: i64 = db.scalar(
+        "SELECT (SELECT count(*) FROM _artifacts) + (SELECT count(*) FROM fs_entries WHERE kind='file')",
+        [],
+    )?;
+    let memories: Vec<String> = db.column(
+        "SELECT fact FROM walnut_memory ORDER BY id DESC LIMIT 50",
+        [],
+    )?;
+    let export_ready = !export_blocked(&db)?;
+    let model = crate::model::configured(&db)?;
+    let effort_mode: String = db
+        .scalar(
+            "SELECT coalesce((SELECT v FROM _config WHERE k='effort_mode'),'auto')",
+            [],
+        )
+        .unwrap_or_else(|_| "auto".into());
+    let raw_effort: String = db
+        .scalar(
+            "SELECT coalesce((SELECT v FROM _config WHERE k='effort'),'low')",
+            [],
+        )
+        .unwrap_or_else(|_| "low".into());
+    let effort = if effort_mode == "fixed" {
+        match raw_effort.as_str() {
+            "low" | "medium" | "high" => raw_effort,
+            _ => "low".into(),
+        }
+    } else {
+        "low".into()
+    };
+    let sessions: Vec<NutSession> = db
+        .tuples::<(String, String, i64, i64)>(
+            &format!(
+                "SELECT session,
+                    coalesce((SELECT substr(json_extract(u.body,'$'),1,80) FROM _log u
+                              WHERE u.session=l.session AND u.kind='user' AND json_type(u.body,'$') IS 'text'
+                              ORDER BY u.id ASC LIMIT 1), 'Chat') AS title,
+                    count(*) FILTER (WHERE kind='user' OR (kind='end' AND json_type(body,'$.answer') IS 'text')) AS messages,
+                    coalesce(CAST(max(at) AS INTEGER), 0) AS updated_at
+                 FROM _log l
+                 WHERE session IN (SELECT DISTINCT session FROM _log WHERE {CHAT_USER})
+                 GROUP BY session
+                 ORDER BY max(id) DESC
+                 LIMIT 30"
+            ),
+            [],
+        )?
+        .into_iter()
+        .map(|(id, title, messages, updated_at)| NutSession {
+            id,
+            title,
+            messages,
+            updated_at,
+        })
+        .collect();
+    let latest_session: Option<String> = sessions.first().map(|s| s.id.clone());
+    let active_session = match requested_session.filter(|s| !s.trim().is_empty()) {
+        Some(selected) => selected.to_owned(),
+        None => latest_session.unwrap_or_else(|| "pocket".into()),
+    };
+    let raw_messages = db.tuples::<(i64, i64, String, String, i64)>(
+        "SELECT id, turn, role, text, at FROM (
+            SELECT id, turn, 'user' AS role, json_extract(body, '$') AS text, coalesce(CAST(at AS INTEGER), 0) AS at
+            FROM _log
+            WHERE session = ?1 AND kind = 'user' AND json_type(body, '$') IS 'text'
+            UNION ALL
+            SELECT id, turn, 'assistant' AS role, json_extract(body, '$.answer') AS text, coalesce(CAST(at AS INTEGER), 0) AS at
+            FROM _log
+            WHERE session = ?1 AND kind = 'end' AND json_type(body, '$.answer') IS 'text'
+        ) ORDER BY id ASC LIMIT 200",
+        [&active_session],
+    )?;
+    let mut messages = Vec::with_capacity(raw_messages.len());
+    for (msg_id, turn_id, role, text, at) in raw_messages {
+        let image_ids = if role == "user" {
+            db.column::<i64>(
+                "SELECT id FROM _artifacts WHERE turn_id = ?1 AND lower(format) IN ('jpg','jpeg','png','webp','gif') ORDER BY id",
+                [turn_id],
+            )?
+        } else {
+            Vec::new()
+        };
+        messages.push(NutMessage {
+            id: msg_id,
+            role,
+            text,
+            at,
+            image_ids,
+        });
+    }
+    Ok(NutOverview {
+        id,
+        name,
+        format,
+        schema: store::SCHEMA_VERSION,
+        born,
+        appearance,
+        bytes,
+        conversations,
+        custom_skills,
+        files,
+        export_ready,
+        model,
+        effort,
+        active_session,
+        memories,
+        skill_names,
+        collections,
+        sessions,
+        messages,
+    })
+}
+
+pub fn nut_overview_json(path: &Path) -> Result<String> {
+    Ok(deser_json::to_string(&nut_overview(path)?)?)
+}
+
+pub fn nut_overview_json_for_session(path: &Path, session: Option<&str>) -> Result<String> {
+    Ok(deser_json::to_string(&nut_overview_session(
+        path, session,
+    )?)?)
+}
+
+pub fn set_nut_settings(path: &Path, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+    let text_path = path.to_str().ok_or("invalid Nut path")?;
+    let mut db = store::connect(text_path)?;
+    if !store::is_nut(&db)? {
+        return Err("file is not a Nut".into());
+    }
+    let tx = db.immediate()?;
+    if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        tx.execute(
+            "INSERT OR REPLACE INTO _config(k,v) VALUES('model',?)",
+            [model],
+        )?;
+    }
+    if let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) {
+        if !matches!(effort, "low" | "medium" | "high") {
+            return Err("effort must be low, medium, or high".into());
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO _config(k,v) VALUES('effort_mode','fixed'),('effort',?)",
+            [effort],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn read_nut_artifact(path: &Path, artifact_id: i64) -> Result<Vec<u8>> {
+    let db = read_nut(path)?;
+    let bytes: Vec<u8> = db.scalar("SELECT content FROM _artifacts WHERE id = ?", [artifact_id])?;
+    Ok(bytes)
+}
+
+pub fn chat_nut(path: &Path, message: &str, api_key: &str) -> Result<String> {
+    chat_nut_with_options(path, None, message, api_key, &[])
+}
+
+pub fn chat_nut_with_images_json(
+    path: &Path,
+    requested_session: Option<&str>,
+    message: &str,
+    api_key: &str,
+    image_paths_json: Option<&str>,
+) -> Result<String> {
+    let owned: Vec<std::path::PathBuf> = match image_paths_json.filter(|s| !s.trim().is_empty()) {
+        Some(raw) => deser_json::from_str::<Vec<String>>(raw)?
+            .into_iter()
+            .map(std::path::PathBuf::from)
+            .collect(),
+        None => Vec::new(),
+    };
+    let refs: Vec<&Path> = owned.iter().map(Path::new).collect();
+    chat_nut_with_options(path, requested_session, message, api_key, &refs)
+}
+
+pub fn chat_nut_with_options(
+    path: &Path,
+    requested_session: Option<&str>,
+    message: &str,
+    api_key: &str,
+    image_paths: &[&Path],
+) -> Result<String> {
+    let trimmed = message.trim();
+    let message = if trimmed.is_empty() {
+        if image_paths.is_empty() {
+            return Err("message is empty".into());
+        }
+        "Please examine this photo."
+    } else {
+        trimmed
+    };
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err("API key is not set".into());
+    }
+    let text_path = path.to_str().ok_or("invalid Nut path")?;
+    let mut db = store::connect(text_path)?;
+    if !store::is_nut(&db)? {
+        return Err("file is not a Nut".into());
+    }
+    crate::local::configure(&[], None);
+    let has_effort: bool = db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM _config WHERE k='effort_mode')",
+        [],
+    )?;
+    if !has_effort {
+        db.execute(
+            "INSERT OR REPLACE INTO _config(k,v) VALUES('effort_mode','fixed'),('effort','low')",
+            [],
+        )?;
+    }
+    let session: String = match requested_session.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(selected) => selected.to_owned(),
+        None => db
+            .scalar(
+                &format!("SELECT session FROM _log WHERE {CHAT_USER} ORDER BY id DESC LIMIT 1"),
+                [],
+            )
+            .optional()?
+            .unwrap_or_else(|| "pocket".into()),
+    };
+    crate::provider::with_host_openai(api_key, || {
+        let mut newly_started = false;
+        let turn = match crate::runtime::open_turn(&db, &session)? {
+            Some(open) => {
+                let existing: Option<String> = db
+                    .scalar(
+                        "SELECT json_extract(body, '$') FROM _log WHERE id = ?1 AND kind = 'user'",
+                        [open],
+                    )
+                    .optional()?
+                    .flatten();
+                if existing.as_deref() == Some(message) {
+                    open
+                } else {
+                    let _ = crate::runtime::run(&mut db, &session, open)?;
+                    newly_started = true;
+                    crate::runtime::start(&mut db, &session, message, &[])?
+                }
+            }
+            None => {
+                newly_started = true;
+                crate::runtime::start(&mut db, &session, message, &[])?
+            }
+        };
+        if newly_started && !image_paths.is_empty() {
+            let tx = db.immediate()?;
+            for (idx, img_path) in image_paths.iter().enumerate() {
+                let bytes = fs::read(img_path)?;
+                let name = img_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("photo-{}.jpg", idx + 1));
+                let ext = img_path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .filter(|s| matches!(s.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif"))
+                    .unwrap_or_else(|| "jpg".into());
+                crate::artifact::Artifact {
+                    name: &name,
+                    format: &ext,
+                    content: &bytes,
+                    source: None,
+                    inputs: &[],
+                }
+                .save(&tx, Some(&session), Some(turn))?;
+            }
+            tx.commit()?;
+        }
+        let answer = crate::runtime::run(&mut db, &session, turn)?;
+        Ok(answer.unwrap_or_else(|| "Turn paused waiting for approval or input.".into()))
     })
 }
 
@@ -464,5 +842,32 @@ pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
         hatch_nut(&target)?;
     }
     println!("{}", target.display());
+    Ok(())
+}
+
+pub fn prefetch_nut(path: &Path, session: &str) -> Result<()> {
+    use rusqlite::{Connection, OpenFlags};
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    db.progress_handler(10_000, Some(|| true))?;
+    if !store::is_nut(&db)? {
+        return Err("file is not a Nut".into());
+    }
+    for (sql, args) in [
+        (
+            "SELECT fact FROM walnut_memory ORDER BY id DESC LIMIT 32",
+            &[][..],
+        ),
+        ("SELECT skill FROM skills ORDER BY skill LIMIT 64", &[][..]),
+        (
+            "SELECT body FROM _log INDEXED BY _log_session WHERE session=? ORDER BY id DESC LIMIT 16",
+            &[session][..],
+        ),
+    ] {
+        let mut stmt = db.prepare(sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+        while rows.next()?.is_some() {}
+    }
     Ok(())
 }

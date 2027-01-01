@@ -85,7 +85,9 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     cfg.epoch_interruption(true);
     cfg.wasm_exceptions(true);
     #[cfg(any(target_os = "ios", feature = "pulley"))]
-    cfg.target("pulley64").expect("pulley target");
+    cfg.target("pulley64")
+        .expect("pulley target")
+        .memory_reservation(DEFAULT_MEMORY as u64);
     Engine::new(&cfg).expect("wasmtime engine")
 });
 

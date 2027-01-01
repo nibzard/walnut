@@ -20,7 +20,20 @@ WITH summary AS (
   SELECT -1,0,json_object('role','user','content',body->>'request')
   FROM summary WHERE json_type(body,'$.request')='text'
   UNION ALL
-  SELECT id,0,json_object('role','user','content',json_extract(body,'$'))
+  SELECT id,0,json_object('role','user','content',
+    CASE WHEN kind='user' AND EXISTS(SELECT 1 FROM _artifacts a WHERE a.turn_id=records.turn AND lower(a.format) IN ('jpg','jpeg','png','webp','gif'))
+      THEN json((SELECT json_group_array(json(part)) FROM (
+        SELECT 0 AS ord,0 AS part_index,json_object('type','input_text','text',json_extract(records.body,'$')) AS part
+        UNION ALL
+        SELECT a.id,part_index,CASE part_index
+          WHEN 0 THEN json_object('type','input_text','text','Saved image, artifact ID '||a.id)
+          ELSE json_object('type','input_image','image_url',walnut_image_url(a.format,a.content))
+        END
+        FROM _artifacts a CROSS JOIN (SELECT 0 AS part_index UNION ALL SELECT 1)
+        WHERE a.turn_id=records.turn AND lower(a.format) IN ('jpg','jpeg','png','webp','gif')
+        ORDER BY 1,2
+      )))
+      ELSE json_extract(body,'$') END)
   FROM records WHERE kind IN ('user','clarification')
   UNION ALL
   SELECT r.id,i.key,CASE WHEN r.turn IN (SELECT turn FROM switched) THEN json_remove(i.value,'$.id') ELSE i.value END
