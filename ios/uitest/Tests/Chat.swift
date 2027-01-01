@@ -12,7 +12,6 @@ final class Chat: WalnutCase {
         for raw in ["| ---", "```", "> Tip", "## Fluffy"] {
             XCTAssertFalse(text(raw).exists, raw)
         }
-        XCTAssertLessThan(text("Pancakes for two").frame.minY, app.frame.height * 0.3)
         shoot("reply-top")
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -29,11 +28,11 @@ final class Chat: WalnutCase {
 
     func testReplyDoesNotMoveWhileReading() {
         send("Tell me a story")
-        XCTAssertTrue(text("Paragraph 3.").waitForExistence(timeout: 20))
+        XCTAssertTrue(button("Jump to the newest").waitForExistence(timeout: 40))
+        XCTAssertLessThan(text("Tell me a story").frame.minY, app.frame.height * 0.3)
         let before = text("Paragraph 2.").frame.minY
         sleep(4)
         XCTAssertEqual(text("Paragraph 2.").frame.minY, before, accuracy: 1)
-        XCTAssertTrue(button("Jump to the newest").waitForExistence(timeout: 5))
         shoot("story")
         waitForReply()
         button("Jump to the newest").tap()

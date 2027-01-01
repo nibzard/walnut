@@ -71,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        if "unlucky" in low:
+            return
 
         def event(kind, **kw):
             self.wfile.write(("data: " + json.dumps(dict(type=kind, **kw)) + "\n\n").encode())

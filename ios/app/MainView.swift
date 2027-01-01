@@ -75,6 +75,8 @@ struct MainView: View {
     @State private var exportDocument: NutExportDocument?
     @State private var exportFilename = "Gizmo.nut"
     @State private var exportBanner: String?
+    @State private var isPickingFile = false
+    @State private var incoming: IncomingNut?
     @State private var isShowingPhotoPicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
 
@@ -122,6 +124,7 @@ struct MainView: View {
             guard store.partialReply.isEmpty else { return nil }
             return store.activity.isEmpty ? "Thinking…" : store.activity
         }
+        if store.isOffline { return "Offline" }
         return store.hasAPIKey && store.keyState == .rejected ? "Key does not work" : nil
     }
 
@@ -131,7 +134,7 @@ struct MainView: View {
                 if let nut = currentNut {
                     chat(with: nut)
                 } else if store.isLoading {
-                    ProgressView("Hatching Gizmo…")
+                    ProgressView()
                 } else {
                     noNuts
                 }
@@ -177,6 +180,38 @@ struct MainView: View {
             AccessibilityNotification.Announcement("\(name) replied").post()
         }
         .sheet(item: $activeSheet) { sheet($0).tint(WalnutTheme.ink) }
+        .onOpenURL { url in
+            activeSheet = nil
+            afterSheet { read(url) }
+        }
+        .background {
+            Color.clear
+                .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.walnutNut, .data]) { result in
+                    switch result {
+                    case .success(let url): read(url)
+                    case .failure(let error): store.errorMessage = error.localizedDescription
+                    }
+                }
+        }
+        .alert(
+            incoming.map { $0.existing == nil ? "Open \($0.name)?" : "You already have \($0.name)" } ?? "",
+            isPresented: Binding { incoming != nil } set: { if !$0 { incoming = nil } },
+            presenting: incoming
+        ) { nut in
+            if let existing = nut.existing {
+                Button("Keep both") { open(nut) }
+                Button("Replace with the file", role: .destructive) { open(nut, replacing: existing) }
+            } else {
+                Button("Open") { open(nut) }
+            }
+            Button("Cancel", role: .cancel) { store.discard(nut.url) }
+        } message: { nut in
+            if let existing = nut.existing {
+                Text("On this iPhone: \(IncomingNut.summary(existing.overview)).\nIn the file: \(IncomingNut.summary(nut.overview)).\n\nReplace deletes the version on this iPhone.")
+            } else {
+                Text("\(IncomingNut.summary(nut.overview)). A Nut brings its own memories, skills and instructions. Open it only if you trust the person who sent it.")
+            }
+        }
         .confirmationDialog(
             "Save a copy of \(currentNut?.name ?? "Nut")?",
             isPresented: $confirmExportPrivacy,
@@ -217,7 +252,8 @@ struct MainView: View {
                 store: store,
                 onHatch: { present(.hatch) },
                 onConnect: { present(.settings) },
-                onExport: { afterSheet { confirmExportPrivacy = true } }
+                onExport: { afterSheet { confirmExportPrivacy = true } },
+                onOpenFile: { afterSheet { isPickingFile = true } }
             )
             .presentationDetents([.medium, .large])
         case .chats:
@@ -367,9 +403,13 @@ struct MainView: View {
                         .accessibilityHidden(!isCurrent)
                         .id(candidate.id)
                     }
-                    HatchPage(insets: insets, height: height, isCurrent: isOnHatchPage) {
-                        activeSheet = .hatch
-                    }
+                    HatchPage(
+                        insets: insets,
+                        height: height,
+                        isCurrent: isOnHatchPage,
+                        onHatch: { activeSheet = .hatch },
+                        onOpenFile: { isPickingFile = true }
+                    )
                     .frame(width: geometry.size.width, height: height)
                     .accessibilityHidden(!isOnHatchPage)
                     .id(Self.hatchPageID)
@@ -511,7 +551,7 @@ struct MainView: View {
                                     .scaledToFill()
                                     .frame(width: 72, height: 72)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    
+
                                 Button {
                                     store.removePendingPhoto(photo.id, for: nut.id)
                                 } label: {
@@ -641,6 +681,8 @@ struct MainView: View {
             }
             Button("Hatch a Nut") { activeSheet = .hatch }
                 .buttonStyle(PrimaryButtonStyle())
+            Button("Open a Nut from a file") { isPickingFile = true }
+                .frame(minHeight: 44)
         }
         .foregroundStyle(WalnutTheme.ink)
         .padding(28)
@@ -660,6 +702,29 @@ struct MainView: View {
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
             transientMood = nil
+        }
+    }
+
+    private func read(_ file: URL) {
+        store.errorMessage = nil
+        Task {
+            do {
+                incoming = try await store.read(file: file)
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func open(_ nut: IncomingNut, replacing existing: NutRecord? = nil) {
+        Task {
+            do {
+                try await store.open(nut, replacing: existing)
+                triggerTransientMood(.happy, duration: 2.0)
+                bounceCount += 1
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
         }
     }
 

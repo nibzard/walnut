@@ -6,10 +6,10 @@ struct NutSheet: View {
     let onHatch: () -> Void
     let onConnect: () -> Void
     let onExport: () -> Void
+    let onOpenFile: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var isRenaming = false
-    @State private var draftTitle = ""
 
     var body: some View {
         NavigationStack {
@@ -32,20 +32,15 @@ struct NutSheet: View {
             .navigationTitle(store.collectionTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarTitleMenu {
-                Button("Rename", systemImage: "pencil") {
-                    draftTitle = store.collectionTitle
-                    isRenaming = true
-                }
+                Button("Rename", systemImage: "pencil") { isRenaming = true }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done", systemImage: "xmark") { dismiss() }
                 }
             }
-            .alert("Rename \(store.collectionTitle)", isPresented: $isRenaming) {
-                TextField("Name", text: $draftTitle)
-                Button("Save") { store.collectionTitle = draftTitle }
-                Button("Cancel", role: .cancel) {}
+            .navigationDestination(isPresented: $isRenaming) {
+                NameEditor(name: store.collectionTitle) { store.collectionTitle = $0 }
             }
         }
     }
@@ -139,18 +134,11 @@ struct NutSheet: View {
                     .foregroundStyle(WalnutTheme.inkMuted)
             }
             ForEach(facts.prefix(3), id: \.self) { fact in
-                Text(fact)
+                FactRow(store: store, nut: nut, fact: fact)
             }
             if facts.count > 3 {
                 NavigationLink {
-                    List(facts, id: \.self) { fact in
-                        Text(fact)
-                            .textSelection(.enabled)
-                            .listRowBackground(WalnutTheme.surface)
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(WalnutTheme.canvas)
-                    .navigationTitle("What \(nut.name) knows")
+                    FactsView(store: store, nutID: nut.id)
                 } label: {
                     LabeledContent("See everything", value: "\(facts.count)")
                 }
@@ -181,7 +169,7 @@ struct NutSheet: View {
     }
 
     private func settings(for nut: NutRecord) -> some View {
-        Section(nut.name) {
+        Section {
             NavigationLink {
                 BrainView(store: store, nut: nut)
             } label: {
@@ -192,6 +180,11 @@ struct NutSheet: View {
             }
             Button("Save a copy", action: export)
                 .disabled(!nut.overview.exportReady)
+            Button("Open a Nut from a file") {
+                dismiss()
+                onOpenFile()
+            }
+            .accessibilityIdentifier("sheet-open-file")
             NavigationLink("Details") {
                 NutDetailsView(store: store, nut: nut, onDeleted: { dismiss() })
             }
@@ -207,6 +200,12 @@ struct NutSheet: View {
                     .labelStyle(.titleAndIcon)
                 }
             }
+        } header: {
+            Text(nut.name)
+        } footer: {
+            if !nut.overview.exportReady {
+                Text("You can save a copy when \(nut.name) has no unfinished message and no active schedule.")
+            }
         }
         .listRowBackground(WalnutTheme.surface)
         .foregroundStyle(WalnutTheme.ink)
@@ -218,8 +217,107 @@ struct NutSheet: View {
     }
 }
 
-private extension String {
-    var sentenceCased: String { prefix(1).uppercased() + dropFirst() }
+private struct FactsView: View {
+    @ObservedObject var store: NutStore
+    let nutID: String
+
+    var body: some View {
+        let nut = store.nuts.first { $0.id == nutID }
+        List {
+            if let nut {
+                ForEach(nut.overview.memories, id: \.self) { fact in
+                    FactRow(store: store, nut: nut, fact: fact)
+                        .listRowBackground(WalnutTheme.surface)
+                }
+            }
+        }
+        .foregroundStyle(WalnutTheme.ink)
+        .scrollContentBackground(.hidden)
+        .background(WalnutTheme.canvas)
+        .navigationTitle("What \(nut?.name ?? "") knows")
+    }
+}
+
+private struct FactRow: View {
+    @ObservedObject var store: NutStore
+    let nut: NutRecord
+    let fact: String
+
+    var body: some View {
+        NavigationLink(fact) {
+            FactEditor(store: store, nut: nut, fact: fact)
+        }
+        .swipeActions {
+            Button("Forget", systemImage: "trash", role: .destructive) {
+                Task {
+                    do {
+                        try await store.edit(nut, "forget_fact", ["fact": fact])
+                    } catch {
+                        store.errorMessage = error.localizedDescription
+                    }
+                }
+            }
+            .tint(.red)
+        }
+    }
+}
+
+private struct FactEditor: View {
+    @ObservedObject var store: NutStore
+    let nut: NutRecord
+    let fact: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            Group {
+                Section {
+                    TextField("What \(nut.name) knows", text: $draft, axis: .vertical)
+                        .accessibilityIdentifier("fact")
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(WalnutTheme.caution)
+                    }
+                } footer: {
+                    Text("\(nut.name) uses this in every chat.")
+                }
+                Section {
+                    Button("Forget this", systemImage: "trash", role: .destructive) {
+                        apply("forget_fact", ["fact": fact])
+                    }
+                    .foregroundStyle(.red)
+                } footer: {
+                    Text("Your earlier chats stay. Delete a chat to remove what you said in it.")
+                }
+            }
+            .listRowBackground(WalnutTheme.surface)
+        }
+        .foregroundStyle(WalnutTheme.ink)
+        .scrollContentBackground(.hidden)
+        .background(WalnutTheme.canvas)
+        .navigationTitle("Memory")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { apply("edit_fact", ["fact": fact, "text": draft]) }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft == fact)
+            }
+        }
+        .onAppear { draft = fact }
+    }
+
+    private func apply(_ op: String, _ values: [String: String]) {
+        Task {
+            do {
+                try await store.edit(nut, op, values)
+                dismiss()
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
 }
 
 private struct BrainView: View {
@@ -448,23 +546,70 @@ private struct NutDetailsView: View {
     }
 }
 
+private struct NameEditor: View {
+    let onSave: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var name: String
+
+    init(name: String, onSave: @escaping (String) -> Void) {
+        self.onSave = onSave
+        _name = State(initialValue: name)
+    }
+
+    private var isEmpty: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        List {
+            TextField("Name", text: $name)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(save)
+                .accessibilityIdentifier("name")
+                .listRowBackground(WalnutTheme.surface)
+        }
+        .foregroundStyle(WalnutTheme.ink)
+        .scrollContentBackground(.hidden)
+        .background(WalnutTheme.canvas)
+        .navigationTitle("Rename")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).disabled(isEmpty)
+            }
+        }
+        .onAppear { focused = true }
+    }
+
+    private func save() {
+        guard !isEmpty else { return }
+        onSave(name)
+        dismiss()
+    }
+}
+
 struct ChatsSheet: View {
     @ObservedObject var store: NutStore
     let nut: NutRecord
 
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var renaming: NutSession?
+    @State private var deleting: NutSession?
+    @State private var problem: String?
+
+    private var current: NutRecord { store.nuts.first { $0.id == nut.id } ?? nut }
 
     private var sessions: [NutSession] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return nut.overview.sessions }
-        return nut.overview.sessions.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        guard !query.isEmpty else { return current.overview.sessions }
+        return current.overview.sessions.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
         NavigationStack {
             List(sessions) { session in
-                let selected = session.id == nut.overview.activeSession
+                let selected = session.id == current.overview.activeSession
                 Button {
                     Task {
                         await store.openSession(session.id, for: nut)
@@ -477,7 +622,7 @@ struct ChatsSheet: View {
                                 .foregroundStyle(WalnutTheme.ink)
                                 .lineLimit(2)
                             if let date = session.updatedDate {
-                                Text(date.formatted(.relative(presentation: .named)))
+                                Text("\(date.formatted(.relative(presentation: .named))) · \(session.messages) \(session.messages == 1 ? "message" : "messages")")
                                     .font(.footnote)
                                     .foregroundStyle(WalnutTheme.inkMuted)
                             }
@@ -494,9 +639,33 @@ struct ChatsSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .listRowBackground(WalnutTheme.surface)
+                .swipeActions(allowsFullSwipe: false) { actions(for: session) }
+                .contextMenu { actions(for: session) }
+            }
+            .navigationDestination(item: $renaming) { session in
+                NameEditor(name: session.title) { rename(session, to: $0) }
+            }
+            .alert("Delete this chat?", isPresented: isShown($deleting), presenting: deleting) { session in
+                Button("Delete", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.deleteChat(session, of: current)
+                        } catch {
+                            problem = error.localizedDescription
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { session in
+                Text("This deletes “\(session.title)” and its photos. You cannot undo it. \(nut.name) keeps its memories, lists and skills, and the photos they use.")
+            }
+            .alert("The chat did not change", isPresented: isShown($problem), presenting: problem) { _ in
+                Button("OK") {}
+            } message: { text in
+                Text(text)
             }
             .overlay {
-                if nut.overview.sessions.isEmpty {
+                if current.overview.sessions.isEmpty {
                     ContentUnavailableView(
                         "No chats yet",
                         systemImage: "bubble.left.and.bubble.right",
@@ -510,7 +679,7 @@ struct ChatsSheet: View {
             .background(WalnutTheme.canvas)
             .navigationTitle("Chats with \(nut.name)")
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(SearchWhenLong(enabled: nut.overview.sessions.count > 7, text: $search))
+            .modifier(SearchWhenLong(enabled: current.overview.sessions.count > 7, text: $search))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done", systemImage: "xmark") { dismiss() }
@@ -518,6 +687,29 @@ struct ChatsSheet: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func actions(for session: NutSession) -> some View {
+        Button("Delete", systemImage: "trash", role: .destructive) { deleting = session }
+            .tint(.red)
+            .disabled(store.sending?.session == session.id)
+        Button("Rename", systemImage: "pencil") { renaming = session }
+        .tint(WalnutTheme.inkMuted)
+    }
+
+    private func rename(_ session: NutSession, to title: String) {
+        Task {
+            do {
+                try await store.edit(current, "rename_chat", ["chat": session.id, "title": title])
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
+private func isShown<T>(_ value: Binding<T?>) -> Binding<Bool> {
+    Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
 }
 
 private struct SearchWhenLong: ViewModifier {

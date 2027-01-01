@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -86,6 +87,21 @@ struct OutgoingMessage: Identifiable {
     }
 }
 
+struct IncomingNut: Identifiable {
+    let url: URL
+    let overview: NutOverview
+    let existing: NutRecord?
+
+    var id: URL { url }
+    var name: String { overview.name }
+
+    static func summary(_ overview: NutOverview) -> String {
+        let chats = "\(overview.conversations) \(overview.conversations == 1 ? "chat" : "chats")"
+        guard let last = overview.sessions.compactMap(\.updatedDate).max() else { return chats }
+        return "\(chats), last used \(last.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
 enum KeyState: String {
     case unchecked
     case accepted
@@ -102,6 +118,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var apiKeyHint: String?
     @Published private(set) var keyState = KeyState.unchecked
     @Published private(set) var isCheckingKey = false
+    @Published private(set) var isOffline = false
     @Published private(set) var availableModels: [String] = []
     @Published private(set) var preferredDefaultModel: String?
     @Published private(set) var preferredDefaultEffort: String = "low"
@@ -128,6 +145,8 @@ final class NutStore: ObservableObject {
     private let defaults: UserDefaults
     private var sessionOverrides: [String: String] = [:]
     private var artifactImageCache: [String: UIImage] = [:]
+    private let network = NWPathMonitor()
+    private var hasLoaded = false
     let nutsDirectory: URL
 
     private enum Keys {
@@ -171,6 +190,11 @@ final class NutStore: ObservableObject {
             self.errorMessage = bootstrapError
         }
         refreshAPIStatus()
+        network.pathUpdateHandler = { [weak self] path in
+            let offline = path.status != .satisfied
+            Task { @MainActor in self?.isOffline = offline }
+        }
+        network.start(queue: .global(qos: .utility))
     }
 
     var activeNut: NutRecord? {
@@ -244,6 +268,16 @@ final class NutStore: ObservableObject {
         error.localizedDescription.contains("(HTTP 401")
     }
 
+    private func explain(_ error: Error) -> String {
+        if Self.isRejection(error) { return "OpenAI does not accept your key. Fix the key, then retry." }
+        if isOffline { return "You are offline. Your message is saved. Tap Retry when you are back online." }
+        let text = error.localizedDescription
+        let lost = ["io:", "host not found", "timeout:", "Connection", "stream ended before completion"]
+        return lost.contains { text.contains($0) }
+            ? "The connection to OpenAI was lost. Your message is saved. Tap Retry."
+            : text
+    }
+
     private func acceptModels(_ models: [String]) {
         setKeyState(.accepted)
         guard !models.isEmpty else { return }
@@ -297,7 +331,10 @@ final class NutStore: ObservableObject {
 
     func load() async {
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            hasLoaded = true
+        }
 
         do {
             try ensureDirectory()
@@ -388,6 +425,35 @@ final class NutStore: ObservableObject {
     func openSession(_ sessionID: String, for nut: NutRecord) async {
         sessionOverrides[nut.id] = sessionID
         await refreshNut(nut)
+    }
+
+    func edit(_ nut: NutRecord, _ op: String, _ values: [String: String]) async throws {
+        let path = nut.url.path
+        try await Task.detached(priority: .userInitiated) {
+            try RustBridge.edit(path: path, op, values)
+        }.value
+        await refreshNut(nut)
+    }
+
+    func deleteChat(_ session: NutSession, of nut: NutRecord) async throws {
+        if (sessionOverrides[nut.id] ?? nut.overview.activeSession) == session.id {
+            sessionOverrides[nut.id] = nil
+        }
+        failed.removeAll { $0.nut.id == nut.id && $0.session == session.id }
+        try await edit(nut, "delete_chat", ["chat": session.id])
+        artifactImageCache = artifactImageCache.filter { !$0.key.hasPrefix("\(nut.id):") }
+    }
+
+    func retry(_ message: NutMessage, in nut: NutRecord) {
+        submit(OutgoingMessage(nut: nut, session: nut.overview.activeSession, text: message.text, photos: []))
+    }
+
+    func endTurn(in nut: NutRecord) async {
+        do {
+            try await edit(nut, "end_turn", ["chat": nut.overview.activeSession])
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func updateSettings(for nut: NutRecord, model: String?, effort: String?) async {
@@ -537,15 +603,10 @@ final class NutStore: ObservableObject {
                 }
             }
         case .failure(let error):
-            failed.append(message)
+            if refreshed?.unfinished != true { failed.append(message) }
             if let next { failed.append(next) }
-            let rejected = Self.isRejection(error)
-            if rejected { setKeyState(.rejected) }
-            if activeNutID == nut.id {
-                errorMessage = rejected
-                    ? "OpenAI does not accept your key. Fix the key, then retry."
-                    : error.localizedDescription
-            }
+            if Self.isRejection(error) { setKeyState(.rejected) }
+            if activeNutID == nut.id { errorMessage = explain(error) }
         }
     }
 
@@ -568,7 +629,7 @@ final class NutStore: ObservableObject {
         return nil
     }
 
-    func hatch(named rawName: String) async throws -> NutRecord {
+    func hatch(named rawName: String, appearance: String) async throws -> NutRecord {
         if let problem = validateNewName(rawName) {
             throw RustBridgeError.failure(problem)
         }
@@ -580,10 +641,16 @@ final class NutStore: ObservableObject {
         let initialEffort = defaultEffort
         let overview = try await Task.detached(priority: .userInitiated) {
             try RustBridge.hatch(path: path)
+            try? RustBridge.edit(path: path, "set_appearance", ["value": appearance])
             try? RustBridge.setSettings(path: path, model: initialModel, effort: initialEffort)
             return try RustBridge.inspect(path: path)
         }.value
         let record = NutRecord(url: fileURL, overview: overview)
+        add(record)
+        return record
+    }
+
+    private func add(_ record: NutRecord) {
         assignTints(to: nuts + [record])
         nuts.append(record)
         nuts.sort { lhs, rhs in
@@ -593,7 +660,79 @@ final class NutStore: ObservableObject {
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         select(record)
-        return record
+    }
+
+    func read(file: URL) async throws -> IncomingNut {
+        while !hasLoaded { try await Task.sleep(for: .milliseconds(50)) }
+        let copy = fileManager.temporaryDirectory.appendingPathComponent("incoming-\(UUID().uuidString).nut")
+        do {
+            let overview = try await Task.detached(priority: .userInitiated) {
+                let scoped = file.startAccessingSecurityScopedResource()
+                defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                var coordination: NSError?
+                var copying: Error?
+                NSFileCoordinator().coordinate(readingItemAt: file, error: &coordination) { url in
+                    do { try FileManager.default.copyItem(at: url, to: copy) } catch { copying = error }
+                }
+                if let problem = coordination ?? copying { throw problem }
+                return try RustBridge.inspect(path: copy.path)
+            }.value
+            return IncomingNut(url: copy, overview: overview, existing: nuts.first { $0.id == overview.id })
+        } catch let error as RustBridgeError {
+            discard(copy)
+            let text = error.localizedDescription
+            throw text.contains("not a database") || text.contains("expected a")
+                ? RustBridgeError.failure("\(file.lastPathComponent) is not a Nut.")
+                : error
+        }
+    }
+
+    func discard(_ file: URL) {
+        for suffix in ["", "-wal", "-shm"] {
+            try? fileManager.removeItem(at: URL(fileURLWithPath: file.path + suffix))
+        }
+    }
+
+    func open(_ incoming: IncomingNut, replacing old: NutRecord? = nil) async throws {
+        defer { discard(incoming.url) }
+        if let old, sendingNutID == old.id {
+            throw RustBridgeError.failure("Wait for \(old.name) to finish replying first.")
+        }
+        let asCopy = incoming.existing != nil && old == nil
+        let taken = Set(nuts.map { $0.name.lowercased() })
+        let base = String(incoming.name.map { "/\\:.".contains($0) ? "-" : $0 })
+        let name = asCopy
+            ? (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0.lowercased()) } ?? base
+            : base
+        let staged = nutsDirectory.appendingPathComponent(".incoming-\(UUID().uuidString).nut")
+        defer { discard(staged) }
+        let source = incoming.url.path
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try RustBridge.export(sourcePath: source, targetPath: staged.path)
+                if asCopy { try RustBridge.edit(path: staged.path, "separate", ["name": name]) }
+            }.value
+        } catch where error.localizedDescription.contains("pending work") {
+            throw RustBridgeError.failure("\(incoming.name) has unfinished work or an active schedule. Finish it where the file comes from, then try again.")
+        }
+        let target: URL
+        if let old {
+            target = old.url
+            for suffix in ["-wal", "-shm"] {
+                try? fileManager.removeItem(at: URL(fileURLWithPath: old.url.path + suffix))
+            }
+            _ = try fileManager.replaceItemAt(old.url, withItemAt: staged)
+            sessionOverrides[old.id] = nil
+            failed.removeAll { $0.nut.id == old.id }
+            artifactImageCache = artifactImageCache.filter { !$0.key.hasPrefix("\(old.id):") }
+            nuts.removeAll { $0.id == old.id }
+        } else {
+            target = (1...).lazy
+                .map { self.nutsDirectory.appendingPathComponent($0 == 1 ? "\(name).nut" : "\(name) \($0).nut") }
+                .first { !self.fileManager.fileExists(atPath: $0.path) }!
+            try fileManager.moveItem(at: staged, to: target)
+        }
+        add(NutRecord(url: target, overview: try RustBridge.inspect(path: target.path)))
     }
 
     func compost(_ nut: NutRecord) throws {
@@ -740,7 +879,7 @@ final class NutStore: ObservableObject {
             #endif
             lines.append("draft_preparation read_only=true cooldown=true")
             store.setDraft("Remember how I sort bakery receipts", for: gizmo.id)
-            let hazel = try await store.hatch(named: "Hazel")
+            let hazel = try await store.hatch(named: "Hazel", appearance: NutAppearance.randomSeed())
             guard hazel.name == "Hazel", hazel.id != gizmo.id else {
                 throw RustBridgeError.failure("Hazel.nut did not hatch with a distinct identity.")
             }

@@ -314,3 +314,9 @@ known defects and questions.
 - Keep the original table layout in retrieval tests. Moving a field onto
   the parent before testing can hide a missing relationship. See
   [related records](notes/iphone.md#related-records-2027-01-01).
+- SwiftUI ignores `scrollTo` while a list coasts, and a lazy list can
+  stop short of its target. Test a jump during momentum and from far
+  away, several times each. See
+  [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
+- XCUITest waits for an app to be idle before it taps. A plain test
+  cannot find a bug that occurs only while a list moves.

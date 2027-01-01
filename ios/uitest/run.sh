@@ -61,6 +61,16 @@ check no-key Trust/testRejectedKeyIsNotSaved Trust/testHatchButtonStaysAboveKeyb
 fresh
 check bad-key Trust/testRejectedKeyOffersFix
 fresh
-sqlite3 "$(support)/Nuts/Gizmo.nut" "INSERT INTO _providers(name,url) VALUES('','http://127.0.0.1:38720'); INSERT OR REPLACE INTO _config(k,v) VALUES('model','/gpt-6.2-sol'),('route','0'),('luna_review','0');"
+connect() {
+    sqlite3 "$(support)/Nuts/Gizmo.nut" "INSERT INTO _providers(name,url) VALUES('','http://127.0.0.1:38720'); INSERT OR REPLACE INTO _config(k,v) VALUES('model','/gpt-6.2-sol'),('route','0'),('luna_review','0');"
+}
+
+connect
 check chat Chat Swipe Trust/testExportResultIsVisible
+for group in Scroll Manage OpenFile; do
+    fresh
+    connect
+    sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/seed.sql"
+    check "$group" "$group"
+done
 exit "$failed"

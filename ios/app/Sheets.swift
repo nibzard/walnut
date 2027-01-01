@@ -8,6 +8,7 @@ struct HatchNutSheet: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var nameFocused: Bool
     @State private var name = ""
+    @State private var seed = NutAppearance.randomSeed()
     @State private var isHatching = false
     @State private var errorText: String?
 
@@ -37,21 +38,30 @@ struct HatchNutSheet: View {
                 VStack(spacing: 22) {
                     VStack(spacing: 10) {
                         WalnutCreatureView(
-                            appearance: NutAppearance.preview(name: name),
+                            appearance: NutAppearance.from(seed: seed),
                             mood: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .resting : .happy,
-                            size: 148
+                            size: 116
                         )
                         .accessibilityLabel(
                             name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ? "A resting walnut ready to hatch"
                                 : "Preview of \(name)"
                         )
-
-                        Text("Each Nut has its own look, its own memory and its own chats.")
-                            .font(.subheadline)
-                            .foregroundStyle(WalnutTheme.inkMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .trailing) {
+                        Button {
+                            seed = NutAppearance.randomSeed()
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        } label: {
+                            Label("New look", systemImage: "shuffle")
+                                .font(.caption.weight(.semibold))
+                                .labelStyle(StackedLabelStyle())
+                                .foregroundStyle(WalnutTheme.ink)
+                                .frame(minWidth: 64, minHeight: 56)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.top, 8)
 
@@ -89,11 +99,6 @@ struct HatchNutSheet: View {
 
                     if !availableSuggestions.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Suggestions")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WalnutTheme.inkMuted)
-                                .textCase(.uppercase)
-
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(availableSuggestions, id: \.self) { suggestion in
@@ -118,6 +123,11 @@ struct HatchNutSheet: View {
                             }
                         }
                     }
+
+                    Text("Each Nut has its own look, its own memory and its own chats.")
+                        .font(.footnote)
+                        .foregroundStyle(WalnutTheme.inkMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(20)
             }
@@ -166,7 +176,7 @@ struct HatchNutSheet: View {
         errorText = nil
         Task {
             do {
-                let created = try await store.hatch(named: name)
+                let created = try await store.hatch(named: name, appearance: seed)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 onHatched(created)
                 dismiss()
@@ -460,6 +470,15 @@ struct CameraPicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             parent.dismiss()
+        }
+    }
+}
+
+private struct StackedLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 5) {
+            configuration.icon.font(.title3)
+            configuration.title
         }
     }
 }

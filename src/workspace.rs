@@ -1,3 +1,4 @@
+use crate::nut_edit::TITLE;
 use crate::{
     Result,
     store::{self, CHAT_USER, Query},
@@ -422,6 +423,7 @@ pub struct NutOverview {
     pub collections: Vec<NutCollection>,
     pub sessions: Vec<NutSession>,
     pub messages: Vec<NutMessage>,
+    pub unfinished: bool,
 }
 
 pub fn nut_soul(name: &str) -> String {
@@ -543,7 +545,8 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
         .tuples::<(String, String, i64, i64)>(
             &format!(
                 "SELECT session,
-                    coalesce((SELECT substr(json_extract(u.body,'$'),1,80) FROM _log u
+                    coalesce((SELECT v FROM _config WHERE k='{TITLE}'||l.session),
+                             (SELECT substr(json_extract(u.body,'$'),1,80) FROM _log u
                               WHERE u.session=l.session AND u.kind='user' AND json_type(u.body,'$') IS 'text'
                               ORDER BY u.id ASC LIMIT 1), 'Chat') AS title,
                     count(*) FILTER (WHERE kind='user' OR (kind='end' AND json_type(body,'$.answer') IS 'text')) AS messages,
@@ -552,7 +555,7 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
                  WHERE session IN (SELECT DISTINCT session FROM _log WHERE {CHAT_USER})
                  GROUP BY session
                  ORDER BY max(id) DESC
-                 LIMIT 30"
+                 LIMIT 200"
             ),
             [],
         )?
@@ -578,7 +581,15 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
             SELECT id, turn, 'assistant' AS role, json_extract(body, '$.answer') AS text, coalesce(CAST(at AS INTEGER), 0) AS at
             FROM _log
             WHERE session = ?1 AND kind = 'end' AND json_type(body, '$.answer') IS 'text'
-        ) ORDER BY id ASC LIMIT 200",
+            UNION ALL
+            SELECT id, turn, 'assistant', json_extract(body, '$'), coalesce(CAST(at AS INTEGER), 0)
+            FROM _log WHERE session = ?1 AND kind = 'question'
+            UNION ALL
+            SELECT id, turn, 'user', substr(json_extract(body, '$'), instr(json_extract(body, '$'), ': ') + 2),
+                coalesce(CAST(at AS INTEGER), 0)
+            FROM _log WHERE session = ?1 AND kind = 'clarification'
+            ORDER BY id DESC LIMIT 1000
+        ) ORDER BY id ASC",
         [&active_session],
     )?;
     let mut messages = Vec::with_capacity(raw_messages.len());
@@ -599,6 +610,10 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
             image_ids,
         });
     }
+    let unfinished = match crate::runtime::open_turn(&db, &active_session)? {
+        Some(turn) => crate::questions::pending(&db, turn)?.is_none(),
+        None => false,
+    };
     Ok(NutOverview {
         id,
         name,
@@ -619,6 +634,7 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
         collections,
         sessions,
         messages,
+        unfinished,
     })
 }
 
@@ -738,15 +754,22 @@ pub fn chat_nut_with_options(
             Some(open) => {
                 let existing: Option<String> = db
                     .scalar(
-                        "SELECT json_extract(body, '$') FROM _log WHERE id = ?1 AND kind = 'user'",
+                        "SELECT CASE kind WHEN 'user' THEN json_extract(body, '$')
+                            ELSE substr(json_extract(body, '$'), instr(json_extract(body, '$'), ': ') + 2) END
+                         FROM _log WHERE turn = ?1 AND kind IN ('user','clarification') ORDER BY id DESC LIMIT 1",
                         [open],
                     )
                     .optional()?
                     .flatten();
-                if existing.as_deref() == Some(message) {
+                if let Some(question) = crate::questions::pending(&db, open)? {
+                    let id = question.split(' ').next().unwrap_or_default();
+                    crate::questions::answer(&mut db, id, message)?;
+                    newly_started = true;
+                    open
+                } else if existing.as_deref() == Some(message) {
                     open
                 } else {
-                    let _ = crate::runtime::run(&mut db, &session, open)?;
+                    crate::nut_edit::end_turn(&mut db, &session)?;
                     newly_started = true;
                     crate::runtime::start(&mut db, &session, message, &[])?
                 }
@@ -782,8 +805,13 @@ pub fn chat_nut_with_options(
             }
             tx.commit()?;
         }
-        let answer = crate::runtime::run(&mut db, &session, turn)?;
-        Ok(answer.unwrap_or_else(|| "Turn paused waiting for approval or input.".into()))
+        if let Some(answer) = crate::runtime::run(&mut db, &session, turn)? {
+            return Ok(answer);
+        }
+        Ok(match crate::questions::pending(&db, turn)? {
+            Some(question) => question.split_once(' ').map_or("", |(_, text)| text).into(),
+            None => "Turn paused waiting for approval or input.".into(),
+        })
     })
 }
 

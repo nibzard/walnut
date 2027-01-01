@@ -53,7 +53,7 @@ struct NutCollection: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-struct NutSession: Codable, Identifiable, Equatable, Sendable {
+struct NutSession: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     let messages: Int64
@@ -91,6 +91,7 @@ struct NutOverview: Codable, Equatable, Sendable {
     let collections: [NutCollection]
     let sessions: [NutSession]
     let messages: [NutMessage]
+    let unfinished: Bool
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -112,6 +113,7 @@ struct NutOverview: Codable, Equatable, Sendable {
         case collections
         case sessions
         case messages
+        case unfinished
     }
 
     var bornDate: Date {
@@ -235,6 +237,18 @@ enum RustBridge {
         }
     }
 
+    static func edit(path: String, _ op: String, _ values: [String: String] = [:]) throws {
+        let data = try JSONEncoder().encode(values.merging(["op": op]) { $1 })
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { cPath in
+            String(decoding: data, as: UTF8.self).withCString { walnut_edit(cPath, $0, &errorPointer) }
+        }
+        let message = takeString(errorPointer)
+        if status != 0 {
+            throw RustBridgeError.failure(message?.sentenceCased ?? "Could not change this Nut (code \(status)).")
+        }
+    }
+
     static func chat(
         path: String,
         session: String? = nil,
@@ -334,4 +348,8 @@ enum RustBridge {
         defer { walnut_bytes_free(bytesPointer, length) }
         return Data(bytes: bytesPointer, count: length)
     }
+}
+
+extension String {
+    var sentenceCased: String { prefix(1).uppercased() + dropFirst() }
 }

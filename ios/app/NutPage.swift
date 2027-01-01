@@ -24,6 +24,17 @@ private struct EdgeFade: View {
     }
 }
 
+private struct ScrollState: Equatable {
+    let isAway: Bool
+    let offset: CGFloat
+    let contentHeight: CGFloat
+    let bottomInset: CGFloat
+
+    func movedUp(from old: ScrollState) -> Bool {
+        old.offset - offset > max(0, old.contentHeight - contentHeight) + 1
+    }
+}
+
 struct NutPage: View {
     @ObservedObject var store: NutStore
     let nut: NutRecord
@@ -40,9 +51,16 @@ struct NutPage: View {
     let onDismissKeyboard: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var followsTurn = false
+    @State private var follows = true
     @State private var isAwayFromBottom = false
-    @State private var keepsBottom = false
+    @State private var isDragging = false
+    @State private var isJumping = false
+    @State private var isStopping = false
+    @State private var hasNewReply = false
+    @State private var isCoasting = false
+    @State private var jumpTask: Task<Void, Never>?
+    @State private var turnHeight: CGFloat = 0
+    @State private var selecting: NutMessage?
 
     private let bottomID = "chat-bottom"
     private let turnID = "chat-turn"
@@ -67,6 +85,22 @@ struct NutPage: View {
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9), value: empty)
+        .sheet(item: $selecting) { message in
+            NavigationStack {
+                TextEditor(text: .constant(message.text))
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 14)
+                    .background(WalnutTheme.canvas)
+                    .navigationTitle("Select text")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done", systemImage: "xmark") { selecting = nil }
+                        }
+                    }
+            }
+            .tint(WalnutTheme.ink)
+        }
     }
 
     private var emptyChat: some View {
@@ -138,6 +172,7 @@ struct NutPage: View {
     private var transcript: some View {
         let messages = nut.overview.messages
         let start = turnStart(in: messages)
+        let room = height - insets.top - insets.bottom
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 22) {
@@ -147,12 +182,8 @@ struct NutPage: View {
                         }
                     }
                     turn(messages[start...])
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: followsTurn ? max(0, height - insets.top - insets.bottom - 24) : nil,
-                            alignment: .top
-                        )
                         .id(turnID)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { turnHeight = $0 }
                     Color.clear.frame(height: 1).id(bottomID)
                 }
                 .padding(.horizontal, 18)
@@ -164,73 +195,117 @@ struct NutPage: View {
             .contentMargins(.bottom, insets.bottom, for: .scrollIndicators)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollEdgeEffectHidden(true, for: .all)
-            .scrollDisabled(false)
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(trigger: isCurrent)
+            .scrollDisabled(isStopping)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY > 90
-            } action: { _, away in
-                isAwayFromBottom = away
-            }
-            .onChange(of: isTyping) { _, typing in
-                keepsBottom = typing && !isAwayFromBottom
-            }
-            .onChange(of: insets.bottom) { old, new in
-                guard new > old, keepsBottom else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            .onScrollGeometryChange(for: ScrollState.self) { geometry in
+                ScrollState(
+                    isAway: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY > 90,
+                    offset: geometry.contentOffset.y.rounded(),
+                    contentHeight: geometry.contentSize.height,
+                    bottomInset: geometry.contentInsets.bottom
+                )
+            } action: { old, new in
+                if isAwayFromBottom != new.isAway { isAwayFromBottom = new.isAway }
+                if !new.isAway, hasNewReply { hasNewReply = false }
+                if follows, !isJumping, new.isAway, new.movedUp(from: old) { follows = false }
+                guard follows, !isDragging, old.contentHeight != new.contentHeight || old.bottomInset != new.bottomInset else { return }
+                if isThinking, turnHeight > room, new.contentHeight > old.contentHeight {
+                    follows = false
+                    proxy.scrollTo(turnID, anchor: .top)
+                } else if !isJumping {
                     proxy.scrollTo(bottomID, anchor: .bottom)
                 }
             }
-            .onAppear {
-                if isThinking { follow(proxy) }
+            .onScrollPhaseChange { _, phase in
+                isCoasting = phase == .decelerating
+                if phase == .interacting { isJumping = false }
+                if phase == .idle {
+                    if isDragging { follows = !isAwayFromBottom }
+                    isDragging = false
+                } else if phase != .tracking, !isJumping {
+                    isDragging = true
+                }
+            }
+            .onChange(of: messages.last?.id) { _, _ in
+                if messages.last?.isUser == false, isAwayFromBottom, !isJumping { hasNewReply = true }
             }
             .onChange(of: store.sending?.id) { _, _ in
-                if isThinking { follow(proxy) }
+                if isThinking { jump(proxy) }
             }
-            .onChange(of: nut.overview.activeSession) { _, _ in
-                followsTurn = false
-                DispatchQueue.main.async { proxy.scrollTo(bottomID, anchor: .bottom) }
+            .onAppear {
+                follows = true
+                isJumping = false
+                isStopping = false
+                isCoasting = false
+                isAwayFromBottom = false
             }
             .overlay {
                 EdgeFade(color: WalnutTheme.canvas, insets: insets)
             }
             .overlay(alignment: .bottom) {
-                if isAwayFromBottom {
+                if isAwayFromBottom && !isJumping {
                     Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.9)) {
-                            proxy.scrollTo(bottomID, anchor: .bottom)
-                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        jump(proxy)
                     } label: {
                         Image(systemName: "arrow.down")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(WalnutTheme.ink)
                             .frame(width: 44, height: 44)
                             .glassEffect(.regular.interactive(), in: .circle)
+                            .contentShape(Circle())
+                            .overlay(alignment: .topTrailing) {
+                                if hasNewReply {
+                                    Circle()
+                                        .fill(store.tint(for: nut).fill)
+                                        .stroke(WalnutTheme.canvas, lineWidth: 2)
+                                        .frame(width: 13, height: 13)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Jump to the newest message")
+                    .accessibilityValue(hasNewReply ? "New reply" : "")
                     .padding(.bottom, insets.bottom + 10)
                     .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: isAwayFromBottom)
+            .animation(.easeOut(duration: 0.18), value: isAwayFromBottom && !isJumping)
         }
+        .id(nut.overview.activeSession)
     }
 
-    private func follow(_ proxy: ScrollViewProxy) {
-        followsTurn = true
-        DispatchQueue.main.async {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.92)) {
-                proxy.scrollTo(turnID, anchor: .top)
+    private func jump(_ proxy: ScrollViewProxy) {
+        jumpTask?.cancel()
+        follows = true
+        isDragging = false
+        isJumping = true
+        isStopping = true
+        jumpTask = Task { @MainActor in
+            for step in 0..<20 where step == 0 || isCoasting {
+                try? await Task.sleep(for: .milliseconds(20))
             }
+            guard !Task.isCancelled else { return }
+            isStopping = false
+            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.9)) {
+                proxy.scrollTo(bottomID, anchor: .bottom)
+            }
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 20 : 450))
+            for step in 0..<60 where isJumping && !Task.isCancelled && (step < 3 || isCoasting || isAwayFromBottom) {
+                proxy.scrollTo(bottomID, anchor: .bottom)
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            guard !Task.isCancelled else { return }
+            isJumping = false
         }
     }
 
     private func turnStart(in messages: [NutMessage]) -> Int {
-        if let sending = store.sending, sending.belongs(to: nut) {
-            let recorded = messages.last?.isUser == true && messages.last?.text == sending.displayText
-            return messages.count - (recorded ? 1 : 0)
+        if let sending = store.sending, sending.belongs(to: nut), messages.last?.text != sending.displayText {
+            return messages.count
         }
-        guard followsTurn else { return messages.count }
         return messages.lastIndex(where: \.isUser) ?? messages.count
     }
 
@@ -239,9 +314,12 @@ struct NutPage: View {
             ForEach(messages) { message in
                 row(message)
             }
+            if nut.overview.unfinished, !isThinking, let last = messages.last(where: \.isUser) {
+                failureActions(retry: { store.retry(last, in: nut) }, dismiss: { Task { await store.endTurn(in: nut) } })
+            }
             ForEach(failures) { failed in
                 outgoing(failed)
-                failureActions(failed)
+                failureActions(retry: { store.submit(failed) }, dismiss: { store.discard(failed) })
             }
             if isThinking, let sending = store.sending {
                 outgoing(sending)
@@ -252,7 +330,7 @@ struct NutPage: View {
         }
     }
 
-    private func failureActions(_ failed: OutgoingMessage) -> some View {
+    private func failureActions(retry: @escaping () -> Void, dismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 4) {
             Label("Not completed", systemImage: "exclamationmark.circle")
                 .foregroundStyle(WalnutTheme.caution)
@@ -260,9 +338,9 @@ struct NutPage: View {
             if store.keyState == .rejected {
                 textButton("Fix key", action: onConnect)
             }
-            textButton("Retry") { store.submit(failed) }
+            textButton("Retry", action: retry)
                 .disabled(store.sending != nil)
-            textButton("Dismiss") { store.discard(failed) }
+            textButton("Dismiss", action: dismiss)
         }
         .font(.subheadline)
     }
@@ -324,6 +402,7 @@ struct NutPage: View {
             Button("Copy", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = message.text
             }
+            Button("Select text", systemImage: "text.cursor") { selecting = message }
             if !message.isUser {
                 ShareLink(item: message.text)
                 Button("Make this a skill", systemImage: "wand.and.stars") {
@@ -359,6 +438,7 @@ struct HatchPage: View {
     let height: CGFloat
     let isCurrent: Bool
     let onHatch: () -> Void
+    let onOpenFile: () -> Void
 
     var body: some View {
         ZStack {
@@ -381,6 +461,11 @@ struct HatchPage: View {
                     .padding(.bottom, 8)
                 Button("Hatch a Nut", action: onHatch)
                     .buttonStyle(PrimaryButtonStyle())
+                Button("Open a Nut from a file", action: onOpenFile)
+                    .font(.headline)
+                    .foregroundStyle(WalnutTheme.ink)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
             }
             .padding(.horizontal, 40)
             .padding(.top, insets.top)

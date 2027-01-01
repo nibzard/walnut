@@ -7,6 +7,7 @@ mod direct;
 mod local;
 mod mcp;
 mod model;
+mod nut_edit;
 mod outbox;
 mod owner;
 mod provider;
@@ -29,6 +30,7 @@ mod wasm;
 mod workspace;
 
 pub use model::{fetch_latest_models, fetch_latest_models_json, latest_generation_models};
+pub use nut_edit::edit_nut;
 use std::error::Error;
 pub use workspace::{
     NutCollection, NutIdentity, NutMessage, NutOverview, NutSession, chat_nut,

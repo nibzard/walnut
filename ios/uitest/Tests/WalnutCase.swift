@@ -27,6 +27,10 @@ class WalnutCase: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
     }
 
+    func isVisible(_ text: String) -> Bool {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).allElementsBoundByIndex.contains(where: \.isHittable)
+    }
+
     func title(_ name: String) -> XCUIElement {
         app.navigationBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
@@ -65,6 +69,18 @@ class WalnutCase: XCTestCase {
         XCTAssertTrue(app.buttons["Hazel"].waitForExistence(timeout: 5))
         app.buttons["Hazel"].tap()
         XCTAssertTrue(app.buttons["Hatch Hazel"].waitForExistence(timeout: 5))
+    }
+
+    func withoutWaiting(_ actions: () -> Void) {
+        let process: AnyClass = NSClassFromString("XCUIApplicationProcess")!
+        let selector = ["waitForQuiescenceIncludingAnimationsIdle:isPreEvent:", "waitForQuiescenceIncludingAnimationsIdle:"]
+            .map(NSSelectorFromString)
+            .first { class_getInstanceMethod(process, $0) != nil }!
+        let method = class_getInstanceMethod(process, selector)!
+        let skip: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+        let original = method_setImplementation(method, imp_implementationWithBlock(skip))
+        actions()
+        method_setImplementation(method, original)
     }
 
     func swipePage(from start: CGVector, to end: CGVector) {

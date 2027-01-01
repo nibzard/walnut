@@ -9,6 +9,7 @@ int32_t walnut_hatch(const char *path, char **error_out);
 int32_t walnut_inspect_json(const char *path, char **json_out, char **error_out);
 int32_t walnut_inspect_session_json(const char *path, const char *session, char **json_out, char **error_out);
 int32_t walnut_export(const char *source_path, const char *target_path, char **error_out);
+int32_t walnut_edit(const char *path, const char *edit_json, char **error_out);
 int32_t walnut_chat(const char *path, const char *message, const char *api_key, char **reply_out, char **error_out);
 typedef struct WalnutProgress WalnutProgress;
 WalnutProgress *walnut_progress_new(void);

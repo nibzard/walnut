@@ -490,6 +490,34 @@ unsafe extern "C" fn walnut_prefetch(path: *const c_char, session: *const c_char
     i32::from(catch_unwind(|| walnut::prefetch_nut(path, session).is_ok()).unwrap_or(false))
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn walnut_edit(
+    path: *const c_char,
+    edit: *const c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    if !error_out.is_null() {
+        unsafe {
+            *error_out = std::ptr::null_mut();
+        }
+    }
+    let (Some(path), Some(edit)) = (unsafe { read_path(path) }, unsafe { read_str(edit) }) else {
+        unsafe { set_out(error_out, "invalid argument") };
+        return -3;
+    };
+    match catch_unwind(AssertUnwindSafe(|| walnut::edit_nut(path, edit))) {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => {
+            unsafe { set_out(error_out, &error.to_string()) };
+            -1
+        }
+        Err(payload) => {
+            unsafe { set_out(error_out, &format!("panic: {}", panic_text(payload))) };
+            -2
+        }
+    }
+}
+
 type Progress = std::sync::Arc<walnut::ChatProgress>;
 
 #[unsafe(no_mangle)]

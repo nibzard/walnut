@@ -1,7 +1,7 @@
 # iPhone polish plan
 
-Plan date 2027-01-01. Status: stages 2 to 4 are built, and stage 1 is
-partly done. It builds on the
+Plan date 2027-01-01. Status: stages 1 to 4 are built, and stage 5 is
+mostly done. It builds on the
 [UX review](iphone-ux-review.md), which holds the evidence for each
 numbered finding, and on the [product proposal](walnut-pocket.md). The
 [design canvas](https://claude.ai/artifact/CHBgxD8MH56NHM5EQcKqy1) shows
@@ -174,7 +174,7 @@ tabs on its address bar in the same way.
 | --- | --- | --- |
 | Liquid Glass | Adopt | Use plain system toolbars, sheets and buttons. Remove the capsule inside the title button. It causes the double outline. Use no glass on content. |
 | Content to the edges, controls that float | Adopt | Let messages scroll under the title and the composer. |
-| Sent message moves to the top, the reply grows below | Adopt | The text stays still while you read. The v0 app does this. |
+| Sent message moves to the top, the reply grows below | Rejected | Niko tried it. An empty screen below one message hides the conversation. |
 | Replies without a bubble | Adopt | Text gets about 360 points in place of 252. Tables and code fit. |
 | Words fade in during a reply | Adopt | Short, and only for new text. |
 | Result cards in the chat | Adopt | Approvals, saved records, and learned rules. |
@@ -294,11 +294,12 @@ separate simulator, and keeps one simulator active at a time.
 
 ### Stage 1. Earn trust
 
-Done on 2027-01-01: findings 2, 4 and 5. They needed only Swift. A key
-that OpenAI rejects is not saved. A key that cannot be checked is saved
-and shows **Key not checked**; no test covers that path yet. Still open
-in finding 4: say when the phone is offline. Findings 1 and 3 need the
-bridge and the core.
+Done on 2027-01-01. A key that OpenAI rejects is not saved. A key that
+cannot be checked is saved and shows **Key not checked**; no test covers
+that path yet. No test covers the offline message. A phone turn can wait
+for an answer: the question shows as a message, and the next message
+answers it. Answer buttons are open. The path from the phone to a
+terminal and back is not tested with a real phone file.
 
 | Work | Findings | Main files |
 | --- | --- | --- |
@@ -315,8 +316,8 @@ same identity, and no failed message is sent without a tap.
 ### Stage 2. One identity
 
 Done on 2027-01-01. The app needs iOS 26 now. In an iPhone 17 simulator,
-messages get at least 370 points with the keyboard open. Open: rename and
-delete a chat, which the bridge does not offer yet.
+messages get at least 370 points with the keyboard open. Swipe a chat row
+to rename or delete the chat.
 
 - Set the minimum to iOS 26. Use the system toolbar and glass.
 - Build the title, **≡** and **✎**. Remove both cards, the arrows, the
@@ -330,14 +331,17 @@ get at least 370 points with the keyboard open on an iPhone 17.
 
 ### Stage 3. A chat that reads well
 
-Done on 2027-01-01, except the count of new replies. The touch and hold
-menu has **Copy**, **Share** and **Make this a skill**.
+Done on 2027-01-01. The touch and hold menu has **Copy**, **Select text**,
+**Share** and **Make this a skill**. The jump button shows a dot for a
+new reply.
 
-- Move a sent message to the top and grow the reply below it.
+- Keep the conversation in view when a message is sent. Follow the reply
+  until the question reaches the top, then hold the text still.
+- Keep the system scroll bar visible, so that the user can drag it.
 - Remove the bubble from replies. Render tables, code, quotes and nested
   lists. Extend the current parser. The build has no package manager.
 - Keep a queued message above the composer until it is sent.
-- Show the jump button with the keyboard open, and count new replies.
+- Show the jump button with the keyboard open, and mark a new reply.
 - Add the touch and hold menu.
 
 **Done when** the pancake scenario shows no raw Markdown, and the text
@@ -357,6 +361,10 @@ Open: the five-day test on a phone, and the decision about Nuts or chats.
 its Nut, and the five-day test passes.
 
 ### Stage 5. Authorship and delight
+
+Partly done on 2027-01-01: edit and forget a memory, the real hatch
+preview and **New look**. Open: undo from the saved line, the portrait
+animation, and the haptics on a phone.
 
 - Add the saved line, **Make this a skill**, and **What Gizmo knows**.
 - Add the real hatch preview, the shuffle button, and the portrait
@@ -382,7 +390,7 @@ the app was closed.
 | Ways to open **About** | 5 | 1 |
 | Smallest tap area | 10×10 points | 44×44 |
 | Lowest text contrast on a button | 2.22:1 | 4.5:1 |
-| Messages sent without a tap | 1 in `test03Chat` | 0 |
+| Messages sent without a tap | 0 in `testFailedMessageWaitsForTap`, 1 before | 0 |
 | Accidental switches | Not measured | 1 a day or fewer |
 | Scroll hitches on a physical phone | Not measured | Below 5 ms per second |
 
@@ -406,6 +414,31 @@ There is a risk. A person with one Nut sees only the hatch page when they
 swipe. Try the prototype first. If testers swipe to find an
 older chat, change the swipe to chats before you build Stage 4. No other
 stage depends on this choice.
+
+## Scrolling, as measured on film
+
+Recorded on an iPhone 17 simulator with iOS 27 on 2027-01-01. The chat
+had 520 messages. The first redesign failed the jump during momentum, the
+scroll bar and the sent message.
+
+| Check | Result after the fix |
+| --- | --- |
+| Jump to the newest message during momentum | 8 of 8 |
+| Jump from far away at rest | 5 of 5 |
+| Drag the scroll bar | One drag passes about 190 questions |
+| Send a message | The last answer stays visible |
+| Read an older message during a reply | The text does not move |
+| Tap the status bar | The first of 520 messages shows |
+
+Four causes are easy to bring back:
+
+- `.scrollIndicators(.hidden)` on the pager also hides the scroll bar of
+  the chat inside it.
+- `scrollTo` does nothing while the list coasts. Stop the list first.
+- A lazy list estimates the height of its rows. One `scrollTo` can stop
+  short, so the jump repeats it until the chat is at the bottom.
+- Code that follows the newest message fights the system scroll to the
+  top. Stop following when the chat moves up by any route.
 
 ## Sources
 
