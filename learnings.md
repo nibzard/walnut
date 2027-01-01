@@ -291,3 +291,14 @@ known defects and questions.
 - SQLite can renumber implicit row IDs during `VACUUM`. A transfer
   test changed row 17 to row 1 in an unindexed table. Preserve those IDs
   because saved queries can refer to them.
+
+## iPhone UI tests
+
+- Do not open the Mac microphone from a simulator. Core Audio hung in
+  `inputNode` and stopped the app. `ios/uitest/speech.m` replaces the
+  microphone with recorded speech, so the test also hears no one.
+- Watch the recording of a UI test, not only its result. It showed an
+  empty outline left behind by the composer and a cancel that never ended.
+- An unstructured `Task` does not stop with the task that started it. A
+  cancelled recording looked like a finished one until the upload stopped
+  with an error.

@@ -539,14 +539,17 @@ final class NutStore: ObservableObject {
         case .failure(let error):
             failed.append(message)
             if let next { failed.append(next) }
-            let rejected = Self.isRejection(error)
-            if rejected { setKeyState(.rejected) }
-            if activeNutID == nut.id {
-                errorMessage = rejected
-                    ? "OpenAI does not accept your key. Fix the key, then retry."
-                    : error.localizedDescription
-            }
+            report(error, visibly: activeNutID == nut.id)
         }
+    }
+
+    func report(_ error: Error, visibly: Bool = true) {
+        let rejected = Self.isRejection(error)
+        if rejected { setKeyState(.rejected) }
+        guard visibly else { return }
+        errorMessage = rejected
+            ? "OpenAI does not accept your key. Fix the key, then retry."
+            : error.localizedDescription
     }
 
     func validateNewName(_ raw: String) -> String? {

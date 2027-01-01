@@ -222,7 +222,7 @@ struct SettingsSheet: View {
                                     .foregroundStyle(WalnutTheme.inkMuted)
                             }
 
-                            Text("Messages, photos, and workspace context for the active Nut are sent to https://api.openai.com/v1 using your personal API key. Your key stays in this iPhone’s Keychain and never travels in .nut files.")
+                            Text("Messages, voice, photos, and workspace context for the active Nut are sent to https://api.openai.com/v1 using your personal API key. Your key stays in this iPhone’s Keychain and never travels in .nut files.")
                                 .font(.footnote)
                                 .foregroundStyle(WalnutTheme.inkMuted)
                         }

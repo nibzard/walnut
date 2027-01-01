@@ -63,4 +63,10 @@ check bad-key Trust/testRejectedKeyOffersFix
 fresh
 sqlite3 "$(support)/Nuts/Gizmo.nut" "INSERT INTO _providers(name,url) VALUES('','http://127.0.0.1:38720'); INSERT OR REPLACE INTO _config(k,v) VALUES('model','/gpt-6.2-sol'),('route','0'),('luna_review','0');"
 check chat Chat Swipe Trust/testExportResultIsVisible
+xcrun simctl privacy "$udid" grant microphone "$bundle"
+xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -target arm64-apple-ios26.0-simulator \
+    -framework Foundation -framework AVFAudio "$here/speech.m" -o "$out/speech.dylib"
+say -o "$out/speech.wav" --data-format=LEF32@48000 "Remember that I sort bakery receipts under groceries."
+export TEST_RUNNER_WALNUT_SPEECH=$out/speech.wav TEST_RUNNER_WALNUT_SPEECH_LIBRARY=$out/speech.dylib
+check voice Voice VoiceDrop
 exit "$failed"

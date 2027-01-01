@@ -3,8 +3,11 @@ import XCTest
 class WalnutCase: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "fyi.aor.walnut")
 
+    var environment: [String: String] { [:] }
+
     override func setUp() {
         continueAfterFailure = false
+        app.launchEnvironment = environment
         app.launch()
     }
 
