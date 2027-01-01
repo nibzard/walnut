@@ -132,6 +132,55 @@ struct NutAppearance: Equatable, Sendable {
     }
 }
 
+struct HatchCreature: View {
+    let appearance: NutAppearance
+    let restingMood: CreatureMood
+    let size: CGFloat
+    var showLimbs = true
+    var isCurrent = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var taps = 0
+
+    private var mood: CreatureMood {
+        switch taps {
+        case 0: restingMood
+        case 1: .ready
+        case 2: .curious
+        case 3...5: .happy
+        case 6...7: .puzzled
+        default: .resting
+        }
+    }
+
+    var body: some View {
+        let knockedOut = taps == 8
+        Button {
+            taps = knockedOut ? 0 : taps + 1
+        } label: {
+            WalnutCreatureView(
+                appearance: appearance, mood: mood, size: size, showLimbs: showLimbs,
+                animated: isCurrent && !knockedOut, bounceCount: taps,
+                crossedEyes: knockedOut, sproutScale: taps >= 3 && !knockedOut ? 1.22 : 1
+            )
+            .rotationEffect(.degrees(knockedOut && !reduceMotion ? 75 : 0))
+            .animation(reduceMotion ? nil : .bouncy, value: knockedOut)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Pet the Nut")
+        .accessibilityValue(knockedOut ? "Playing dead" : mood.accessibilityDescription)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps) { _, count in count > 0 }
+        .onChange(of: isCurrent) { _, active in if !active { taps = 0 } }
+        .task(id: taps) {
+            guard taps > 0 else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            taps = 0
+        }
+    }
+}
+
 struct WalnutCreatureView: View {
     let appearance: NutAppearance
     let mood: CreatureMood
@@ -139,6 +188,8 @@ struct WalnutCreatureView: View {
     var showLimbs: Bool = true
     var animated: Bool = true
     var bounceCount: Int = 0
+    var crossedEyes = false
+    var sproutScale: CGFloat = 1
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tapScale: CGFloat = 1.0
@@ -337,6 +388,7 @@ struct WalnutCreatureView: View {
     private func drawSprout(in context: GraphicsContext, sway: Double, breath: Double) {
         var sproutContext = context
         sproutContext.translateBy(x: 118, y: 54)
+        sproutContext.scaleBy(x: sproutScale, y: sproutScale)
         sproutContext.rotate(by: .degrees(sway * 5.0 + breath * 2.0))
         sproutContext.translateBy(x: -118, y: -54)
 
@@ -622,6 +674,15 @@ struct WalnutCreatureView: View {
 
         let eyeCenters = [CGPoint(x: 120, y: 132), CGPoint(x: 165, y: 132)]
         for center in eyeCenters {
+            if crossedEyes {
+                var cross = Path()
+                for offset: CGFloat in [-8, 8] {
+                    cross.move(to: CGPoint(x: center.x - 8, y: center.y + offset))
+                    cross.addLine(to: CGPoint(x: center.x + 8, y: center.y - offset))
+                }
+                context.stroke(cross, with: .color(faceInk), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                continue
+            }
             if mood == .happy && blink < 0.2 {
                 var happyArc = Path()
                 happyArc.move(to: CGPoint(x: center.x - 10, y: center.y + 3))

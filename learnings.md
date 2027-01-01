@@ -353,3 +353,6 @@ known defects and questions.
 - An unstructured `Task` does not stop with the task that started it. A
   cancelled recording looked like a finished one until the upload stopped
   with an error.
+- Test the current Nut and a different Nut from the collection. Selecting
+  the current Nut does not change its ID, so a test that only switches
+  Nuts can miss a stuck page.

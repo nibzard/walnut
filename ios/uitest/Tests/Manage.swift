@@ -1,16 +1,37 @@
 import XCTest
 
-final class Manage: WalnutCase {
-    private func row(_ name: String) -> XCUIElement {
+private extension WalnutCase {
+    func row(_ name: String) -> XCUIElement {
         app.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
     }
+}
 
+final class Manage: WalnutCase {
     private func replace(_ field: XCUIElement, with new: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         let old = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 2))
         field.typeText(new)
+    }
+
+    func testArchiveSurvivesRelaunch() {
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        app.navigationBars.buttons["Chats"].tap()
+        let summer = row("Summer plans")
+        XCTAssertTrue(summer.waitForExistence(timeout: 5))
+        summer.swipeRight()
+        XCTAssertTrue(text("Archived").waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        app.navigationBars.buttons["Chats"].tap()
+        let header = text("Archived")
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(summer.frame.minY, header.frame.maxY)
+        summer.swipeRight()
+        XCTAssertTrue(header.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(summer.exists)
     }
 
     func testRenameAndDeleteChat() {
@@ -73,5 +94,42 @@ final class Manage: WalnutCase {
         sleep(1)
         XCTAssertFalse(app.buttons["Jump to the newest message"].exists)
         shoot("next-message")
+    }
+}
+
+final class RetryHistory: WalnutCase {
+    func testRetryEarlierMessage() {
+        XCTAssertTrue(text("Answer 60").waitForExistence(timeout: 20))
+        let earlier = text("Question 59 about the garden")
+        for _ in 0..<6 where !earlier.isHittable {
+            swipePage(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.68))
+        }
+        XCTAssertTrue(earlier.isHittable)
+        earlier.press(forDuration: 0.8)
+        app.buttons["Retry message"].tap()
+        waitForReply()
+        XCTAssertTrue(text("Hi! I can").waitForExistence(timeout: 5))
+        XCTAssertTrue(earlier.exists)
+        XCTAssertFalse(text("Answer 60").exists)
+        earlier.press(forDuration: 0.8)
+        app.buttons["Edit message"].tap()
+        let editor = app.textViews["edit-message"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "Question 59 about the garden")
+        XCTAssertFalse(app.buttons["Send"].isEnabled)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+        earlier.press(forDuration: 0.8)
+        app.buttons["Edit message"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.typeText(" in spring")
+        app.buttons["Send"].tap()
+        waitForReply()
+        XCTAssertTrue(text("in spring").exists)
+        app.navigationBars.buttons["Chats"].tap()
+        XCTAssertTrue(row("Edited ·").waitForExistence(timeout: 5))
+        XCTAssertTrue(row("Retry · Question 59").exists)
+        row("Question -199").tap()
+        XCTAssertTrue(text("Answer 60").waitForExistence(timeout: 5))
     }
 }

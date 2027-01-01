@@ -9,13 +9,35 @@ use std::path::Path;
 #[derive(deser::Deserialize)]
 #[deser(tag = "op", rename_all = "snake_case")]
 enum Change {
-    RenameChat { chat: String, title: String },
-    DeleteChat { chat: String },
-    EndTurn { chat: String },
-    EditFact { fact: String, text: String },
-    ForgetFact { fact: String },
-    SetAppearance { value: String },
-    Separate { name: String },
+    RenameChat {
+        chat: String,
+        title: String,
+    },
+    DeleteChat {
+        chat: String,
+    },
+    RetryMessage {
+        chat: String,
+        message: String,
+        target: String,
+        text: Option<String>,
+    },
+    EndTurn {
+        chat: String,
+    },
+    EditFact {
+        fact: String,
+        text: String,
+    },
+    ForgetFact {
+        fact: String,
+    },
+    SetAppearance {
+        value: String,
+    },
+    Separate {
+        name: String,
+    },
 }
 
 pub const TITLE: &str = "chat_title:";
@@ -40,6 +62,12 @@ pub fn edit_nut(path: &Path, edit: &str) -> Result<()> {
             }
         }
         Change::DeleteChat { chat } => delete_chat(&mut db, &chat)?,
+        Change::RetryMessage {
+            chat,
+            message,
+            target,
+            text,
+        } => retry_message(&mut db, &chat, message.parse()?, &target, text.as_deref())?,
         Change::EndTurn { chat } => end_turn(&mut db, &chat)?,
         Change::EditFact { fact, text } => {
             let text = text.trim();
@@ -113,6 +141,62 @@ pub(crate) fn end_turn(db: &mut Connection, chat: &str) -> Result<()> {
         runtime::finish_in(db, chat, turn, "Stopped.")?;
     }
     db.execute_batch("COMMIT")?;
+    Ok(())
+}
+
+fn retry_message(
+    db: &mut Connection,
+    chat: &str,
+    message: i64,
+    target: &str,
+    text: Option<&str>,
+) -> Result<()> {
+    let tx = db.immediate()?;
+    idle(&tx, chat)?;
+    if !runtime::is_chat(chat)
+        || !target.starts_with("pocket-")
+        || target.trim() != target
+        || tx.scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM _log WHERE session=?)",
+            [target],
+        )?
+    {
+        return Err("choose a new chat for the retry".into());
+    }
+    let request: Option<i64> = tx.scalar(
+        "SELECT max(id) FROM _log WHERE session=?1 AND id<=?2 AND kind IN ('user','clarification')
+         AND turn=(SELECT turn FROM _log WHERE session=?1 AND id=?2 AND kind IN ('user','clarification','question','end'))",
+        params![chat, message],
+    )?;
+    let request = request.ok_or("this message is no longer available")?;
+    let text = text.map(str::trim);
+    if text.is_some() && (request != message || text == Some("")) {
+        return Err("edit a message you sent and include some text".into());
+    }
+    tx.execute(
+        include_str!("../sql/retry-message.sql"),
+        params![chat, request, text],
+    )?;
+    tx.execute(
+        "INSERT INTO _log(id,session,turn,kind,body,at)
+         SELECT id,?1,turn,kind,body,at FROM temp._retry ORDER BY id",
+        [target],
+    )?;
+    tx.execute(
+        "INSERT INTO _artifacts(session,turn_id,name,format,content,digest,source_url)
+         SELECT ?1,r.id,a.name,a.format,a.content,a.digest,a.source_url
+         FROM temp._retry r JOIN _artifacts a ON a.turn_id=r.original
+         WHERE r.kind='user' AND lower(a.format) IN ('jpg','jpeg','png','webp','gif') ORDER BY a.id",
+        [target],
+    )?;
+    let label = if text.is_some() { "Edited" } else { "Retry" };
+    tx.execute(
+        "INSERT INTO _config(k,v) SELECT ?1,?3||' · '||substr(json_extract(body,'$'),1,71)
+         FROM temp._retry WHERE original=?2",
+        params![format!("{TITLE}{target}"), request, label],
+    )?;
+    tx.execute_batch("DROP TABLE temp._retry")?;
+    tx.commit()?;
     Ok(())
 }
 
