@@ -131,16 +131,22 @@ struct TickRow: View {
 }
 
 struct CalculatorView: View {
+    private static var shown: [String: (value: Int64, rows: [CalculatorRow])] = [:]
+
     let path: String
     let calculator: ReplyCalculator
+    private let key: String
     @State private var value: Int64
-    @State private var rows: [CalculatorRow] = []
+    @State private var rows: [CalculatorRow]
     @State private var problem: String?
 
-    init(path: String, calculator: ReplyCalculator) {
+    init(path: String, message: Int64, calculator: ReplyCalculator) {
         self.path = path
         self.calculator = calculator
-        _value = State(initialValue: calculator.value)
+        key = "\(path):\(message)"
+        let last = Self.shown[key]
+        _value = State(initialValue: last?.value ?? calculator.value)
+        _rows = State(initialValue: last?.rows ?? [])
     }
 
     private var title: String {
@@ -188,6 +194,7 @@ struct CalculatorView: View {
             case .success(let values):
                 rows = values
                 problem = nil
+                Self.shown[key] = (value, values)
             case .failure(let error):
                 rows = []
                 problem = error.localizedDescription

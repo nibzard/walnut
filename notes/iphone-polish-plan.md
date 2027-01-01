@@ -453,6 +453,18 @@ and [the scroll tests](../ios/uitest/Tests/Scroll.swift) cover the first:
   rule that reads the last message can see the earlier one. After a reply,
   the chat then showed the wrong place for 0.3 seconds.
 
+A calculator card showed three more. The same scroll log found them, and
+[the reply tests](../ios/uitest/Tests/Reply.swift) cover the first two:
+
+- Read the Nut from the store, not from a copy that a parent view passes.
+  When a reply ended, the page saw the old copy for one pass. The reply
+  was gone from the chat, and a long chat dropped by 172 points.
+- Keep what a card shows outside the card. The lazy stack makes the card
+  again when its turn stops being the newest. The card then lost the
+  selected number and its rows, and changed height.
+- Do not call `scrollTo` when the whole chat fits on the screen. iOS moves
+  the chat down by the top margin, which is 116 points, and a tap misses.
+
 ## Sources
 
 Apple:

@@ -29,6 +29,7 @@ private struct ScrollState: Equatable {
     let offset: CGFloat
     let contentHeight: CGFloat
     let bottomInset: CGFloat
+    let fits: Bool
 
     func movedUp(from old: ScrollState) -> Bool {
         old.offset - offset > max(0, old.contentHeight - contentHeight) + 1
@@ -37,7 +38,7 @@ private struct ScrollState: Equatable {
 
 struct NutPage: View {
     @ObservedObject var store: NutStore
-    let nut: NutRecord
+    let opened: NutRecord
     let insets: EdgeInsets
     let height: CGFloat
     let isCurrent: Bool
@@ -59,6 +60,7 @@ struct NutPage: View {
     @State private var hasNewReply = false
     @State private var isCoasting = false
     @State private var jumpTask: Task<Void, Never>?
+    @State private var fits = true
     @State private var turnHeight: CGFloat = 0
     @State private var selecting: NutMessage?
     @State private var editing: NutMessage?
@@ -66,6 +68,7 @@ struct NutPage: View {
     private let bottomID = "chat-bottom"
     private let turnID = "chat-turn"
 
+    private var nut: NutRecord { store.nuts.first { $0.id == opened.id } ?? opened }
     private var isThinking: Bool { store.sending?.belongs(to: nut) == true }
     private var showsJump: Bool { isAwayFromBottom && !isJumping && !follows }
     private var failures: [OutgoingMessage] { store.failed.filter { $0.belongs(to: nut) } }
@@ -210,9 +213,11 @@ struct NutPage: View {
                     isAway: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY > 90,
                     offset: geometry.contentOffset.y.rounded(),
                     contentHeight: geometry.contentSize.height,
-                    bottomInset: geometry.contentInsets.bottom
+                    bottomInset: geometry.contentInsets.bottom,
+                    fits: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom <= geometry.visibleRect.height
                 )
             } action: { old, new in
+                if fits != new.fits { fits = new.fits }
                 if isAwayFromBottom != new.isAway { isAwayFromBottom = new.isAway }
                 if !new.isAway, hasNewReply { hasNewReply = false }
                 if follows, !isJumping, new.isAway, new.movedUp(from: old) { follows = false }
@@ -221,7 +226,7 @@ struct NutPage: View {
                 if isThinking, turnHeight > room, new.contentHeight > old.contentHeight {
                     follows = false
                     proxy.scrollTo(turnID, anchor: .top)
-                } else if !isJumping {
+                } else if !isJumping, !new.fits {
                     proxy.scrollTo(bottomID, anchor: .bottom)
                 }
             }
@@ -304,10 +309,17 @@ struct NutPage: View {
                 try? await Task.sleep(for: .milliseconds(40))
                 guard !Task.isCancelled, !isDragging else { return }
                 follows = false
-                let fits = turnHeight <= room
-                proxy.scrollTo(fits ? bottomID : turnID, anchor: fits ? .bottom : .top)
+                if turnHeight > room {
+                    proxy.scrollTo(turnID, anchor: .top)
+                } else {
+                    scrollToBottom(proxy)
+                }
             }
         }
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        if !fits { proxy.scrollTo(bottomID, anchor: .bottom) }
     }
 
     private func jump(_ proxy: ScrollViewProxy) {
@@ -323,11 +335,11 @@ struct NutPage: View {
             guard !Task.isCancelled else { return }
             isStopping = false
             withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.9)) {
-                proxy.scrollTo(bottomID, anchor: .bottom)
+                scrollToBottom(proxy)
             }
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 20 : 450))
             for step in 0..<60 where isJumping && !Task.isCancelled && (step < 3 || isCoasting || isAwayFromBottom) {
-                proxy.scrollTo(bottomID, anchor: .bottom)
+                scrollToBottom(proxy)
                 try? await Task.sleep(for: .milliseconds(30))
             }
             guard !Task.isCancelled else { return }
@@ -466,7 +478,7 @@ struct NutPage: View {
                     }
                 }
                 if let calculator = message.layout?.calculator {
-                    CalculatorView(path: nut.url.path, calculator: calculator)
+                    CalculatorView(path: nut.url.path, message: message.id, calculator: calculator)
                 }
                 if let view = message.view {
                     ReplyView(path: nut.url.path, view: view, canSay: store.sending == nil && store.hasAPIKey) {
