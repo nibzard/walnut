@@ -320,3 +320,9 @@ known defects and questions.
   [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
 - XCUITest waits for an app to be idle before it taps. A plain test
   cannot find a bug that occurs only while a list moves.
+- Use a fixed rule when a request has one correct result, and a decision
+  model when it needs judgment. Show the text first, so that a slow
+  decision cannot delay it. See
+  [reply layout](notes/iphone.md#reply-layout-2027-01-01).
+- Run a failed interface test alone on fresh data, then on a build without
+  the change. An earlier test can leave messages that break the next test.

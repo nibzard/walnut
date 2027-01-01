@@ -544,3 +544,49 @@ unsafe extern "C" fn walnut_progress_free(handle: *mut Progress) {
 unsafe extern "C" fn walnut_progress_activity(handle: *const Progress) -> *mut c_char {
     into_c_string(unsafe { &*handle }.activity())
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn walnut_progress_photos(handle: *const Progress) -> *mut c_char {
+    into_c_string(&unsafe { &*handle }.photos())
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn walnut_calculate(
+    path: *const c_char,
+    skill: *const c_char,
+    value: i64,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    for slot in [json_out, error_out] {
+        if !slot.is_null() {
+            unsafe {
+                *slot = std::ptr::null_mut();
+            }
+        }
+    }
+    if json_out.is_null() {
+        unsafe { set_out(error_out, "missing output buffer") };
+        return -3;
+    }
+    let (Some(path), Some(skill)) = (unsafe { read_path(path) }, unsafe { read_str(skill) }) else {
+        unsafe { set_out(error_out, "invalid argument") };
+        return -3;
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        walnut::calculate_nut(path, skill, value)
+    })) {
+        Ok(Ok(json)) => {
+            unsafe { set_out(json_out, &json) };
+            0
+        }
+        Ok(Err(error)) => {
+            unsafe { set_out(error_out, &error.to_string()) };
+            -1
+        }
+        Err(payload) => {
+            unsafe { set_out(error_out, &format!("panic: {}", panic_text(payload))) };
+            -2
+        }
+    }
+}

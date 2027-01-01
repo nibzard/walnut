@@ -42,7 +42,7 @@ fn question(db: &Connection, key: &str, spec: &str, mode: &str) -> Result<String
 }
 
 fn questions(db: &Connection, mode: &str, args: &str) -> Result<String> {
-    if matches!(mode, "route" | "review" | "recheck")
+    if matches!(mode, "route" | "review" | "recheck" | "layout")
         || mode.starts_with("progress-")
         || mode.starts_with("direct-")
     {
@@ -267,6 +267,8 @@ impl Call<'_> {
         }
         let limits = if self.mode.starts_with("direct-") {
             (8, 1)
+        } else if self.mode == "layout" {
+            (3, 1)
         } else {
             model::limits("/decisions")
         };

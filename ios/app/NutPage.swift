@@ -234,6 +234,9 @@ struct NutPage: View {
             .onChange(of: store.sending?.id) { _, _ in
                 if isThinking { jump(proxy) }
             }
+            .onChange(of: store.partialPhotos) { _, photos in
+                if isThinking, !photos.isEmpty, follows || isJumping { jump(proxy) }
+            }
             .onAppear {
                 follows = true
                 isJumping = false
@@ -323,8 +326,15 @@ struct NutPage: View {
             }
             if isThinking, let sending = store.sending {
                 outgoing(sending)
-                if !store.partialReply.isEmpty {
-                    ChatTextView(text: store.partialReply)
+                if !store.partialPhotos.isEmpty || !store.partialReply.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !store.partialPhotos.isEmpty {
+                            ReplyPhotosView(store: store, nut: nut, photos: store.partialPhotos)
+                        }
+                        if !store.partialReply.isEmpty {
+                            ChatTextView(text: store.partialReply)
+                        }
+                    }
                 }
             }
         }
@@ -405,7 +415,15 @@ struct NutPage: View {
             }
             .contextMenu { menu(for: message) }
         } else {
-            ChatTextView(text: message.text)
+            VStack(alignment: .leading, spacing: 14) {
+                if let photos = message.layout?.photos, !photos.isEmpty {
+                    ReplyPhotosView(store: store, nut: nut, photos: photos)
+                }
+                ChatTextView(
+                    text: message.text,
+                    checklists: message.layout?.checklists ?? [],
+                    tickKey: NutStore.tickKey(nut: nut.id, message: message.id)
+                )
                 .contentShape(Rectangle())
                 .contextMenu {
                     menu(for: message)
@@ -415,6 +433,10 @@ struct NutPage: View {
                         .padding(18)
                         .frame(width: 320, alignment: .leading)
                 }
+                if let calculator = message.layout?.calculator {
+                    CalculatorView(path: nut.url.path, calculator: calculator)
+                }
+            }
         }
     }
 

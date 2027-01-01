@@ -128,6 +128,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var failed: [OutgoingMessage] = []
     @Published private(set) var activity = ""
     @Published private(set) var partialReply = ""
+    @Published private(set) var partialPhotos: [ReplyPhoto] = []
     @Published private(set) var stopping = false
     private var progress: ChatProgress?
     var sendingNutID: String? { sending?.nut.id }
@@ -153,6 +154,7 @@ final class NutStore: ObservableObject {
         static let activeNutID = "walnut.activeNutID"
         static let collectionTitle = "walnut.collectionTitle"
         static let draftPrefix = "walnut.draft."
+        static let tickPrefix = "walnut.tick."
         static let cachedModels = "walnut.cachedModels"
         static let keyState = "walnut.keyState"
         static let tints = "walnut.tints"
@@ -494,6 +496,14 @@ final class NutStore: ObservableObject {
         pendingPhotosByNut[nutID] = nil
     }
 
+    static func tickKey(nut: String, message: Int64) -> String {
+        "\(Keys.tickPrefix)\(nut).\(message)"
+    }
+
+    func loadedArtifactImage(for nut: NutRecord, artifactID: Int64) -> UIImage? {
+        artifactImageCache["\(nut.id):\(artifactID)"]
+    }
+
     func loadArtifactImage(for nut: NutRecord, artifactID: Int64) async -> UIImage? {
         let cacheKey = "\(nut.id):\(artifactID)"
         if let cached = artifactImageCache[cacheKey] {
@@ -559,6 +569,8 @@ final class NutStore: ObservableObject {
                 if activity != label { activity = label }
                 let value = live.text
                 if partialReply != value { partialReply = value }
+                let shown = live.photos
+                if partialPhotos != shown { partialPhotos = shown }
                 try? await Task.sleep(nanoseconds: 65_000_000)
             }
         }
@@ -592,6 +604,7 @@ final class NutStore: ObservableObject {
         progress = nil
         stopping = false
         partialReply = ""
+        partialPhotos = []
         activity = ""
         switch result {
         case .success(let reply):
@@ -746,6 +759,9 @@ final class NutStore: ObservableObject {
             }
         }
         setDraft("", for: nut.id)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("\(Keys.tickPrefix)\(nut.id).") {
+            defaults.removeObject(forKey: key)
+        }
         clearPendingPhotos(for: nut.id)
         failed.removeAll { $0.nut.id == nut.id }
         sessionOverrides.removeValue(forKey: nut.id)

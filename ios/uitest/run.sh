@@ -62,7 +62,7 @@ fresh
 check bad-key Trust/testRejectedKeyOffersFix
 fresh
 connect() {
-    sqlite3 "$(support)/Nuts/Gizmo.nut" "INSERT INTO _providers(name,url) VALUES('','http://127.0.0.1:38720'); INSERT OR REPLACE INTO _config(k,v) VALUES('model','/gpt-6.2-sol'),('route','0'),('luna_review','0');"
+    sqlite3 "$(support)/Nuts/Gizmo.nut" "INSERT INTO _providers(name,url) VALUES('','http://127.0.0.1:38720'); INSERT OR REPLACE INTO _config(k,v) VALUES('model','/gpt-6.2-sol'),('luna','/gpt-6-luna'),('route','0'),('luna_review','0');"
 }
 
 connect
@@ -73,4 +73,8 @@ for group in Scroll Manage OpenFile; do
     sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/seed.sql"
     check "$group" "$group"
 done
+fresh
+connect
+sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/recipes.sql"
+check reply Reply
 exit "$failed"

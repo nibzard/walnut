@@ -117,3 +117,36 @@ These measurements include the test provider. They do not measure model
 latency or accuracy. The physical iPhone passed the app self-check for
 persistence, delivery and export. Will a live model reuse the existing
 field when the user gives it a different name?
+
+## Reply layout, 2027-01-01
+
+A reply on the phone can hold a photo, a checklist and a size control. The
+phone draws them with native controls. The `layout` journal row stores
+record references only.
+
+A fixed rule selects the photo, because a request to see a picture has one
+correct answer. Luna decides only whether a list is a checklist. If Luna
+fails or takes more than three seconds, the user gets the plain reply.
+
+Verified with the live models on a copy of a real Nut:
+
+- "Show basque recipe" showed the photo after 1.0 s, the first words after
+  2.6 s and the checklist after 3.7 s.
+- "Where is pic" and "Show it" showed the photo of the last recipe. A
+  question about an ingredient did not.
+- Luna scored 18 lists. Each list of ingredients, supplies or tasks scored
+  0.99 or more. Each list of facts, options or saved records scored 0.
+  The wording "gather, buy, pack, measure or do" made the difference.
+  A stricter wording scored real ingredients at 0.11 and 0.23.
+
+Simulator tests passed for the photo, the checklist, ticks after a
+relaunch, and the size control. No test ran on a physical phone.
+
+Run `python3 smoke/cases/pocket-reply/check.py target/debug/pocket.so` to
+check the rules with a local model server.
+
+Open questions:
+
+- Can a collection open from a reply?
+- Should a user be able to keep or change a layout for one collection?
+- Is a threshold of 0.5 correct for languages other than English?

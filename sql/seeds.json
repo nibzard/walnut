@@ -279,6 +279,11 @@
       true
     ],
     [
+      "luna_layout",
+      "1",
+      true
+    ],
+    [
       "luna_workers",
       "12",
       true

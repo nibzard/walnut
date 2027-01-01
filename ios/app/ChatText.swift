@@ -76,6 +76,24 @@ enum ChatBlock: Equatable {
         return result
     }
 
+    static func tickable(in blocks: [ChatBlock], lists: [Int]) -> Set<Int> {
+        var result: Set<Int> = []
+        var list = -1
+        var isOpen = false
+        for (index, block) in blocks.enumerated() {
+            guard case .item(let marker, _, _) = block, ["•", "☐", "☑"].contains(marker) else {
+                isOpen = false
+                continue
+            }
+            if !isOpen {
+                list += 1
+                isOpen = true
+            }
+            if marker != "•" || lists.contains(list) { result.insert(index) }
+        }
+        return result
+    }
+
     private static func heading(_ line: String) -> ChatBlock? {
         let level = line.prefix { $0 == "#" }.count
         guard (1...6).contains(level), line.dropFirst(level).first == " " else { return nil }
@@ -112,17 +130,29 @@ enum ChatBlock: Equatable {
 
 struct ChatTextView: View {
     let text: String
+    var checklists: [Int] = []
+    var tickKey: String?
 
     var body: some View {
         let blocks = ChatBlock.parse(text)
+        let tickable = tickKey == nil ? [] : ChatBlock.tickable(in: blocks, lists: checklists)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                view(for: block)
+                row(block, index: index, isTickable: tickable.contains(index))
                     .padding(.top, index == 0 ? 0 : spacing(before: block, after: blocks[index - 1]))
             }
         }
         .foregroundStyle(WalnutTheme.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func row(_ block: ChatBlock, index: Int, isTickable: Bool) -> some View {
+        if isTickable, let tickKey, case .item(let marker, let depth, let text) = block {
+            TickRow(text: text, depth: depth, key: "\(tickKey).\(index)", startsTicked: marker == "☑")
+        } else {
+            view(for: block)
+        }
     }
 
     private func spacing(before block: ChatBlock, after previous: ChatBlock) -> CGFloat {

@@ -15,6 +15,7 @@ use std::{
 pub struct ChatProgress {
     text: Mutex<String>,
     activity: Mutex<&'static str>,
+    photos: Mutex<String>,
     stopped: AtomicBool,
 }
 
@@ -40,6 +41,10 @@ impl ChatProgress {
 
     pub fn activity(&self) -> &'static str {
         *lock(&self.activity)
+    }
+
+    pub fn photos(&self) -> String {
+        lock(&self.photos).clone()
     }
 
     pub fn stop(&self) {
@@ -106,6 +111,14 @@ pub(crate) fn activity(label: &'static str) {
         if let Some(progress) = active {
             *lock(&progress.activity) = label;
             lock(&progress.text).clear();
+        }
+    });
+}
+
+pub(crate) fn photos(list: String) {
+    ACTIVE.with_borrow(|active| {
+        if let Some(progress) = active {
+            *lock(&progress.photos) = list;
         }
     });
 }
