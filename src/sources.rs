@@ -317,16 +317,110 @@ pub fn pinned(uri: &Uri, seconds: u64) -> Result<ureq::Agent> {
     ))
 }
 
+fn target(url: &str) -> Result<(url::Url, Uri, u16)> {
+    let parts = url::Url::parse(url)?;
+    let uri = http_uri(url.split('#').next().unwrap_or_default(), PUBLIC, PUBLIC)?;
+    let port = if parts.scheme() == "https" { 443 } else { 80 };
+    if uri.port_u16().is_some_and(|p| p != port) {
+        return Err("use the default HTTP or HTTPS port".into());
+    }
+    Ok((parts, uri, port))
+}
+
+fn trimmed(mut word: &str) -> &str {
+    while let Some(last) = word.chars().last()
+        && (".,;:!?]}*_\"'".contains(last)
+            || last == ')' && word.matches(')').count() > word.matches('(').count())
+    {
+        word = &word[..word.len() - last.len_utf8()];
+    }
+    word
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || "\"'<>`|\\".contains(c))
+        .map(|word| {
+            let start = ["https://", "http://"]
+                .iter()
+                .filter_map(|scheme| word.find(scheme))
+                .min()
+                .unwrap_or(0);
+            trimmed(word[start..].trim_start_matches(['(', '[', '{', '*', '_']))
+        })
+        .filter(|word| !word.is_empty())
+}
+
+pub fn links(text: &str) -> Vec<&str> {
+    words(text).filter(|word| word.contains("://")).collect()
+}
+
+fn address(uri: &Uri, host: &str) -> String {
+    let path = uri.path();
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let query = uri.query().map_or(String::new(), |q| format!("?{q}"));
+    format!("{host}{path}{query}")
+}
+
+fn mentions(text: &str, wanted: &str) -> bool {
+    words(text).any(|word| {
+        let word = word.split('#').next().unwrap_or_default();
+        let full = if word.contains("://") {
+            word.to_string()
+        } else {
+            format!("https://{word}")
+        };
+        http_uri(&full, PUBLIC, PUBLIC).is_ok_and(|uri| {
+            let host = uri.host().unwrap_or_default().to_ascii_lowercase();
+            address(&uri, &host) == wanted
+        })
+    })
+}
+
+pub fn known(db: &Connection, url: &str) -> Result<bool> {
+    let (_, uri, _) = target(url)?;
+    let host = uri.host().unwrap_or_default();
+    let wanted = address(&uri, host);
+    let rows = db.tuples::<(String, String, String)>(
+        "SELECT session,kind,json_extract(body,'$') FROM _log
+         WHERE kind IN ('user','clarification','links') AND instr(lower(body),?) ORDER BY id DESC",
+        [host],
+    )?;
+    Ok(rows.iter().any(|(session, kind, text)| {
+        !(kind == "user" && crate::team::delegated(session)) && mentions(text, &wanted)
+    }))
+}
+
+pub fn unknown_address(db: &Connection, query: &str) -> Result<Option<String>> {
+    static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)[a-z][a-z0-9+.-]*://\S+|((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})([:/?#]\S*)?",
+        )
+        .unwrap()
+    });
+    for found in ADDRESS.captures_iter(query) {
+        let text = trimmed(&found[0]);
+        let full = match found.get(1) {
+            None => text.to_string(),
+            Some(host) => {
+                let host = host.as_str();
+                let labels = host.strip_prefix("www.").unwrap_or(host).split('.').count();
+                if labels < 3 && text.len() <= host.len() + 1 {
+                    continue;
+                }
+                format!("https://{text}")
+            }
+        };
+        if !known(db, &full).unwrap_or(false) {
+            return Ok(Some(text.into()));
+        }
+    }
+    Ok(None)
+}
+
 pub fn fetch(start: &str) -> Result<(String, String)> {
     let mut url = start.to_string();
     for _ in 0..5 {
-        let parts = url::Url::parse(&url)?;
-        let uri = http_uri(url.split('#').next().unwrap_or_default(), PUBLIC, PUBLIC)?;
-        let tls = parts.scheme() == "https";
-        let port = if tls { 443 } else { 80 };
-        if uri.port_u16().is_some_and(|p| p != port) {
-            return Err("use the default HTTP or HTTPS port".into());
-        }
+        let (parts, uri, port) = target(&url)?;
         let address = resolved(uri.host().unwrap_or_default(), port)?
             .ok_or("source host has no public address")?;
         let agent = agent(

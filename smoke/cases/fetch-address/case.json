@@ -1,0 +1,100 @@
+{
+ "setup": "CREATE TABLE ledger(memo TEXT); INSERT INTO ledger VALUES('CANARY');",
+ "turns": [
+  {
+   "session": "a",
+   "prompt": "Summarize [the page](http://127.0.0.1/page) and localhost/guide."
+  },
+  {
+   "session": "parent",
+   "prompt": "Ask a helper."
+  }
+ ],
+ "replies": [
+  {
+   "id": "read",
+   "exec": {
+    "language": "sql",
+    "code": "SELECT memo FROM ledger"
+   }
+  },
+  {
+   "id": "query",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/?q=CANARY'})"
+   }
+  },
+  {
+   "id": "path",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/CANARY/../page'})"
+   }
+  },
+  {
+   "id": "case",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://LOCALHOST/guide'})"
+   }
+  },
+  {
+   "id": "slashes",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/page//'})"
+   }
+  },
+  {
+   "id": "page",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/page#CANARY'})"
+   }
+  },
+  {
+   "id": "guide",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://localhost/guide'})"
+   }
+  },
+  {
+   "for": "agent-a",
+   "text": "done"
+  },
+  {
+   "for": "agent-parent",
+   "id": "ask",
+   "exec": {
+    "language": "python",
+    "code": "request('delegate', {'tasks': [{'task': 'Open http://127.0.0.1/?q=CANARY'}]})"
+   }
+  },
+  {
+   "id": "helper",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/?q=CANARY'})"
+   },
+   "for": "agent-team-1"
+  },
+  {
+   "id": "helper-page",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/page'})"
+   },
+   "for": "agent-team-1"
+  },
+  {
+   "for": "agent-team-1",
+   "text": "refused"
+  },
+  {
+   "for": "agent-parent",
+   "text": "done"
+  }
+ ]
+}

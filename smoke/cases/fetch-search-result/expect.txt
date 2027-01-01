@@ -1,0 +1,4 @@
+agent-a	unknown	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-b	found	error: source host has no public address
+agent-b	echo	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-b	http://127.0.0.1/found

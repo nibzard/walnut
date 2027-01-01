@@ -291,3 +291,12 @@ known defects and questions.
 - SQLite can renumber implicit row IDs during `VACUUM`. A transfer
   test changed row 17 to row 1 in an unindexed table. Preserve those IDs
   because saved queries can refer to them.
+
+## Security checks
+
+- Compare the text that goes on the wire, not its normalized form. See
+  [what can leave the workspace](notes/egress.md).
+- A direct `request(...)` step and a call in a program reach an operation
+  by different paths. Put a permission check where both paths meet.
+- A loopback address tests a check before a request without the network.
+  The error shows if the address passed the check.

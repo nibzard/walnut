@@ -1,0 +1,10 @@
+agent-a	read	memo
+CANARY
+agent-a	query	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-a	path	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-a	case	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-a	slashes	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-a	page	error: source host has no public address
+agent-a	guide	error: source host has no public address
+agent-team-1	helper	error: this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address
+agent-team-1	helper-page	error: source host has no public address
