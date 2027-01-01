@@ -1037,8 +1037,8 @@ fn keep_base(source: &Path, copy: &Path) -> Result<bool> {
     )?;
     let id: String = tx.scalar("SELECT id FROM _nut_shares ORDER BY seq DESC LIMIT 1", [])?;
     copy.execute(
-        "INSERT OR IGNORE INTO _nut_shares(id,base) VALUES(?,x'00')",
-        [id],
+        "INSERT INTO _nut_shares(id,base) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET base=excluded.base",
+        rusqlite::params![id, bytes],
     )?;
     for db in [&*tx, &copy] {
         db.execute(

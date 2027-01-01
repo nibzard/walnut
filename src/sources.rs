@@ -475,7 +475,7 @@ pub fn unknown_address(db: &Connection, query: &str) -> Result<Option<String>> {
     static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
             r"(?i)[a-z][a-z0-9+.-]*://\S+",
-            r"|(?:\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|\[[0-9a-f:.]*:[0-9a-f:.]+\])(?:[:/?#]\S*)?",
+            r"|(?:\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|\[[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*\])(?:[:/?#]\S*)?",
             r"|((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})(?:[:/?#]\S*)?",
         ))
         .unwrap()

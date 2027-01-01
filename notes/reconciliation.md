@@ -34,8 +34,10 @@ need their own matching rule.
 - A base has collections only. It has no chats, memories, photos or files.
   Walnut keeps eight bases of 16 MiB or less.
 - A private export keeps the bases so the owner can move to another
-  device. A shared copy carries references only. Chats and other records
-  can still contain values from deleted rows.
+  device. A shared copy carries the newest base and only references to the
+  older ones. The newest base has the same rows as the copy, so it shows no
+  deleted row. It lets the other person merge a later share of the owner.
+  Chats and other records can still contain values from deleted rows.
 - A base has values without column types. A table from the other person has
   no constraints in the review.
 - Virtual tables and tables with generated columns are not staged.

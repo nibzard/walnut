@@ -83,7 +83,7 @@
    "id": "words",
    "exec": {
     "language": "python",
-    "code": "request('search_sources', {'query': 'node.js 3.45.1 notes sqlite.org and/or src/tools.rs, www.sqlite.org/'})"
+    "code": "request('search_sources', {'query': 'node.js 3.45.1 notes [1:2] at [10:30] sqlite.org and/or src/tools.rs, www.sqlite.org/'})"
    }
   },
   {

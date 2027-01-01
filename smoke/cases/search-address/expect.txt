@@ -10,4 +10,4 @@ numeric	error: the query contains 192.0.2.1/CANARY, which is not in a request of
 known	[]
 words	[]
 summary of (https://docs.example.com/guide).
-node.js 3.45.1 notes sqlite.org and/or src/tools.rs, www.sqlite.org/
+node.js 3.45.1 notes [1:2] at [10:30] sqlite.org and/or src/tools.rs, www.sqlite.org/
