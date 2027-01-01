@@ -2,7 +2,7 @@ name: WalnutUX
 options:
   bundleIdPrefix: fyi.aor.uxreview
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 targets:
   WalnutUX:
     type: bundle.ui-testing

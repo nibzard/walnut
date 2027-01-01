@@ -97,7 +97,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var nuts: [NutRecord] = []
     @Published private(set) var activeNutID: String?
     @Published private(set) var isLoading = false
-    @Published private(set) var didAutoHatchGizmo = false
+    @Published private(set) var tints: [String: Int] = [:]
     @Published private(set) var hasAPIKey = false
     @Published private(set) var apiKeyHint: String?
     @Published private(set) var keyState = KeyState.unchecked
@@ -136,6 +136,7 @@ final class NutStore: ObservableObject {
         static let draftPrefix = "walnut.draft."
         static let cachedModels = "walnut.cachedModels"
         static let keyState = "walnut.keyState"
+        static let tints = "walnut.tints"
         static let defaultModel = "walnut.defaultModel"
         static let defaultEffort = "walnut.defaultEffort"
     }
@@ -162,6 +163,7 @@ final class NutStore: ObservableObject {
             : savedTitle
         self.availableModels = defaults.stringArray(forKey: Keys.cachedModels) ?? []
         self.keyState = defaults.string(forKey: Keys.keyState).flatMap(KeyState.init) ?? .unchecked
+        self.tints = defaults.dictionary(forKey: Keys.tints) as? [String: Int] ?? [:]
         self.preferredDefaultModel = defaults.string(forKey: Keys.defaultModel)
         let savedEffort = defaults.string(forKey: Keys.defaultEffort) ?? "low"
         self.preferredDefaultEffort = ["low", "medium", "high"].contains(savedEffort) ? savedEffort : "low"
@@ -311,8 +313,8 @@ final class NutStore: ObservableObject {
                     return try RustBridge.inspect(path: gizmoPath)
                 }.value
                 loaded = [NutRecord(url: gizmoURL, overview: overview)]
-                didAutoHatchGizmo = true
             }
+            assignTints(to: loaded)
             nuts = loaded
             let savedID = defaults.string(forKey: Keys.activeNutID)
             if let savedID, loaded.contains(where: { $0.id == savedID }) {
@@ -351,13 +353,30 @@ final class NutStore: ObservableObject {
     func select(_ nut: NutRecord) {
         activeNutID = nut.id
         defaults.set(nut.id, forKey: Keys.activeNutID)
-        didAutoHatchGizmo = false
     }
 
     func switchRelative(step: Int) {
-        guard nuts.count > 1, let current = activeIndex else { return }
-        let next = (current + step + nuts.count) % nuts.count
-        select(nuts[next])
+        guard let current = activeIndex, nuts.indices.contains(current + step) else { return }
+        select(nuts[current + step])
+    }
+
+    func tint(for nut: NutRecord) -> NutTint {
+        NutTint.all[tints[nut.id] ?? nut.appearance.tintIndex]
+    }
+
+    private func assignTints(to records: [NutRecord]) {
+        let count = NutTint.all.count
+        var next: [String: Int] = [:]
+        for record in records {
+            if let kept = tints[record.id], (0..<count).contains(kept) { next[record.id] = kept }
+        }
+        for record in records where next[record.id] == nil {
+            let first = record.appearance.tintIndex
+            let order = (0..<count).map { (first + $0) % count }
+            next[record.id] = order.first { !next.values.contains($0) } ?? first
+        }
+        tints = next
+        defaults.set(next, forKey: Keys.tints)
     }
 
     func startNewChat(for nut: NutRecord) async {
@@ -565,6 +584,7 @@ final class NutStore: ObservableObject {
             return try RustBridge.inspect(path: path)
         }.value
         let record = NutRecord(url: fileURL, overview: overview)
+        assignTints(to: nuts + [record])
         nuts.append(record)
         nuts.sort { lhs, rhs in
             if lhs.overview.born != rhs.overview.born {
@@ -592,6 +612,7 @@ final class NutStore: ObservableObject {
         sessionOverrides.removeValue(forKey: nut.id)
         artifactImageCache = artifactImageCache.filter { !$0.key.hasPrefix("\(nut.id):") }
         nuts.removeAll { $0.id == nut.id }
+        assignTints(to: nuts)
         if activeNutID == nut.id {
             activeNutID = nuts.first?.id
             if let activeNutID {
@@ -722,6 +743,9 @@ final class NutStore: ObservableObject {
             let hazel = try await store.hatch(named: "Hazel")
             guard hazel.name == "Hazel", hazel.id != gizmo.id else {
                 throw RustBridgeError.failure("Hazel.nut did not hatch with a distinct identity.")
+            }
+            guard store.tint(for: gizmo) != store.tint(for: hazel) else {
+                throw RustBridgeError.failure("Two Nuts got the same color.")
             }
             lines.append("hatch Hazel id=\(hazel.id)")
 

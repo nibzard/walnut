@@ -1,6 +1,7 @@
 # iPhone polish plan
 
-Plan date 2027-01-01. Status: proposal. It builds on the
+Plan date 2027-01-01. Status: stages 2 to 4 are built, and stage 1 is
+partly done. It builds on the
 [UX review](iphone-ux-review.md), which holds the evidence for each
 numbered finding, and on the [product proposal](walnut-pocket.md). The
 [design canvas](https://claude.ai/artifact/CHBgxD8MH56NHM5EQcKqy1) shows
@@ -237,8 +238,10 @@ mode, and from 5.8:1 to 6.3:1 in dark mode. Add variants for **Increase
 Contrast**. Russet and Ochre are close for people with red-green color
 blindness, so the name must always be visible.
 
-Use byte 6 of the appearance seed to select the color. Nothing reads it
-now, so existing Nuts keep their shape.
+Byte 6 of the appearance seed selects the first choice. With four Nuts,
+two of them would share a color in about 81% of cases. So the app gives
+the next free color and saves the result on the phone. A Nut can have a
+different color on another phone.
 
 ### Keep the glow around the chat input
 
@@ -250,7 +253,7 @@ then stops.
 - Keep `ComposerGlow` in `MainView.swift` as it is: amber for thinking,
   green for a skill. Do not use the Nut color. The glow means "working",
   and one meaning needs one color.
-- Keep the words in the title too, because light alone is not enough.
+- Keep **Thinking…** in the title too, because light alone is not enough.
 - Keep the still version for Reduce Motion and Low Power Mode.
 - Fit its shape to the system glass input in Stage 2. The current corner
   radius is 22 points.
@@ -311,6 +314,10 @@ same identity, and no failed message is sent without a tap.
 
 ### Stage 2. One identity
 
+Done on 2027-01-01. The app needs iOS 26 now. In an iPhone 17 simulator,
+messages get at least 370 points with the keyboard open. Open: rename and
+delete a chat, which the bridge does not offer yet.
+
 - Set the minimum to iOS 26. Use the system toolbar and glass.
 - Build the title, **≡** and **✎**. Remove both cards, the arrows, the
   avatars in replies and the slash bar.
@@ -323,6 +330,9 @@ get at least 370 points with the keyboard open on an iPhone 17.
 
 ### Stage 3. A chat that reads well
 
+Done on 2027-01-01, except the count of new replies. The touch and hold
+menu has **Copy**, **Share** and **Make this a skill**.
+
 - Move a sent message to the top and grow the reply below it.
 - Remove the bubble from replies. Render tables, code, quotes and nested
   lists. Extend the current parser. The build has no package manager.
@@ -334,6 +344,9 @@ get at least 370 points with the keyboard open on an iPhone 17.
 does not move while the user reads an earlier message.
 
 ### Stage 4. Swipe between Nuts
+
+Built on 2027-01-01. Ten diagonal scrolls in a UI test cause no switch.
+Open: the five-day test on a phone, and the decision about Nuts or chats.
 
 - Build the pager, the hatch page and the five colors.
 - Pause the animation of each Nut that is off screen.

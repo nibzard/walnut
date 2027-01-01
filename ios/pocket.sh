@@ -40,7 +40,7 @@ else
 fi
 xcrun --sdk iphonesimulator swiftc \
     -sdk "$sdk" \
-    -target arm64-apple-ios17.0-simulator \
+    -target arm64-apple-ios26.0-simulator \
     "${predictor[@]}" \
     -parse-as-library \
     -import-objc-header "$ios/app/WalnutBridge.h" \
@@ -63,7 +63,7 @@ if [ -d "$ios/app/Assets.xcassets" ]; then
     xcrun actool "$ios/app/Assets.xcassets" \
         --compile "$app" \
         --platform iphonesimulator \
-        --minimum-deployment-target 17.0 \
+        --minimum-deployment-target 26.0 \
         --app-icon AppIcon \
         --output-partial-info-plist "$partial" >/dev/null
     /usr/libexec/PlistBuddy -c "Merge $partial" "$app/Info.plist" >/dev/null 2>&1 || true

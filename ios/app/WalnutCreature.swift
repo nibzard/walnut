@@ -32,6 +32,7 @@ struct NutAppearance: Equatable, Sendable {
     let sproutStyle: Int
     let hasFreckles: Bool
     let tiltSign: Double
+    let tintIndex: Int
 
     static func from(seed: String) -> NutAppearance {
         let bytes = parseBytes(seed)
@@ -73,7 +74,8 @@ struct NutAppearance: Equatable, Sendable {
             leafOutline: rgb(leaf.2),
             sproutStyle: sproutStyle,
             hasFreckles: hasFreckles,
-            tiltSign: tiltSign
+            tiltSign: tiltSign,
+            tintIndex: Int(bytes[6]) % NutTint.all.count
         )
     }
 
@@ -131,6 +133,7 @@ struct WalnutCreatureView: View {
     let mood: CreatureMood
     var size: CGFloat = 176
     var showLimbs: Bool = true
+    var animated: Bool = true
     var bounceCount: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -138,7 +141,7 @@ struct WalnutCreatureView: View {
     @State private var tapRotation: Double = 0.0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !animated)) { timeline in
             let phase = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, canvasSize in
                 drawCreature(in: context, canvasSize: canvasSize, time: phase)
@@ -768,13 +771,16 @@ struct WalnutCreatureView: View {
 struct WalnutAvatarView: View {
     let appearance: NutAppearance
     var size: CGFloat = 38
+    var mood: CreatureMood = .ready
+    var animated: Bool = true
 
     var body: some View {
         WalnutCreatureView(
             appearance: appearance,
-            mood: .ready,
+            mood: mood,
             size: size,
-            showLimbs: false
+            showLimbs: false,
+            animated: animated
         )
         .allowsHitTesting(false)
         .accessibilityHidden(true)

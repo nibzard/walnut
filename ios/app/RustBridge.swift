@@ -117,14 +117,6 @@ struct NutOverview: Codable, Equatable, Sendable {
     var bornDate: Date {
         Date(timeIntervalSince1970: TimeInterval(born))
     }
-
-    var hasStructure: Bool {
-        !collections.isEmpty || !skillNames.isEmpty || !memories.isEmpty
-    }
-
-    var brainLabel: String {
-        BrainAlias.combinedLabel(model: model, effort: effort)
-    }
 }
 
 enum BrainAlias {
@@ -154,24 +146,12 @@ enum BrainAlias {
         return Profile(name: id, tagline: "Custom model", icon: "cpu")
     }
 
-    static func effortName(for effort: String) -> String {
-        switch effort.lowercased() {
-        case "medium": return "Ponder"
-        case "high": return "Brood"
-        default: return "Snap"
-        }
-    }
-
     static func effortTagline(for effort: String) -> String {
         switch effort.lowercased() {
         case "medium": return "Thinks twice before answering"
         case "high": return "Takes its time for deep mulling"
         default: return "Fast and light"
         }
-    }
-
-    static func combinedLabel(model: String, effort: String) -> String {
-        "\(modelProfile(for: model).name) · \(effortName(for: effort))"
     }
 }
 
