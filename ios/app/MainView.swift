@@ -410,7 +410,7 @@ struct MainView: View {
                         let isCurrent = candidate.id == nut.id && !isOnUtilityPage
                         NutPage(
                             store: store,
-                            nut: candidate,
+                            opened: candidate,
                             insets: insets,
                             height: height,
                             isCurrent: isCurrent,

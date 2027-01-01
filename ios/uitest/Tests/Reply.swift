@@ -55,10 +55,29 @@ final class Reply: WalnutCase {
         XCTAssertTrue(text("1333 g").waitForExistence(timeout: 5))
         shoot("calculator")
         let more = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Increment'")).firstMatch
+        let place = text("Scale the cake").frame.minY
         more.tap()
         XCTAssertTrue(text("1430 g").waitForExistence(timeout: 5))
+        XCTAssertEqual(text("Scale the cake").frame.minY, place, accuracy: 1)
         XCTAssertFalse(button("Stop reply").exists)
         shoot("calculator-29")
+        send("Hello")
+        waitForReply()
+        XCTAssertTrue(text("1430 g").exists)
+    }
+
+    func testLongReplyStaysInPlaceWhenItEnds() {
+        send("Scale the cake to 28")
+        waitForReply()
+        send("Tell me a story")
+        XCTAssertTrue(text("Paragraph 12.").waitForExistence(timeout: 30))
+        XCTAssertTrue(button("Stop reply").exists)
+        let question = text("Tell me a story")
+        let before = question.frame.minY
+        waitUntilDone()
+        sleep(1)
+        shoot("long-reply-end")
+        XCTAssertEqual(question.frame.minY, before, accuracy: 2)
     }
 
     private func waitUntilDone() {
