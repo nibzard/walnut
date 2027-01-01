@@ -43,6 +43,8 @@
     {"args":["--db","Gizmo.nut","sql","SELECT count(*) FROM outbox WHERE status IN ('pending','unknown')"],"reply":"1"},
     {"args":["--db","away.nut","sql","SELECT count(*) FROM outbox WHERE status IN ('pending','unknown')"],"reply":"0"},
     {"args":["--db","away.nut","sql","UPDATE _nut SET format=2"],"status":1,"error_contains":["CHECK constraint"]},
+    {"args":["--db","away.nut","sql","UPDATE _nut SET id='abc'||char(10)||'Name  extra'"]},
+    {"args":["inspect","away.nut"],"excludes":["\nName  extra"]},
     {"args":["--db","away.nut","sql","DELETE FROM _nut"]},
     {"args":["--db","away.nut","sql","SELECT 1"],"status":1,"error_contains":["unsupported Nut format"]},
     {"args":["inspect","blocked.nut"],"status":1,"error_contains":["no workspace file"]}

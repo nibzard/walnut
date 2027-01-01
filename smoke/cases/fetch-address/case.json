@@ -3,7 +3,7 @@
  "turns": [
   {
    "session": "a",
-   "prompt": "Summarize [the page](http://127.0.0.1/page) and localhost/guide."
+   "prompt": "Summarize [the page](http://127.0.0.1/page) and localhost/guide. Read https://127.0.0.1/secure."
   },
   {
    "session": "parent",
@@ -36,7 +36,7 @@
    "id": "case",
    "exec": {
     "language": "python",
-    "code": "request('fetch_source', {'url': 'http://LOCALHOST/guide'})"
+    "code": "request('fetch_source', {'url': 'https://LOCALHOST/guide'})"
    }
   },
   {
@@ -54,10 +54,17 @@
    }
   },
   {
+   "id": "downgrade",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/secure'})"
+   }
+  },
+  {
    "id": "guide",
    "exec": {
     "language": "python",
-    "code": "request('fetch_source', {'url': 'http://localhost/guide'})"
+    "code": "request('fetch_source', {'url': 'https://localhost/guide'})"
    }
   },
   {

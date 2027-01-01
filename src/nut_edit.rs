@@ -183,10 +183,13 @@ fn retry_message(
         [target],
     )?;
     tx.execute(
-        "INSERT INTO _artifacts(session,turn_id,name,format,content,digest,source_url)
+        concat!(
+            include_str!("../sql/message-photos.sql"),
+            "INSERT INTO _artifacts(session,turn_id,name,format,content,digest,source_url)
          SELECT ?1,r.id,a.name,a.format,a.content,a.digest,a.source_url
-         FROM temp._retry r JOIN _artifacts a ON a.turn_id=r.original
-         WHERE r.kind='user' AND lower(a.format) IN ('jpg','jpeg','png','webp','gif') ORDER BY a.id",
+         FROM temp._retry r JOIN message_photos a ON a.message=r.original
+         WHERE r.kind='user' ORDER BY a.id"
+        ),
         [target],
     )?;
     let label = if text.is_some() { "Edited" } else { "Retry" };
