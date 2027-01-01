@@ -4,6 +4,7 @@ import UIKit
 struct NutSheet: View {
     @ObservedObject var store: NutStore
     let onHatch: () -> Void
+    let onDemos: () -> Void
     let onConnect: () -> Void
     let onExport: () -> Void
     let onOpenFile: () -> Void
@@ -185,6 +186,13 @@ struct NutSheet: View {
                 onOpenFile()
             }
             .accessibilityIdentifier("sheet-open-file")
+            if !DemoNut.all.isEmpty {
+                Button("Add a demo Nut") {
+                    dismiss()
+                    onDemos()
+                }
+                .accessibilityIdentifier("sheet-demos")
+            }
             NavigationLink("Details") {
                 NutDetailsView(store: store, nut: nut, onDeleted: { dismiss() })
             }

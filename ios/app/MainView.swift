@@ -46,6 +46,8 @@ private enum ActiveSheet: String, Identifiable {
     case nut
     case chats
     case hatch
+    case demos
+    case firstStart
     case settings
     case camera
 
@@ -195,6 +197,9 @@ struct MainView: View {
             guard let name, next == nil, store.failed.isEmpty else { return }
             AccessibilityNotification.Announcement("\(name) replied").post()
         }
+        .onChange(of: store.offersDemos) { _, offers in
+            if offers, activeSheet == nil { activeSheet = .firstStart }
+        }
         .sheet(item: $activeSheet) { sheet($0).tint(WalnutTheme.ink) }
         .onOpenURL { url in
             activeSheet = nil
@@ -267,6 +272,7 @@ struct MainView: View {
             NutSheet(
                 store: store,
                 onHatch: { present(.hatch) },
+                onDemos: { present(.demos) },
                 onConnect: { present(.settings) },
                 onExport: { afterSheet { confirmExportPrivacy = true } },
                 onOpenFile: { afterSheet { isPickingFile = true } }
@@ -283,6 +289,9 @@ struct MainView: View {
                 bounceCount += 1
             }
             .presentationDetents([.large])
+        case .demos, .firstStart:
+            DemoNutsSheet(store: store, isFirstStart: sheet == .firstStart)
+                .presentationDetents([.large])
         case .settings:
             SettingsSheet(store: store) {
                 triggerTransientMood(.happy, duration: 1.6)
@@ -435,6 +444,7 @@ struct MainView: View {
                         height: height,
                         isCurrent: utilityPage == Self.hatchPageID,
                         onHatch: { activeSheet = .hatch },
+                        onDemos: { activeSheet = .demos },
                         onOpenFile: { isPickingFile = true }
                     )
                     .frame(width: geometry.size.width, height: height)

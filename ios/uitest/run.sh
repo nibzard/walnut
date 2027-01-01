@@ -43,7 +43,7 @@ key() {
     printf 'sk-test-not-a-real-key-0000' > "$(support)/.host-openai-key"
 }
 
-fresh() {
+reset() {
     xcrun simctl uninstall "$udid" "$bundle"
     xcrun simctl install "$udid" "$app"
     for _ in 1 2 3 4; do
@@ -56,10 +56,16 @@ fresh() {
     done
     sleep 2
     xcrun simctl terminate "$udid" "$bundle"
+}
+
+fresh() {
+    reset
     key
 }
 
 rm -rf "$out"/*.xcresult
+check demos Demos
+reset
 check no-key Trust/testRejectedKeyIsNotSaved Trust/testHatchKeepsTheKind Trust/testHatchButtonStaysAboveKeyboard
 fresh
 check bad-key Trust/testRejectedKeyOffersFix

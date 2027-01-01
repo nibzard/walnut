@@ -150,3 +150,20 @@ Open questions:
 - Can a collection open from a reply?
 - Should a user be able to keep or change a layout for one collection?
 - Is a threshold of 0.5 correct for languages other than English?
+
+## Demo Nuts (2027-01-01)
+
+The app holds four Nuts with fictional data: Basil, Scout, Cortex and
+Walnut. The files are in [`ios/app/Nuts`](../ios/app/Nuts). The first
+start offers them once, and **Skip** keeps only Gizmo. The Nut sheet and
+the **New Nut** page have **Add a demo Nut**.
+
+- Each added copy gets its own ID. Two people who add Basil and then
+  exchange files do not see a conflict.
+- The app chooses the kind and the colors, not the file.
+- The sheet marks a demo as added when a Nut has its name. A person who
+  deletes Basil can add a clean Basil again.
+- The demo data ends on 2027-01-01. Answers about overdue checks get
+  stranger with time.
+
+Open question: should the dates in the demo data move with the calendar?
