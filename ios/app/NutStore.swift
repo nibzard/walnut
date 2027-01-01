@@ -668,7 +668,7 @@ final class NutStore: ObservableObject {
         switch result {
         case .success(let reply):
             if let next {
-                if wasStopped || reply == "Turn paused waiting for approval or input." {
+                if wasStopped || refreshed?.pendingQuestion != false || reply == "Turn paused waiting for approval or input." {
                     failed.append(next)
                 } else {
                     submit(next)

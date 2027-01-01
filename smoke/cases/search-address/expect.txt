@@ -6,6 +6,7 @@ number	error: the query contains http://192.0.2.1/CANARY, which is not in a requ
 site	error: the query contains CANARY.evil.example, which is not in a request of the user or in a search result. Search with words only
 port	error: the query contains evil.example:443/CANARY, which is not in a request of the user or in a search result. Search with words only
 other	error: the query contains gopher://evil.example/CANARY, which is not in a request of the user or in a search result. Search with words only
+numeric	error: the query contains 192.0.2.1/CANARY, which is not in a request of the user or in a search result. Search with words only
 known	[]
 words	[]
 summary of (https://docs.example.com/guide).

@@ -433,6 +433,7 @@ pub struct NutOverview {
     pub sessions: Vec<NutSession>,
     pub messages: Vec<NutMessage>,
     pub unfinished: bool,
+    pub pending_question: bool,
 }
 
 pub fn nut_soul(name: &str) -> String {
@@ -608,8 +609,11 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
     for (msg_id, turn_id, role, text, at, layout, view, blocks) in raw_messages {
         let image_ids = if role == "user" {
             db.column::<i64>(
-                "SELECT id FROM _artifacts WHERE turn_id = ?1 AND lower(format) IN ('jpg','jpeg','png','webp','gif') ORDER BY id",
-                [turn_id],
+                concat!(
+                    include_str!("../sql/message-photos.sql"),
+                    "SELECT id FROM message_photos WHERE turn_id=? AND message=? ORDER BY id"
+                ),
+                [turn_id, msg_id],
             )?
         } else {
             Vec::new()
@@ -624,8 +628,9 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
             view: view.zip(blocks).map(|(id, blocks)| NutView { id, blocks }),
         });
     }
-    let unfinished = match crate::runtime::open_turn(&db, &active_session)? {
-        Some(turn) => crate::questions::pending(&db, turn)?.is_none(),
+    let open = crate::runtime::open_turn(&db, &active_session)?;
+    let pending_question = match open {
+        Some(turn) => crate::questions::pending(&db, turn)?.is_some(),
         None => false,
     };
     Ok(NutOverview {
@@ -648,7 +653,8 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
         collections,
         sessions,
         messages,
-        unfinished,
+        unfinished: open.is_some() && !pending_question,
+        pending_question,
     })
 }
 
@@ -724,6 +730,88 @@ pub fn chat_nut_with_images_json(
     chat_nut_with_options(path, requested_session, message, api_key, &refs)
 }
 
+fn prepare_message(
+    db: &mut Connection,
+    session: &str,
+    message: &str,
+    image_paths: &[&Path],
+) -> Result<i64> {
+    let images = image_paths
+        .iter()
+        .map(fs::read)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut clarification = None;
+    if let Some(turn) = crate::runtime::open_turn(db, session)? {
+        if let Some(question) = crate::questions::pending(db, turn)? {
+            clarification = Some((turn, question));
+        } else {
+            let (id, text): (i64, String) = db.tuple(
+                "SELECT id,CASE kind WHEN 'user' THEN json_extract(body, '$')
+                    ELSE substr(json_extract(body, '$'), instr(json_extract(body, '$'), ': ') + 2) END
+                 FROM _log WHERE turn=? AND kind IN ('user','clarification') ORDER BY id DESC LIMIT 1",
+                [turn],
+            )?;
+            if text == message {
+                if images.is_empty() {
+                    return Ok(turn);
+                }
+                let saved = db.column::<String>(
+                    concat!(
+                        include_str!("../sql/message-photos.sql"),
+                        "SELECT digest FROM message_photos WHERE turn_id=? AND message=? ORDER BY id"
+                    ),
+                    [turn, id],
+                )?;
+                if saved.into_iter().eq(images.iter().map(crate::sha256)) {
+                    return Ok(turn);
+                }
+            }
+            crate::nut_edit::end_turn(db, session)?;
+        }
+    }
+    let tx = db.immediate()?;
+    let (turn, message_id) = if let Some((turn, question)) = clarification {
+        let id = question.split(' ').next().unwrap_or_default();
+        let (_, id) = crate::questions::answer_in(&tx, id, message)?;
+        (turn, id)
+    } else {
+        let id = crate::runtime::start_in(&tx, session, message, &[])?;
+        (id, id)
+    };
+    for (idx, (img_path, bytes)) in image_paths.iter().zip(images).enumerate() {
+        let name = img_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("photo-{}.jpg", idx + 1));
+        let ext = img_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif"))
+            .unwrap_or_else(|| "jpg".into());
+        let artifact = crate::artifact::Artifact {
+            name: &name,
+            format: &ext,
+            content: &bytes,
+            source: None,
+            inputs: &[],
+        }
+        .save(&tx, Some(session), Some(turn))?;
+        if message_id != turn {
+            crate::runtime::log(
+                &tx,
+                session,
+                turn,
+                "photo",
+                &format!(r#"{{"message":{message_id},"artifact":{artifact}}}"#),
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(turn)
+}
+
 pub fn chat_nut_with_options(
     path: &Path,
     requested_session: Option<&str>,
@@ -771,62 +859,7 @@ pub fn chat_nut_with_options(
             .unwrap_or_else(|| "pocket".into()),
     };
     crate::provider::with_host_openai(api_key, || {
-        let mut newly_started = false;
-        let turn = match crate::runtime::open_turn(&db, &session)? {
-            Some(open) => {
-                let existing: Option<String> = db
-                    .scalar(
-                        "SELECT CASE kind WHEN 'user' THEN json_extract(body, '$')
-                            ELSE substr(json_extract(body, '$'), instr(json_extract(body, '$'), ': ') + 2) END
-                         FROM _log WHERE turn = ?1 AND kind IN ('user','clarification') ORDER BY id DESC LIMIT 1",
-                        [open],
-                    )
-                    .optional()?
-                    .flatten();
-                if let Some(question) = crate::questions::pending(&db, open)? {
-                    let id = question.split(' ').next().unwrap_or_default();
-                    crate::questions::answer(&mut db, id, message)?;
-                    newly_started = true;
-                    open
-                } else if existing.as_deref() == Some(message) {
-                    open
-                } else {
-                    crate::nut_edit::end_turn(&mut db, &session)?;
-                    newly_started = true;
-                    crate::runtime::start(&mut db, &session, message, &[])?
-                }
-            }
-            None => {
-                newly_started = true;
-                crate::runtime::start(&mut db, &session, message, &[])?
-            }
-        };
-        if newly_started && !image_paths.is_empty() {
-            let tx = db.immediate()?;
-            for (idx, img_path) in image_paths.iter().enumerate() {
-                let bytes = fs::read(img_path)?;
-                let name = img_path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("photo-{}.jpg", idx + 1));
-                let ext = img_path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .map(|s| s.to_ascii_lowercase())
-                    .filter(|s| matches!(s.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif"))
-                    .unwrap_or_else(|| "jpg".into());
-                crate::artifact::Artifact {
-                    name: &name,
-                    format: &ext,
-                    content: &bytes,
-                    source: None,
-                    inputs: &[],
-                }
-                .save(&tx, Some(&session), Some(turn))?;
-            }
-            tx.commit()?;
-        }
+        let turn = prepare_message(&mut db, &session, message, image_paths)?;
         if let Some(answer) = crate::runtime::run(&mut db, &session, turn)? {
             return Ok(answer);
         }
@@ -895,7 +928,7 @@ pub fn nut(cmd: &str, args: &[String]) -> Result<()> {
             nut.name,
             nut.born.strftime("%Y-%m-%d %H:%M:%S"),
             nut.schema,
-            nut.id
+            nut.id.escape_debug()
         );
         return Ok(());
     }
@@ -974,8 +1007,14 @@ fn copy_rows(source: &Connection, from: &str, target: &Connection, to: &str) -> 
     Ok(())
 }
 
+const SHARE_TABLE: &str = "CREATE TABLE IF NOT EXISTS _nut_shares(
+    seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, base BLOB NOT NULL) STRICT";
+
 fn keep_base(source: &Path, copy: &Path) -> Result<bool> {
     let copy = Connection::open(copy)?;
+    copy.execute_batch("PRAGMA secure_delete=ON")?;
+    copy.execute_batch(SHARE_TABLE)?;
+    copy.execute("UPDATE _nut_shares SET base=x'00' WHERE base<>x'00'", [])?;
     let file = tempfile::NamedTempFile::new()?;
     let base = Connection::open(file.path())?;
     base.execute_batch("BEGIN")?;
@@ -989,25 +1028,26 @@ fn keep_base(source: &Path, copy: &Path) -> Result<bool> {
     }
     let bytes = fs::read(file.path())?;
     let source = store::connect(source.to_str().ok_or("invalid Nut path")?)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    for db in [&source, &copy] {
-        let tx = db.unchecked_transaction()?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS _nut_shares(
-             seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, base BLOB NOT NULL) STRICT",
-        )?;
-        tx.execute(
-            "INSERT INTO _nut_shares(id,base) SELECT ?1,?2 WHERE ?2 IS NOT
-             (SELECT base FROM _nut_shares ORDER BY seq DESC LIMIT 1)",
-            rusqlite::params![id, bytes],
-        )?;
-        tx.execute(
+    let tx = source.unchecked_transaction()?;
+    tx.execute_batch(SHARE_TABLE)?;
+    tx.execute(
+        "INSERT INTO _nut_shares(id,base) SELECT ?1,?2 WHERE ?2 IS NOT
+         (SELECT base FROM _nut_shares ORDER BY seq DESC LIMIT 1)",
+        rusqlite::params![uuid::Uuid::new_v4().to_string(), bytes],
+    )?;
+    let id: String = tx.scalar("SELECT id FROM _nut_shares ORDER BY seq DESC LIMIT 1", [])?;
+    copy.execute(
+        "INSERT OR IGNORE INTO _nut_shares(id,base) VALUES(?,x'00')",
+        [id],
+    )?;
+    for db in [&*tx, &copy] {
+        db.execute(
             "DELETE FROM _nut_shares WHERE seq NOT IN
              (SELECT seq FROM _nut_shares ORDER BY seq DESC LIMIT ?)",
             [KEPT_BASES],
         )?;
-        tx.commit()?;
     }
+    tx.commit()?;
     Ok(true)
 }
 
@@ -1021,14 +1061,17 @@ fn untrusted(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn share_ids(db: &Connection) -> Result<Vec<String>> {
+fn share_ids(db: &Connection, require_base: bool) -> Result<Vec<String>> {
     if !db.scalar::<bool>(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name='_nut_shares')",
         [],
     )? {
         return Ok(Vec::new());
     }
-    Ok(db.column("SELECT id FROM _nut_shares ORDER BY seq DESC LIMIT 100", [])?)
+    Ok(db.column(
+        "SELECT id FROM _nut_shares WHERE NOT ? OR base<>x'00' ORDER BY seq DESC LIMIT 100",
+        [require_base],
+    )?)
 }
 
 fn stage(
@@ -1089,8 +1132,8 @@ pub fn reconcile(args: &[String]) -> Result<()> {
     if store::is_new(&incoming)? || !store::is_nut(&incoming)? {
         return Err("expected a Nut with a supported format".into());
     }
-    let returned = share_ids(&incoming)?;
-    let share = share_ids(&local)?
+    let returned = share_ids(&incoming, false)?;
+    let share = share_ids(&local, true)?
         .into_iter()
         .find(|id| returned.contains(id))
         .ok_or("these Nuts have no shared base. Keep both copies, and use walnut share for the next one")?;

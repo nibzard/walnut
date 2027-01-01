@@ -63,6 +63,13 @@
    }
   },
   {
+   "id": "numeric",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': '192.0.2.1/CANARY'})"
+   }
+  },
+  {
    "id": "known",
    "exec": {
     "language": "python",

@@ -436,7 +436,10 @@ fn address(uri: &Uri, host: &str) -> String {
     let path = uri.path();
     let path = path.strip_suffix('/').unwrap_or(path);
     let query = uri.query().map_or(String::new(), |q| format!("?{q}"));
-    format!("{host}{path}{query}")
+    format!(
+        "{}://{host}{path}{query}",
+        uri.scheme_str().unwrap_or_default()
+    )
 }
 
 fn mentions(text: &str, wanted: &str) -> bool {
@@ -470,14 +473,17 @@ pub fn known(db: &Connection, url: &str) -> Result<bool> {
 
 pub fn unknown_address(db: &Connection, query: &str) -> Result<Option<String>> {
     static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)[a-z][a-z0-9+.-]*://\S+|((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})([:/?#]\S*)?",
-        )
+        regex::Regex::new(concat!(
+            r"(?i)[a-z][a-z0-9+.-]*://\S+",
+            r"|(?:\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|\[[0-9a-f:.]*:[0-9a-f:.]+\])(?:[:/?#]\S*)?",
+            r"|((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})(?:[:/?#]\S*)?",
+        ))
         .unwrap()
     });
     for found in ADDRESS.captures_iter(query) {
         let text = trimmed(&found[0]);
         let full = match found.get(1) {
+            None if !has_scheme(text) => format!("https://{text}"),
             None => text.to_string(),
             Some(host) => {
                 let host = host.as_str();
