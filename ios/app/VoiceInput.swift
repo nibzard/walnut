@@ -138,6 +138,10 @@ final class VoiceInput: ObservableObject {
     let meter = VoiceMeter()
 
     private static let longestRecording = 5 * 60 * 24_000 * 2
+    private static let supported = Set("""
+        af ar az be bg bs ca cs cy da de el en es et fa fi fr gl he hi hr hu hy id is it ja kk kn ko lt lv
+        mi mk mr ms ne nl no pl pt ro ru sk sl sr sv sw ta th tl tr uk ur vi zh
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
     private lazy var microphone = Microphone(meter: meter)
     private var feed: AsyncStream<Data>.Continuation?
     private var task: Task<Void, Never>?
@@ -145,6 +149,17 @@ final class VoiceInput: ObservableObject {
     private var sends = false
 
     var isActive: Bool { phase != .idle }
+
+    private static var languages: [String] {
+        let region = Locale.current.region.map { Locale.Language(identifier: "und-\($0.identifier)").maximalIdentifier }
+        let keyboards = UITextInputMode.activeInputModes.compactMap(\.primaryLanguage)
+        let codes = (Locale.preferredLanguages + keyboards + [region].compactMap { $0 }).compactMap { name -> String? in
+            let code = Locale.Language(identifier: name).languageCode?.identifier(.alpha2)
+            return code == "nb" || code == "nn" ? "no" : code
+        }
+        var seen = Set<String>()
+        return codes.filter { supported.contains($0) && seen.insert($0).inserted }
+    }
 
     static func isAllowed() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
@@ -219,17 +234,20 @@ final class VoiceInput: ObservableObject {
             try await microphone.start(feed: feed)
             try Task.checkCancellation()
             if phase == .starting { phase = .listening }
+            var transcription: [String: Any] = [
+                "model": "gpt-live-transcribe",
+                "delay": "medium",
+                "keywords": keywords.filter { $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) == nil }
+            ]
+            let languages = Self.languages
+            if !languages.isEmpty { transcription["languages"] = languages }
             try await send([
                 "type": "session.update",
                 "session": [
                     "type": "transcription",
                     "audio": ["input": [
                         "format": ["type": "audio/pcm", "rate": 24_000],
-                        "transcription": [
-                            "model": "gpt-live-transcribe",
-                            "delay": "low",
-                            "keywords": keywords.filter { $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) == nil }
-                        ],
+                        "transcription": transcription,
                         "turn_detection": NSNull()
                     ]]
                 ]

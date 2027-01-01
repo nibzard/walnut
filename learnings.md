@@ -353,3 +353,6 @@ known defects and questions.
 - An unstructured `Task` does not stop with the task that started it. A
   cancelled recording looked like a finished one until the upload stopped
   with an error.
+- Measure a speech setting with several runs and with noise. One clean run
+  hid the errors that `delay` and `languages` correct. See
+  [voice input](notes/voice.md#languages-and-delay).

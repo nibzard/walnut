@@ -115,6 +115,7 @@ class Handler(BaseHTTPRequestHandler):
                     event["session"]["type"] == "transcription"
                     and session["format"] == {"type": "audio/pcm", "rate": 24000}
                     and session["transcription"]["model"] == "gpt-live-transcribe"
+                    and session["transcription"].get("languages") == ["en", "hr", "no"]
                     and session["turn_detection"] is None
                     and self.headers["Authorization"].startswith("Bearer sk-")
                 )

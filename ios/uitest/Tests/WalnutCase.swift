@@ -4,10 +4,12 @@ class WalnutCase: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "fyi.aor.walnut")
 
     var environment: [String: String] { [:] }
+    var arguments: [String] { [] }
 
     override func setUp() {
         continueAfterFailure = false
         app.launchEnvironment = environment
+        app.launchArguments = arguments
         app.launch()
     }
 

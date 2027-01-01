@@ -35,6 +35,30 @@ setting ran once, so read the times as rough values.
   `input_audio_buffer_commit_empty`.
 - The model has no voice activity detection. The app must commit.
 
+## Languages and delay
+
+Measured on 2027-01-01 with seven sentences of synthetic speech: four in
+English, two in Croatian, and one that mixes them. This table uses four of
+the sentences, each clean and with pink noise, four times per setting. It
+shows the share of wrong words.
+
+| `languages` | `delay` | English | Croatian | Mixed | First words |
+| --- | --- | --- | --- | --- | --- |
+| `en, hr` | `low` | 0% | 21% | 28% | 0.9 s |
+| not set | `medium` | 0% | 29% | 10% | 1.3 s |
+| `en` | `medium` | 0% | 35% | 17% | 1.3 s |
+| `en, hr` | `medium` | 0% | 7% | 3% | 1.3 s |
+| `en, hr` | `high` | 0% | 0% | 14% | 1.8 s |
+
+- The final text takes 0.5 to 0.7 seconds after the commit at each setting.
+- Without `languages`, Croatian words came back in Japanese, Korean and
+  Cyrillic letters. The same kind of error was in the first real chats.
+- Table and column names in `keywords` did not help. With `low` they put a
+  wrong name into clear English.
+- The endpoint refuses the whole session for one unknown code, for a code
+  with a region such as `hr-HR`, and for an empty list. The error lists the
+  codes that it accepts.
+
 ## Checks
 
 `ios/uitest/run.sh` runs the `Voice` tests in a simulator with recorded
@@ -47,6 +71,11 @@ simulator does not need one.
 - The microphone button and a hold on **Send** both keep the text for
   review. Only a tap on **Send** sends it. Niko decided this on
   2027-01-01, because a wrong word must not go straight to the Nut.
+- The app sends the languages of the iPhone, its keyboards, and its region,
+  in this order. The language of the system alone is not enough: a wrong
+  list is worse than no list. The app drops each code that the endpoint does
+  not accept.
+- `delay` is `medium`. It costs 0.4 seconds before the first words.
 - Slide left during a hold to cancel.
 - A lost connection, a phone call or a switch to another Nut keeps the
   text and never sends it.
@@ -59,6 +88,6 @@ simulator does not need one.
 
 ## Open questions
 
-- How accurate is it with a real voice, in Croatian, and in a noisy room?
+- How accurate is it with a real voice and in a noisy room?
 - Does a Bluetooth headset keep its first words?
 - Does VoiceOver start and stop the microphone button correctly?

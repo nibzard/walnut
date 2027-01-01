@@ -12,6 +12,10 @@ class VoiceCase: WalnutCase {
         ]
     }
 
+    override var arguments: [String] {
+        ["-AppleLanguages", "(en-US, hr-HR, nb-NO, tlh)", "-AppleLocale", "en_HR"]
+    }
+
     var spoken: XCUIElement { app.staticTexts["voice-text"] }
 
     var draft: String {
