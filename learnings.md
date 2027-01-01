@@ -69,6 +69,11 @@ known defects and questions.
   compiles each workspace module from its WASM. Never store native code in
   a workspace, because it would run outside the sandbox.
 - An install writes to a staging folder, checks the content, then renames.
+- Never use a host path that a workspace stores. A received Nut named any
+  file as its old branch, and the cleanup deleted that file. Walnut makes
+  the path from its own folder and a checked ID. The test is `branch-paths`.
+- Files of more than one workspace can share `.walnut-branches`. The end of
+  a branch ID marks its workspace, so a cleanup removes only its own files.
 
 ## SQLite and rusqlite
 
@@ -257,6 +262,8 @@ known defects and questions.
 
 ## Smoke cases and checks
 
+- The runner gives each command an empty standard input. Without a
+  terminal, `walnut` reads a prompt from an open standard input and waits.
 - Run a new case on the build before the change. It must fail there for
   the reason of the defect. A check that passes everywhere proves nothing.
 - Read the rows after `--update`. A query that returns `NULL` also passes.

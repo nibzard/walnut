@@ -355,6 +355,7 @@ fn transfer(source: &Connection, path: &Path) -> Result<()> {
         DELETE FROM _providers;
         DELETE FROM _mcp_servers;
         DELETE FROM _runs;
+        DELETE FROM _wasm_branches;
         COMMIT;",
     )?;
     if db.scalar::<bool>(

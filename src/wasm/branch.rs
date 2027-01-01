@@ -121,17 +121,24 @@ type FsSnap = BTreeMap<String, (String, Option<String>, i64, i64)>;
 
 static ACTIVE_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
 
-fn branch_dir(db: &Connection) -> Result<PathBuf> {
-    let dir = match db.path().filter(|p| !p.is_empty()) {
+fn branch_dir(db: &Connection) -> PathBuf {
+    match db.path().filter(|p| !p.is_empty()) {
         Some(p) => Path::new(p)
             .parent()
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .join(".walnut-branches"),
         None => std::env::temp_dir().join("walnut-branches"),
-    };
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+    }
+}
+
+fn branch_file(db: &Connection, id: &str) -> Option<PathBuf> {
+    (id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| branch_dir(db).join(format!("{id}.db")))
+}
+
+fn owner_mark(db: &Connection) -> String {
+    crate::sha256(db.path().unwrap_or_default())[..8].to_owned()
 }
 
 fn base_path(path: &Path) -> PathBuf {
@@ -167,17 +174,18 @@ pub fn is_branch(db: &Connection) -> bool {
 }
 
 fn load_active(main_db: &Connection, branch_id: &str) -> Result<(PathBuf, String)> {
-    let (path, base_schema, state) = main_db
-        .tuple::<(Option<String>, String, String)>(
-            "SELECT path, base_schema_hash, state FROM _wasm_branches WHERE id=?",
+    let unknown = || format!("unknown branch {branch_id}");
+    let path = branch_file(main_db, branch_id).ok_or_else(unknown)?;
+    let (base_schema, state) = main_db
+        .tuple::<(String, String)>(
+            "SELECT base_schema_hash, state FROM _wasm_branches WHERE id=?",
             [branch_id],
         )
         .optional()?
-        .ok_or_else(|| format!("unknown branch {branch_id}"))?;
+        .ok_or_else(unknown)?;
     if state != "active" {
         return Err(format!("branch {branch_id} is already {state}").into());
     }
-    let path = PathBuf::from(path.ok_or("branch has no workspace file")?);
     if !path.exists() {
         return Err("branch workspace file is missing".into());
     }
@@ -254,15 +262,15 @@ pub struct Prepared {
 }
 
 fn sweep(db: &Connection, dir: &Path) -> Result<()> {
-    for path in db.column::<String>(
-        "SELECT path FROM _wasm_branches WHERE state<>'active' AND path IS NOT NULL",
-        [],
-    )? {
-        let path = PathBuf::from(path);
+    for id in db.column::<String>("SELECT id FROM _wasm_branches WHERE state<>'active'", [])? {
+        let Some(path) = branch_file(db, &id) else {
+            continue;
+        };
         if path.exists() || base_path(&path).exists() {
             remove_files(&path);
         }
     }
+    let mark = owner_mark(db);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(());
     };
@@ -272,7 +280,7 @@ fn sweep(db: &Connection, dir: &Path) -> Result<()> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        let Some(id) = name.strip_suffix(".db").filter(|id| !id.contains('.')) else {
+        let Some(id) = name.strip_suffix(".db").filter(|id| id.ends_with(&mark)) else {
             continue;
         };
         let old = entry
@@ -294,10 +302,12 @@ fn sweep(db: &Connection, dir: &Path) -> Result<()> {
 }
 
 pub fn prepare(db: &Connection) -> Result<Prepared> {
-    sweep(db, &branch_dir(db)?)?;
+    let dir = branch_dir(db);
+    sweep(db, &dir)?;
+    std::fs::create_dir_all(&dir)?;
     let base_schema: String = db.scalar("SELECT digest FROM _replay_schema", [])?;
-    let id: String = db.scalar("SELECT lower(hex(randomblob(8)))", [])?;
-    let path = branch_dir(db)?.join(format!("{id}.db"));
+    let id: String = db.scalar("SELECT lower(hex(randomblob(4)))||?", [owner_mark(db)])?;
+    let path = dir.join(format!("{id}.db"));
     clone_db_to_path(db, &path)?;
     if let Err(e) = std::fs::copy(&path, base_path(&path)) {
         remove_files(&path);
@@ -338,32 +348,29 @@ pub fn fork(db: &Connection, session: &str, turn: i64, label: &str) -> Result<Pr
     Ok(prepared)
 }
 
-pub fn tidy(db: &Connection, branch_id: &str) -> Result<Option<(Option<String>, String)>> {
-    let row = db
-        .tuple::<(Option<String>, String)>(
-            "SELECT path,state FROM _wasm_branches WHERE id=?",
-            [branch_id],
-        )
+pub fn tidy(db: &Connection, branch_id: &str) -> Result<Option<String>> {
+    let Some(path) = branch_file(db, branch_id) else {
+        return Ok(None);
+    };
+    let state: Option<String> = db
+        .scalar("SELECT state FROM _wasm_branches WHERE id=?", [branch_id])
         .optional()?;
-    if let Some((Some(path), state)) = &row
-        && state != "active"
-    {
-        remove_files(Path::new(path));
+    if state.as_deref().is_some_and(|state| state != "active") {
+        remove_files(&path);
     }
-    Ok(row)
+    Ok(state)
 }
 
 fn close(
     db: &Connection,
     branch_id: &str,
     summary: Option<&str>,
-) -> Result<(usize, Option<(Option<String>, String)>)> {
+) -> Result<(usize, Option<String>)> {
     let changed = db.execute(
         "UPDATE _wasm_branches SET state='discarded', finished=unixepoch(), diff_summary=coalesce(?2,diff_summary) WHERE id=?1 AND state='active'",
         params![branch_id, summary],
     )?;
-    let row = tidy(db, branch_id)?;
-    Ok((changed, row))
+    Ok((changed, tidy(db, branch_id)?))
 }
 
 fn public_tables(db: &Connection) -> Result<Vec<(String, String)>> {
@@ -1089,7 +1096,7 @@ fn merge_changes(
 pub fn discard(main_db: &Connection, branch_id: &str) -> Result<String> {
     match close(main_db, branch_id, None)? {
         (_, None) => Err(format!("unknown branch {branch_id}").into()),
-        (0, Some((_, state))) => Err(format!("branch {branch_id} is already {state}").into()),
+        (0, Some(state)) => Err(format!("branch {branch_id} is already {state}").into()),
         _ => Ok(format!(
             "{{\"branch\":{},\"discarded\":true}}",
             deser_json::to_string(branch_id)?
@@ -1138,10 +1145,12 @@ pub fn effect(
         }
         "branch_discard" => {
             let id = crate::store::json_text(db, args, "$.branch")?.ok_or("missing branch")?;
-            let found: Option<(String, Option<String>)> = db
-                .tuple("SELECT state,path FROM _wasm_branches WHERE id=?", [&id])
-                .optional()?;
-            let (state, path) = found.ok_or_else(|| format!("unknown branch {id}"))?;
+            let unknown = || format!("unknown branch {id}");
+            let path = branch_file(db, &id).ok_or_else(unknown)?;
+            let state: String = db
+                .scalar("SELECT state FROM _wasm_branches WHERE id=?", [&id])
+                .optional()?
+                .ok_or_else(unknown)?;
             if state != "active" {
                 return Err(format!("branch {id} is already {state}").into());
             }
@@ -1153,9 +1162,7 @@ pub fn effect(
             )?;
             journal(&tx, &response)?;
             tx.commit()?;
-            if let Some(path) = path {
-                remove_files(Path::new(&path));
-            }
+            remove_files(&path);
             Ok(response)
         }
         _ => Err(format!("unknown branch effect {kind}").into()),
