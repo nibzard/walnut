@@ -515,7 +515,9 @@ impl Kernel {
                     match recorded {
                         Some(output) if output.starts_with("error:") => Err(output.into()),
                         Some(output) => Ok(output),
-                        None => match tools::prepare_subcall(db, &session, &op, &op_args) {
+                        None => match tools::prepare_subcall(
+                            db, &session, turn, &owner, &token, &op, &op_args,
+                        ) {
                             Some(prepared) => {
                                 subcall = Some(prepared);
                                 Ok(String::new())

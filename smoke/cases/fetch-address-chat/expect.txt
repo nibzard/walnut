@@ -1,0 +1,8 @@
+one	error: source host has no public address
+again	error: source host has no public address
+declined	error: address declined. Do not retry
+program	{"err":"address declined. Do not retry","ok":false}
+yolo	error: source host has no public address
+after	error: source host has no public address
+http://127.0.0.1/one
+http://127.0.0.1/three

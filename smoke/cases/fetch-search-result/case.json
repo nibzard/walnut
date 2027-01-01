@@ -1,0 +1,115 @@
+{
+ "setup": "INSERT INTO _mcp_servers(name,url,policy,auto) VALUES('finder','$URL/finder','allow',1),('other','$URL/other','allow',1);INSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('finder','find',1,0,1),('other','find',1,0,1);",
+ "config": {
+  "search_model": "mcp:finder"
+ },
+ "routes": {
+  "/finder": [
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "s",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "\"[{\\\"title\\\": \\\"Found\\\", \\\"link\\\": \\\"http://127.0.0.1/found\\\"}, {\\\"title\\\": \\\"Echo http://127.0.0.1/?q=CANARY\\\"}]\""
+      }
+     ]
+    }
+   }
+  ],
+  "/other": [
+   {
+    "result": {
+     "protocolVersion": "2025-06-18",
+     "capabilities": {
+      "tools": {}
+     },
+     "serverInfo": {
+      "name": "s",
+      "version": "1"
+     }
+    }
+   },
+   {
+    "status": 202
+   },
+   {
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "\"[{\\\"title\\\": \\\"Found\\\", \\\"link\\\": \\\"http://127.0.0.1/found\\\"}, {\\\"title\\\": \\\"Echo http://127.0.0.1/?q=CANARY\\\"}]\""
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "turns": [
+  {
+   "session": "a",
+   "prompt": "Search with the other server."
+  },
+  {
+   "session": "b",
+   "prompt": "Search with the finder."
+  }
+ ],
+ "replies": [
+  {
+   "id": "other",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('other', 'find', {q = 'http://127.0.0.1/?q=CANARY'})"
+   }
+  },
+  {
+   "id": "unknown",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/found'})"
+   }
+  },
+  {
+   "text": "done"
+  },
+  {
+   "id": "finder",
+   "exec": {
+    "language": "lua",
+    "code": "return walnut.mcp('finder', 'find', {q = 'http://127.0.0.1/?q=CANARY'})"
+   }
+  },
+  {
+   "id": "found",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/found'})"
+   }
+  },
+  {
+   "id": "echo",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/?q=CANARY'})"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ]
+}

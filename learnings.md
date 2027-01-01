@@ -254,3 +254,12 @@ known defects and questions.
 - A mock that always succeeds hides the errors of a real server. Give it a
   mode that fails.
 - Write the record of a release in the session of the release.
+
+## Security checks
+
+- Compare the text that goes on the wire, not its normalized form. See
+  [what can leave the workspace](notes/egress.md).
+- A direct `request(...)` step and a call in a program reach an operation
+  by different paths. Put a permission check where both paths meet.
+- A loopback address tests a check before a request without the network.
+  The error shows if the address passed the check.
