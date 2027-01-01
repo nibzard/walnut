@@ -367,6 +367,9 @@ known defects and questions.
 
 ## iPhone UI tests
 
+- An app bundle is read-only on a phone and writable in a simulator. A
+  database in write-ahead mode does not open in a read-only folder. Copy a
+  bundled Nut before you open it.
 - Drawing code needs no simulator. Compile it for macOS with
   `xcrun --sdk macosx swiftc` and save an `ImageRenderer` picture. This
   takes seconds and shows each kind and mood on one sheet.

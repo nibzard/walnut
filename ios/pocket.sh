@@ -59,6 +59,7 @@ xcrun --sdk iphonesimulator swiftc \
     -framework SystemConfiguration \
     -o "$app/Walnut"
 command cp -f "$ios/app/Info.plist" "$app/Info.plist"
+command cp -f "$ios/app/Nuts/"*.nut "$app/"
 if [ -d "$ios/app/Assets.xcassets" ]; then
     partial=$ios/app/.out/assetcatalog_info.plist
     xcrun actool "$ios/app/Assets.xcassets" \

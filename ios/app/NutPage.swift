@@ -667,6 +667,7 @@ struct HatchPage: View {
     let height: CGFloat
     let isCurrent: Bool
     let onHatch: () -> Void
+    let onDemos: () -> Void
     let onOpenFile: () -> Void
 
     var body: some View {
@@ -689,6 +690,13 @@ struct HatchPage: View {
                     .padding(.bottom, 8)
                 Button("Hatch a Nut", action: onHatch)
                     .buttonStyle(PrimaryButtonStyle())
+                if !DemoNut.all.isEmpty {
+                    Button("Add a demo Nut", action: onDemos)
+                        .font(.headline)
+                        .foregroundStyle(WalnutTheme.ink)
+                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
+                }
                 Button("Open a Nut from a file", action: onOpenFile)
                     .font(.headline)
                     .foregroundStyle(WalnutTheme.ink)

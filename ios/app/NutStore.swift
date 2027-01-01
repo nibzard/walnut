@@ -113,6 +113,7 @@ final class NutStore: ObservableObject {
     @Published private(set) var nuts: [NutRecord] = []
     @Published private(set) var activeNutID: String?
     @Published private(set) var isLoading = false
+    @Published private(set) var offersDemos = false
     @Published private(set) var archivedChats: [String: Set<String>]
     @Published private(set) var tints: [String: Int] = [:]
     @Published private(set) var hasAPIKey = false
@@ -161,6 +162,7 @@ final class NutStore: ObservableObject {
         static let keyState = "walnut.keyState"
         static let archivedChats = "walnut.archivedChats"
         static let tints = "walnut.tints"
+        static let offeredDemos = "walnut.offeredDemos"
         static let defaultModel = "walnut.defaultModel"
         static let defaultEffort = "walnut.defaultEffort"
     }
@@ -358,6 +360,10 @@ final class NutStore: ObservableObject {
                     return try RustBridge.inspect(path: gizmoPath)
                 }.value
                 loaded = [NutRecord(url: gizmoURL, overview: overview)]
+                if !defaults.bool(forKey: Keys.offeredDemos), !DemoNut.all.isEmpty {
+                    defaults.set(true, forKey: Keys.offeredDemos)
+                    offersDemos = true
+                }
             }
             assignTints(to: loaded)
             nuts = loaded
@@ -694,10 +700,44 @@ final class NutStore: ObservableObject {
             return "Avoid slashes, dots, or special file characters."
         }
         let lower = trimmed.lowercased()
-        if nuts.contains(where: { $0.name.lowercased() == lower }) {
+        if hasNut(named: lower) {
             return "You already have a Nut named \(trimmed)."
         }
         return nil
+    }
+
+    func hasNut(named name: String) -> Bool {
+        nuts.contains { $0.name.lowercased() == name.lowercased() }
+    }
+
+    func add(_ demos: [DemoNut]) async throws {
+        try ensureDirectory()
+        let model = defaultModel
+        let effort = defaultEffort
+        var first: NutRecord?
+        for demo in demos where !hasNut(named: demo.name) {
+            guard let file = demo.file else { continue }
+            let staged = nutsDirectory.appendingPathComponent(".incoming-\(UUID().uuidString).nut")
+            defer { discard(staged) }
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.copyItem(at: file, to: staged)
+                try RustBridge.edit(path: staged.path, "separate", ["name": demo.name])
+                try RustBridge.edit(path: staged.path, "set_appearance", ["value": demo.appearance])
+                try? RustBridge.setSettings(path: staged.path, model: model, effort: effort)
+            }.value
+            let target = freeFile(named: demo.name)
+            try fileManager.moveItem(at: staged, to: target)
+            let record = NutRecord(url: target, overview: try RustBridge.inspect(path: target.path))
+            add(record)
+            first = first ?? record
+        }
+        if let first { select(first) }
+    }
+
+    private func freeFile(named name: String) -> URL {
+        (1...).lazy
+            .map { self.nutsDirectory.appendingPathComponent($0 == 1 ? "\(name).nut" : "\(name) \($0).nut") }
+            .first { !self.fileManager.fileExists(atPath: $0.path) }!
     }
 
     func hatch(named rawName: String, appearance: String) async throws -> NutRecord {
@@ -798,9 +838,7 @@ final class NutStore: ObservableObject {
             artifactImageCache = artifactImageCache.filter { !$0.key.hasPrefix("\(old.id):") }
             nuts.removeAll { $0.id == old.id }
         } else {
-            target = (1...).lazy
-                .map { self.nutsDirectory.appendingPathComponent($0 == 1 ? "\(name).nut" : "\(name) \($0).nut") }
-                .first { !self.fileManager.fileExists(atPath: $0.path) }!
+            target = freeFile(named: name)
             try fileManager.moveItem(at: staged, to: target)
         }
         add(NutRecord(url: target, overview: try RustBridge.inspect(path: target.path)))
