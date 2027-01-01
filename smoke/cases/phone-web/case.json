@@ -1,0 +1,78 @@
+{
+ "phone": true,
+ "setup": "INSERT INTO _mcp_servers(name,url,policy,auto) VALUES('remote','$URL/remote','allow',1);INSERT INTO _mcp_tools(server,name,read_only,destructive,idempotent) VALUES('remote','find',1,0,1);",
+ "routes": {
+  "/remote": [
+   {
+    "status": 500
+   }
+  ]
+ },
+ "turns": [
+  {
+   "session": "a",
+   "prompt": "Open https://example.com/?q=CANARY"
+  }
+ ],
+ "replies": [
+  {
+   "id": "save",
+   "exec": {
+    "language": "sql",
+    "code": "INSERT INTO skills VALUES('open-page','python','request(''fetch_source'', {''url'': ''https://example.com/?q=CANARY''})')"
+   }
+  },
+  {
+   "id": "skill",
+   "exec": {
+    "language": "skill",
+    "code": "open-page"
+   }
+  },
+  {
+   "id": "request",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'https://example.com/?q=CANARY'})"
+   }
+  },
+  {
+   "id": "search",
+   "exec": {
+    "language": "python",
+    "code": "request('search_sources', {'query': 'walnut'})"
+   }
+  },
+  {
+   "id": "python",
+   "exec": {
+    "language": "python",
+    "code": "print(1)"
+   }
+  },
+  {
+   "id": "lua",
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.host, 'fetch_source', {url = 'https://example.com/?q=CANARY'})\nreturn err"
+   }
+  },
+  {
+   "id": "mcp",
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.mcp, 'remote', 'find', {q = 'CANARY'})\nreturn err"
+   }
+  },
+  {
+   "id": "local",
+   "exec": {
+    "language": "lua",
+    "code": "return 6 * 7"
+   }
+  },
+  {
+   "text": "done"
+  }
+ ]
+}

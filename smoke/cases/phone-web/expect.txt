@@ -1,0 +1,10 @@
+save	ok, 1 rows changed
+skill	error: Python is unavailable on iPhone. Use sql, reads or lua
+request	error: Python is unavailable on iPhone. Use sql, reads or lua
+search	error: Python is unavailable on iPhone. Use sql, reads or lua
+python	error: Python is unavailable on iPhone. Use sql, reads or lua
+lua	host_call denied
+mcp	"MCP servers are unavailable on iPhone"
+local	42
+0
+0

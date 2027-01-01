@@ -320,3 +320,14 @@ known defects and questions.
   [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
 - XCUITest waits for an app to be idle before it taps. A plain test
   cannot find a bug that occurs only while a list moves.
+
+## Security checks
+
+- Compare the text that goes on the wire, not its normalized form. See
+  [what can leave the workspace](notes/egress.md).
+- A direct `request(...)` step and a call in a program reach an operation
+  by different paths. Put a permission check where both paths meet.
+- A loopback address tests a check before a request without the network.
+  The error shows if the address passed the check.
+- A tool list for the model is not a permission check. Refuse the operation in
+  the runtime, and test it with a reply that ignores the list.

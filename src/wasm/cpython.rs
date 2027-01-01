@@ -1034,6 +1034,9 @@ fn install_from_url(url: Option<&str>, sha256: Option<&str>) -> Result<(PathBuf,
 }
 
 fn ensure_bundle(db: &Connection, session: &str) -> Result<PathBuf> {
+    if crate::local::PHONE {
+        return crate::local::denied("Python is unavailable on iPhone. Use sql, reads or lua");
+    }
     if let Some(dir) = find_bundle(db)? {
         return Ok(dir);
     }

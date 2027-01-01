@@ -1,0 +1,79 @@
+{
+ "turns": [
+  {
+   "chat": [
+    [
+     "exit",
+     "go"
+    ],
+    [
+     "Approve? [Y/n/yolo] > ",
+     "y"
+    ],
+    [
+     "Approve? [Y/n/yolo] > ",
+     "n"
+    ],
+    [
+     "Approve? [Y/n/yolo] > ",
+     "n"
+    ],
+    [
+     "Approve? [Y/n/yolo] > ",
+     "yolo"
+    ],
+    [
+     "first done",
+     "/exit"
+    ]
+   ]
+  }
+ ],
+ "replies": [
+  {
+   "id": "one",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/one'})"
+   }
+  },
+  {
+   "id": "again",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/one'})"
+   }
+  },
+  {
+   "id": "declined",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/two'})"
+   }
+  },
+  {
+   "id": "program",
+   "exec": {
+    "language": "lua",
+    "code": "local ok, err = pcall(walnut.host, 'fetch_source', {url = 'http://127.0.0.1/program'})\nreturn {ok = ok, err = err}"
+   }
+  },
+  {
+   "id": "yolo",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/three'})"
+   }
+  },
+  {
+   "id": "after",
+   "exec": {
+    "language": "python",
+    "code": "request('fetch_source', {'url': 'http://127.0.0.1/four'})"
+   }
+  },
+  {
+   "text": "first done"
+  }
+ ]
+}

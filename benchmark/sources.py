@@ -187,7 +187,7 @@ def sources():
         lab = Lab()
         try:
             lab.server.replies = [call(f"request('fetch_source', {{'url': {url!r}}})") for _, url, _ in cases]
-            code, reply, err = lab.turn("fetch pages")
+            code, reply, err = lab.turn("fetch " + " ".join(url for _, url, _ in cases))
             check("Walnut refuses a source that is not public or not on the default port and names the reason",
                   code == 0 and lab.outputs() == [reason for _, _, reason in cases], f"exit {code} {lab.outputs()} {err.strip()}")
             check("no request reaches a loopback server", hits == [], hits)
