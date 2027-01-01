@@ -1,16 +1,10 @@
 import argparse
 import json
 import os
-import sqlite3
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smoke"))
-from fake_provider import serve
-
 
 
 def run_cmd(binary, env, *args):
