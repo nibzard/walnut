@@ -17,6 +17,7 @@ Research and measurements:
 - [Walnut Pocket and portable Nuts](../notes/walnut-pocket.md)
 - [The gate on reversibility](../notes/undo.md)
 - [What can leave the workspace](../notes/egress.md)
+- [Voice input](../notes/voice.md)
 - [Teams](../notes/teams.md)
 - [Context and caching](../notes/context.md)
 - [Tool servers and providers](../notes/servers.md)

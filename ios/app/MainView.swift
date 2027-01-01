@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -79,6 +80,9 @@ struct MainView: View {
     @State private var incoming: IncomingNut?
     @State private var isShowingPhotoPicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @StateObject private var voice = VoiceInput()
+    @State private var isHoldingSend = false
+    @State private var willCancelVoice = false
 
     private var currentNut: NutRecord? { store.activeNut }
 
@@ -113,6 +117,7 @@ struct MainView: View {
 
     private var mood: CreatureMood {
         if isSendingCurrentNut { return .curious }
+        if voice.isActive { return .curious }
         if let transientMood { return transientMood }
         let typing = !currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return composerFocused || typing ? .curious : .ready
@@ -171,6 +176,15 @@ struct MainView: View {
                     }
                 }
             }
+        }
+        .onChange(of: voice.phase) { _, phase in
+            if phase == .listening { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { voice.finish(sending: false) }
+        }
+        .onChange(of: activeSheet) { _, sheet in
+            if sheet != nil { voice.finish(sending: false) }
         }
         .onChange(of: statusLine) { _, status in
             if let status { AccessibilityNotification.Announcement(status).post() }
@@ -420,7 +434,7 @@ struct MainView: View {
             .scrollEdgeEffectHidden(true, for: .all)
             .scrollPosition(id: $page)
             .scrollIndicators(.hidden)
-            .scrollDisabled(composerFocused)
+            .scrollDisabled(composerFocused || voice.isActive)
             .onScrollPhaseChange { _, phase in
                 isPaging = phase == .interacting || phase == .decelerating
                 if phase == .idle { settle() }
@@ -444,6 +458,7 @@ struct MainView: View {
         }
         .onAppear { page = store.activeNutID }
         .onChange(of: store.activeNutID) { _, id in
+            voice.finish(sending: false)
             isOnHatchPage = false
             guard page != id else { return }
             withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.95)) { page = id }
@@ -536,8 +551,13 @@ struct MainView: View {
         let isBusy = store.sendingNutID != nil
         let isSendingThisNut = isSendingCurrentNut
         let glowing = isSendingThisNut && store.partialReply.isEmpty && !store.stopping && scenePhase == .active
-        let stop = isSendingThisNut && !canSend
-        let enabled = !store.stopping && (stop || (canSend && (!isBusy || (isSendingThisNut && store.queued == nil))))
+        let speaking = voice.isActive
+        let stop = isSendingThisNut && !canSend && !speaking
+        let canHold = !stop && !speaking && !store.stopping
+        let enabled = speaking
+            ? voice.phase != .finishing
+            : !store.stopping && (stop || (canSend && (!isBusy || (isSendingThisNut && store.queued == nil))))
+        let holding = speaking && isHoldingSend
         let shape = RoundedRectangle(cornerRadius: Self.composerRadius, style: .continuous)
 
         return VStack(spacing: 8) {
@@ -573,71 +593,185 @@ struct MainView: View {
             }
 
             HStack(alignment: .bottom, spacing: 2) {
-                Menu {
-                    Button("Photo library", systemImage: "photo.on.rectangle") {
-                        isShowingPhotoPicker = true
-                    }
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button("Take photo", systemImage: "camera") {
-                            activeSheet = .camera
+                if speaking {
+                    composerIcon("xmark", label: "Cancel voice message") { voice.cancel() }
+                } else {
+                    Menu {
+                        Button("Photo library", systemImage: "photo.on.rectangle") {
+                            isShowingPhotoPicker = true
                         }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button("Take photo", systemImage: "camera") {
+                                activeSheet = .camera
+                            }
+                        }
+                    } label: {
+                        composerSymbol("plus")
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title3)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(WalnutTheme.ink)
-                        .frame(width: 44, height: 50)
-                        .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add a photo")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add a photo")
 
-                TextField(
-                    "Message \(nut.name)",
-                    text: draftBinding,
-                    prompt: Text("Message \(nut.name)").foregroundStyle(WalnutTheme.inkMuted),
-                    axis: .vertical
-                )
-                .foregroundStyle(WalnutTheme.ink)
-                .lineLimit(1...5)
-                .focused($composerFocused)
-                .accessibilityIdentifier("composer")
+                ZStack(alignment: .topLeading) {
+                    TextField(
+                        "Message \(nut.name)",
+                        text: draftBinding,
+                        prompt: Text("Message \(nut.name)").foregroundStyle(WalnutTheme.inkMuted),
+                        axis: .vertical
+                    )
+                    .foregroundStyle(WalnutTheme.ink)
+                    .lineLimit(1...5)
+                    .focused($composerFocused)
+                    .accessibilityIdentifier("composer")
+                    .opacity(speaking ? 0 : 1)
+                    .accessibilityHidden(speaking)
+                    if speaking {
+                        voiceText
+                    }
+                }
                 .padding(.vertical, 13)
                 .frame(minHeight: 50)
 
+                if !holding {
+                    if speaking {
+                        composerIcon("checkmark", label: "Finish and keep the text") { voice.finish(sending: false) }
+                            .disabled(voice.phase == .finishing)
+                    } else {
+                        composerIcon("mic", label: "Speak to \(nut.name)") { startVoice(for: nut, holding: false) }
+                            .disabled(store.stopping)
+                    }
+                }
+
                 Button {
-                    if stop {
+                    if speaking {
+                        voice.finish(sending: true)
+                    } else if stop {
                         store.stopReply()
+                    } else if !enabled {
+                        return
                     } else if store.hasAPIKey {
                         sendCurrentDraft(for: nut)
                     } else {
                         activeSheet = .settings
                     }
                 } label: {
-                    Image(systemName: stop ? "stop.fill" : (isSendingThisNut ? "arrow.up.to.line" : "arrow.up"))
+                    Image(systemName: holding ? "mic.fill" : (stop ? "stop.fill" : (isSendingThisNut ? "arrow.up.to.line" : "arrow.up")))
+                        .contentTransition(.symbolEffect(.replace))
                         .font(stop ? .footnote : .body.weight(.bold))
                         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                         .foregroundStyle(enabled ? WalnutTheme.onTint : WalnutTheme.inkMuted)
                         .frame(width: 38, height: 38)
                         .background(enabled ? store.tint(for: nut).fill : WalnutTheme.ink.opacity(0.08), in: Circle())
+                        .scaleEffect(holding ? 1.2 : 1)
                         .frame(width: 48, height: 50)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .disabled(!enabled)
+                .buttonStyle(HoldButtonStyle(
+                    canHold: canHold,
+                    onHold: { startVoice(for: nut, holding: true) },
+                    onSlide: { willCancelVoice = $0 < -80 },
+                    onRelease: releaseSend
+                ))
+                .disabled(!enabled && !canHold)
                 .accessibilityLabel(stop ? "Stop reply" : (isSendingThisNut ? "Queue message" : "Send to \(nut.name)"))
+                .accessibilityHint(canHold ? "Touch and hold to speak" : "")
             }
             .padding(.leading, 4)
             .glassEffect(.regular, in: shape)
             .overlay {
-                if glowing {
+                VoiceRim(
+                    meter: voice.meter,
+                    color: willCancelVoice ? WalnutTheme.inkMuted : store.tint(for: nut).fill.mix(with: WalnutTheme.ink, by: 0.25),
+                    radius: Self.composerRadius,
+                    isActive: speaking
+                )
+                if glowing && !speaking {
                     ComposerGlow(usingSkill: store.activity == "Running a skill…")
                         .transition(.opacity)
                 }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: glowing)
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: speaking)
         }
+    }
+
+    private func composerSymbol(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(WalnutTheme.ink)
+            .frame(width: 44, height: 50)
+            .contentShape(Rectangle())
+    }
+
+    private func composerIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { composerSymbol(symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+
+    private var voiceText: some View {
+        let spoken = voice.heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt: String
+        switch voice.phase {
+        case .idle, .starting: prompt = "One moment…"
+        case .listening: prompt = isHoldingSend ? "Slide left to cancel" : "Listening…"
+        case .finishing: prompt = "Finishing…"
+        }
+        let shown = willCancelVoice ? "Release to cancel" : (spoken.isEmpty ? prompt : joined(currentDraftText, spoken))
+        return Text(shown)
+            .foregroundStyle(willCancelVoice || spoken.isEmpty ? WalnutTheme.inkMuted : WalnutTheme.ink)
+            .lineLimit(5)
+            .truncationMode(.head)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("voice-text")
+    }
+
+    private func joined(_ draft: String, _ spoken: String) -> String {
+        let draft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return draft.isEmpty ? spoken : "\(draft) \(spoken)"
+    }
+
+    private func startVoice(for nut: NutRecord, holding: Bool) {
+        guard store.hasAPIKey, let key = OpenAIKeychain.loadAPIKey() else {
+            activeSheet = .settings
+            return
+        }
+        let permission = AVAudioApplication.shared.recordPermission
+        guard permission == .granted else {
+            Task {
+                if await !VoiceInput.isAllowed() {
+                    store.errorMessage = "Walnut cannot hear you. Allow the microphone for Walnut in Settings."
+                } else if !holding {
+                    startVoice(for: nut, holding: false)
+                }
+            }
+            return
+        }
+        store.errorMessage = nil
+        isHoldingSend = holding
+        willCancelVoice = false
+        voice.start(apiKey: key, keywords: [nut.name]) { text, send, error in
+            if !text.isEmpty {
+                store.setDraft(joined(store.draft(for: nut.id), text), for: nut.id)
+            }
+            if let error {
+                store.report(error)
+            } else if text.isEmpty {
+                store.errorMessage = "Walnut did not hear anything. Try again."
+            } else if send, let current = currentNut, current.id == nut.id {
+                sendCurrentDraft(for: current)
+            }
+        }
+    }
+
+    private func releaseSend() {
+        if willCancelVoice {
+            voice.cancel()
+        } else {
+            voice.finish(sending: false)
+        }
+        willCancelVoice = false
     }
 
     private func statusBanner(

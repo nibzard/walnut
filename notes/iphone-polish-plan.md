@@ -257,7 +257,8 @@ then stops.
 - Keep the still version for Reduce Motion and Low Power Mode.
 - Fit its shape to the system glass input in Stage 2. The current corner
   radius is 22 points.
-- Add no other glow. This one works because it is the only one.
+- Add no other glow. The one other light is the rim that moves with your
+  voice. It uses the Nut color and shows only while the microphone is on.
 
 ## Make learning visible
 

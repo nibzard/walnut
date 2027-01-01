@@ -270,6 +270,7 @@ final class NutStore: ObservableObject {
 
     private func explain(_ error: Error) -> String {
         if Self.isRejection(error) { return "OpenAI does not accept your key. Fix the key, then retry." }
+        if error is VoiceError { return error.localizedDescription }
         if isOffline { return "You are offline. Your message is saved. Tap Retry when you are back online." }
         let text = error.localizedDescription
         let lost = ["io:", "host not found", "timeout:", "Connection", "stream ended before completion"]
@@ -605,9 +606,14 @@ final class NutStore: ObservableObject {
         case .failure(let error):
             if refreshed?.unfinished != true { failed.append(message) }
             if let next { failed.append(next) }
-            if Self.isRejection(error) { setKeyState(.rejected) }
-            if activeNutID == nut.id { errorMessage = explain(error) }
+            report(error, visibly: activeNutID == nut.id)
         }
+    }
+
+    func report(_ error: Error, visibly: Bool = true) {
+        if Self.isRejection(error) { setKeyState(.rejected) }
+        guard visibly else { return }
+        errorMessage = explain(error)
     }
 
     func validateNewName(_ raw: String) -> String? {

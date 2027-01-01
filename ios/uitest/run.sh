@@ -67,6 +67,12 @@ connect() {
 
 connect
 check chat Chat Swipe Trust/testExportResultIsVisible
+xcrun simctl privacy "$udid" grant microphone "$bundle"
+xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -target arm64-apple-ios26.0-simulator \
+    -framework Foundation -framework AVFAudio "$here/speech.m" -o "$out/speech.dylib"
+say -o "$out/speech.wav" --data-format=LEF32@48000 "Remember that I sort bakery receipts under groceries."
+export TEST_RUNNER_WALNUT_SPEECH=$out/speech.wav TEST_RUNNER_WALNUT_SPEECH_LIBRARY=$out/speech.dylib
+check voice Voice VoiceDrop
 for group in Scroll Manage OpenFile; do
     fresh
     connect

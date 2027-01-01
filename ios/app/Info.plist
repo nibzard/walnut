@@ -32,6 +32,8 @@
     <dict/>
     <key>NSCameraUsageDescription</key>
     <string>Take photos of receipts, recipes, or notes to share with your Nut.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Speak to your Nut. OpenAI turns your voice into text.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Choose photos to share with your Nut.</string>
     <key>UISupportedInterfaceOrientations</key>

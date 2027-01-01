@@ -48,6 +48,7 @@ xcrun --sdk iphonesimulator swiftc \
     "$library" \
     -Xlinker -dead_strip \
     -framework SwiftUI \
+    -framework AVFoundation \
     -framework UIKit \
     -framework PhotosUI \
     -framework Foundation \

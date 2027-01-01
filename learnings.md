@@ -331,3 +331,14 @@ known defects and questions.
   The error shows if the address passed the check.
 - A tool list for the model is not a permission check. Refuse the operation in
   the runtime, and test it with a reply that ignores the list.
+
+## iPhone UI tests
+
+- Do not open the Mac microphone from a simulator. Core Audio hung in
+  `inputNode` and stopped the app. `ios/uitest/speech.m` replaces the
+  microphone with recorded speech, so the test also hears no one.
+- Watch the recording of a UI test, not only its result. It showed an
+  empty outline left behind by the composer and a cancel that never ended.
+- An unstructured `Task` does not stop with the task that started it. A
+  cancelled recording looked like a finished one until the upload stopped
+  with an error.

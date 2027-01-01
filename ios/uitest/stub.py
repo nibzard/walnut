@@ -1,4 +1,7 @@
+import base64
+import hashlib
 import json
+import struct
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -34,6 +37,7 @@ return per_person
 ```
 
 See [the source](https://example.com/pancakes) for a vegan version."""
+SPOKEN = "Remember that I sort bakery receipts under groceries."
 STORY = " ".join(
     f"Paragraph {n}. The walnut rolled down the hill and met another small adventure on the way.\n\n"
     for n in range(1, 40)
@@ -56,6 +60,65 @@ def last_user(body):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def read_event(self):
+        head = self.rfile.read(2)
+        if len(head) < 2:
+            return None
+        kind, size = head[0], head[1] & 127
+        if size == 126:
+            size = struct.unpack(">H", self.rfile.read(2))[0]
+        elif size == 127:
+            size = struct.unpack(">Q", self.rfile.read(8))[0]
+        mask = self.rfile.read(4)
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(size)))
+        return json.loads(data) if kind & 15 == 1 else None
+
+    def send_event(self, kind, **fields):
+        data = json.dumps(dict(type=kind, **fields)).encode()
+        size = struct.pack(">B", len(data)) if len(data) < 126 else struct.pack(">BH", 126, len(data))
+        self.wfile.write(b"\x81" + size + data)
+        self.wfile.flush()
+
+    def do_GET(self):
+        accept = hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode())
+        self.close_connection = True
+        self.protocol_version = "HTTP/1.1"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(accept.digest()).decode())
+        self.end_headers()
+        text = "conversation.item.input_audio_transcription."
+        words = SPOKEN.split()
+        heard = audio = 0
+        while event := self.read_event():
+            if event["type"] == "session.update":
+                session = event["session"]["audio"]["input"]
+                ready = (
+                    event["session"]["type"] == "transcription"
+                    and session["format"] == {"type": "audio/pcm", "rate": 24000}
+                    and session["transcription"]["model"] == "gpt-live-transcribe"
+                    and session["turn_detection"] is None
+                    and self.headers["Authorization"].startswith("Bearer sk-")
+                )
+                if not ready:
+                    self.send_event("error", error={"code": "stub", "message": "The stub refused the session"})
+                    return
+                self.send_event("session.updated")
+            elif event["type"] == "input_audio_buffer.append":
+                audio += len(base64.b64decode(event["audio"], validate=True))
+                while heard < len(words) and audio > 9600 * (heard + 1):
+                    self.send_event(text + "delta", item_id="item_1", delta=" " + words[heard])
+                    heard += 1
+                if "/drop/" in self.path and heard == 4:
+                    return
+            elif event["type"] == "input_audio_buffer.commit":
+                if audio < 4800:
+                    self.send_event("error", error={"code": "input_audio_buffer_commit_empty", "message": "Too short"})
+                    return
+                self.send_event("input_audio_buffer.committed", item_id="item_1")
+                self.send_event(text + "completed", item_id="item_1", transcript=" ".join(words[:heard]))
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
