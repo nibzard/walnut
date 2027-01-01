@@ -1,6 +1,7 @@
 use crate::Result;
 use crate::sandbox::{self, Policy};
 use crate::store::{self, Query, in_savepoint};
+use crate::wasm::wasi::{self as p1, FsPerms, MemoryOutputPipe, WasiCtxBuilder, WasiP1Ctx};
 use crate::wasm::{
     ArtifactEntry, DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi,
     compile_module_with_cache, compile_wat_or_wasm, configure_deadline, engine, lookup, vfs,
@@ -13,9 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use wasmtime::{Caller, Extern, Instance, Linker, Store, StoreLimits, StoreLimitsBuilder};
-use wasmtime_wasi::p1::{self, WasiP1Ctx};
-use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
-use wasmtime_wasi::{FsPerms, WasiCtxBuilder};
 
 const MAX_EFFECTS: i64 = 64;
 const MAX_DB_EFFECTS: i64 = 4096;

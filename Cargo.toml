@@ -7,6 +7,7 @@ rust-version = "1.97"
 [dependencies]
 base64 = "0.23.1"
 calamine = "0.40.0"
+cranelift-codegen = { version = "0.138.2", default-features = false, features = ["isle-split-match"] }
 csv-core = "0.1.13"
 deser = { version = "0.10.2", features = ["derive"] }
 deser-json = "0.10.2"
@@ -17,29 +18,38 @@ pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled", "backup", "extra_check", "hooks", "functions", "vtab"] }
 rustix = { version = "1.1.6", features = ["fs", "termios"] }
-rustyline = { version = "19", features = ["derive"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustyline = { version = "19", default-features = false }
 sha2 = "0.10.9"
 signal-hook = "0.4.6"
 syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tempfile = "3.27.0"
 unicode-width = "0.2"
-url = "2.5.9"
-ureq = "3.6.0"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 wait-timeout = "0.2.1"
-wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "gc", "gc-drc", "runtime", "std"] }
-wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1", "p2"] }
-wat = "1.264.0"
-zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "gc", "gc-drc", "parallel-compilation", "runtime", "std"] }
+wat = { version = "1.264.0", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [profile.release]
 strip = true
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 
 [profile.ci]
-inherits = "release"
-lto = false
-codegen-units = 16
+inherits = "dev"
+opt-level = 0
+debug = 0
+codegen-units = 256
 incremental = true
-strip = false
+overflow-checks = false
+
+[profile.ci.package.cranelift-codegen]
+opt-level = 1
+
+[profile.ci.package.regalloc2]
+opt-level = 1
+
+[profile.ci.package.wasmtime-internal-cranelift]
+opt-level = 1

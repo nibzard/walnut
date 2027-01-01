@@ -152,8 +152,12 @@ known defects and questions.
 - A loop that does nothing uses no fuel. Only the time limit stops it.
 - Two calls with the same call ID in one turn are a replay. A different
   request then stops with `nondeterministic wasm replay mismatch`.
-- `wasmtime` crates pin each other. Update `wasmtime` and `wasmtime-wasi`
-  in one command. Wasmtime patches the two newest major versions.
+- `wasmtime` and `cranelift-codegen` pin each other; update them in one
+  command. Wasmtime patches the two newest major versions. `cranelift-codegen`
+  enables `isle-split-match` to cut optimized compile time by >3x, and
+  `src/wasm/wasi.rs` implements synchronous WASI preview 1 directly instead of
+  pulling in `wasmtime-wasi` (which dragged in `tokio`, `component-model`,
+  `wiggle`, and `icu_*`).
 - Walnut uses `deser` and `deser-json` by the choice of the owner.
 - Write a cache file to a temporary name, then rename it. Two processes
   can compile `python.cwasm` at the same time.

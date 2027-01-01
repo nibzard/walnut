@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::wasm::wasi::{self as p1, WasiCtxBuilder, WasiP1Ctx};
 use crate::wasm::{
     DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi, configure_deadline,
     engine,
@@ -9,8 +10,6 @@ use std::{cell::RefCell, sync::LazyLock, time::Duration};
 use wasmtime::{
     Caller, Extern, Func, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
-use wasmtime_wasi::WasiCtxBuilder;
-use wasmtime_wasi::p1::{self, WasiP1Ctx};
 
 pub const LUA_WASM: &[u8] = include_bytes!("../../wasm/lua/lua.wasm");
 
