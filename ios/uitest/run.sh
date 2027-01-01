@@ -60,7 +60,7 @@ fresh() {
 }
 
 rm -rf "$out"/*.xcresult
-check no-key Trust/testRejectedKeyIsNotSaved Trust/testHatchButtonStaysAboveKeyboard
+check no-key Trust/testRejectedKeyIsNotSaved Trust/testHatchKeepsTheKind Trust/testHatchButtonStaysAboveKeyboard
 fresh
 check bad-key Trust/testRejectedKeyOffersFix
 fresh

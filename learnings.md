@@ -367,6 +367,11 @@ known defects and questions.
 
 ## iPhone UI tests
 
+- Drawing code needs no simulator. Compile it for macOS with
+  `xcrun --sdk macosx swiftc` and save an `ImageRenderer` picture. This
+  takes seconds and shows each kind and mood on one sheet.
+- Tests in one group run in alphabetical order and share the Nuts that
+  they hatch. Do not expect a Nut to be next to another.
 - Do not open the Mac microphone from a simulator. Core Audio hung in
   `inputNode` and stopped the app. `ios/uitest/speech.m` replaces the
   microphone with recorded speech, so the test also hears no one.

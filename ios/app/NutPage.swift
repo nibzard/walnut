@@ -124,7 +124,7 @@ struct NutPage: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onPet)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(nut.name), \(mood.accessibilityDescription)")
+                .accessibilityLabel("\(nut.name), \(nut.appearance.kind.name.lowercased()), \(mood.accessibilityDescription)")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, onPet)
 
