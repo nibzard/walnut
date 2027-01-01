@@ -103,9 +103,10 @@ optimized library and 3 times with the unoptimized library.
 | First script after the start of the app | 3583 ms | 276 ms |
 
 The goal for a slider was less than about 100 milliseconds. Only the
-optimized library reaches it. `ios/pocket.sh` and `ios/probe.sh` use the `ci`
-profile for this reason. Compile the Swift code with `-O` as well. An Xcode project that links the library must use
-`target/aarch64-apple-ios/ci/libwalnut_probe.a`. These times do not include
+optimized library reaches it. `ios/pocket.sh` and `ios/probe.sh` use the
+`release` profile for this reason. The `ci` profile is not optimized.
+Compile the Swift code with `-O` as well. An Xcode project that links the
+library must use `target/aarch64-apple-ios/release/libwalnut_probe.a`. These times do not include
 the time to draw the result.
 
 ## Open questions
