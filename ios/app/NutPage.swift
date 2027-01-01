@@ -66,6 +66,7 @@ struct NutPage: View {
     private let turnID = "chat-turn"
 
     private var isThinking: Bool { store.sending?.belongs(to: nut) == true }
+    private var showsJump: Bool { isAwayFromBottom && !isJumping && !follows }
     private var failures: [OutgoingMessage] { store.failed.filter { $0.belongs(to: nut) } }
 
     static func isEmpty(_ nut: NutRecord, in store: NutStore) -> Bool {
@@ -228,8 +229,15 @@ struct NutPage: View {
                     isDragging = true
                 }
             }
+            .onChange(of: isAwayFromBottom) { _, isAway in
+                guard isAway else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if isAwayFromBottom, follows, !isJumping, !isDragging { jump(proxy) }
+                }
+            }
             .onChange(of: messages.last?.id) { _, _ in
-                if messages.last?.isUser == false, isAwayFromBottom, !isJumping { hasNewReply = true }
+                if messages.last?.isUser == false, showsJump { hasNewReply = true }
             }
             .onChange(of: store.sending?.id) { _, _ in
                 if isThinking { jump(proxy) }
@@ -248,7 +256,7 @@ struct NutPage: View {
                 EdgeFade(color: WalnutTheme.canvas, insets: insets)
             }
             .overlay(alignment: .bottom) {
-                if isAwayFromBottom && !isJumping {
+                if showsJump {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         jump(proxy)
@@ -275,7 +283,7 @@ struct NutPage: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: isAwayFromBottom && !isJumping)
+            .animation(.easeOut(duration: 0.18), value: showsJump)
         }
         .id(nut.overview.activeSession)
     }

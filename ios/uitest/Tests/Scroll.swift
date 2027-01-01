@@ -87,6 +87,30 @@ final class Scroll: WalnutCase {
         shoot("replied")
     }
 
+    func testReplyStaysInViewWhenCovered() {
+        openLongChat()
+        let arrow = app.buttons["Jump to the newest message"]
+        let covers: [(String, () -> Void, () -> Void)] = [
+            ("sheet", { self.openSheet() }, { self.app.buttons["Done"].firstMatch.tap() }),
+            ("home", { XCUIDevice.shared.press(.home) }, { self.app.activate() }),
+            ("files", {
+                self.openSheet()
+                self.app.swipeUp()
+                self.app.buttons["sheet-open-file"].tap()
+            }, { self.app.buttons["Cancel"].firstMatch.tap() })
+        ]
+        for (name, cover, uncover) in covers {
+            send("Dragon name")
+            cover()
+            sleep(8)
+            uncover()
+            sleep(2)
+            shoot("after-\(name)")
+            XCTAssertTrue(isVisible("The dragon is called Fig"), name)
+            XCTAssertFalse(arrow.exists, name)
+        }
+    }
+
     func testReadingBackWhileReplying() {
         openLongChat()
         send("Tell me a story")

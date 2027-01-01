@@ -323,6 +323,8 @@ known defects and questions.
   [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).
 - XCUITest waits for an app to be idle before it taps. A plain test
   cannot find a bug that occurs only while a list moves.
+- SwiftUI can miss the last scroll position while an app is in the
+  background. Send a message, leave the app, and return after the reply.
 - Use a fixed rule when a request has one correct result, and a decision
   model when it needs judgment. Show the text first, so that a slow
   decision cannot delay it. See

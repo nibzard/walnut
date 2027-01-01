@@ -157,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
         if "story" in low:
             reply, delay = STORY, 0.06
         if "dragon" in low:
-            reply, delay = "Done. The dragon is called Fig.", 0.05
+            reply, delay = "Done. The dragon is called Fig.", 1.5
         if "basque" in low:
             reply, delay = BASQUE, 0.15
         call = None

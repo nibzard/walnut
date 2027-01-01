@@ -69,7 +69,9 @@ final class Manage: WalnutCase {
         send("Dragon name")
         XCTAssertTrue(text("The dragon is called Fig").waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Retry"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Stopped."].exists)
+        XCTAssertTrue(app.staticTexts["Stopped."].waitForExistence(timeout: 10))
+        sleep(1)
+        XCTAssertFalse(app.buttons["Jump to the newest message"].exists)
         shoot("next-message")
     }
 }
