@@ -387,6 +387,13 @@ pub struct NutMessage {
     pub at: i64,
     pub image_ids: Vec<i64>,
     pub layout: Option<crate::reply::Layout>,
+    pub view: Option<NutView>,
+}
+
+#[derive(deser::Serialize)]
+pub struct NutView {
+    pub id: i64,
+    pub blocks: String,
 }
 
 #[derive(deser::Serialize)]
@@ -573,8 +580,8 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
         Some(selected) => selected.to_owned(),
         None => latest_session.unwrap_or_else(|| "pocket".into()),
     };
-    let raw_messages = db.tuples::<(i64, i64, String, String, i64, Option<String>)>(
-        "SELECT id, turn, role, text, at, layout FROM (
+    let raw_messages = db.tuples::<(i64, i64, String, String, i64, Option<String>, Option<i64>, Option<String>)>(
+        "SELECT m.id, m.turn, role, text, m.at, layout, v.id, v.body->'view' FROM (
             SELECT id, turn, 'user' AS role, json_extract(body, '$') AS text, coalesce(CAST(at AS INTEGER), 0) AS at, NULL AS layout
             FROM _log
             WHERE session = ?1 AND kind = 'user' AND json_type(body, '$') IS 'text'
@@ -591,11 +598,13 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
                 coalesce(CAST(at AS INTEGER), 0), NULL
             FROM _log WHERE session = ?1 AND kind = 'clarification'
             ORDER BY id DESC LIMIT 1000
-        ) ORDER BY id ASC",
+        ) m LEFT JOIN _log v ON role = 'assistant' AND v.id = (
+            SELECT max(l.id) FROM _log l WHERE l.turn = m.turn AND l.kind = 'view' AND l.id < m.id
+        ) ORDER BY m.id ASC",
         [&active_session],
     )?;
     let mut messages = Vec::with_capacity(raw_messages.len());
-    for (msg_id, turn_id, role, text, at, layout) in raw_messages {
+    for (msg_id, turn_id, role, text, at, layout, view, blocks) in raw_messages {
         let image_ids = if role == "user" {
             db.column::<i64>(
                 "SELECT id FROM _artifacts WHERE turn_id = ?1 AND lower(format) IN ('jpg','jpeg','png','webp','gif') ORDER BY id",
@@ -611,6 +620,7 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
             at,
             image_ids,
             layout: layout.and_then(|body| deser_json::from_str(&body).ok()),
+            view: view.zip(blocks).map(|(id, blocks)| NutView { id, blocks }),
         });
     }
     let unfinished = match crate::runtime::open_turn(&db, &active_session)? {
@@ -685,6 +695,10 @@ pub fn read_nut_artifact(path: &Path, artifact_id: i64) -> Result<Vec<u8>> {
 
 pub fn calculate_nut(path: &Path, skill: &str, value: i64) -> Result<String> {
     crate::reply::calculate(&mut read_nut(path)?, skill, value)
+}
+
+pub fn redraw_nut(path: &Path, view: i64, input: &str) -> Result<String> {
+    crate::reply::redraw(&mut read_nut(path)?, view, input)
 }
 
 pub fn chat_nut(path: &Path, message: &str, api_key: &str) -> Result<String> {

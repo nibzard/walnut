@@ -356,3 +356,14 @@ known defects and questions.
 - Measure a speech setting with several runs and with noise. One clean run
   hid the errors that `delay` and `languages` correct. See
   [voice input](notes/voice.md#languages-and-delay).
+- Run generated interface code with a changed input, not only once. Reading
+  the scripts hid that each slider failed. See
+  [views](notes/views.md#evidence).
+- Do not cancel a redraw when a slider moves. The view then waits until the
+  finger stops. Finish the run, then draw the newest value.
+- Measure the app on a physical iPhone with the library that ships. The app
+  linked an unoptimized Rust library, and each Lua script took 40 times
+  longer. See [the times](notes/views.md#time-on-a-physical-iphone).
+- A lazy list that is completely off the screen guesses its height again.
+  Everything below it then moves. Keep tall content inside the same lazy
+  stack. See [scrolling](notes/iphone-polish-plan.md#scrolling-as-measured-on-film).

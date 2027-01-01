@@ -331,7 +331,8 @@ fn step(
                     }
                 }
             }
-            let review = needs_review(db, turn)?;
+            let review = !(answer.trim().is_empty() && crate::reply::has_view(db, turn)?)
+                && needs_review(db, turn)?;
             if review {
                 if assignment {
                     crate::team::check(db, turn, crate::team::Phase::Review)?;

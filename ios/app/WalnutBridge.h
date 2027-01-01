@@ -19,6 +19,7 @@ char *walnut_progress_activity(const WalnutProgress *);
 char *walnut_progress_text(const WalnutProgress *);
 char *walnut_progress_photos(const WalnutProgress *);
 int32_t walnut_calculate(const char *path, const char *skill, int64_t value, char **json_out, char **error_out);
+int32_t walnut_redraw(const char *path, int64_t view, const char *input_json, char **json_out, char **error_out);
 int32_t walnut_chat_live(const WalnutProgress *progress, const char *path, const char *session, const char *message, const char *api_key, const char *image_paths_json, char **reply_out, char **error_out);
 int32_t walnut_set_settings(const char *path, const char *model, const char *effort, char **error_out);
 int32_t walnut_fetch_models_json(const char *api_key, char **json_out, char **error_out);

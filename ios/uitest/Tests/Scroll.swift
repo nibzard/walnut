@@ -78,9 +78,10 @@ final class Scroll: WalnutCase {
         XCTAssertTrue(button("Stop reply").waitForExistence(timeout: 5))
         sleep(1)
         shoot("sent")
-        let sent = text("Dragon name").frame
+        let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Dragon name'"))
+            .allElementsBoundByIndex.map(\.frame.minY).max() ?? 0
         XCTAssertTrue(text("Answer 60").isHittable)
-        XCTAssertGreaterThan(sent.minY, app.frame.height * 0.5)
+        XCTAssertGreaterThan(sent, app.frame.height * 0.5)
         waitForEnd()
         XCTAssertTrue(text("The dragon is called Fig").isHittable)
         XCTAssertTrue(text("Answer 60").isHittable)
@@ -109,6 +110,38 @@ final class Scroll: WalnutCase {
             XCTAssertTrue(isVisible("The dragon is called Fig"), name)
             XCTAssertFalse(arrow.exists, name)
         }
+    }
+
+    func testTallViewStaysUnderTheFinger() {
+        openLongChat()
+        for _ in 0..<2 {
+            send("Show my shells")
+            XCTAssertTrue(button("Stop reply").waitForExistence(timeout: 5))
+            waitForEnd()
+        }
+        let add = button("Add a shell")
+        for _ in 0..<8 where !add.isHittable {
+            swipePage(from: CGVector(dx: 0.97, dy: 0.7), to: CGVector(dx: 0.97, dy: 0.3))
+        }
+        XCTAssertTrue(add.isHittable)
+        sleep(1)
+        let start = add.frame.minY
+        for round in 0..<3 {
+            for (from, to) in [(0.4, 0.5), (0.5, 0.4)] {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: from)).press(
+                    forDuration: 0.02,
+                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: to)),
+                    withVelocity: .slow,
+                    thenHoldForDuration: 0.2
+                )
+                XCTAssertEqual(add.frame.minY, start, accuracy: 150, "round \(round)")
+            }
+        }
+        flickDown()
+        flickDown()
+        jump()
+        sleep(2)
+        XCTAssertEqual(add.frame.minY, start, accuracy: 20)
     }
 
     func testReadingBackWhileReplying() {

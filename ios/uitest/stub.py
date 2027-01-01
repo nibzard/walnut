@@ -54,6 +54,20 @@ BASQUE = """## Basque cheesecake
 - It sinks when it cools
 - It tastes best the next day
 - It keeps for three days"""
+SHELLS = """local i = INPUT or {}
+local rows = {}
+for n = 1, 14 do
+  local mass = n * 20
+  if mass >= (i.mass or 0) then rows[#rows + 1] = {id = n, mass = mass, beach = n % 2 == 0 and "Brela" or "Saharun"} end
+end
+return {view = {
+  {stats = {{label = "Shells", value = #rows}, {label = "Heaviest", value = "280 g", note = "Shell 14"}}},
+  {input = "mass", label = "Minimum mass (g)", min = 0, max = 280, step = 20, value = i.mass or 0},
+  {chart = "bar", title = "Mass (g)", data = rows, x = "id", y = "mass", by = "beach"},
+  {table = rows, columns = {{"id", "Shell"}, {"mass", "Mass (g)"}, {"beach", "Beach"}}},
+  {draw = {width = 120, height = 80, shapes = {{shape = "rect", x = 2, y = 2, w = 116, h = 76, color = "tan"},
+    {shape = "ellipse", x = 40, y = 40, rx = 20, ry = 12, color = "teal"}, {shape = "text", x = 30, y = 66, text = "Shell 14"}}}},
+  {button = "Add a shell", say = "Add a new shell for me"}}}"""
 STORY = " ".join(
     f"Paragraph {n}. The walnut rolled down the hill and met another small adventure on the way.\n\n"
     for n in range(1, 40)
@@ -167,6 +181,11 @@ class Handler(BaseHTTPRequestHandler):
             if not any(item.get("type") == "function_call_output" for item in body["input"]):
                 code = json.dumps({"language": "skill", "code": "cake_scaler 28"})
                 call = {"type": "function_call", "name": "exec", "call_id": "scale", "arguments": code}
+        if "shells" in low:
+            reply = "Move the slider to hide the light ones."
+            if not any(item.get("type") == "function_call_output" for item in body["input"]):
+                code = json.dumps({"language": "lua", "code": SHELLS})
+                call = {"type": "function_call", "name": "exec", "call_id": "shells", "arguments": code}
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()

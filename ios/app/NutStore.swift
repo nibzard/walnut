@@ -547,6 +547,11 @@ final class NutStore: ObservableObject {
         Task { await deliver(message, live: live) }
     }
 
+    func say(_ text: String, to nut: NutRecord) {
+        guard sending == nil else { return }
+        submit(OutgoingMessage(nut: nut, session: nut.overview.activeSession, text: text, photos: []))
+    }
+
     func stopReply() {
         stopping = true
         progress?.stop()

@@ -176,11 +176,9 @@ struct NutPage: View {
         let room = height - insets.top - insets.bottom
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 22) {
-                    LazyVStack(spacing: 22) {
-                        ForEach(messages[..<start]) { message in
-                            row(message)
-                        }
+                LazyVStack(spacing: 22) {
+                    ForEach(messages[..<start]) { message in
+                        row(message)
                     }
                     turn(messages[start...])
                         .id(turnID)
@@ -211,7 +209,8 @@ struct NutPage: View {
                 if isAwayFromBottom != new.isAway { isAwayFromBottom = new.isAway }
                 if !new.isAway, hasNewReply { hasNewReply = false }
                 if follows, !isJumping, new.isAway, new.movedUp(from: old) { follows = false }
-                guard follows, !isDragging, old.contentHeight != new.contentHeight || old.bottomInset != new.bottomInset else { return }
+                let keyboardMoved = old.bottomInset != new.bottomInset
+                guard !isDragging, keyboardMoved && !old.isAway || follows && (keyboardMoved || old.contentHeight != new.contentHeight) else { return }
                 if isThinking, turnHeight > room, new.contentHeight > old.contentHeight {
                     follows = false
                     proxy.scrollTo(turnID, anchor: .top)
@@ -223,7 +222,7 @@ struct NutPage: View {
                 isCoasting = phase == .decelerating
                 if phase == .interacting { isJumping = false }
                 if phase == .idle {
-                    if isDragging { follows = !isAwayFromBottom }
+                    if isDragging { follows = !isAwayFromBottom && (isThinking || messages.last?.view == nil) }
                     isDragging = false
                 } else if phase != .tracking, !isJumping {
                     isDragging = true
@@ -238,6 +237,7 @@ struct NutPage: View {
             }
             .onChange(of: messages.last?.id) { _, _ in
                 if messages.last?.isUser == false, showsJump { hasNewReply = true }
+                if messages.last?.view != nil, follows || isJumping { showView(proxy, room: room) }
             }
             .onChange(of: store.sending?.id) { _, _ in
                 if isThinking { jump(proxy) }
@@ -286,6 +286,21 @@ struct NutPage: View {
             .animation(.easeOut(duration: 0.18), value: showsJump)
         }
         .id(nut.overview.activeSession)
+    }
+
+    private func showView(_ proxy: ScrollViewProxy, room: CGFloat) {
+        jumpTask?.cancel()
+        isJumping = false
+        isStopping = false
+        jumpTask = Task { @MainActor in
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled, !isDragging else { return }
+                follows = false
+                let fits = turnHeight <= room
+                proxy.scrollTo(fits ? bottomID : turnID, anchor: fits ? .bottom : .top)
+            }
+        }
     }
 
     private func jump(_ proxy: ScrollViewProxy) {
@@ -427,22 +442,30 @@ struct NutPage: View {
                 if let photos = message.layout?.photos, !photos.isEmpty {
                     ReplyPhotosView(store: store, nut: nut, photos: photos)
                 }
-                ChatTextView(
-                    text: message.text,
-                    checklists: message.layout?.checklists ?? [],
-                    tickKey: NutStore.tickKey(nut: nut.id, message: message.id)
-                )
-                .contentShape(Rectangle())
-                .contextMenu {
-                    menu(for: message)
-                } preview: {
-                    Text(message.text)
-                        .lineLimit(8)
-                        .padding(18)
-                        .frame(width: 320, alignment: .leading)
+                if !message.text.isEmpty {
+                    ChatTextView(
+                        text: message.text,
+                        checklists: message.layout?.checklists ?? [],
+                        tickKey: NutStore.tickKey(nut: nut.id, message: message.id)
+                    )
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        menu(for: message)
+                    } preview: {
+                        Text(message.text)
+                            .lineLimit(8)
+                            .padding(18)
+                            .frame(width: 320, alignment: .leading)
+                    }
                 }
                 if let calculator = message.layout?.calculator {
                     CalculatorView(path: nut.url.path, calculator: calculator)
+                }
+                if let view = message.view {
+                    ReplyView(path: nut.url.path, view: view, canSay: store.sending == nil && store.hasAPIKey) {
+                        store.say($0, to: nut)
+                    }
+                    .id(view.id)
                 }
             }
         }

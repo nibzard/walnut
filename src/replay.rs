@@ -119,6 +119,53 @@ fn read(
     sandbox::run(db, 0, sql, Policy { timeout, ..p }, input)
 }
 
+fn lua_read(
+    conn: &mut Connection,
+    request: &str,
+    budget: usize,
+    p: Policy,
+    deadline: Instant,
+) -> Result<String> {
+    let kind: Option<String> = conn.scalar("SELECT ?1->>'kind'", [request])?;
+    match kind.as_deref() {
+        Some("sql_query") => {
+            let sql = store::json_text(conn, request, "$.query")?.ok_or("missing query")?;
+            let params: String = conn.scalar("SELECT coalesce(?1->'params','[]')", [request])?;
+            sandbox::typed_query_replay(conn, &sql, &params, budget, p, deadline)
+        }
+        Some("sql_read") => {
+            let sql = store::json_text(conn, request, "$.query")?
+                .or(store::json_text(conn, request, "$.code")?)
+                .ok_or("missing query")?;
+            Ok(deser_json::to_string(&read(
+                conn, &sql, None, p, deadline,
+            )?)?)
+        }
+        _ => Err("only walnut.sql_query() and read-only SQL run in Lua replay".into()),
+    }
+}
+
+pub fn read_lua(db: &mut Connection, code: &str, input: &str, timeout: Duration) -> Result<String> {
+    let p = policy(db)?;
+    let deadline = Instant::now() + timeout;
+    crate::wasm::lua::run_replay(
+        db,
+        code,
+        Some(input),
+        crate::wasm::MAX_OUTPUT,
+        timeout,
+        |conn, request| {
+            if conn.scalar::<bool>("SELECT ?1->>'kind' IS 'clock_now'", [request])? {
+                return Ok(format!(
+                    "{{\"unix_ms\":{}}}",
+                    jiff::Timestamp::now().as_millisecond()
+                ));
+            }
+            lua_read(conn, request, crate::wasm::MAX_OUTPUT, p, deadline)
+        },
+    )
+}
+
 fn compute(
     db: &mut Connection,
     lang: &str,
@@ -153,31 +200,7 @@ fn compute(
             input,
             p.max_chars,
             remaining,
-            |conn, request| {
-                let kind: Option<String> = conn.scalar("SELECT ?1->>'kind'", [request])?;
-                match kind.as_deref() {
-                    Some("sql_query") => {
-                        let sql =
-                            store::json_text(conn, request, "$.query")?.ok_or("missing query")?;
-                        let params: String =
-                            conn.scalar("SELECT coalesce(?1->'params','[]')", [request])?;
-                        sandbox::typed_query_replay(conn, &sql, &params, budget, p, deadline.get())
-                    }
-                    Some("sql_read") => {
-                        let sql = store::json_text(conn, request, "$.query")?
-                            .or(store::json_text(conn, request, "$.code")?)
-                            .ok_or("missing query")?;
-                        Ok(deser_json::to_string(&read(
-                            conn,
-                            &sql,
-                            None,
-                            p,
-                            deadline.get(),
-                        )?)?)
-                    }
-                    _ => Err("only walnut.sql_query() and read-only SQL run in Lua replay".into()),
-                }
-            },
+            |conn, request| lua_read(conn, request, budget, p, deadline.get()),
         );
     }
     if lang != "python" {

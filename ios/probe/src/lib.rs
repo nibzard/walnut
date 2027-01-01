@@ -590,3 +590,42 @@ unsafe extern "C" fn walnut_calculate(
         }
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn walnut_redraw(
+    path: *const c_char,
+    view: i64,
+    input: *const c_char,
+    json_out: *mut *mut c_char,
+    error_out: *mut *mut c_char,
+) -> i32 {
+    for slot in [json_out, error_out] {
+        if !slot.is_null() {
+            unsafe {
+                *slot = std::ptr::null_mut();
+            }
+        }
+    }
+    if json_out.is_null() {
+        unsafe { set_out(error_out, "missing output buffer") };
+        return -3;
+    }
+    let (Some(path), Some(input)) = (unsafe { read_path(path) }, unsafe { read_str(input) }) else {
+        unsafe { set_out(error_out, "invalid argument") };
+        return -3;
+    };
+    match catch_unwind(AssertUnwindSafe(|| walnut::redraw_nut(path, view, input))) {
+        Ok(Ok(json)) => {
+            unsafe { set_out(json_out, &json) };
+            0
+        }
+        Ok(Err(error)) => {
+            unsafe { set_out(error_out, &error.to_string()) };
+            -1
+        }
+        Err(payload) => {
+            unsafe { set_out(error_out, &format!("panic: {}", panic_text(payload))) };
+            -2
+        }
+    }
+}

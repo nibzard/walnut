@@ -46,7 +46,10 @@ key() {
 fresh() {
     xcrun simctl uninstall "$udid" "$bundle"
     xcrun simctl install "$udid" "$app"
-    xcrun simctl launch "$udid" "$bundle" >> "$log"
+    for _ in 1 2 3 4; do
+        xcrun simctl launch "$udid" "$bundle" >> "$log" 2>&1 && break
+        sleep 3
+    done
     for _ in $(seq 40); do
         [ -f "$(support)/Nuts/Gizmo.nut" ] && break
         sleep 0.5
@@ -82,5 +85,5 @@ done
 fresh
 connect
 sqlite3 "$(support)/Nuts/Gizmo.nut" < "$here/recipes.sql"
-check reply Reply
+check reply Reply Views
 exit "$failed"

@@ -38,7 +38,7 @@ pub use workspace::{
     NutCollection, NutIdentity, NutMessage, NutOverview, NutSession, calculate_nut, chat_nut,
     chat_nut_with_images_json, chat_nut_with_options, export_nut, hatch_nut, inspect_nut,
     nut_overview, nut_overview_json, nut_overview_json_for_session, nut_overview_session,
-    prefetch_nut, read_nut_artifact, set_nut_settings,
+    prefetch_nut, read_nut_artifact, redraw_nut, set_nut_settings,
 };
 
 const WHATS_NEW: &str = concat!(

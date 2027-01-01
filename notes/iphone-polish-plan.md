@@ -441,6 +441,18 @@ Four causes are easy to bring back:
 - Code that follows the newest message fights the system scroll to the
   top. Stop following when the chat moves up by any route.
 
+Views brought two more causes. A scroll log showed them in three chats,
+and [the scroll tests](../ios/uitest/Tests/Scroll.swift) cover the first:
+
+- Keep the newest turn in the same lazy stack as the older messages. When
+  a tall view fills the screen, a separate lazy stack above it has no
+  visible row. iOS then guesses its height again, and the chat moved by up
+  to 10,000 points under the finger. A test chat needs messages of
+  different heights to show this.
+- Decide once whether the chat follows the newest message, and store it. A
+  rule that reads the last message can see the earlier one. After a reply,
+  the chat then showed the wrong place for 0.3 seconds.
+
 ## Sources
 
 Apple:

@@ -333,6 +333,62 @@ pub fn arrange(
     Ok(Some(deser_json::to_string(&layout)?))
 }
 
+pub struct View {
+    pub blocks: String,
+    summary: String,
+}
+
+pub fn view(db: &Connection, output: &str) -> Result<Option<View>> {
+    if !output.starts_with(['{', '[']) || !db.scalar::<bool>("SELECT json_valid(?)", [output])? {
+        return Ok(None);
+    }
+    let Some(list) =
+        db.scalar::<Option<String>>(include_str!("../sql/view-blocks.sql"), [output])?
+    else {
+        return Ok(None);
+    };
+    let (problem, summary, blocks): (Option<String>, Option<String>, String) =
+        db.tuple(include_str!("../sql/view.sql"), [&list])?;
+    match problem {
+        Some(problem) => Err(problem.into()),
+        None => Ok(Some(View {
+            blocks,
+            summary: summary.unwrap_or_default(),
+        })),
+    }
+}
+
+impl View {
+    pub fn note(&self) -> String {
+        format!(
+            "The app draws this view under your reply ({}): {}",
+            self.summary,
+            crate::local::clip(&self.blocks, 1500)
+        )
+    }
+}
+
+pub fn has_view(db: &Connection, turn: i64) -> Result<bool> {
+    Ok(db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM _log WHERE turn=? AND kind='view')",
+        [turn],
+    )?)
+}
+
+pub fn redraw(db: &mut Connection, id: i64, input: &str) -> Result<String> {
+    let code: String = db
+        .scalar(
+            "SELECT body->>'code' FROM _log WHERE id=? AND kind='view'",
+            [id],
+        )
+        .optional()?
+        .ok_or("this view is no longer saved")?;
+    let output = crate::replay::read_lua(db, &code, input, Duration::from_secs(5))?;
+    Ok(view(db, &output)?
+        .ok_or("this script did not return a view")?
+        .blocks)
+}
+
 pub fn calculate(db: &mut Connection, skill: &str, value: i64) -> Result<String> {
     let code: String = db
         .scalar(

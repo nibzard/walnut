@@ -19,6 +19,7 @@ Research and measurements:
 - [The gate on reversibility](../notes/undo.md)
 - [What can leave the workspace](../notes/egress.md)
 - [Voice input](../notes/voice.md)
+- [Views that a Nut writes](../notes/views.md)
 - [Teams](../notes/teams.md)
 - [Context and caching](../notes/context.md)
 - [Tool servers and providers](../notes/servers.md)

@@ -819,6 +819,24 @@ pub fn execute(
         return Err("interrupted".into());
     }
     let tx = runtime::owned(db, session, owner)?;
+    let view = match &result {
+        Ok(output) if language == "lua" && crate::model::pocket_host() => {
+            crate::reply::view(&tx, output).transpose()
+        }
+        _ => None,
+    };
+    let result = match view {
+        Some(Ok(view)) => {
+            let body: String = tx.scalar(
+                "SELECT json_object('code',?1,'view',json(?2))",
+                params![code, view.blocks],
+            )?;
+            runtime::log(&tx, session, turn, "view", &body)?;
+            Ok(view.note())
+        }
+        Some(Err(error)) => Err(error),
+        None => result,
+    };
     tools::record(&tx, session, turn, id, result, started)?;
     tx.commit()?;
     Ok(false)
