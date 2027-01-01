@@ -530,8 +530,16 @@ pub fn open_turn(db: &Connection, session: &str) -> Result<Option<i64>> {
 }
 
 fn finish(db: &mut Connection, session: &str, owner: &str, turn: i64, answer: &str) -> Result<()> {
+    let layout = if crate::chat_progress::stopped() {
+        None
+    } else {
+        crate::reply::arrange(db, session, turn, owner, answer)?
+    };
     db.execute_batch("BEGIN IMMEDIATE")?;
     renew(db, session, owner)?;
+    if let Some(layout) = layout {
+        log(db, session, turn, "layout", &layout)?;
+    }
     finish_in(db, session, turn, answer)?;
     db.execute_batch("COMMIT")?;
     Ok(())

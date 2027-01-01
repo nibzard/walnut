@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as folder:
     sql("INSERT INTO _wakeups VALUES(?,9223372036854775807)", turn)
     color = view("color")
     assert not color["unfinished"] and color["messages"][-1] | {"id": 0, "at": 0} == {
-        "id": 0, "at": 0, "role": "assistant", "text": "Which color?", "image_ids": []}
+        "id": 0, "at": 0, "role": "assistant", "text": "Which color?", "image_ids": [], "layout": None}
     broken.append(True)
     assert chat("color", "Blue")[1] and view("color")["unfinished"]
     assert chat("color", "Blue") == ("Noted.", "")

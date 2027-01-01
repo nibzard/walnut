@@ -25,7 +25,7 @@ pub struct Policy {
 }
 
 impl Policy {
-    fn read_only(max_rows: usize, max_chars: usize, timeout: Duration) -> Self {
+    pub(crate) fn read_only(max_rows: usize, max_chars: usize, timeout: Duration) -> Self {
         Self {
             replay: false,
             destructive: false,
@@ -154,6 +154,8 @@ fn authorize(ctx: AuthContext, p: Policy, prefix: &str, a: &mut Actions) -> Auth
         return Authorization::Allow;
     }
     let message = match ctx.action {
+        Read {table_name,..} if table_name.eq_ignore_ascii_case("_artifacts") && crate::model::pocket_host() =>
+            "cannot read _artifacts in SQL. The app shows the photo of a saved record above your reply when the user asks for it. Read the record by name".into(),
         Read {table_name,..} if table_name.eq_ignore_ascii_case("_artifacts") =>
             "cannot read _artifacts in this SQL scope. List the artifacts with request('list_artifacts', {}) or host('list_artifacts', {})".into(),
         Read {table_name,column_name} => format!("cannot read {table_name}.{column_name} in this SQL scope. Use a permitted table"),

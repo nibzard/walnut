@@ -386,6 +386,7 @@ pub struct NutMessage {
     pub text: String,
     pub at: i64,
     pub image_ids: Vec<i64>,
+    pub layout: Option<crate::reply::Layout>,
 }
 
 #[derive(deser::Serialize)]
@@ -572,28 +573,29 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
         Some(selected) => selected.to_owned(),
         None => latest_session.unwrap_or_else(|| "pocket".into()),
     };
-    let raw_messages = db.tuples::<(i64, i64, String, String, i64)>(
-        "SELECT id, turn, role, text, at FROM (
-            SELECT id, turn, 'user' AS role, json_extract(body, '$') AS text, coalesce(CAST(at AS INTEGER), 0) AS at
+    let raw_messages = db.tuples::<(i64, i64, String, String, i64, Option<String>)>(
+        "SELECT id, turn, role, text, at, layout FROM (
+            SELECT id, turn, 'user' AS role, json_extract(body, '$') AS text, coalesce(CAST(at AS INTEGER), 0) AS at, NULL AS layout
             FROM _log
             WHERE session = ?1 AND kind = 'user' AND json_type(body, '$') IS 'text'
             UNION ALL
-            SELECT id, turn, 'assistant' AS role, json_extract(body, '$.answer') AS text, coalesce(CAST(at AS INTEGER), 0) AS at
+            SELECT id, turn, 'assistant' AS role, json_extract(body, '$.answer') AS text, coalesce(CAST(at AS INTEGER), 0) AS at,
+                (SELECT l.body FROM _log l WHERE l.turn = _log.turn AND l.kind = 'layout' ORDER BY l.id DESC LIMIT 1)
             FROM _log
             WHERE session = ?1 AND kind = 'end' AND json_type(body, '$.answer') IS 'text'
             UNION ALL
-            SELECT id, turn, 'assistant', json_extract(body, '$'), coalesce(CAST(at AS INTEGER), 0)
+            SELECT id, turn, 'assistant', json_extract(body, '$'), coalesce(CAST(at AS INTEGER), 0), NULL
             FROM _log WHERE session = ?1 AND kind = 'question'
             UNION ALL
             SELECT id, turn, 'user', substr(json_extract(body, '$'), instr(json_extract(body, '$'), ': ') + 2),
-                coalesce(CAST(at AS INTEGER), 0)
+                coalesce(CAST(at AS INTEGER), 0), NULL
             FROM _log WHERE session = ?1 AND kind = 'clarification'
             ORDER BY id DESC LIMIT 1000
         ) ORDER BY id ASC",
         [&active_session],
     )?;
     let mut messages = Vec::with_capacity(raw_messages.len());
-    for (msg_id, turn_id, role, text, at) in raw_messages {
+    for (msg_id, turn_id, role, text, at, layout) in raw_messages {
         let image_ids = if role == "user" {
             db.column::<i64>(
                 "SELECT id FROM _artifacts WHERE turn_id = ?1 AND lower(format) IN ('jpg','jpeg','png','webp','gif') ORDER BY id",
@@ -608,6 +610,7 @@ pub fn nut_overview_session(path: &Path, requested_session: Option<&str>) -> Res
             text,
             at,
             image_ids,
+            layout: layout.and_then(|body| deser_json::from_str(&body).ok()),
         });
     }
     let unfinished = match crate::runtime::open_turn(&db, &active_session)? {
@@ -678,6 +681,10 @@ pub fn read_nut_artifact(path: &Path, artifact_id: i64) -> Result<Vec<u8>> {
     let db = read_nut(path)?;
     let bytes: Vec<u8> = db.scalar("SELECT content FROM _artifacts WHERE id = ?", [artifact_id])?;
     Ok(bytes)
+}
+
+pub fn calculate_nut(path: &Path, skill: &str, value: i64) -> Result<String> {
+    crate::reply::calculate(&mut read_nut(path)?, skill, value)
 }
 
 pub fn chat_nut(path: &Path, message: &str, api_key: &str) -> Result<String> {

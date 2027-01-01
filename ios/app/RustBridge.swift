@@ -1,11 +1,49 @@
 import Foundation
 
+struct ReplyPhoto: Codable, Identifiable, Equatable, Sendable {
+    let id: Int64
+    let label: String
+}
+
+struct ReplyCalculator: Codable, Equatable, Sendable {
+    let skill: String
+    let value: Int64
+    let description: String
+}
+
+struct ReplyLayout: Codable, Equatable, Sendable {
+    let photos: [ReplyPhoto]
+    let checklists: [Int]
+    let calculator: ReplyCalculator?
+}
+
+struct CalculatorRow: Identifiable, Equatable, Sendable {
+    let id: Int
+    let name: String
+    let amount: String
+
+    private static let units: Set<String> = ["g", "kg", "ml", "l", "tsp", "tbsp", "cup", "cups", "cm", "mm", "in", "oz", "lb", "min"]
+
+    init(id: Int, column: String, value: String) {
+        var words = column.split(whereSeparator: { $0 == "_" || $0 == " " }).map(String.init)
+        var amount = value
+        if words.count > 1, let unit = words.last, Self.units.contains(unit.lowercased()) {
+            words.removeLast()
+            amount += " \(unit)"
+        }
+        self.id = id
+        self.name = words.joined(separator: " ").sentenceCased
+        self.amount = amount
+    }
+}
+
 struct NutMessage: Codable, Identifiable, Equatable, Sendable {
     let id: Int64
     let role: String
     let text: String
     let at: Int64
     let imageIds: [Int64]
+    let layout: ReplyLayout?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -13,14 +51,16 @@ struct NutMessage: Codable, Identifiable, Equatable, Sendable {
         case text
         case at
         case imageIds = "image_ids"
+        case layout
     }
 
-    init(id: Int64, role: String, text: String, at: Int64, imageIds: [Int64] = []) {
+    init(id: Int64, role: String, text: String, at: Int64, imageIds: [Int64] = [], layout: ReplyLayout? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.at = at
         self.imageIds = imageIds
+        self.layout = layout
     }
 
     init(from decoder: Decoder) throws {
@@ -30,6 +70,7 @@ struct NutMessage: Codable, Identifiable, Equatable, Sendable {
         text = try c.decode(String.self, forKey: .text)
         at = try c.decode(Int64.self, forKey: .at)
         imageIds = (try? c.decodeIfPresent([Int64].self, forKey: .imageIds)) ?? []
+        layout = try? c.decodeIfPresent(ReplyLayout.self, forKey: .layout)
     }
 
     var isUser: Bool {
@@ -175,6 +216,10 @@ final class ChatProgress: @unchecked Sendable {
     func stop() { walnut_progress_stop(handle) }
 
     var text: String { RustBridge.takeString(walnut_progress_text(handle)) ?? "" }
+    var photos: [ReplyPhoto] {
+        let json = RustBridge.takeString(walnut_progress_photos(handle)) ?? ""
+        return (try? JSONDecoder().decode([ReplyPhoto].self, from: Data(json.utf8))) ?? []
+    }
     var activity: String { RustBridge.takeString(walnut_progress_activity(handle)) ?? "" }
 }
 
@@ -329,6 +374,22 @@ enum RustBridge {
             throw RustBridgeError.failure("Empty model list.")
         }
         return try JSONDecoder().decode([String].self, from: data)
+    }
+
+    static func calculate(path: String, skill: String, value: Int64) throws -> [CalculatorRow] {
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        let status = path.withCString { cPath in
+            skill.withCString { walnut_calculate(cPath, $0, value, &jsonPointer, &errorPointer) }
+        }
+        let json = takeString(jsonPointer)
+        let message = takeString(errorPointer)
+        guard status == 0, let json else {
+            throw RustBridgeError.failure(message?.sentenceCased ?? "Could not calculate (code \(status)).")
+        }
+        return try JSONDecoder().decode([[String]].self, from: Data(json.utf8)).enumerated().compactMap { index, cell in
+            cell.count == 2 ? CalculatorRow(id: index, column: cell[0], value: cell[1]) : nil
+        }
     }
 
     static func readArtifact(path: String, id: Int64) throws -> Data {
