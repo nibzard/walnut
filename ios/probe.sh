@@ -10,14 +10,14 @@ ios=$(cd "$(dirname "$0")" && pwd)
 bundle=fyi.aor.walnut.probe
 target=aarch64-apple-ios-sim
 app=$ios/probe/.out/Probe.app
-library=${CARGO_TARGET_DIR:-$ios/../target}/$target/debug/libwalnut_probe.a
+library=${CARGO_TARGET_DIR:-$ios/../target}/$target/ci/libwalnut_probe.a
 marker_name=Documents/probe.result
 
 if ! rustup target list --installed | grep -qx "$target"; then
     echo "probe: run 'rustup target add $target' first" >&2
     exit 1
 fi
-cargo build --manifest-path "$ios/probe/Cargo.toml" --locked --target "$target"
+cargo build --manifest-path "$ios/probe/Cargo.toml" --profile ci --locked --target "$target"
 mkdir -p "$app"
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dead_strip \
     -framework CoreGraphics -framework Security -framework CoreFoundation -framework SystemConfiguration -framework Foundation -framework UIKit "$ios/probe/app/main.m" "$library" -o "$app/Probe"
