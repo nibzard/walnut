@@ -254,7 +254,8 @@ then stops.
   green for a skill. Do not use the Nut color. The glow means "working",
   and one meaning needs one color.
 - Keep **Thinking…** in the title too, because light alone is not enough.
-- Keep the still version for Reduce Motion and Low Power Mode.
+- Keep the still version for Reduce Motion and Low Power Mode. It lights
+  the whole edge evenly. One still spot looked like a stuck animation.
 - Fit its shape to the system glass input in Stage 2. The current corner
   radius is 22 points.
 - Add no other glow. The one other light is the rim that moves with your

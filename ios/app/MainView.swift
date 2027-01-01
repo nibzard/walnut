@@ -19,9 +19,9 @@ private struct ComposerGlow: View {
                 let bounds = CGRect(origin: .zero, size: size)
                 let path = rim.path(in: bounds)
                 let elapsed = max(0, timeline.date.timeIntervalSince(start))
-                let phase = still ? 0.25 : (elapsed / 5 + 0.25).truncatingRemainder(dividingBy: 1)
+                let phase = (elapsed / 5 + 0.25).truncatingRemainder(dividingBy: 1)
                 let point = path.trimmedPath(from: 0, to: phase).currentPoint ?? path.currentPoint ?? .zero
-                let light = GraphicsContext.Shading.radialGradient(
+                let light = still ? GraphicsContext.Shading.color(tint.opacity(0.7)) : .radialGradient(
                     Gradient(colors: [Color(red: 1, green: 0.86, blue: 0.55), tint, tint.opacity(0)]),
                     center: point, startRadius: 0, endRadius: min(48, size.height)
                 )
