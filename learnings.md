@@ -294,6 +294,9 @@ known defects and questions.
 - SQLite connections do not share their default page caches. Measure
   [draft preparation](notes/iphone.md#draft-preparation-2026-12-31)
   on the phone before attributing a speedup to file caching.
+- A simulated typing delay gives an upper bound on the time a draft
+  predictor can save in that test. Measure the actual local work that
+  overlaps typing. See the [Pocket experiment](notes/walnut-pocket.md#draft-timing-experiment-2026-12-31).
 - A provider can finish before the app polls for text. To test streaming,
   hold the final response until the client reads the first words.
   See [chat delivery checks](notes/iphone.md#chat-delivery-checks-2026-12-31).

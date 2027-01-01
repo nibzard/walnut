@@ -322,3 +322,18 @@ integration. These are proposed tests, not claims about the current build.
 
 The first milestone succeeds when Gizmo comes back from the laptop,
 recognizes the receipt and can show exactly what it did there.
+
+## Draft timing experiment (2026-12-31)
+
+[Preemptive Prompter](https://huggingface.co/ecogpt/preemptive-prompter)
+scores drafts locally. At 0.50, its simulated test caught all 25 questions
+with a question mark and missed all 25 unpunctuated requests. The
+[Swift package](https://huggingface.co/ecogpt/preemptive-prompter/blob/main/source/swift/README.md)
+supports iOS 15 and later. The [license](https://huggingface.co/ecogpt/preemptive-prompter/blob/main/LICENSE)
+requires written permission for commercial use.
+
+Can local memory search before Send reduce the time to the first reply
+on an iPhone? Compare the model with a short pause and a question mark
+rule. Count discarded searches and measure energy use. Include commands,
+dictation, and pasted text. Keep drafts on the phone. Discard results
+when the Nut, workspace, draft, or attachments change.

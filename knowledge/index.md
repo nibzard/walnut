@@ -14,6 +14,7 @@ Research and measurements:
 
 - [Learned skills](../notes/skills.md)
 - [Lua, Python, and WebAssembly](../notes/runtimes.md)
+- [Walnut OS proposal](../notes/walnut-os.md)
 - [Walnut Pocket and portable Nuts](../notes/walnut-pocket.md)
 - [The gate on reversibility](../notes/undo.md)
 - [What can leave the workspace](../notes/egress.md)

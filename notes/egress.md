@@ -53,4 +53,4 @@ feature, which Linux and iOS share.
 
 - How often does a real model ask for an address that it remembers?
 - Is an approval for the trusted tables after an untrusted read acceptable
-  in daily use? See the information flow test in the Walnut OS proposal.
+  in daily use? See the information flow test in the [Walnut OS proposal](walnut-os.md).
