@@ -90,7 +90,10 @@ pub fn photos(db: &Connection, session: &str, turn: i64) -> Result<Vec<ReplyPhot
     if !(picture || asks(SHOW))
         || asks(REFUSE)
         || db.scalar::<bool>(
-            "SELECT EXISTS(SELECT 1 FROM _artifacts WHERE turn_id=?)",
+            "SELECT EXISTS(SELECT 1 FROM _artifacts WHERE turn_id=?1)
+             OR EXISTS(SELECT 1 FROM json_each(
+                (SELECT body FROM _log WHERE turn=?1 AND kind='view' ORDER BY id DESC LIMIT 1),
+                '$.view') WHERE value->'image' IS NOT NULL)",
             [turn],
         )?
     {
@@ -376,14 +379,16 @@ pub fn has_view(db: &Connection, turn: i64) -> Result<bool> {
 }
 
 pub fn redraw(db: &mut Connection, id: i64, input: &str) -> Result<String> {
-    let code: String = db
-        .scalar(
-            "SELECT body->>'code' FROM _log WHERE id=? AND kind='view'",
-            [id],
+    let (code, values): (String, String) = db
+        .tuple(
+            "SELECT body->>'code',CASE WHEN ?2='{}' AND json_type(body,'$.input') NOT IN ('null','object')
+              THEN body->'input' ELSE json_patch(coalesce(body->'input','{}'),?2) END
+             FROM _log WHERE id=?1 AND kind='view'",
+            params![id, input],
         )
         .optional()?
         .ok_or("this view is no longer saved")?;
-    let output = crate::replay::read_lua(db, &code, input, Duration::from_secs(5))?;
+    let output = crate::replay::read_lua(db, &code, &values, Duration::from_secs(5))?;
     Ok(view(db, &output)?
         .ok_or("this script did not return a view")?
         .blocks)

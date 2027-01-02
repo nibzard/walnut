@@ -1,0 +1,9 @@
+2	first	5
+2	second	10
+2	text	42
+2	literal	99
+2	invalid	error: append one JSON input
+score	1	{"weight":100,"area":200}	NULL
+score	1	{"weight":2000,"area":525}	NULL
+legacy	1	"{\"mass\":42}"	NULL
+score 2	1	NULL	NULL

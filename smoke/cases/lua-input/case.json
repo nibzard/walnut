@@ -1,0 +1,15 @@
+{
+  "prompt": "Run the saved calculators.",
+  "setup": "INSERT INTO skills VALUES ('score','lua','return math.min(10, INPUT.weight * 10 / INPUT.area)'), ('legacy','lua','local data = walnut.json_decode(INPUT) return data.mass'), ('score 2','lua','return 99');",
+  "replies": [
+    {"id":"first","exec":{"language":"skill","code":"score {\"weight\": 100, \"area\": 200}"}},
+    {"id":"second","exec":{"language":"skill","code":"score {\"weight\":2000,\"area\":525}"}},
+    {"id":"text","exec":{"language":"skill","code":"legacy \"{\\\"mass\\\":42}\""}},
+    {"id":"literal","exec":{"language":"skill","code":"score 2"}},
+    {"id":"invalid","exec":{"language":"skill","code":"score {broken}"}},
+    {"text":"Done."}
+  ],
+  "commands": [
+    {"args":["wasm","replay","2","first"],"contains":["replayed: 5","recorded: 5"]}
+  ]
+}

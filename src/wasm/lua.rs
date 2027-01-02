@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::store::Query;
 use crate::wasm::wasi::{self as p1, WasiCtxBuilder, WasiP1Ctx};
 use crate::wasm::{
     DEFAULT_FUEL, DEFAULT_MEMORY, MAX_MEMORY, MAX_OUTPUT, call_json_abi, configure_deadline,
@@ -175,9 +176,12 @@ pub fn run_lua(
     owner: &str,
     call_id: &str,
     code: &str,
-    input_json: Option<&str>,
     replay_only: bool,
 ) -> Result<String> {
+    let input_json: Option<String> = db.scalar(
+        "SELECT (SELECT input FROM _bindings WHERE turn=? AND call_id=? AND proposal IS NULL)",
+        rusqlite::params![turn, call_id],
+    )?;
     let kernel = Kernel::new(db, session, turn, owner, call_id, replay_only, DEFAULT_FUEL)?;
     let wasi = WasiCtxBuilder::new().build_p1();
     let state = LuaHostState {
@@ -195,7 +199,7 @@ pub fn run_lua(
     configure_deadline(&mut store, Duration::from_secs(30));
 
     let instance = instantiate_lua(&mut store, &LUA_LINKER)?;
-    invoke_lua(&mut store, &instance, code, input_json)
+    invoke_lua(&mut store, &instance, code, input_json.as_deref())
 }
 
 struct LuaReplayState {

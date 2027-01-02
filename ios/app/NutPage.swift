@@ -481,7 +481,7 @@ struct NutPage: View {
                     CalculatorView(path: nut.url.path, message: message.id, calculator: calculator)
                 }
                 if let view = message.view {
-                    ReplyView(path: nut.url.path, view: view, canSay: store.sending == nil && store.hasAPIKey) {
+                    ReplyView(store: store, nut: nut, view: view, canSay: store.sending == nil && store.hasAPIKey) {
                         store.say($0, to: nut)
                     }
                     .id(view.id)

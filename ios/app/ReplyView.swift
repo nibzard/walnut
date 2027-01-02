@@ -177,20 +177,23 @@ struct ViewBlock: Decodable {
         case slider(name: String, label: String, ClosedRange<Double>, step: Double, start: Double)
         case button(String, say: String)
         case draw(Drawing)
+        case image(ReplyPhoto)
         case unknown
     }
 
     let content: Content
 
     private enum Key: String, CodingKey {
-        case stats, chart, title, data, x, y, by, table, columns, text, input, label, choices, value, min, max, step, button, say, draw
+        case stats, chart, title, data, x, y, by, table, columns, text, input, label, choices, value, min, max, step, button, say, draw, image
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         func read<T: Decodable>(_ type: T.Type, _ key: Key) -> T? { try? c.decode(type, forKey: key) }
         let title = read(ViewValue.self, .title)?.label ?? ""
-        if let kind = read(String.self, .chart), let x = read(String.self, .x), let y = read(String.self, .y) {
+        if let id = read(Int64.self, .image) {
+            content = .image(ReplyPhoto(id: id, label: title.isEmpty ? "Image" : title))
+        } else if let kind = read(String.self, .chart), let x = read(String.self, .x), let y = read(String.self, .y) {
             content = .chart(Chart(kind: kind, title: title, rows: read([ViewRow].self, .data) ?? [], x: x, y: y, by: read(String.self, .by)))
         } else if c.contains(.table) {
             let rows = read([ViewRow].self, .table) ?? []
@@ -253,7 +256,8 @@ enum ViewPalette {
 }
 
 struct ReplyView: View {
-    let path: String
+    let store: NutStore
+    let nut: NutRecord
     let view: NutView
     let canSay: Bool
     let onSay: (String) -> Void
@@ -263,8 +267,9 @@ struct ReplyView: View {
     @State private var problem: String?
     @State private var isDrawing = false
 
-    init(path: String, view: NutView, canSay: Bool, onSay: @escaping (String) -> Void) {
-        self.path = path
+    init(store: NutStore, nut: NutRecord, view: NutView, canSay: Bool, onSay: @escaping (String) -> Void) {
+        self.store = store
+        self.nut = nut
         self.view = view
         self.canSay = canSay
         self.onSay = onSay
@@ -308,6 +313,7 @@ struct ReplyView: View {
                 .buttonStyle(.plain)
                 .disabled(!canSay)
                 .opacity(canSay ? 1 : 0.5)
+        case .image(let photo): ReplyPhotosView(store: store, nut: nut, photos: [photo])
         case .draw(let drawing): DrawingCard(drawing: drawing)
         case .unknown: EmptyView()
         }
@@ -324,7 +330,7 @@ struct ReplyView: View {
             var drawn: ViewRow
             repeat {
                 drawn = values
-                let (path, id, input) = (path, view.id, drawn)
+                let (path, id, input) = (nut.url.path, view.id, drawn)
                 let result = await Task.detached(priority: .userInitiated) {
                     Result { try RustBridge.redraw(path: path, view: id, values: input) }
                 }.value

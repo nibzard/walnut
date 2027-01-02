@@ -64,6 +64,14 @@ struct HostState {
 
 unsafe impl Send for HostState {}
 
+fn committed(db: &Connection, turn: i64, hash: &str) -> Result<bool> {
+    Ok(db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM _log l,json_each(l.body) w
+         WHERE l.turn=? AND l.kind='committed' AND w.value=?)",
+        params![turn, hash],
+    )?)
+}
+
 fn hash_request(kind: &str, req: &str) -> String {
     crate::sha256(format!("{kind}\0{req}"))
 }
@@ -256,6 +264,9 @@ impl Kernel {
                 }
                 out
             }
+            "sql_exec" | "fs_write" | "fs_delete" if committed(db, turn, &req_hash)? => Err(
+                "this write already committed in this turn. Retry only the remaining work".into(),
+            ),
             "sql_read" | "sql_exec" => {
                 let is_write = kind == "sql_exec";
                 let sql = store::json_text(db, &args, "$.query")?
@@ -806,7 +817,7 @@ pub fn execute(
     }
     let started = Instant::now();
     let result = if language == "lua" {
-        crate::wasm::lua::run_lua(db, session, turn, owner, id, code, None, false)
+        crate::wasm::lua::run_lua(db, session, turn, owner, id, code, false)
     } else {
         (|| -> Result<String> {
             let wasm = load_module(db, language, code)?;
@@ -826,13 +837,29 @@ pub fn execute(
     let result = match view {
         Some(Ok(view)) => {
             let body: String = tx.scalar(
-                "SELECT json_object('code',?1,'view',json(?2))",
-                params![code, view.blocks],
+                "SELECT json_object('code',?1,'view',json(?2),'input',
+                 json((SELECT input FROM _bindings WHERE turn=?3 AND call_id=?4)))",
+                params![code, view.blocks, turn, id],
             )?;
             runtime::log(&tx, session, turn, "view", &body)?;
             Ok(view.note())
         }
-        Some(Err(error)) => Err(error),
+        Some(Err(error)) => {
+            let writes: String = tx.scalar(
+                "SELECT json_group_array(request_hash) FROM _wasm_effects WHERE turn=? AND call_id=?
+                 AND ok AND kind IN ('sql_exec','fs_write','fs_delete')",
+                params![turn, id],
+            )?;
+            if writes == "[]" {
+                Err(error)
+            } else {
+                runtime::log(&tx, session, turn, "committed", &writes)?;
+                Err(format!(
+                    "writes committed. Read back the changes and retry only the view. {error}"
+                )
+                .into())
+            }
+        }
         None => result,
     };
     tools::record(&tx, session, turn, id, result, started)?;
@@ -899,7 +926,7 @@ pub fn run_in_branch(
             )?;
             crate::wasm::cpython::format_outcome(db, outcome)
         } else if language == "lua" {
-            crate::wasm::lua::run_lua(db, session, turn, "branch", call_id, code, None, false)
+            crate::wasm::lua::run_lua(db, session, turn, "branch", call_id, code, false)
         } else {
             let wasm = load_module(db, language, code)?;
             run_guest(db, session, turn, "branch", call_id, &wasm, false)
@@ -964,7 +991,7 @@ pub fn replay_logged(
     }
     if language == "lua" {
         let replayed =
-            crate::wasm::lua::run_lua(db, &session, turn, "replay", call_id, &code, None, true);
+            crate::wasm::lua::run_lua(db, &session, turn, "replay", call_id, &code, true);
         return Ok((replayed.map_err(|e| e.to_string()), recorded));
     }
     let wasm = load_module(db, &language, &code)?;

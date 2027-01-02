@@ -38,7 +38,7 @@ pub fn program(
         Option<String>,
     ) = db.tuple(
         include_str!("../sql/program.sql"),
-        params![call, first, base.trim_end()],
+        params![call, first, base.trim_end(), json],
     )?;
     if proposal.is_some() && current != Some(true) {
         return Err("stale verified skill, run a fresh computation".into());
@@ -57,7 +57,8 @@ pub fn program(
             .into(),
         );
     };
-    let input = if proposal.is_some() {
+    let bound = proposal.is_some() || (language == "lua" && name == first && name != call);
+    let input = if bound {
         if json.len() > 32000 || !db.scalar::<bool>("SELECT json_valid(?)", [json])? {
             return Err("append one JSON input".into());
         }
@@ -82,7 +83,7 @@ pub fn program(
     {
         return Err("missing skill snapshot".into());
     }
-    if let Some(proposal) = proposal {
+    if bound {
         db.execute(
             "INSERT INTO _bindings VALUES(?,?,?,json(?))",
             params![turn, id, proposal, json],

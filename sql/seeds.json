@@ -74,7 +74,7 @@
     [
       "programs",
       "Save and run SQL, Python or Lua skills",
-      "Use one executable section per skill. Save only verified code.\nINSERT INTO skills VALUES ('inventory','sql','SELECT count(*) FROM skills;');\nINSERT INTO skills VALUES ('square','python','12 * 12');\nINSERT INTO skills VALUES ('double','lua','return 21 * 2');\nCall exec with language skill and code inventory, square or double. Check the code before running unfamiliar skills. A program inherits this turn's permissions. Inspect _skill_runs and use the evaluation skill to assess results."
+      "Use one executable section per skill. Save only verified code.\nINSERT INTO skills VALUES ('inventory','sql','SELECT count(*) FROM skills;');\nINSERT INTO skills VALUES ('square','python','12 * 12');\nINSERT INTO skills VALUES ('double','lua','return INPUT.n * 2');\nCall exec with language skill and code inventory, square or double {\"n\":21}. Check the code before running unfamiliar skills. A program inherits this turn's permissions. Inspect _skill_runs and use the evaluation skill to assess results."
     ],
     [
       "evaluation",

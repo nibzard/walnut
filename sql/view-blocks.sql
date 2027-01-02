@@ -4,7 +4,7 @@ WITH given AS (
   SELECT named,CASE WHEN named THEN ?1->'view' ELSE ?1 END AS v FROM given
 ), list AS (
   SELECT named,CASE WHEN json_type(v)='object' AND (NOT named OR (SELECT count(*) FROM json_each(v)
-      WHERE key IN ('stats','chart','table','draw','input','button'))=1)
+      WHERE key IN ('stats','chart','table','image','draw','input','button'))=1)
     THEN json_array(json(v)) ELSE v END AS v FROM body
 ), checked AS (
   SELECT b.value->'text' IS NOT NULL AND (SELECT count(*) FROM json_each(b.value))=1 AS words,

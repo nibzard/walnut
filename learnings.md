@@ -57,6 +57,9 @@ known defects and questions.
 
 ## Workspace and schema
 
+- A collection can have only numeric fields. A text label is optional, even
+  when a record links to a photo.
+
 - Test a share before the first collection exists. SQLite can represent
   an empty database with zero bytes. A reference must remain distinct
   from that valid base.
@@ -126,6 +129,9 @@ known defects and questions.
   Enter approves.
 
 ## Journal and recovery
+
+- A Lua error can follow a committed effect. Check the effect journal
+  before retrying. Test the stored rows as well as the reply.
 
 - An import routine reads the original artifact bytes. An editable input
   table can change after the import. Keep the approved query and the

@@ -395,7 +395,7 @@ fn step(
     };
     if skill
         && db.scalar::<bool>(
-            "SELECT EXISTS(SELECT 1 FROM _bindings WHERE turn=? AND call_id=?)",
+            "SELECT EXISTS(SELECT 1 FROM _bindings WHERE turn=? AND call_id=? AND proposal IS NOT NULL)",
             params![turn, id],
         )?
     {

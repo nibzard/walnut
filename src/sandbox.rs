@@ -999,6 +999,9 @@ fn run_sql(
         bound: false,
         warnings: Vec::new(),
     };
+    if p.reads && !p.replay {
+        attempt.p.max_chars = p.max_chars.saturating_sub("[1] ".len());
+    }
     let mut size = 0;
     let mut start = 0;
     let mut outputs = Vec::new();
@@ -1026,7 +1029,7 @@ fn run_sql(
             let item = format!("[{}] {output}", outputs.len() + 1);
             size += item.chars().count();
             outputs.push(item);
-            if size >= p.max_chars {
+            if size > p.max_chars {
                 return Err("combined output too large, narrow the queries or use LIMIT".into());
             }
         } else {

@@ -149,6 +149,54 @@ with tempfile.TemporaryDirectory() as folder:
         found = view and [next(k for k in ("chart", "table", "text") if k in b) for b in json.loads(view["blocks"])]
         assert found == kinds, (code, found)
 
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE samples(id INTEGER PRIMARY KEY, photo_artifact_id INTEGER)")
+        db.execute("INSERT INTO samples VALUES(1, 42)")
+        db.executemany("INSERT INTO _artifacts(id,name,format,content,digest) VALUES(?,?,?,x'01',?)",
+                       [(42, "a.jpg", "jpg", "a"), (43, "b.txt", "txt", "b")])
+    db.close()
+    photo = 'local rows = walnut.sql_query("SELECT * FROM samples WHERE id=1") return {view={{image=rows[1].photo_artifact_id},{table=rows}}}'
+    shown = chat("Show sample 1", ("lua", photo), "Here.", session="images")
+    expected = [{"image": 42}, {"table": [{"id": 1, "photo_artifact_id": 42}]}]
+    assert json.loads(shown["view"]["blocks"]) == expected
+    assert redraw(shown["view"]["id"]) == expected
+
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE receipts(id INTEGER PRIMARY KEY, title TEXT, photo_artifact_id INTEGER)")
+        db.execute("INSERT INTO receipts VALUES(1,'Basque cheesecake',42)")
+        db.execute("INSERT INTO skills VALUES('score','lua','return math.min(10,10*INPUT.mass/(INPUT.width*INPUT.height))')")
+    db.close()
+    write = 'walnut.sql_exec("INSERT INTO receipts(title) VALUES(\'Gift\')") '
+    bad = 'return {view={{image=99}}}'
+    good = 'return {view={{image=42}}}'
+    fixed = chat("Save and show", ("lua", write + bad), ("lua", write + good), ("lua", good), "Saved.", session="repair")
+    failed, repeated, repaired = results()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM receipts WHERE title='Gift'").fetchone() == (1,)
+    db.close()
+    assert "committed" in failed and "image needs" in failed, failed
+    assert "already committed" in repeated, repeated
+    assert fixed["view"] and "draws this view" in repaired
+    chat("Save another", ("lua", write + good), "Saved.", session="repair")
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM receipts WHERE title='Gift'").fetchone() == (2,)
+    db.close()
+    named = chat("Show Basque cheesecake photo", ("lua", good), "Here.", session="named")
+    assert named["view"] and not (named["layout"] or {}).get("photos")
+    for mass, expected in [(100, 5), (2000, 10)]:
+        args = json.dumps({"mass": mass, "width": 20, "height": 10})
+        chat("Score", ("skill", "score " + args), "Done.", session="scores")
+        assert float(results()[-1]) == expected, results()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO skills VALUES('scale','lua',?)",
+                   ('return {view={{text=tostring(INPUT.mass * (INPUT.factor or 1))}}}',))
+    db.close()
+    scale = chat("Scale", ("skill", 'scale {"mass":42}'), "Done.", session="scale")
+    assert redraw(scale["view"]["id"], factor=2) == [{"text": "84"}]
+    chat("Inspect", ("reads", "SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name"), "Done.", session="schema")
+    schema = results()[-1]
+    assert schema.startswith("[1] name") and "cut at" in schema and len(schema) <= 8000, schema[-140:]
+
     writes = 'walnut.sql_exec("INSERT INTO shells(mass) VALUES(9)") return {view = {{text = "Saved"}}}'
     saved = chat("Add one", ("lua", writes), "Added.", session="write")
     assert "only walnut.sql_query()" in redraw(saved["view"]["id"])
@@ -157,6 +205,9 @@ with tempfile.TemporaryDirectory() as folder:
     for code, problem in [
         ("{}", "view needs a list of 1 to 20 blocks"),
         ("{stats = {}, table = {}}", "view needs a list"),
+        ("{{image = 43}}", "image needs an existing image artifact ID"),
+        ("{{image = 99}}", "image needs an existing image artifact ID"),
+        ('{{image = "42"}}', "image needs an existing image artifact ID"),
         ("{{video = 1}}", "view block 1: each block needs one of stats"),
         ('{{chart = "radar", data = {}, x = "a", y = "b"}}', "chart must be bar"),
         ('{{chart = "pie", data = {{a = "x", b = "y"}}, x = "a", y = "b"}}', "y must be a number"),

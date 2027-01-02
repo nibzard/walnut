@@ -1,7 +1,7 @@
 # Views that a Nut writes
 
 Status: built in the iPhone app. Saved views on the page of the Nut are open.
-Research date 2027-01-01.
+Research dates 2027-01-01 and 2027-01-02.
 
 ## The idea
 
@@ -116,3 +116,22 @@ the time to draw the result.
 - Should the page of the Nut list the saved views, so that each one shows
   current data when it opens?
 - Can a view replace the calculator, so that its code can go?
+
+## Pocket checks on 2027-01-02
+
+The [scripted checks](../smoke/cases/pocket-view/check.py) use a temporary
+Nut and a local provider. A failed view followed by a corrected script
+once saved a second row. The same test now leaves one row. A separate
+request can still add another. A named photo appears once in the saved
+reply, and a numeric record needs no label. Changing a control preserves
+the other inputs to the skill.
+
+For one test Nut with a shells table, listing table names returned 84
+characters. Reading all table definitions reached 8,000 characters.
+Median tool times over five warm runs were 3.2 ms and 0.82 ms respectively.
+A saved Lua calculation took 167 ms. These measurements used the local
+Pocket library under concurrent test load. They exclude model latency.
+They do not estimate phone performance or token savings.
+
+How often does a live model choose the short query and
+the explicit image block across languages and long chats?

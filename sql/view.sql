@@ -1,5 +1,6 @@
 WITH blocks AS (
   SELECT key+1 AS n,value AS b,CASE WHEN type<>'object' THEN NULL
+    WHEN value->'image' IS NOT NULL THEN 'image'
     WHEN value->'chart' IS NOT NULL THEN 'chart' WHEN value->'table' IS NOT NULL THEN 'table'
     WHEN value->'stats' IS NOT NULL THEN 'stats' WHEN value->'draw' IS NOT NULL THEN 'draw'
     WHEN value->'input' IS NOT NULL THEN 'input' WHEN value->'button' IS NOT NULL THEN 'button'
@@ -10,7 +11,11 @@ WITH blocks AS (
   UNION ALL
   SELECT 0,'the view has '||length(?1)||' characters, the limit is 100000. Use LIMIT or an input' WHERE length(?1)>100000
   UNION ALL
-  SELECT n,'each block needs one of stats, chart, table, text, input, button or draw' FROM blocks WHERE kind IS NULL
+  SELECT n,'each block needs one of stats, chart, table, image, text, input, button or draw' FROM blocks WHERE kind IS NULL
+  UNION ALL
+  SELECT n,'image needs an existing image artifact ID' FROM blocks WHERE kind='image'
+    AND (json_type(b,'$.image')<>'integer' OR NOT EXISTS (
+      SELECT 1 FROM main._artifacts WHERE id=b->>'image' AND lower(format) IN ('jpg','jpeg','png','webp','gif')))
   UNION ALL
   SELECT n,'stats needs a list of {label=...,value=...}' FROM blocks WHERE kind='stats'
     AND (json_type(b,'$.stats')<>'array' OR EXISTS(SELECT 1 FROM json_each(b,'$.stats') s

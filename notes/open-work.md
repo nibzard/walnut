@@ -1,6 +1,6 @@
 # Open work
 
-Updated 2026-12-25.
+Updated 2027-01-02.
 
 ## Defects
 
@@ -13,6 +13,11 @@ Updated 2026-12-25.
   `allowed()` accepts `HTTP 500` and a timeout.
 
 ## Known limits
+
+- A [Pocket retry](../smoke/cases/pocket-view/check.py) can identify an
+  identical write after a view fails. A different SQL statement can still
+  repeat the same change. Can we separate writes from presentation without
+  adding another way to run code?
 
 - After an interrupt, a call of a tool server that is not read-only can
   run again with a new call ID. A repair needs a durable record of each call
